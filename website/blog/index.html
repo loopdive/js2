@@ -10,6 +10,7 @@
       content="JS² is a compiler that turns JavaScript and TypeScript into WebAssembly with no JS engine in the output, so code no one has read can run in a sandbox that reaches nothing it was not explicitly handed."
     />
     <meta property="og:type" content="article" />
+    <meta property="article:published_time" content="2026-07-03" />
     <meta property="og:site_name" content="js2wasm" />
     <meta property="og:url" content="https://js2wasm.loopdive.com/blog/" />
     <meta property="og:title" content="Sandboxing untrusted JavaScript Modules · JS² Blog" />
@@ -119,6 +120,8 @@
         align-items: center;
         font-size: 13px;
         color: var(--fg-faint);
+        flex-wrap: wrap;
+        white-space: nowrap;
       }
 
       .byline .who {
@@ -178,6 +181,9 @@
         justify-content: center;
         align-items: center;
         min-width: 0;
+        min-height: 120px;
+        color: var(--fg-faint);
+        font-size: 14px;
       }
 
       .donut-cell t262-donut {
@@ -367,6 +373,15 @@
           <div class="byline">
             <span class="who">by Thomas Tränkler</span>
             <span>·</span>
+            <span>
+              Published
+              <time datetime="2026-07-03">3 July 2026</time>
+            </span>
+            <span id="numbers-date" hidden>
+              ·&ensp;Numbers from
+              <time></time>
+            </span>
+            <span>·</span>
             <span>5 min read</span>
           </div>
         </header>
@@ -408,52 +423,37 @@
         <h2>Where it actually stands</h2>
         <p>
           Progress is measured against the full Test262 suite, the same conformance corpus the browser engines certify
-          against, with nothing cherry-picked. There are two numbers, because they answer two different questions:
+          against, with nothing cherry-picked. There are two numbers, one for each kind of WebAssembly the compiler can
+          produce:
         </p>
 
         <div class="figure">
           <div class="donut-pair">
-            <div class="donut-cell">
-              <t262-donut
-                src="../benchmarks/results/test262-report.json"
-                caption-main="Host mode"
-                caption-sub="browser / Node"
-                style="--t262-bg: var(--bg)"
-              ></t262-donut>
-            </div>
-            <div class="donut-cell">
-              <!-- Standalone donut is seeded with the host-free numbers (leaky
-                   passes excluded) and refreshed live below; a bare src= would
-                   read summary.pass, which counts host-import passes. -->
-              <t262-donut
-                id="donut-standalone"
-                pass="20001"
-                fail="21288"
-                ce="1799"
-                skip="18"
-                total="43106"
-                caption-main="Standalone"
-                caption-sub="pure Wasm"
-                style="--t262-bg: var(--bg)"
-              ></t262-donut>
-            </div>
+            <div class="donut-cell" data-backend="wasmgc"></div>
+            <div class="donut-cell" data-backend="linear"></div>
           </div>
           <div class="trend-wrap">
             <div class="trend-title">ECMAScript conformance over time</div>
-            <trend-chart id="conformance-history-chart" mode="step" height="240" x-key="time"></trend-chart>
+            <t262-conformance-trend runs-base="../benchmarks/results/runs" height="240"></t262-conformance-trend>
           </div>
           <p class="foot">
-            The project started at zero in early March and the numbers climb every week. Recomputed on every merge and
-            published live, so these charts read from the current data.
+            The project started at zero in early March. The suite is measured every day, and these charts read the
+            published results.
           </p>
         </div>
 
         <p>
-          <strong>Host mode</strong>
-          is the number for sandboxing inside a browser or a Node app, where a JS runtime is around anyway.
-          <strong>Standalone mode</strong>
-          is the harder goal: pure Wasm, no JavaScript in the loop at all, for WASI, edge, and embedded targets. That is
-          the real research frontier, and it is still incomplete. This is a research prototype, not production-ready.
+          <strong>WasmGC</strong>
+          leaves memory to the garbage collector of the runtime, which every current browser and Node.js has.
+          <strong>Linear memory</strong>
+          brings its own memory management, so the same program also runs on runtimes without a garbage collector, such
+          as small edge and embedded ones. Neither has any JavaScript in the loop. This is a research prototype, not
+          production-ready.
+        </p>
+        <p>
+          When this post was published on 3 July 2026, the two numbers were different ones: 74.0% with the help of a
+          JavaScript engine (host mode) and 46.4% without one (standalone). Host mode was retired in October 2026, and
+          everything now runs without a JavaScript engine.
         </p>
 
         <h2>What makes it different</h2>
@@ -487,8 +487,7 @@
           TypeScript is unsound and its declared types do not match what actually runs. Annotations are treated as hints
           to be verified, not as ground truth; the IR recovers real, flow-sensitive types from the code itself, so each
           construct is lowered once and efficiently, and one description can target more than one Wasm backend (WasmGC
-          today, a linear-memory backend in development). It is the difference between a principled core and a pile of
-          per-feature special cases.
+          and linear memory). It is the difference between a principled core and a pile of per-feature special cases.
         </p>
 
         <h2>How it's built</h2>
@@ -500,11 +499,11 @@
           queue. The process is what makes the output reliable, whoever or whatever writes it.
         </p>
         <p>
-          The bar for merging is deliberately high. Every pull request runs the full 48,088-test suite twice, once per
-          mode, plus about 3,400 hand-written tests that compare compiled Wasm against real JavaScript behavior. That is
-          roughly 100,000 checks before anything lands, and the merge queue re-runs them on the merged result so a
-          green-looking PR cannot quietly break the tree. It is the same stance as the compiler itself: don't trust the
-          author, verify the output.
+          The bar for merging is deliberately high. When this post was published in July 2026, every pull request ran
+          the full 48,088-test suite twice, once per mode, plus about 3,400 hand-written tests that compare compiled
+          Wasm against real JavaScript behavior: roughly 100,000 checks. Today the merge queue tests the merged result,
+          so a green-looking PR cannot quietly break the tree, and the full suite is measured every day. It is the same
+          stance as the compiler itself: don't trust the author, verify the output.
         </p>
 
         <h2>Why not an existing sandbox?</h2>
@@ -631,131 +630,45 @@
          registers. trend-chart.js is a classic script and loads as-is. -->
     <script type="module" src="../components/t262-charts.js"></script>
     <script src="../components/trend-chart.js"></script>
+    <script src="../components/t262-view-state.js"></script>
+    <script type="module" src="../components/t262-conformance-trend.js"></script>
     <script>
-      // Standalone donut: refresh from the live baseline using the host-free
-      // count (leaky passes excluded), matching the landing donut's honest
-      // standalone number. The host donut auto-loads from its src. Seeded
-      // attributes in the markup are the offline fallback.
+      // One donut per backend from its published measurement; a backend without one says so.
       (async () => {
-        const el = document.getElementById("donut-standalone");
-        if (!el) return;
-        try {
-          const resp = await fetch("../benchmarks/results/test262-standalone-report.json");
-          if (!resp.ok) return;
-          const d = await resp.json();
-          const s = d && d.summary;
-          if (!s || !s.total || typeof s.host_free_pass !== "number") return;
-          const total = Number(s.total);
-          const pass = Number(s.host_free_pass);
-          const ce = Number(s.compile_error || 0) + Number(s.compile_timeout || 0);
-          const skip = Number(s.skip || 0);
-          const fail = Math.max(0, total - pass - ce - skip);
-          el.setAttribute("pass", String(pass));
-          el.setAttribute("fail", String(fail));
-          el.setAttribute("ce", String(ce));
-          el.setAttribute("skip", String(skip));
-          el.setAttribute("total", String(total));
-        } catch {
-          /* keep the seeded fallback */
-        }
-      })();
-
-      // Conformance-over-time timeline, same run-history source and series as
-      // the landing page, so it live-updates from benchmarks/results/runs.
-      (async () => {
-        const chart = document.getElementById("conformance-history-chart");
-        if (!chart) return;
-        try {
-          const projectStart = new Date("2026-02-27T00:00:00Z");
-          const parseRunTimestamp = (value) => {
-            const raw = String(value || "");
-            if (!raw) return null;
-            const isoDate = new Date(raw);
-            if (Number.isFinite(isoDate.getTime())) return isoDate;
-            const compact = raw.match(/^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/);
-            if (compact) {
-              const [, y, m, dd, hh, mm, ss] = compact;
-              return new Date(`${y}-${m}-${dd}T${hh}:${mm}:${ss}Z`);
+        const { BACKENDS, fetchData } = window.t262ViewState;
+        const measuredOn = await Promise.all(
+          [...document.querySelectorAll("[data-backend]")].map(async (cell) => {
+            const backend = cell.dataset.backend;
+            const { label, note } = BACKENDS[backend];
+            try {
+              const report = await fetchData(
+                "../benchmarks/results/test262-standalone-report.json",
+                undefined,
+                backend,
+              );
+              const { pass, fail, skip, total, compile_error, compile_timeout } = report.summary;
+              const donut = document.createElement("t262-donut");
+              const attributes = { pass, fail, ce: compile_error + compile_timeout, skip, total };
+              for (const [name, value] of Object.entries(attributes)) donut.setAttribute(name, value);
+              donut.setAttribute("caption-main", label);
+              donut.setAttribute("caption-sub", note);
+              donut.style.setProperty("--t262-bg", "var(--bg)");
+              cell.replaceChildren(donut);
+              return new Date(report.timestamp);
+            } catch {
+              cell.textContent = `${label}: not measured yet`;
+              return null;
             }
-            return null;
-          };
-          const formatLabel = (date) =>
-            `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-          const resp = await fetch("../benchmarks/results/runs/index.json");
-          if (!resp.ok) return;
-          const runs = await resp.json();
-          if (!Array.isArray(runs)) return;
-
-          const rawPoints = runs
-            .filter((run) => Number(run?.total ?? 0) > 1 && Number(run?.pass ?? 0) >= 0)
-            .sort((a, b) => {
-              const ta = parseRunTimestamp(a.timestamp)?.getTime() ?? Number.POSITIVE_INFINITY;
-              const tb = parseRunTimestamp(b.timestamp)?.getTime() ?? Number.POSITIVE_INFINITY;
-              return ta - tb;
-            })
-            .map((run) => {
-              const total = Number(run.total || 0);
-              const pass = Number(run.pass || 0);
-              const ts = String(run.timestamp || "");
-              const date = parseRunTimestamp(ts);
-              return {
-                label: date ? formatLabel(date) : "",
-                timestamp: ts,
-                time: date?.getTime() ?? 0,
-                pass,
-                total,
-                rate: total > 0 ? (pass / total) * 100 : 0,
-              };
-            })
-            .filter((point) => point.total > 0 && point.rate >= 5);
-
-          const points = [];
-          for (const point of rawPoints) {
-            const prev = points.at(-1);
-            if (prev && point.total < prev.total * 0.75) continue;
-            points.push(point);
-          }
-
-          const firstPoint = points[0];
-          if (firstPoint?.timestamp) {
-            const firstDate = new Date(firstPoint.timestamp);
-            if (
-              Number.isFinite(firstDate.getTime()) &&
-              firstDate.getTime() - projectStart.getTime() > 12 * 60 * 60 * 1000
-            ) {
-              points.unshift({
-                label: formatLabel(projectStart),
-                timestamp: projectStart.toISOString(),
-                time: projectStart.getTime(),
-                pass: 0,
-                total: 0,
-                rate: 0,
-              });
-            }
-          }
-
-          if (points.length < 2) return;
-
-          chart.setAttribute("labels-key", "label");
-          chart.setAttribute(
-            "series",
-            JSON.stringify([
-              { key: "rate", color: "#ffffff", fill: true },
-              { key: "pass", color: "rgba(255,255,255,0.82)", axis: "right", lineWidth: 1, lineOpacity: 0.5 },
-              {
-                key: "total",
-                color: "rgba(141, 154, 184, 1)",
-                axis: "right",
-                lineWidth: 1,
-                lineOpacity: 1,
-                dasharray: "1 3",
-              },
-            ]),
-          );
-          chart.data = points;
-        } catch {
-          /* leave the timeline empty if the run index is unavailable */
-        }
+          }),
+        );
+        // The backends are measured by separate runs: name the older date, so that no figure looks newer than it is.
+        const oldest = measuredOn.filter(Boolean).sort((a, b) => a - b)[0];
+        if (!oldest) return;
+        const node = document.getElementById("numbers-date");
+        const time = node.querySelector("time");
+        time.dateTime = oldest.toISOString();
+        time.textContent = oldest.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+        node.hidden = false;
       })();
     </script>
   </body>
