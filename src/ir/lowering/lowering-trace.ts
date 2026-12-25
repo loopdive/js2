@@ -3,7 +3,8 @@
 // (#8838) Which source node each instruction comes from and (#8839) which type the lowering gives an expression or a
 // declared name, recorded while a tool asks for it (`record`). Unlike the
 // source-map capture (`IrSourceMapCaptureRequest`), which refuses a program with one unmapped instruction, this takes
-// any program: an instruction outside every traced node simply has no position. A compile never turns it on.
+// any program: an instruction outside every traced node simply has no position. (#9194) A compile turns it on for a
+// source map only.
 
 import type { IrSiteId, IrType } from "../core/nodes.js";
 
@@ -12,7 +13,10 @@ interface SourceNode {
   /** Negative for a node the compiler made up, which has no place in the source. */
   readonly pos: number;
   getStart(): number;
-  getSourceFile(): { getLineAndCharacterOfPosition(offset: number): { line: number; character: number } };
+  getSourceFile(): {
+    readonly fileName: string;
+    getLineAndCharacterOfPosition(offset: number): { line: number; character: number };
+  };
 }
 
 type TypeObserver = (node: SourceNode, type: IrType) => void;
@@ -28,8 +32,9 @@ class LoweringTrace {
   placed<T extends { readonly site?: IrSiteId }>(emitted: T): T {
     if (!this.node || emitted.site !== undefined) return emitted;
     if (!this.position) {
-      const { line, character } = this.node.getSourceFile().getLineAndCharacterOfPosition(this.node.getStart());
-      this.position = { line: line + 1, column: character };
+      const source = this.node.getSourceFile();
+      const { line, character } = source.getLineAndCharacterOfPosition(this.node.getStart());
+      this.position = { file: source.fileName, line: line + 1, column: character };
     }
     return { ...emitted, site: this.position };
   }

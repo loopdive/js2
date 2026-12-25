@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localSet as set, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { atPosition, type LocalDef, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -72,7 +73,8 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
             position !== undefined &&
             key?.op === "global.get" &&
             diag?.op === "i32.const" &&
-            literalPropertyKey(mod.globals[key.index], d.hashedString)
+            literalPropertyKey(mod.globals[key.index], d.hashedString) &&
+            !forcesMiss()
           ) {
             owner ??= local("inlineRecordOwner", nullableRef(d.record));
             out.push({
@@ -87,7 +89,7 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
                 op,
                 key,
                 diag,
-                { op: "call", funcIdx: fused, sourcePos: ops[i + 3]!.sourcePos },
+                atPosition<NeutralInstr>({ op: "call", funcIdx: fused }, ops[i + 3]![SOURCE_POS]),
               ],
             });
             readBudget--;
@@ -98,7 +100,7 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
         }
         if (createBudget && target(op) === factory) {
           prototype ??= local("inlineRecordPrototype", { kind: "anyref" });
-          out.push({ ...set(prototype), sourcePos: op.sourcePos }, ...allocate(prototype));
+          out.push(atPosition(set(prototype), op[SOURCE_POS]), ...allocate(prototype));
           createBudget--;
         } else out.push(children(op, rewrite));
       }

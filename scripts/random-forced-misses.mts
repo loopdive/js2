@@ -7,7 +7,13 @@
  *
  *   npx tsx scripts/random-forced-misses.mts <first> <last>
  */
-import { answers, MISSES, objectProgram, typedProgram } from "../tests/helpers/forced-miss-programs.js";
+import {
+  answers,
+  MISSES,
+  objectProgram,
+  prototypeProgram,
+  typedProgram,
+} from "../tests/helpers/forced-miss-programs.js";
 
 const FUNCTIONS_PER_PROGRAM = 6;
 const [first = Number.NaN, last = Number.NaN] = process.argv.slice(2).map(Number);
@@ -21,7 +27,11 @@ const report = (line: string): void => {
 };
 
 for (let seed = first; seed <= last; seed += FUNCTIONS_PER_PROGRAM)
-  for (const [kind, program] of Object.entries({ object: objectProgram, typed: typedProgram }))
+  for (const [kind, program] of Object.entries({
+    object: objectProgram,
+    prototype: prototypeProgram,
+    typed: typedProgram,
+  }))
     for (const target of ["standalone", "linear"] as const) {
       programs++;
       const at = `${kind} program of seed ${seed} on ${target}`;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AllocSiteId, IrClosureSignature, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import {
   FRESH_RECORD_VALUES,
@@ -263,7 +264,7 @@ function pairOperations(
   });
 }
 
-/** Authenticate the retained semantic plan and its execution separately against the original. */
+/** Pair the execution, and with the self-checks the retained semantic plan, with the original. */
 function pairOwnerOperations(
   demands: NativeStringValueDemands,
   index: NativeStringValueOwnerIndex,
@@ -272,9 +273,15 @@ function pairOwnerOperations(
 ) {
   const semanticDefs = definitionsFor(demands, index, unitId, "program", "semantic");
   const semantic = operationRows(demands, index, unitId, "program", "semantic");
-  const projectedDefs = definitionsFor(demands, index, unitId, "projection", "semantic");
-  const projected = operationRows(demands, index, unitId, "projection", "semantic");
-  pairOperations(demands, semantic, projected, semanticDefs, projectedDefs);
+  // Only the execution is read later. That the retained plan is still the original one is a self-check (#7380).
+  if (preparedValidationEnabled())
+    pairOperations(
+      demands,
+      semantic,
+      operationRows(demands, index, unitId, "projection", "semantic"),
+      semanticDefs,
+      definitionsFor(demands, index, unitId, "projection", "semantic"),
+    );
   const execution = operationRows(demands, index, unitId, "projection", "execution");
   return pairOperations(demands, semantic, execution, semanticDefs, executionDefs);
 }
