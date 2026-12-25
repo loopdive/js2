@@ -50,10 +50,13 @@ TypeScript 5.9.3, measured 2026-12-25 on main `89fea0ec9` with the open PRs 8905
 | scanner | 12,400 | 5 | 133 s | 6.5 GB | 3.5 MB |
 | parser | 38,000 | 5 | 640 s | 11.4 GB | 8.1 MB |
 | binder | 47,000 | 5 | 740 s | 12.4 GB | 8.9 MB |
-| checker, `--called-only` | 70,000 of 136,500 | 3 | 760 s | 11.8 GB | 21.5 MB |
+| checker, `--called-only`, programs 0 to 2 | 70,000 of 136,500 | 3 | 760 s | 11.8 GB | 21.5 MB |
+| checker, `--called-only`, programs 3 to 6 | 88,000 of 136,500 | 4 | 841 s | 12.4 GB | 26.4 MB |
 
-The checker's inputs are type-checked against TypeScript's own `lib.es2015` files and emitted with declarations, one of
-them down to ES5. The first run of each takes 3 to 4 times as long as in Node (1,088, 586 and 450 ms).
+The checker's inputs are type-checked against TypeScript's own `lib.es2015` files and emitted, for targets from ES5 to
+ESNext. They use decorators, private fields, conditional and template literal types, generators, `async`, JSX, CommonJS,
+source maps, JavaScript with JSDoc types, and syntax errors. The first run of each takes 3 to 4 times as long as in Node
+(0.4 to 1.2 s).
 
 In everything up to `program.ts` (127,000 lines) five functions throw when called: four that `require` a Node module,
 and `scanAlternative` (`Number.parseInt`). The whole checker does not fit in 16 GB yet; its memory is #8538's work.
