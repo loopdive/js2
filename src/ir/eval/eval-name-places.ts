@@ -199,18 +199,22 @@ const namesDynamicCode = (node: ts.Node): boolean =>
 
 /** Whether the caller's variable environment binds `name` before the call. */
 function callerDeclares(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
-  if (!ts.isSourceFile(owner)) {
-    let child: ts.Node = call;
-    while (child.parent !== owner) child = child.parent;
-    const ownArguments =
-      name === "arguments" && opensVarScope(owner) && !ts.isArrowFunction(owner) && owner.body === child;
-    return ownArguments || functionBodyBinds(owner, child, name);
-  }
-  return owner.statements.some(
-    (statement) =>
-      (ts.isFunctionDeclaration(statement) && statement.name?.text === name) ||
-      (ts.isVariableStatement(statement) &&
-        !(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-        statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)),
-  );
+  if (ts.isSourceFile(owner)) return scriptDeclares(call, name);
+  let child: ts.Node = call;
+  while (child.parent !== owner) child = child.parent;
+  const ownArguments =
+    name === "arguments" && opensVarScope(owner) && !ts.isArrowFunction(owner) && owner.body === child;
+  return ownArguments || functionBodyBinds(owner, child, name);
 }
+
+/** Whether a top-level `var` or function of the script that holds `node` declares `name`. */
+export const scriptDeclares = (node: ts.Node, name: string): boolean =>
+  node
+    .getSourceFile()
+    .statements.some(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) && statement.name?.text === name) ||
+        (ts.isVariableStatement(statement) &&
+          !(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+          statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)),
+    );

@@ -17,7 +17,7 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
-import { placeNames, textMayName } from "./eval-name-places.js";
+import { placeNames, scriptDeclares, textMayName } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
@@ -47,8 +47,9 @@ export function inlinedText(
   )
     return undefined;
   const atScript = !direct && !(isEval && bindsTheSameAtCall(call, site, fresh));
-  // An arrow function of the script has no lowering of `arguments`, an unbound name there.
-  if (atScript && (!facts.isOnlyScript || textMayName(text, "arguments"))) return undefined;
+  // An arrow function of the script lowers `arguments` only where the script declares that name.
+  if (atScript && (!facts.isOnlyScript || (textMayName(text, "arguments") && !scriptDeclares(call, "arguments"))))
+    return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;

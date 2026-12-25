@@ -2,6 +2,7 @@
 /** What an eval text and the names in it mean at the place of its call. */
 import { globalEvalCallee } from "../../eval-call-shape.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { isInitializerCode } from "../../shared/class-syntax.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
@@ -66,13 +67,15 @@ export function bindsTheSameAtCall(
 ): boolean {
   if (ts.isExternalModule(call.getSourceFile())) return false;
   const between = new Set(namesBeforeScript(call));
+  // A field's initializer runs as a method of its own (§15.7.10).
+  const runsAsFunction = callerBody(call) !== undefined || ts.findAncestor(call, isInitializerCode) !== undefined;
+  if (runsAsFunction) between.add("arguments");
   for (let body = callerBody(call); body; body = callerBody(body.parent.parent)) {
-    between.add("arguments");
     for (const name of fresh.get(body) ?? []) between.add(name);
   }
   const differs = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && between.has(node.text)) ||
-    (callerBody(call) && node.kind === ts.SyntaxKind.ThisKeyword) ||
+    (runsAsFunction && node.kind === ts.SyntaxKind.ThisKeyword) ||
     ts.forEachChild(node, differs) === true;
   return !differs(script.sourceFile);
 }
