@@ -30,15 +30,13 @@ import {
   RE_FLAG_S,
   RE_FLAG_U,
   RE_FLAG_V,
+  RE_MAX_PROGRAM_LENGTH,
+  RE_MAX_REPEAT,
 } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { parsePattern, type ParsedRegex, type ReNode } from "./parse.js";
 import { foldCharUnitsLegacy, foldClassRangesLegacy, unitsToRanges } from "./casefold.js";
 import { dotCpRanges } from "./unicode.js";
-
-/** Bounded repetition expansion guard — `{n,m}` with large m is rewritten to
- *  repeated atoms, so cap the expansion to keep programs small. */
-const MAX_REPEAT_EXPANSION = 1000;
 
 /** A lookaround body queued for sub-program emission after the main MATCH.
  *  Snapshot the modifier state (#1911) — the body compiles LATER but must see
@@ -96,6 +94,7 @@ class Emitter {
   /** Append an instruction, return its program-counter (instruction index). */
   emit(op: number, a = 0, b = 0): number {
     const pc = this.instrs.length;
+    if (pc === RE_MAX_PROGRAM_LENGTH) throw new RepeatTooLargeError(`a program over ${pc} instructions`);
     this.instrs.push([op, a, b]);
     return pc;
   }
@@ -487,7 +486,7 @@ class Emitter {
   private compileRepeat(node: ReNode & { kind: "repeat" }): void {
     const { min, max, greedy } = node;
     // (#7409) `min` mandatory copies are expanded for `{min,}` too, so the cap reads `min` whatever `max` is.
-    if (min > MAX_REPEAT_EXPANSION || (max !== -1 && max > MAX_REPEAT_EXPANSION)) {
+    if (min > RE_MAX_REPEAT || max > RE_MAX_REPEAT) {
       throw new RepeatTooLargeError(`{${min},${max === -1 ? "" : max}} exceeds expansion cap`);
     }
     // Mandatory copies: node repeated `min` times, each after the first with the captures cleared (#8847).

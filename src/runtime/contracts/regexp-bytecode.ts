@@ -14,6 +14,13 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
+/**
+ * (#9409) The limits of both pattern compilers, which expand `{n,m}` into copies: the largest `n` and `m`, and the most
+ * instructions of a program, since nested repetitions multiply.
+ */
+export const RE_MAX_REPEAT = 10_000;
+export const RE_MAX_PROGRAM_LENGTH = 1 << 20;
+
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;
 export const RE_FLAG_I = 2;

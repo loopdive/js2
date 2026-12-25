@@ -67,6 +67,7 @@ import {
   whileLoop,
   type X,
 } from "./dsl.js";
+import { RE_MAX_PROGRAM_LENGTH } from "../../../contracts/regexp-bytecode.js";
 
 /** Largest code point / code unit, by mode. */
 const maxUnit = (E: RxEnv): X => sel(I32, sg(E, F_UMODE), c(0x10ffff), c(0xffff));
@@ -146,6 +147,7 @@ export function defineCoreHelpers(E: RxEnv): void {
     const slot = (k: number, v: X): X => as(E, sg(E, F_PROG), add(mul(get(PC), c(3)), c(k)), v);
     return [
       ...set(PC, sg(E, F_PC)),
+      ...if_(eq(get(PC), c(RE_MAX_PROGRAM_LENGTH)), unsupported(E)),
       ...ss(E, F_PROG, call(fn.grow, sg(E, F_PROG), mul(add(get(PC), c(1)), c(3)))),
       ...slot(0, get(1)),
       ...slot(1, get(2)),
