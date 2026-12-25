@@ -154,7 +154,6 @@ import {
   type OperandFamily,
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
-import { asksOnlyTruth } from "./analysis/condition-position.js";
 import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import { fixedClosureParameters, lowerSourceClosureInvocation } from "./functions/source-closure-invocation.js";
@@ -4845,9 +4844,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       `ir/from-ast: bare 'null' in non-reference context (${describeIrType(hint)}) is not supported in IR (${cx.funcName})`,
     );
   }
-  // (#8754) Every built-in the realm knows by name is truthy.
-  if (cx.resolver?.unchangedGlobalMember?.(expr) !== undefined && asksOnlyTruth(expr))
-    return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
+  const globalMember = cx.resolver?.unchangedGlobalMember?.(expr);
+  if (globalMember !== undefined) return functionObjects.lowerGlobalMember(expr, globalMember, cx.builder);
   if (ts.isPropertyAccessExpression(expr)) return lowerNamespaceExportRead(expr, cx) ?? lowerPropertyAccess(expr, cx);
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);

@@ -2540,6 +2540,14 @@
       "nextBoundary": "Frontend lowering of the expression forms of one reference (#8385), shared by object environments and private names; moves with object-environment.ts."
     },
     {
+      "path": "src/ir/objects/borrowed-array-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9345",
+      "nextBoundary": "Frontend source scan for the objects a program needs (#9345: an Array method called on a string); moves with source-plain-objects.ts, its one user."
+    },
+    {
       "path": "src/ir/objects/realm-record.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

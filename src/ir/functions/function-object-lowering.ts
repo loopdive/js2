@@ -6,6 +6,7 @@ import {
   isNativeNumberDecimalFormatMethod,
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange, regexpBooleanProbe } from "../regexp/regexp-range-test-lowering.js";
@@ -735,6 +736,13 @@ export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
 export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder): IrValueId {
   const tag = realmIntrinsicTypeof(id) === "object" ? JS_TAG_IDS.Object : JS_TAG_IDS.Function;
   return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], irDynamic(tag))!;
+}
+
+/** (#9345) The built-in `id` that `member` reads off the global object; (#8754) as a condition it is true, like every built-in. */
+export function lowerGlobalMember(member: ts.Expression, id: string, builder: IrFunctionBuilder): IrValueId {
+  return asksOnlyTruth(member)
+    ? builder.emitConst({ kind: "bool", value: true }, irVal({ kind: "i32", boolean: true }))
+    : lowerRealmIntrinsicRead(id, builder);
 }
 
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */

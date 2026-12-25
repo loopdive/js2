@@ -66,8 +66,8 @@ import {
   mayReadComputedKey,
   programGlobalNames,
   type GlobalNamesByKey,
-  readsGlobalThisObject,
   scriptVarOfRealmGlobal,
+  globalMemberValues,
   unchangedGlobalMember,
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
@@ -229,6 +229,14 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/** (#9345) `programObjects`' `mayHoldString`: a value typed as a string or of unknown type. */
+const mayHoldStringOf =
+  (checker: ts.TypeChecker) =>
+  (node: ts.Expression): boolean => {
+    const type = checker.getTypeAtLocation(node);
+    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || mayBeString(type);
+  };
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -630,7 +638,8 @@ export function sharedFunctionOwners(
 /**
  * The built-ins a read of the global object may answer: (#8551) all where the program reads it by a key it does not
  * spell (`globalThis[name]`), and that object holds each built-in under its name: every property a Script's declarations
- * give it is known, and none is the realm's; (#8679) else those it spells beside the object.
+ * give it is known, and none is the realm's; (#8679) else those it spells beside the object, (#9345) and those it reads as
+ * a member of it, which the program takes from the realm.
  */
 const readableGlobalNames = (
   startupSources: readonly ts.SourceFile[],
@@ -638,13 +647,13 @@ const readableGlobalNames = (
   sourceGoal: SourceGoalPlan,
   vars: ReturnType<typeof scriptVarProperties> | undefined,
   { isPristineGlobal }: RealmGlobals,
-  { stored }: GlobalNamesByKey,
+  heldNames: ReadonlySet<string>,
 ): "all" | ReadonlySet<string> =>
   sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
   (startupSources.every((file) => sourceGoal(file) === "module") ||
     (vars !== undefined && sourceGoal(vars.source) === "script" && leavesRealmGlobals(vars.source)))
     ? "all"
-    : stored;
+    : heldNames;
 
 /** The global names the program's literal evals publish. */
 const publishedNames = ({ publishingEvalSources }: LiteralDynamicCodeSites): ReadonlySet<string> =>
@@ -805,13 +814,16 @@ export function programDynamicContracts(
   const globalNames = programGlobalNames(checker, sourceFiles);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal, undefinedReceiver);
+  const isScriptThis = (node: ts.Node) => topLevelThis(node) === "script";
+  const unchangedMember = unchangedGlobalMember(checker, sourceFiles, isScriptThis, globals.isPristineGlobal);
+  const heldNames = new Set([...globalNames.stored, ...globalMemberValues(sourceFiles, unchangedMember)]);
   const evalGlobalNames = publishedNames(literalCode);
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
         startup: ownStartup,
         sources: own,
-        isScriptThis: (node) => topLevelThis(node) === "script",
+        isScriptThis,
         globals,
         scriptReceiverWrites,
         sharesGlobalObject: wholeRuntime,
@@ -864,7 +876,8 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
-      globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
+      mayHoldString: mayHoldStringOf(checker),
+      globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, heldNames),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
@@ -963,12 +976,7 @@ export function programDynamicContracts(
           createsFunctionValues: () => objects.functions,
           iteratesByProtocol: () => iteratesByProtocol(objects),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
-          unchangedGlobalMember: unchangedGlobalMember(
-            checker,
-            sourceFiles,
-            literalCallees,
-            (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
-          ),
+          unchangedGlobalMember: unchangedMember,
           isolatedSymbolBinding,
           heldRealmObject: (name) => {
             const object = realmObjectOf(name);
