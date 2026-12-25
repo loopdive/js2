@@ -1183,13 +1183,19 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  const { stored: names = [], live: writtenNames = [], unseeded: replaceable = [] } = globalNamesOf(startup) ?? {};
+  const {
+    stored: names = [],
+    live: writtenNames = [],
+    unseeded: declaredFunctions = [],
+    pinned = [],
+  } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const asked = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
   if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeName(key) && !asked.includes(key)))
     fail("a global-object property read names a global the realm holds");
   // (#8635) The storage of a whole runtime holds each global function, so a write of one that is not live aborts.
-  const [live, unseeded] = whole ? [asked.filter((name) => !replaceable.includes(name)), []] : [asked, replaceable];
+  const [kept, unseeded] = whole ? [[...pinned, ...declaredFunctions], []] : [pinned, declaredFunctions];
+  const live = asked.filter((name) => !kept.includes(name));
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
   const readsNames = whole || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
