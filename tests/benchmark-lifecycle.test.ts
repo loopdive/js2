@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { JAVASCRIPT_LANE, laneRows, WASM_LANES } from "../scripts/lib/acorn-benchmark.mjs";
 import { buildHistory } from "../benchmarks/report.js";
 import {
   landingAuxiliaryRuntimeSource,
@@ -18,6 +19,7 @@ import {
   BENCHMARK_PROVENANCE,
   compareSnapshots,
   packageSnapshot,
+  publishedAt,
   runCli,
   validateInternalHistory,
   validateInternalSuite,
@@ -163,6 +165,13 @@ function fixtureRoot(): string {
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
 
+  const times = { start: 1, first: 50, warm: 10 };
+  writeJson(resolve(results, "acorn-benchmark.json"), {
+    benchmarks: [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)].flatMap((name) =>
+      laneRows(name, { times }, times),
+    ),
+  });
+
   write(resolve(results, "loadtime/bench.mjs"), new Uint8Array(1_000).fill(1));
   write(resolve(results, "loadtime/bench.wasm"), new Uint8Array(1_000).fill(2));
   write(resolve(results, "loadtime/runtime.js"), new Uint8Array(1_000).fill(3));
@@ -295,6 +304,17 @@ describe("benchmark artifact lifecycle", () => {
       document.programs[0].coldWasmUs = undefined;
     });
     expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
+  });
+
+  it("gives a published set no age while a file is missing, so that a new series is published at once", () => {
+    const root = fixtureRoot();
+    write(
+      resolve(root, "benchmarks/results/benchmark-manifest.json"),
+      JSON.stringify({ generatedAt: "2026-12-25T12:22:02.000Z" }),
+    );
+    expect(publishedAt(root)).toBe("2026-12-25T12:22:02.000Z");
+    rmSync(resolve(root, "benchmarks/results/octane.json"));
+    expect(publishedAt(root)).toBe("");
   });
 
   it("rejects missing, stale, and unsafe compiled loadtime asset sets", () => {
@@ -536,6 +556,7 @@ describe("benchmark artifact lifecycle", () => {
       "loadtime-benchmarks.json",
       "wasm-host-wasmtime-hot-runtime.json",
       "wasm-host-wasmtime-module-size-per-test.json",
+      "acorn-benchmark.json",
       "loadtime",
     ]) {
       expect(cleanup).toContain(artifact);

@@ -32,26 +32,34 @@ function states(root: object): Map<object, readonly unknown[]> {
   return seen;
 }
 
-const observed = vi.hoisted(() => ({ inputs: [] as unknown[], changed: [] as unknown[] }));
+const observed = vi.hoisted(() => ({ inputs: [] as unknown[], changed: [] as unknown[], published: 0 }));
 
 vi.mock("../src/ir/prepared-program/program-prepare-ir.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/ir/prepared-program/program-prepare-ir.js")>();
   const prepareTypedIrProgram: typeof original.prepareTypedIrProgram = (input, ...rest) => {
     const before = states(input);
+    const functions = states(input.ir.functions);
     const result = original.prepareTypedIrProgram(input, ...rest);
     observed.inputs.push(input);
     for (const [object, was] of before) {
       const is = state(object);
-      if (was.length !== is.length || was.some((part, index) => !Object.is(part, is[index])))
+      // (#9451) The functions are the preparation's own: it freezes them in place, and changes nothing else in them.
+      if (
+        was.length !== is.length ||
+        was.some((part, i) => !Object.is(part, is[i]) && !(i === 0 && functions.has(object)))
+      )
         observed.changed.push(object);
     }
+    if (result.kind === "prepared")
+      for (const object of states(result.program.ir.functions).keys())
+        if (functions.get(object)?.[0] === false) observed.published++;
     return result;
   };
   return { ...original, prepareTypedIrProgram };
 });
 
 beforeEach(() => {
-  observed.inputs.length = observed.changed.length = 0;
+  observed.inputs.length = observed.changed.length = observed.published = 0;
 });
 
 const programs: Record<string, [source: string, reaches: (input: TypedIrProgramInput) => boolean]> = {
@@ -83,6 +91,7 @@ describe("#8726 — the preparation leaves its input as it was", () => {
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(observed.inputs.some((input) => reaches(input as TypedIrProgramInput))).toBe(true);
     expect(observed.changed).toEqual([]);
+    expect(observed.published).toBeGreaterThan(0);
   });
 
   it("async functions", () => {

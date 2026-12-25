@@ -6,6 +6,7 @@ import {
   whereConstructor,
   constructList,
   getPrototype,
+  notConstructor,
   type ListConstruct,
 } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -15,7 +16,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
-import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
+import { crossesRealms, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall } from "./shared-function-family.js";
 import { CONSTRUCT_HELPER, CONSTRUCT_LIST_HELPER } from "./to-primitive-variants.js";
 import { namedKey, callWithList, realmConstructorOf, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
@@ -125,7 +126,7 @@ export const whereBaseConstructs =
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
- * Where one of them is no constructor, `notConstructor` answers.
+ * Where one of them is no constructor, `otherwise` answers.
  */
 export function proxyConstruct(
   b: ObjectStaticBuilders,
@@ -133,7 +134,7 @@ export function proxyConstruct(
   proxy: IrValueId,
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
-  notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r),
+  otherwise: Arm = notConstructor(b, instr),
 ): Arm {
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
@@ -157,9 +158,8 @@ export function proxyConstruct(
     });
   };
   const collected = withList(construct);
-  const whereBoth =
-    newTarget === proxy ? collected : whereBaseConstructs(b, instr, newTarget, collected, notConstructor);
-  return whereBaseConstructs(b, instr, proxy, whereBoth, notConstructor);
+  const whereBoth = newTarget === proxy ? collected : whereBaseConstructs(b, instr, newTarget, collected, otherwise);
+  return whereBaseConstructs(b, instr, proxy, whereBoth, otherwise);
 }
 
 /**
@@ -189,9 +189,34 @@ export function constructThroughProxies(
 }
 
 /**
+ * Construct(`callee`, `args`) by the program's shared construction (`CONSTRUCT_HELPER`) where IsConstructor(`callee`),
+ * asked in the running realm, else `otherwise`. (#8781) The shared construction runs in a built-in callee's realm, whose
+ * copy of the kernel alone knows that realm's constructors.
+ */
+export const constructShared =
+  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, args: readonly IrValueId[], otherwise: Arm): Arm =>
+  (r) => {
+    const call: Arm = (s) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], s, CARRIER)];
+    return whereBaseConstructs(b, instr, callee, call, otherwise)(r);
+  };
+
+/**
+ * (#8781) {@link constructShared} with `new`'s TypeError, which is the running realm's, where the program makes realms,
+ * else `ownRealm`: the construction of a program whose constructors are all its own realm's.
+ */
+export const constructInCalleesRealm = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  ownRealm: Arm,
+): Arm => (crossesRealms(b.program) ? constructShared(b, instr, callee, args, notConstructor(b, instr)) : ownRealm);
+
+/**
  * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
- * (`CONSTRUCT_HELPER`) where it has one, else in place ({@link constructThroughProxies}). `notConstructor` answers a
- * proxy of no constructor, the TypeError where left out.
+ * (`CONSTRUCT_HELPER`) where it has one, else in place ({@link constructThroughProxies}). `otherwise` answers a proxy of
+ * no constructor, the TypeError where left out. (#8781) Where the program makes realms, any callee is constructed by the
+ * shared construction, in its own realm.
  */
 function constructSharing(
   b: ObjectStaticBuilders,
@@ -199,13 +224,14 @@ function constructSharing(
   callee: IrValueId,
   args: readonly IrValueId[],
   construct: (callee: IrValueId) => Arm,
-  notConstructor?: Arm,
+  otherwise?: Arm,
 ): Arm {
+  if (crossesRealms(b.program)) return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
   if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
-    return constructThroughProxies(b, instr, callee, args, construct, notConstructor);
+    return constructThroughProxies(b, instr, callee, args, construct, otherwise);
   const shared = (proxy: IrValueId): Arm => {
     const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
-    return notConstructor === undefined ? call : whereBaseConstructs(b, instr, proxy, call, notConstructor);
+    return otherwise === undefined ? call : whereBaseConstructs(b, instr, proxy, call, otherwise);
   };
   return byProxy(b, instr, callee, shared, construct, CARRIER);
 }

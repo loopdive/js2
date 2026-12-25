@@ -10,8 +10,9 @@
  * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
  * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
  * (`program/dynamic-shared-member-access.ts`), (#8979) the fill of a collection from an iterable
- * (`program/dynamic-shared-collection-fill.ts`) and the coroutines of (#8415) Array.fromAsync and (#8898)
- * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call.
+ * (`program/dynamic-shared-collection-fill.ts`), the coroutines of (#8415) Array.fromAsync and (#8898)
+ * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call, and (#8781) ArraySpeciesCreate's
+ * test for another realm's %Array% (`program/dynamic-array-species.ts`).
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
 import { IR_DYN_DISPOSE_ASYNC } from "../../shared/contracts/dynamic-disposal-helper.js";
@@ -19,6 +20,7 @@ import { liftDisposeAsync } from "../async/async-disposal.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedRealmArray } from "../program/dynamic-array-species.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
 import { sharedPropertyError } from "../program/dynamic-property-errors.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
@@ -39,10 +41,11 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedConversionFunction(symbol) ??
     sharedBuiltinFunction(symbol) ??
     sharedConstruct(symbol) ??
+    sharedRealmArray(symbol) ??
     sharedPropertyError(symbol);
   if (shared === undefined) return undefined;
-  const { name, parameters, result, parameterTypes } = shared;
-  return liftHelperFunction(host, name, symbol, parameters, undefined, result, parameterTypes);
+  const { name, parameters, result: resultType, parameterTypes, realmOfParameter } = shared;
+  return liftHelperFunction(host, name, symbol, parameters, { resultType, parameterTypes, realmOfParameter });
 }
 
 /**

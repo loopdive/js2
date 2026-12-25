@@ -17,7 +17,7 @@ import { call, get, I32, I64, i32, i64, loop, op, set, tee, when } from "./emit.
 import type { LoweredGlobal } from "./function-lowering.js";
 import type { ModuleSink } from "./module-sink.js";
 import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
-import { FIRST_ADDRESS } from "./static-image.js";
+import type { StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 
@@ -61,7 +61,7 @@ export class Collector {
   readonly #allocator: BumpAllocator;
   readonly #roots: readonly ModuleVariable[];
   readonly #blocks: TypeSwitch;
-  readonly #staticEnd: number;
+  readonly #static: Pick<StaticImage, "start" | "end">;
   /** The globals of a program with a call that can collect: where the heap begins, and up to where it may grow. */
   #heap: { readonly base: number; readonly limit: number } | undefined;
 
@@ -71,7 +71,7 @@ export class Collector {
     layouts: Layouts,
     allocator: BumpAllocator,
     globals: readonly ModuleVariable[],
-    staticEnd: number,
+    image: Pick<StaticImage, "start" | "end">,
   ) {
     this.#sink = sink;
     this.#types = types;
@@ -79,7 +79,7 @@ export class Collector {
     this.#allocator = allocator;
     this.#roots = globals.filter(({ type }) => types.isReference(type));
     this.#blocks = new TypeSwitch(types);
-    this.#staticEnd = staticEnd;
+    this.#static = image;
   }
 
   /** The globals that change when the static data ends at `staticEnd` instead, and what they start with then. */
@@ -94,8 +94,8 @@ export class Collector {
   /** `[] -> []`, between two calls of the host. */
   beforeCall(): Instr[] {
     this.#heap ??= {
-      base: this.#sink.addGlobal(address("__heap_base", false, this.#staticEnd)),
-      limit: this.#sink.addGlobal(address("__heap_limit", true, firstLimit(this.#staticEnd))),
+      base: this.#sink.addGlobal(address("__heap_base", false, this.#static.end)),
+      limit: this.#sink.addGlobal(address("__heap_limit", true, firstLimit(this.#static.end))),
     };
     const { base, limit } = this.#heap;
     const collect = this.#collect({ op: "global.get", index: base }, limit);
@@ -123,7 +123,7 @@ export class Collector {
           ...this.#moved(type, shift),
           { op: "global.set", index },
         ]),
-        ...follow(i32(FIRST_ADDRESS), base),
+        ...follow(i32(this.#static.start), base),
         ...follow(get(copies), top),
         ...[base, get(copies), top, get(copies), op("i32.sub"), op("memory.copy")],
         ...this.#allocator.release([top, get(shift), op("i32.sub")]),

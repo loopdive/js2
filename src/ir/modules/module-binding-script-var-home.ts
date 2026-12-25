@@ -56,10 +56,12 @@ const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
  * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
- * globals, so a script that runs first would read the carrier's null. (#7715, #7685, #8569) The bindings of
- * a module that `initializesBeforeItsReaders` meet both rules (`ownsStartup`). A called eval source declares nothing;
- * a `Function` source declares only its function, under a synthesized name no other code spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
- * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
+ * globals, so a script that runs first would read the carrier's null. (#7715, #7685, #8569) A module's bindings meet both
+ * rules (`ownsStartup`): its initializer runs before its readers, or (#9042) on an import cycle a `let` or `const` has
+ * its TDZ slot and a `var` that is read early the dynamic home, which holds `undefined` before any module runs. A called
+ * eval source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
+ * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks see
+ * only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
  * one. An eval source runs only from its site, after the startup source's prologue; a function source's body only
  * when the value its site makes is called. Their reads break no proof: the site names `eval` or `Function`, so its
  * file has no typed home (`sourceRunsDynamicCode`).
@@ -69,7 +71,7 @@ const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  { initializesBeforeItsReaders, importsItself }: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
+  { mayBeReadEarly }: Pick<ModuleExports, "mayBeReadEarly">,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
   holdsScalar: (declaration: ts.VariableDeclaration) => boolean = () => false,
@@ -78,14 +80,14 @@ export function irOwnedScriptVarHome(
   const soleSources = new Set(programParts(startupSources).flatMap((part) => (part.length === 1 ? part : [])));
   const presentsExports =
     storesDynamic !== undefined && entrySource !== undefined && entryExportsOnlyLocalBindings(checker, entrySource);
-  // (#7715, #8569) Such a module's initializer runs before any importer can call back into it. Importers read the same
-  // source-owned slot, and the entry presents its own exports. A public forwarding boundary still uses the existing ABI.
+  // (#7715, #8569) Importers read the same source-owned slot, and the entry presents its own exports. A public
+  // forwarding boundary still uses the existing ABI.
   const ownsStartup = (declaration: NamedVariableDeclaration | BindingLeaf): boolean => {
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
     return (
       soleSources.has(source) ||
-      (initializesBeforeItsReaders(source) &&
+      (ts.isExternalModule(source) &&
         binding !== undefined &&
         (presentsExports || !sourceModuleExportsSymbol(source, binding, checker)))
     );
@@ -117,9 +119,22 @@ export function irOwnedScriptVarHome(
         "build",
         `script var ${declaration.name.text} shares its binding with a function declaration`,
       );
+    const type = checker.getTypeAtLocation(declaration.name);
+    // A TypeScript annotation other than `any` is the binding's contract: the binding gets the typed home or none,
+    // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
+    // retype rule ("unsupported"), which names the binding.
+    const annotated = !leaf && declaration.type !== undefined && type !== checker.getAnyType();
+    const owned = ownsStartup(declaration);
+    const early = storesDynamic !== undefined && mayBeReadEarly(declaration);
+    if (early && (annotated || !owned))
+      throw new IrUnsupportedError(
+        "type-resolution-unsupported",
+        "build",
+        `module var ${declaration.name.text} may be read before its module has run and has no home that is undefined`,
+      );
     // A script `var` of a non-writable global value property never stores; a module's of that name keeps the
     // resolver's scalar rule.
-    if (!ownsStartup(declaration) || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
+    if (!owned || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
     // (#7372 1b) A repeated `var` is one binding: the home is its first declarator's (the resolver's canonical one),
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
     // declares no binding; the call itself is refused by name where from-ast meets it (#7364).
@@ -130,16 +145,10 @@ export function irOwnedScriptVarHome(
       !other.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(other);
     if (declarators[0] !== declaration || declarations.filter(own).length !== declarators.length) return undefined;
     if (leaf) return storesDynamic ? "dynamic" : undefined;
-    const type = checker.getTypeAtLocation(declaration.name);
-    // A TypeScript annotation other than `any` is the binding's contract: the binding gets the typed home or none,
-    // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
-    // retype rule ("unsupported"), which names the binding.
-    const annotated = declaration.type !== undefined && type !== checker.getAnyType();
-    // (#8569) A module that imports itself reads its bindings under other spellings, which the reads proof misses.
     if (
+      !early &&
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
       (scriptVarReadsFollowInitializer(checker, declaration) || holdsScalar(declaration)) &&
-      !(storesDynamic && importsItself(declaration.getSourceFile())) &&
       (annotated || !storesDynamic?.(declaration))
     )
       return "typed";
