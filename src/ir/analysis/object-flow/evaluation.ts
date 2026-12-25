@@ -456,7 +456,7 @@ export class Evaluation {
         const keys = this.nameKeys(property.name);
         const value = api.isPropertyAssignment(property)
           ? this.expression(property.initializer)
-          : this.names.read(this.checker.getShorthandAssignmentValueSymbol(property), property.name);
+          : this.#identifier(property.name);
         this.definitions.define(made, keys, value, true);
       }
     }
@@ -469,7 +469,10 @@ export class Evaluation {
     else if (api.isElementAccessExpression(node)) {
       const object = this.expression(node.expression);
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
-    } else this.expression(node);
+    } else {
+      this.expression(node);
+      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+    }
     return BOOLEAN;
   }
 }

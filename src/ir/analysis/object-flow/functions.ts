@@ -136,13 +136,12 @@ export class Functions {
   }
 
   #boxed(self: Known, fn: FunctionNode): Known {
-    const { audit, builtIns } = this.flow;
-    const isGlobal = audit && [...self.types].some(isNullish);
+    const types = [...self.types];
     return join(
       only(...objectsOf(self)),
       openPart(self),
-      isGlobal ? builtIns.globalObject(fn) : NONE,
-      !audit || [...self.types].some((type) => isPrimitive(type) && !isNullish(type))
+      types.some(isNullish) ? this.flow.builtIns.globalObject(fn) : NONE,
+      types.some((type) => isPrimitive(type) && !isNullish(type))
         ? open("this of a sloppy function", fn, From.given)
         : NONE,
     );

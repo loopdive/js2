@@ -6,15 +6,13 @@ import {
   counterExport,
   siteCountPrefix,
 } from "./property-read-profile.js";
+import type { Block, RewriteChildren } from "./record-table-reads.js";
 import { isLocalAccess } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-
-type Block = Extract<NeutralInstr, { op: "block" }>;
-type RewriteChildren = (op: NeutralInstr, rewrite: (body: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
 // A miss reruns the ordinary reader. Only duplicate reads and private scratch writes.
 const pureProbeOps = new Set([

@@ -89,7 +89,7 @@ interface PrototypeUse {
   readonly computedStoreKeys: ts.Expression[];
   /** A member of an object which exists may be written, defined or removed under such a name. */
   unspelledChange: boolean;
-  /** Names read, written or called as a member: `x.k`, but for those of `objectIterationStatic`. */
+  /** Names a member access may spell: of `x.k`, but for those of `objectIterationStatic`, and every string's text. */
   readonly memberNames: Set<string>;
   /** `Object.keys`, `.values` or `.entries` is named, of an `Object` the file does not declare. */
   objectIterationStatic: boolean;
@@ -223,6 +223,16 @@ export function sourceMayWriteBindingUnseen(
   const use = prototypeUse(sourceFile);
   const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
   return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective || writes.has(name);
+}
+
+/**
+ * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
+ * not spell, or as a property of the global object, by a member of that name or a computed one. It does not see that a
+ * method of the global object can give that object back (`this.valueOf()[k]`), whose properties no path reads yet.
+ */
+export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
+  const { memberNames, globalObjectEscapes } = prototypeUse(sourceFile);
+  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes || memberNames.has(name);
 }
 
 /**
@@ -411,9 +421,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (ofObject) found.objectIterationStatic = true;
         else found.memberNames.add(node.name.text);
       }
-      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
+      if (ts.isStringLiteralLike(node)) found.memberNames.add(node.text);
+      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node)))
         found.spelledNames.add(node.text);
-      }
       const created = createdFrom(node);
       if (created !== undefined) found.createPrototypes.push(created);
       const text = nameText(node);
@@ -692,7 +702,7 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set([...DEFINED_KEY.keys(), "defin
  *     reached other than as a direct call; (#8005) `Reflect` itself other than
  *     as the object of a member with a literal name or `typeof Reflect`;
  *   - a mention of a built-in that makes keys from data or an exotic object:
- *     `Proxy`, `fromEntries`, and `JSON` other than `typeof JSON` and
+ *     `Proxy`, `fromEntries`, (#9450) `getOwnPropertyDescriptors`, whose map `defineProperties` takes, and `JSON` other than `typeof JSON` and
  *     `JSON.stringify` (assert.js's value formatter).
  */
 function installsUnspelledMember(node: ts.Node): boolean {
@@ -704,7 +714,7 @@ function installsUnspelledMember(node: ts.Node): boolean {
     const member = memberOn(node);
     return !isTypeofOperand(node) && (member === undefined || referencedName(member) === undefined);
   }
-  if (name === "Proxy" || name === "fromEntries") return true;
+  if (name === "Proxy" || name === "fromEntries" || name === DESCRIPTORS_READ) return true;
   if (name !== "JSON") return false;
   const use = outermost(node as ts.Expression);
   const user = use.parent;

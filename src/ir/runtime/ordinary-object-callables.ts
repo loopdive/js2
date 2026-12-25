@@ -221,6 +221,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
   "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#9450) `target[targetBase + i] = source[sourceBase + i]` for each `i` from a start to an end, whose kind is one of
+  // `TYPED_ARRAY_COPY_END`. Answers 0, with nothing done, for any two values where that is no copy of bytes.
+  "js.object.typed-array-copy": declaration(
+    "js.object.typed-array-copy",
+    [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
+    [I32],
+  ),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
   // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
