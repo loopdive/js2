@@ -30,6 +30,7 @@
  *   --update                write scripts/legacy-reach-baseline.json (full corpus only)
  *   --check                 fail when any kind's `demoted` grew vs. the baseline
  */
+import "./lib/direct-path.mjs";
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

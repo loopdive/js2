@@ -94,6 +94,7 @@
  * `website/public/benchmarks/competitive/programs/*.js`.
  */
 
+import "./lib/direct-path.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
