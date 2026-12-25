@@ -32,6 +32,8 @@ V8 answers the calling function while the function runs and `null` else. `null` 
 - `source-function-object-bodies.ts`: the value the property gets is `undefined` (`builtinUndefined`), still read only.
 - Tracking callers is no option: every call would pay for it.
 
+`tests/issue-7489-function-caller.test.ts` holds the tests.
+
 Acceptance: both files pass; the files of test262 that name `caller` (about 100) keep their verdicts, since a strict
 function is still never the answer. Code quality: one value changes, no new branch.
 
