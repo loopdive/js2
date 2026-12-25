@@ -94,7 +94,7 @@ describe("#7013 standalone upstream unit lane", () => {
     expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
   });
 
-  it("runs the suite in a standalone binary with the harness compiled in, and no host but the clock", async () => {
+  it("runs the suite in a standalone binary with the harness compiled in, and no host but the embedder's services", async () => {
     const { result, written } = await runLane(SUITE);
     expect(written.endsWith(UPSTREAM_TEST_STANDALONE_EXPORTS)).toBe(true);
     expect(written).toContain("standalone-node-assert.js");

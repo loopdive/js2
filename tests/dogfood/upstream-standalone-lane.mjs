@@ -1,8 +1,8 @@
 // (#7013) Standalone lane for the npm upstream unit suites.
 //
 // Every upstream suite measures its package in this lane: the generated test
-// module compiles with `target: "standalone"`, pure WasmGC, and gets the clocks and
-// timers any embedder has (`upstream-standalone-host.mjs`), nothing else. The JS-host lane (`target: "gc"`, a host import object,
+// module compiles with `target: "standalone"`, pure WasmGC, and gets the clocks, timers and page
+// any embedder has (`upstream-standalone-host.mjs`), nothing else. The JS-host lane (`target: "gc"`, a host import object,
 // `wrapExports`) left main with #8057; `JS2WASM_UPSTREAM_TARGET` accepts only
 // `standalone` (or nothing) and rejects `gc` / `js-host`.
 //
