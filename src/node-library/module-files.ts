@@ -3,7 +3,11 @@
  * Joins Node's modules to a program that imports them: one file with Node's library for all of them, so that they share
  * what they load, and a file for each module that exports its members.
  */
-import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import {
+  normalizeMultiFileName,
+  type ProjectModuleResolutions,
+  stripMultiFileExtension,
+} from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { MEMBERS } from "./generated/node-files.js";
 import { libraryText } from "./library-text.js";
@@ -16,35 +20,72 @@ interface NodeImport {
   readonly id: string;
   /** The members it takes by name. */
   readonly names: readonly string[];
+  /** Whether it is erased, as `import type` is, so that nothing of the module runs for it. */
+  readonly typeOnly: boolean;
 }
 
-/** The members of the module `id` that `statement` takes: every one for a namespace, none for the default alone. */
-function takenNames(statement: ts.ImportDeclaration | ts.ExportDeclaration, id: string): readonly string[] {
+/** What a program takes of one module. */
+interface TakenModule {
+  readonly names: ReadonlySet<string>;
+  readonly typeOnly: boolean;
+}
+
+/** The files of a program and which of them each import with a specifier of its own means. */
+export interface ProgramFiles {
+  readonly files: Readonly<Record<string, string>>;
+  /** Of a program whose imports were resolved on disk. In any other, a file `path.ts` answers `import "path"`. */
+  readonly resolutions?: ProjectModuleResolutions;
+}
+
+type ModuleStatement = ts.ImportDeclaration | ts.ExportDeclaration;
+
+const namedElements = (statement: ModuleStatement): readonly (ts.ImportSpecifier | ts.ExportSpecifier)[] => {
   const names = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
-  if (!names) return ts.isImportDeclaration(statement) ? [] : MEMBERS[id]!;
-  if (!ts.isNamedImports(names) && !ts.isNamedExports(names)) return MEMBERS[id]!;
-  return names.elements
+  return names && (ts.isNamedImports(names) || ts.isNamedExports(names)) ? names.elements : [];
+};
+
+/** The members of the module `id` that `statement` takes: every one for a namespace, none for the default alone. */
+function takenNames(statement: ModuleStatement, id: string): readonly string[] {
+  const namespace = ts.isImportDeclaration(statement)
+    ? statement.importClause?.namedBindings && ts.isNamespaceImport(statement.importClause.namedBindings)
+    : !statement.exportClause || ts.isNamespaceExport(statement.exportClause);
+  if (namespace) return MEMBERS[id]!;
+  return namedElements(statement)
     .map(({ propertyName, name }) => (propertyName ?? name).text)
     .filter((name) => name !== "default");
 }
 
-/** The imports of Node's modules in `text` that `answered`, the edges a package graph has for the file, leaves open. */
-function nodeImports(name: string, text: string, answered: Readonly<Record<string, string>>): NodeImport[] {
-  return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, false).statements.flatMap((statement) => {
+function isTypeOnly(statement: ModuleStatement): boolean {
+  const clause = ts.isImportDeclaration(statement) ? statement.importClause : statement;
+  if (clause?.isTypeOnly) return true;
+  if (clause && ts.isImportClause(clause) && clause.name) return false;
+  const elements = namedElements(statement);
+  return elements.length > 0 && elements.every((element) => element.isTypeOnly);
+}
+
+/** The imports of Node's modules in the file `name` that nothing else in the program answers. */
+function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeImport[] {
+  const answered = (specifier: string): boolean =>
+    resolutions
+      ? specifier in (resolutions[name] ?? {})
+      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
+  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
+  return source.statements.flatMap((statement) => {
     if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
-    if (!specifier || !ts.isStringLiteral(specifier) || specifier.text in answered) return [];
+    if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
     const id = shippedModule(specifier.text);
-    return id === undefined ? [] : [{ specifier, id, names: takenNames(statement, id) }];
+    if (id === undefined) return [];
+    return [{ specifier, id, names: takenNames(statement, id), typeOnly: isTypeOnly(statement) }];
   });
 }
 
-const moduleText = (id: string, names: ReadonlySet<string>): string =>
+const moduleText = (id: string, { names, typeOnly }: TakenModule): string =>
   [
     "// @ts-nocheck",
-    `import { load } from ${JSON.stringify(LIBRARY_FILE)};`,
+    ...(typeOnly ? [] : [`import { load } from ${JSON.stringify(LIBRARY_FILE)};`]),
     MODULE_TYPES[id] ?? "/** @typedef {any} Module */",
-    `const nodeModule = /** @type {Module} */ (load(${JSON.stringify(id)}));`,
+    `const nodeModule = /** @type {Module} */ (${typeOnly ? "{}" : `load(${JSON.stringify(id)})`});`,
     "export default nodeModule;",
     ...[...names]
       .filter((name) => MEMBERS[id]!.includes(name))
@@ -55,27 +96,35 @@ const moduleText = (id: string, names: ReadonlySet<string>): string =>
     "",
   ].join("\n");
 
-/** `files`, whose imports of Node's modules now name the files that stand for them, with those files. */
-export function joinNodeModules(
-  files: Readonly<Record<string, string>>,
-  resolutions: ProjectModuleResolutions = {},
-): Record<string, string> {
-  const names = new Map<string, Set<string>>();
-  const joined = Object.entries(files).map(([name, text]) => {
-    let rewritten = text;
-    for (const { specifier, id, names: taken } of nodeImports(name, text, resolutions[name] ?? {}).reverse()) {
-      names.set(id, new Set([...(names.get(id) ?? []), ...taken]));
-      const start = specifier.end - `"${specifier.text}"`.length;
-      rewritten = rewritten.slice(0, start) + JSON.stringify(moduleFile(id)) + rewritten.slice(specifier.end);
+/**
+ * The checker takes `node:` in a text for a program that runs in Node, so that an import says `node|path`: a name of the
+ * same length, which keeps the places of errors.
+ */
+const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
+
+/** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
+export function joinNodeModules(program: ProgramFiles): ProgramFiles {
+  const taken = new Map<string, TakenModule>();
+  const files = { ...program.files };
+  const resolutions = { ...program.resolutions };
+  for (const [name, text] of Object.entries(program.files))
+    for (const { specifier, id, names, typeOnly } of nodeImports(name, program)) {
+      const known = taken.get(id);
+      taken.set(id, {
+        names: new Set([...(known?.names ?? []), ...names]),
+        typeOnly: typeOnly && known?.typeOnly !== false,
+      });
+      const start = specifier.end - specifier.text.length - 1;
+      files[name] = files[name]!.slice(0, start) + withoutScheme(specifier.text) + text.slice(specifier.end - 1);
+      resolutions[name] = { ...resolutions[name], [withoutScheme(specifier.text)]: moduleFile(id) };
     }
-    return [name, rewritten] as const;
-  });
-  if (names.size === 0) return { ...files };
-  const words = new Set(Object.values(files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-  const library = libraryText(SHIPPED_LIBRARY, [...names.keys()], (name) => words.has(name));
-  return Object.fromEntries([
-    ...joined,
-    [LIBRARY_FILE, `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`],
-    ...[...names].map(([id, members]) => [moduleFile(id), moduleText(id, members)]),
-  ]);
+  if (taken.size === 0) return program;
+  for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
+  const loaded = [...taken].flatMap(([id, { typeOnly }]) => (typeOnly ? [] : [id]));
+  if (loaded.length > 0) {
+    const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
+    const library = libraryText(SHIPPED_LIBRARY, loaded, (name) => words.has(name));
+    files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`;
+  }
+  return { files, resolutions };
 }

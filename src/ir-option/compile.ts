@@ -126,26 +126,23 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
-/** `files` with the Node modules they import. The texts of the modules load only for such a program. */
-async function withNodeModules(
-  files: Record<string, string>,
-  resolutions?: ProjectModuleResolutions,
-): Promise<Record<string, string>> {
-  if (!mayImportNodeModule(files)) return files;
+/** `program` with the Node modules it imports. Their texts load only for a program that may import one. */
+async function withNodeModules(program: IrPathProgram): Promise<IrPathProgram> {
+  if (!mayImportNodeModule(program.files)) return program;
   const { joinNodeModules } = await import("../node-library/module-files.js");
-  return joinNodeModules(files, resolutions);
+  return { ...program, ...joinNodeModules(program) };
 }
 
-export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
-  const refused = requestErrors(program, options);
+export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const refused = requestErrors(given, options);
   if (refused.length > 0) return failResult(refused);
   const { define } = options;
-  const own = Object.fromEntries(
-    Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
+  const defined = Object.fromEntries(
+    Object.entries(given.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
   );
-  const files = await withNodeModules(own, program.resolutions);
+  const program = await withNodeModules({ ...given, files: defined });
   const ast = analyzeMultiSource(
-    files,
+    program.files,
     program.entry,
     undefined,
     { allowJs: true, skipSemanticDiagnostics: options.skipSemanticDiagnostics, platform: options.platform },
@@ -157,7 +154,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   if (ast.sourceFiles.some(fails)) return failResult(errors);
 
   const targets = programExports(ast, options);
-  const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const javaScript = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,

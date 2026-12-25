@@ -4,12 +4,13 @@
 
 import { execFile } from "node:child_process";
 import path from "node:path";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { standInsHash } from "../scripts/node-lib/lib-source.mts";
 import { cutFiles } from "../src/node-library/cut-files.js";
-import { STAND_INS, RUNTIME } from "../src/node-library/generated/node-files.js";
+import { RUNTIME, STAND_INS_HASH } from "../src/node-library/generated/node-files.js";
 import { libraryFacts } from "../src/node-library/library-file.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
 import { mayImportNodeModule } from "../src/node-library/shipped-modules.js";
@@ -55,6 +56,58 @@ start(); module.exports = Kept;`;
     });
   });
 
+  /** What the module `main` exports, by a loader that knows nothing but `require`. */
+  const load = (files: Record<string, string>): unknown => {
+    const modules: Record<string, { exports: unknown }> = {};
+    const require = (id: string): unknown => {
+      if (!modules[id]) {
+        modules[id] = { exports: {} };
+        new Function("exports", "require", "module", files[id]!)(modules[id].exports, require, modules[id]);
+      }
+      return modules[id].exports;
+    };
+    return require("main");
+  };
+
+  it.each([
+    [
+      "a variable that a loader fills",
+      "function lazy() { return require('util'); } module.exports = () => { const u = lazy(); return u.a(); };",
+    ],
+    [
+      "one name for two modules",
+      `const x = () => { const m = require('util'); return m.a(); };
+const y = () => { const m = require('other'); return m.c(); }; module.exports = () => [x(), y()];`,
+    ],
+    ["a loader another file calls", "module.exports = () => require('other').lazy().a();"],
+    ["two exports of one value", "module.exports = () => require('chain').b();"],
+    ["the exports under another name", "module.exports = () => require('self').run();"],
+    ["an export that asks for another by `this`", "module.exports = () => require('self').ask();"],
+    [
+      "members with quotes and computed ones",
+      "const { 'a': x, ['b']: y } = require('util'); module.exports = () => [x(), y()];",
+    ],
+    ["a comment before a comma", "module.exports = () => require('comment').used;"],
+    [
+      "a prototype under another name",
+      "class K {} const proto = K.prototype; proto.hi = () => 3; module.exports = () => new K().hi();",
+    ],
+    ["an export that is changed after", "module.exports = () => require('twice').n;"],
+  ])("answers what the whole files answer: %s", (_, main) => {
+    const files = {
+      main,
+      util: "module.exports = { a: () => 1, b: () => 2, c: () => 3 };",
+      other: "function lazy() { return require('util'); } module.exports = { c: () => 4, lazy };",
+      chain: "exports.a = exports.b = () => 5;",
+      self: `const self = module.exports; function ask() { return this.b(); }
+module.exports.run = () => self.b(); module.exports.b = () => 6; module.exports.ask = ask;`,
+      comment: "const used = 7, other = 8; module.exports = { other /* old */, used };",
+      twice: "exports.n = 9; exports.n = exports.n + 1;",
+    };
+    const answer = (texts: Record<string, string>) => (load(texts) as () => unknown)();
+    expect(answer(kept(files))).toEqual(answer(files));
+  });
+
   it("keeps an error whose code is written anywhere, and a module js2's own part asks for", () => {
     const errors =
       "function E() {} E('ERR_A', 'a'); E('ERR_B', 'b'); E('ERR_C', 'c'); const codes = {}; module.exports = { codes };";
@@ -77,27 +130,38 @@ describe("#9227 the files that join a program", () => {
     const runtime = fileURLToPath(new URL("../scripts/node-lib/runtime/", import.meta.url));
     const read = (name: string) => readFileSync(`${runtime}${name}.js`, "utf8");
     for (const [name, text] of Object.entries(RUNTIME)) expect(text, name).toBe(read(name));
-    const standIns = readdirSync(`${runtime}lib`, { recursive: true, encoding: "utf8" });
-    for (const id of Object.keys(STAND_INS)) expect(standIns).toContain(`${id}.js`);
+    expect(STAND_INS_HASH, "npx tsx scripts/build-node-library.mts").toBe(standInsHash());
   });
 
-  it("leaves a program alone that imports none of them, and an import that a package graph answers", () => {
+  it("leaves a program alone that imports none of them, and an import that something else answers", () => {
     expect(mayImportNodeModule({ "a.js": 'import x from "./path";' })).toBe(false);
-    for (const [text, resolutions] of [
-      ['const path = "path";', {}],
-      ['import path from "path";', { "a.js": { path: "node_modules/path/index.js" } }],
-    ] as const)
-      expect(joinNodeModules({ "a.js": text }, resolutions)).toEqual({ "a.js": text });
+    for (const program of [
+      { files: { "a.js": 'const path = "path";' } },
+      { files: { "a.js": 'import path from "path";', "./path.ts": "export default 1;" } },
+      {
+        files: { "a.js": 'import path from "path";' },
+        resolutions: { "a.js": { path: "node_modules/path/index.js" } },
+      },
+    ])
+      expect(joinNodeModules(program)).toBe(program);
   });
 
-  it("gives an import the members it names", () => {
-    const files = joinNodeModules({ "a.js": 'import { join as j } from "node:path";\nexport { sep } from "path";' });
-    expect(files["a.js"]).toBe(
-      'import { join as j } from "<node-module path>.js";\nexport { sep } from "<node-module path>.js";',
-    );
-    expect(files["<node-module path>.js"]).toContain("export { member1 as join };");
-    expect(files["<node-module path>.js"]).toContain("export { member0 as sep };");
-    expect(files["<node-module path>.js"]).not.toContain("dirname }");
+  it("gives an import the members it names, and leaves each place in the program where it was", () => {
+    const text = 'import { join as j } from "node:path"; export { sep } from "path";';
+    const { files, resolutions } = joinNodeModules({ files: { "a.js": text } });
+    expect(files["a.js"]).toBe(text.replace("node:", "node|"));
+    const module = "<node-module path>.js";
+    expect(resolutions).toEqual({ "a.js": { "node|path": module, path: module } });
+    expect(files[module]).toMatch(/nodeModule\.join;\nexport \{ member\d as join \};/);
+    expect(files[module]).toMatch(/nodeModule\.sep;\nexport \{ member\d as sep \};/);
+    expect(files[module]).not.toContain("dirname }");
+  });
+
+  it("does not load the library for types alone", () => {
+    const types = 'import type { ParsedPath } from "node:path"; import { type PlatformPath } from "path";';
+    const names = (text: string) => Object.keys(joinNodeModules({ files: { "a.ts": text } }).files);
+    expect(names(types)).toEqual(["a.ts", "<node-module path>.js"]);
+    expect(names(`${types} import "path";`)).toContain("<node-library>.js");
   });
 });
 

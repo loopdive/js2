@@ -477,3 +477,6 @@ export const MODULE_IDS: readonly string[] = [
   "zlib",
   "zlib/iter",
 ];
+
+/** Of the uncut files in scripts/node-lib/runtime/lib/, for a test that says when this file is old. */
+export const STAND_INS_HASH = "cd3701b71e927affde7ef79029e47b6b411a6f7e28b1408a79e7b64bbae323f5";

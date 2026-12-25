@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Node's `lib/` from a checkout, and js2's part of Node from `runtime/`. */
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,14 @@ const scripts = (directory: string): string[] =>
     .filter((path) => path.endsWith(".js"))
     .map((path) => path.slice(0, -".js".length))
     .sort();
+
+/** One value for the texts js2 has in place of a file of `lib/`. */
+export function standInsHash(): string {
+  const directory = join(RUNTIME, "lib");
+  const hash = createHash("sha256");
+  for (const id of scripts(directory)) hash.update(`${id}\n${read(join(directory, `${id}.js`))}\n`);
+  return hash.digest("hex");
+}
 
 export class NodeLibrary extends LibraryFiles {
   constructor(readonly checkout: string) {

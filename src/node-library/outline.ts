@@ -28,7 +28,8 @@ export interface FileOutline {
   readonly byName: ReadonlyMap<string, readonly Unit[]>;
   /** By an error's code: `E('ERR_X', …)`. */
   readonly byWord: ReadonlyMap<string, readonly Unit[]>;
-  readonly exports: ReadonlyMap<string, Unit>;
+  /** By an exported member: the statement or the element that makes it, or both of a getter and a setter. */
+  readonly exports: ReadonlyMap<string, readonly Unit[]>;
 }
 
 /** Calls that only change their first argument. */
@@ -53,16 +54,34 @@ function isMemberName(node: ts.Identifier): boolean {
   );
 }
 
+/** The member an element of an object pattern takes, or undefined where it takes more than one or a computed one. */
+function takenMember(element: ts.BindingElement | ts.ObjectLiteralElementLike): string | undefined {
+  if (ts.isSpreadAssignment(element) || (ts.isBindingElement(element) && element.dotDotDotToken)) return undefined;
+  const name = (ts.isBindingElement(element) && element.propertyName) || element.name;
+  return name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
+}
+
 /** The members of an object that `pattern` takes, or `"all"`. */
 function takenMembers(pattern: ts.Expression | ts.BindingName): Set<string> | "all" {
-  if (ts.isObjectBindingPattern(pattern))
-    return pattern.elements.some(({ dotDotDotToken }) => dotDotDotToken)
-      ? "all"
-      : new Set(pattern.elements.map(({ propertyName, name }) => (propertyName ?? name).getText()));
-  if (ts.isObjectLiteralExpression(pattern) && !pattern.properties.some(ts.isSpreadAssignment))
-    return new Set(pattern.properties.map(({ name }) => name!.getText()));
-  return "all";
+  if (!ts.isObjectBindingPattern(pattern) && !ts.isObjectLiteralExpression(pattern)) return "all";
+  const elements = ts.isObjectBindingPattern(pattern) ? pattern.elements : pattern.properties;
+  const members = [...elements].map(takenMember);
+  return members.includes(undefined) ? "all" : new Set(members as string[]);
 }
+
+/** The variables that `name` declares. */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) => (ts.isBindingElement(element) ? boundNames(element.name) : []));
+}
+
+/** Whether `value` is an object nothing else holds, so that a statement which fills it in is about it alone. */
+const isNewObject = (value: ts.Expression): boolean =>
+  ts.isFunctionLike(value) ||
+  ts.isClassExpression(value) ||
+  ts.isObjectLiteralExpression(value) ||
+  ts.isArrayLiteralExpression(value) ||
+  ts.isNewExpression(value);
 
 /** Which of a file's variables hold a module, and which of its functions answer one: `util ??= require('util')`. */
 class ModuleNames {
@@ -126,9 +145,9 @@ class Outliner {
   readonly effects: Unit[] = [];
   readonly byName = new Map<string, Unit[]>();
   readonly byWord = new Map<string, Unit[]>();
-  readonly exports = new Map<string, Unit>();
-  /** The top-level names whose value is the file's own, so that a statement about one is about nothing else. */
-  private readonly ownNames = new Set<string>();
+  readonly exports = new Map<string, Unit[]>();
+  /** The top-level names whose value is an object of the file's own ({@link isNewObject}). */
+  private readonly ownObjects = new Set<string>();
 
   constructor(
     private readonly id: string,
@@ -161,7 +180,7 @@ class Outliner {
 
   private declaration(statement: ts.Statement): void {
     if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
-      this.ownNames.add(statement.name!.text);
+      this.ownObjects.add(statement.name!.text);
       Outliner.file(this.byName, statement.name!.text, this.unit(statement, [statement]));
     } else if (ts.isVariableStatement(statement)) {
       const { declarations } = statement.declarationList;
@@ -170,15 +189,12 @@ class Outliner {
         this.destructuring(statement, first!.name, first!.initializer!);
       else {
         const unit = this.unit(statement, [statement]);
-        const name = (binding: ts.BindingName): void => {
-          if (!ts.isIdentifier(binding)) {
-            for (const element of binding.elements) if (ts.isBindingElement(element)) name(element.name);
-          } else {
-            if (!this.modules.variables.has(binding.text)) this.ownNames.add(binding.text);
-            Outliner.file(this.byName, binding.text, unit);
-          }
-        };
-        for (const declaration of declarations) name(declaration.name);
+        for (const { name, initializer } of declarations) {
+          for (const bound of boundNames(name)) Outliner.file(this.byName, bound, unit);
+          const isConstant = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
+          if (isConstant && initializer && isNewObject(initializer) && ts.isIdentifier(name))
+            this.ownObjects.add(name.text);
+        }
         // `const QueryString = module.exports = { … }`
         if (declarations.some(({ initializer }) => initializer && isAssignment(initializer))) this.effects.push(unit);
       }
@@ -192,19 +208,14 @@ class Outliner {
     if (module !== undefined) whole.uses.modules.set(module, new Set());
     for (const element of pattern.elements) {
       const unit = this.unit(this.listed(element), [element], whole);
-      if (module !== undefined)
-        unit.uses.modules.set(module, new Set([(element.propertyName ?? element.name).getText()]));
-      const name = (binding: ts.BindingName): void => {
-        if (ts.isIdentifier(binding)) Outliner.file(this.byName, binding.text, unit);
-        else for (const inner of binding.elements) if (ts.isBindingElement(inner)) name(inner.name);
-      };
-      name(element.name);
+      if (module !== undefined) unit.uses.modules.set(module, new Set([takenMember(element)!]));
+      for (const name of boundNames(element.name)) Outliner.file(this.byName, name, unit);
     }
   }
 
   /** An element of a list with the comma behind it. */
   private listed(element: ts.Node): ts.TextRange {
-    const rest = /^\s*,/.exec(this.source.text.slice(element.end));
+    const rest = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)*,/.exec(this.source.text.slice(element.end));
     return { pos: element.pos, end: element.end + (rest?.[0].length ?? 0) };
   }
 
@@ -216,11 +227,9 @@ class Outliner {
     }
     const unit = this.unit(statement, [statement]);
     const code = expression && this.errorCode(expression);
-    const filled = expression && this.filledIn(expression);
+    const changed = expression && this.changed(expression);
     if (code !== undefined) Outliner.file(this.byWord, code, unit);
-    else if (filled) for (const name of filled) Outliner.file(this.byName, name, unit);
-    else if (expression && isAssignment(expression) && this.exportedMember(expression.left))
-      this.exports.set(this.exportedMember(expression.left)!, unit);
+    else if (changed) for (const [index, name] of changed) Outliner.file(index, name, unit);
     else this.effects.push(unit);
   }
 
@@ -238,11 +247,8 @@ class Outliner {
     for (const property of named) {
       const name = property.name as ts.Identifier | ts.StringLiteral;
       const unit = this.unit(this.listed(property), [property], whole);
-      const known = this.exports.get(name.text);
-      // A getter and its setter.
-      if (known) for (const used of known.uses.names) unit.uses.names.add(used);
-      if (known || name.text === "__proto__") this.effects.push(...(known ? [known, unit] : [unit]));
-      this.exports.set(name.text, unit);
+      if (name.text === "__proto__") this.effects.push(unit);
+      Outliner.file(this.exports, name.text, unit);
     }
     return true;
   }
@@ -258,19 +264,27 @@ class Outliner {
     return code && ts.isStringLiteral(code) ? code.text : undefined;
   }
 
-  /** The file's own top-level names that `expression` changes and nothing else. */
-  private filledIn(expression: ts.Expression): string[] | undefined {
+  /** The top-level names and the exports that `expression` changes, unless it does more. */
+  private changed(expression: ts.Expression): (readonly [Map<string, Unit[]>, string])[] | undefined {
     const targets: ts.Expression[] = [];
     let value = expression;
     for (; isAssignment(value); value = value.right) targets.push(value.left);
     if (targets.length === 0 && ts.isCallExpression(value) && FILLS_IN.test(value.expression.getText()))
       targets.push(value.arguments[0]!);
-    const names = targets.map((target) => {
+    const changed = targets.map((target) => {
+      const member = this.exportedMember(target);
+      if (member !== undefined && isAssignment(expression)) return [this.exports, member] as const;
       let root = target;
       while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = root.expression;
-      return ts.isIdentifier(root) && this.ownNames.has(root.text) ? root.text : undefined;
+      if (!ts.isIdentifier(root)) return undefined;
+      // `x = 1` says something about `x` alone, whatever it held.
+      const isOwn =
+        this.ownObjects.has(root.text) || (root === target && isAssignment(expression) && this.byName.has(root.text));
+      return isOwn ? ([this.byName, root.text] as const) : undefined;
     });
-    return names.length > 0 && names.every((name) => name !== undefined) ? names : undefined;
+    return changed.length > 0 && !changed.includes(undefined)
+      ? (changed as (readonly [Map<string, Unit[]>, string])[])
+      : undefined;
   }
 
   private scan(node: ts.Node, uses: Uses): void {
@@ -279,6 +293,11 @@ class Outliner {
       if (module !== undefined && !isAssignment(child)) this.members(uses, module, this.taken(child as ts.Expression));
       const own = ts.isPropertyAccessExpression(child) ? this.exportedMember(child) : undefined;
       if (own !== undefined) this.members(uses, this.id, new Set([own]));
+      if (this.isExportsValue(child)) this.members(uses, this.id, "all");
+      // A function of the exports that calls another: `return this.b()`.
+      if (ts.isPropertyAccessExpression(child) && child.expression.kind === ts.SyntaxKind.ThisKeyword)
+        this.members(uses, this.id, new Set([child.name.text]));
+      this.loaderValue(child, uses);
       this.lazyExports(child, uses);
       if (ts.isIdentifier(child) && !isMemberName(child)) uses.names.add(child.text);
       if ((ts.isIdentifier(child) || ts.isStringLiteralLike(child)) && /^[A-Z][A-Z0-9_]+$/.test(child.text))
@@ -286,6 +305,23 @@ class Outliner {
       ts.forEachChild(child, visit);
     };
     visit(node);
+  }
+
+  /** `const self = module.exports`, and not a statement that changes the object. */
+  private isExportsValue(node: ts.Node): boolean {
+    if (!isModuleExports(node) || (ts.isIdentifier(node) && isMemberName(node))) return false;
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent) || (isAssignment(parent) && parent.left === node)) return false;
+    const changes =
+      ts.isCallExpression(parent) && /^(defineLazyProperties|Object\w+)$/.test(parent.expression.getText());
+    return !(changes && parent.arguments[0] === node);
+  }
+
+  /** A function that answers a module, where it is not called: `module.exports = { lazyUtil }`. */
+  private loaderValue(node: ts.Node, uses: Uses): void {
+    const module = ts.isIdentifier(node) && !isMemberName(node) ? this.modules.loaders.get(node.text) : undefined;
+    if (module === undefined || ts.isFunctionDeclaration(node.parent)) return;
+    if (!ts.isCallExpression(node.parent) || node.parent.expression !== node) this.members(uses, module, "all");
   }
 
   private members(uses: Uses, id: string, members: Set<string> | "all"): void {
@@ -316,7 +352,8 @@ class Outliner {
     // `if (!util)`, `util === undefined`; the name of the variable itself.
     if (ts.isIfStatement(parent) || ts.isPrefixUnaryExpression(parent) || ts.isExpressionStatement(parent)) return none;
     if (ts.isVariableDeclaration(parent)) {
-      if (parent.name === node || ts.isIdentifier(parent.name)) return none;
+      if (parent.name === node) return none;
+      if (ts.isIdentifier(parent.name)) return this.modules.variables.has(parent.name.text) ? none : "all";
       return takenMembers(parent.name);
     }
     if (ts.isReturnStatement(parent)) {

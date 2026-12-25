@@ -42,8 +42,9 @@ the IR path has to send such programs to the direct path.
   mistake keeps too much, not too little.
 - **Generated file** (`scripts/build-node-library.mts`): those texts for the modules of `shipped-modules.ts`, from the
   pinned commit of Node. The compiler loads it only for a program that imports one of them.
-- **Import** (`module-files.ts`): before the analysis, the specifier of the import is replaced by a small file that
-  exports the module's members, with types. All such files share one library.
+- **Import** (`module-files.ts`): before the analysis, a small file joins the program for each module; it exports the
+  members the program names, with types, and the import resolves to it. All such files share one library. An import of
+  types alone does not load the library.
 - **One compile, not two.** A program that prints was compiled again with the console library (#7172) once the first
   compile found that it may print an object. With Node's library in the program, that is decided from the types before.
 
@@ -58,21 +59,24 @@ any of the moved code.
 | `path` | 4,456 | 2,034 |
 | `os` | 3,447 | 1,079 |
 | `async_hooks` | 3,936 | 1,551 |
-| `util` | 12,131 | 9,327 |
-| `url` | 14,618 | 10,326 |
-| `stream` | 21,239 | 16,960 |
+| `util` | 12,131 | 9,540 |
+| `url` | 14,618 | 10,800 |
+| `stream` | 21,239 | 18,370 |
 
 - 241 of Node's own test files run in Node on the texts with and without the cut: the same result for each (exit code and
-  first error).
+  first error). The cut was made safer after that run; what it keeps is a superset, and the same text for `path`.
 - The generated file for `path` has 130 kB. A program compiles in 60 to 75 s (Node 22, 4 cores), 0.9 MB for one member, and
   is a compiled library's work to make quick (#8635, #9188).
 - Printing: 136 s before and 64 s after for `console.log(path.join(…), path.sep)`.
 
 ## Limits
 
+- `import("node:path")` stays unresolved.
 - `require("path")` in a file of the program: the IR path has no CommonJS loader (#8573).
 - `path.ParsedPath` as a qualified type name; `import type { ParsedPath }` works.
 - `process.cwd()` is `/`. `path.matchesGlob` throws that js2 does not provide its module.
+- In a set of files without a package graph, a file `path.ts` at the top answers `import "path"`, as before; one in a
+  directory no longer does, as in Node.
 - Other modules follow one by one: each is a name in `shipped-modules.ts` and a run of the generator.
 
 Test: `tests/issue-9227-node-path-import.test.ts`.

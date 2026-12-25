@@ -4,8 +4,9 @@
  * declaration runs only for the names it declares, a statement that only fills in one of those runs with it, and an
  * export nobody takes is left out. `path` needs 8 files of 6,000 lines, and of those three validators and two errors.
  *
- * Every rule here errs on the side of keeping: names are compared without their scopes, and a module that is passed
- * around whole keeps all its exports.
+ * One thing is assumed of the files: a top-level declaration or assignment does nothing but give its names a value
+ * (`const kState = Symbol('state')`), so that it can go with them. Every other rule errs on the side of keeping: names are compared
+ * without their scopes, and a module that is passed around whole keeps all its exports.
  */
 import { ts } from "../ts-api.js";
 import { type LibraryFile, libraryFacts } from "./library-file.js";
@@ -61,7 +62,8 @@ class Cutter {
     const outline = this.outlines.get(id);
     if (!outline) return;
     this.enter(id, outline);
-    for (const [name, unit] of outline.exports) if (members === "all" || members.has(name)) this.take(id, unit);
+    for (const [name, units] of outline.exports)
+      if (members === "all" || members.has(name)) for (const unit of units) this.take(id, unit);
   }
 
   private enter(id: string, outline: FileOutline): void {
@@ -83,11 +85,6 @@ class Cutter {
 
   run(): void {
     for (let next = this.queue.pop(); next; next = this.queue.pop()) next();
-  }
-
-  /** How much is kept, which tells whether another round of {@link own} found something. */
-  get size(): number {
-    return [...this.kept.values()].reduce((sum, units) => sum + units.size, 0);
   }
 
   result(file: LibraryFile): LibraryFile | undefined {
@@ -115,10 +112,7 @@ export function cutFiles(
 ): LibraryFile[] {
   const cutter = new Cutter(files);
   for (const id of roots) cutter.want(id, "all");
-  for (let before = -1; before !== cutter.size; ) {
-    before = cutter.size;
-    for (const text of own) cutter.own(text);
-    cutter.run();
-  }
+  for (const text of own) cutter.own(text);
+  cutter.run();
   return files.flatMap((file) => cutter.result(file) ?? []);
 }

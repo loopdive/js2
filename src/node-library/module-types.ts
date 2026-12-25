@@ -25,6 +25,7 @@ const PATH = `/**
  *   posix: Module,
  *   _makeLong(path: string): string,
  * }} Module
+ * @typedef {Module} PlatformPath
  */`;
 
 export const MODULE_TYPES: Readonly<Record<string, string>> = { path: PATH, "path/posix": PATH, "path/win32": PATH };

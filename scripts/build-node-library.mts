@@ -14,7 +14,7 @@ import { format, resolveConfig } from "prettier";
 
 import { shippedFiles } from "../src/node-library/library-text.ts";
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
-import { NodeLibrary } from "./node-lib/lib-source.mts";
+import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
 import { checkMembers, moduleMembers, provides } from "./node-lib/program.mts";
 import { CHECKOUT, PIN } from "./node-tests/fetch.mjs";
 
@@ -53,6 +53,9 @@ export const MEMBERS: Readonly<Record<string, readonly string[]>> = ${JSON.strin
   )};
 
 export const MODULE_IDS: readonly string[] = ${JSON.stringify(library.ids())};
+
+/** Of the uncut files in scripts/node-lib/runtime/lib/, for a test that says when this file is old. */
+export const STAND_INS_HASH = ${JSON.stringify(standInsHash())};
 `;
 }
 
