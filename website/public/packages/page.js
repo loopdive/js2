@@ -1,13 +1,8 @@
 // The packages of index.json (scripts/package-modules/build.mts): to run here, and to download. What runs here is the
 // file that a visitor downloads.
 
-const element = (tag, properties = {}, ...children) => {
-  const node = Object.assign(document.createElement(tag), properties);
-  node.append(...children);
-  return node;
-};
+import { element, kilobytes } from "../shared/element.js";
 
-const kilobytes = (bytes) => `${Math.round(bytes / 1000).toLocaleString("en-US")} kB`;
 const asText = (value) => (typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "undefined"));
 
 /** The text of a field as an argument: of the kind that the example has there. */
