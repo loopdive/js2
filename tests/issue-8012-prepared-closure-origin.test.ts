@@ -97,9 +97,9 @@ it.each(["untagged", "method", "constructor"])(
       if (!plan) throw new Error("Missing compact record planning");
       expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
       const layouts = spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length);
-      // (#8585) `new` without a candidate is the shared function's, which constructs any callee. (#9008) Its site makes
-      // records as well, but predicts no keys.
-      expect(layouts).toEqual(origin === "untagged" ? [] : [3]);
+      // (#8585) `new` without a candidate is the shared function's, which constructs any callee. (#9025) Its calls name
+      // the constructor.
+      expect(layouts).toEqual([3]);
       if (origin !== "untagged") checkRegistration(plan);
     } finally {
       spy.mockRestore();
