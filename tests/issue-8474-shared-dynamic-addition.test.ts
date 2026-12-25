@@ -160,9 +160,9 @@ describe("#8474 — the dynamic `+`", { timeout: 180_000 }, () => {
       freshRealmOut,
     );
     await abortsAtRunTime(
-      "function f(a, b) { var s = a + b; return s.toString; } f(1, 2);",
+      "function f(a, b) { var s = a + b; return s.__proto__; } f(1, 2);",
       runnerOptions(),
-      "member read 'toString' of a value that may be a number or a string needs Number.prototype's properties and String.prototype's properties",
+      "member read '__proto__' of a value that may be a number or a string needs Number.prototype's properties and String.prototype's properties",
     );
   });
 
