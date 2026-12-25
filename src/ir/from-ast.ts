@@ -193,6 +193,7 @@ import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
 import { liftFunction } from "./functions/lifted-helper-function.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
+import type { SealedTextBodies } from "./classes/sealed-program.js";
 import {
   callFromEntry,
   enterSealedBody,
@@ -1538,6 +1539,8 @@ export function lowerFunctionAstToIr(
     else lowerStatementList(stmts, cx);
   }
   checkLogicalVectorConsumption(cx);
+  // (#9150) The code of a class: its unit serves the function object, and direct calls run bodies of their own.
+  liftBodiesApart(fn, options.resolver?.sealedBodiesOf?.(fn)?.apart ?? [], cx, options);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
   );
@@ -4598,10 +4601,13 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "top-level-function":
         return functionObjects.lowerTopLevelFunctionValue(read.plan, functionObjectLoweringHost(cx));
       case "module-binding": {
-        const constant = cx.resolver?.sealedSites?.constantOf(expr);
-        return constant === undefined
-          ? lowerResolvedModuleBindingRead(expr.text, read.binding, cx)
-          : cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const sites = cx.resolver?.sealedSites;
+        const constant = sites?.constantOf(expr);
+        if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const binding = sites?.isInitialized(expr)
+          ? { ...read.binding, omitTdzReadCheck: true as const }
+          : read.binding;
+        return lowerResolvedModuleBindingRead(expr.text, binding, cx);
       }
       case "realm-intrinsic":
         return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
@@ -15632,12 +15638,7 @@ function lowerClosureExpressionWithSignature(
   );
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
-  for (const { identity, signature: own, sites } of apart) {
-    recordLiftedUnitProvenance(identity, cx);
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
-    cx.lifted.push(owningRefusals(expr, () => liftSealedBody(identity, expr as SealedFunction, own, inner, exact)));
-    recordSourceMapDerived(cx, identity, expr);
-  }
+  liftBodiesApart(expr, apart, cx, exact);
   const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, exact) : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
@@ -15806,6 +15807,21 @@ function liftNestedFunction(
   lowerStatementList(fn.body.statements, innerCx);
 
   return builder.finish();
+}
+
+/** (#9117) The bodies of the functions with this text that only direct calls reach. */
+function liftBodiesApart(
+  fn: ts.Node,
+  apart: SealedTextBodies["apart"],
+  cx: LowerCtx,
+  exact?: ExactClosureLoweringOptions,
+): void {
+  for (const { identity, signature, sites } of apart) {
+    recordLiftedUnitProvenance(identity, cx);
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
+    cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn as SealedFunction, signature, inner, exact)));
+    recordSourceMapDerived(cx, identity, fn);
+  }
 }
 
 /** (#9045) The body of a function that direct calls reach (`classes/sealed-calls.ts`). It captures nothing. */

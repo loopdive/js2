@@ -1411,7 +1411,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input, moduleExports) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {

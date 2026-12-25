@@ -76,7 +76,7 @@ export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
   readonly contexts = new Contexts();
-  readonly clock = new Clock();
+  readonly clock: Clock;
   readonly functions = new Functions(this);
   readonly outside: Outside;
   /** The code that is walked. */
@@ -88,12 +88,14 @@ export class ProgramFlow implements Machine {
 
   constructor(
     private readonly source: ts.SourceFile,
+    sources: Iterable<ts.SourceFile>,
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
     private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
+    this.clock = new Clock(sources);
     this.at = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);

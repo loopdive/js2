@@ -47,6 +47,8 @@ export interface FunctionLocals {
   fresh(kind: CoreKind): number;
   /** The variable that holds the field in the loops around. */
   kept(field: FieldOfLocal): number | undefined;
+  /** (#9205) A new local for a record that the function gives back when it returns, or undefined where it cannot. */
+  temporary(type: number): number | undefined;
 }
 
 const JS_VALUE: ValType = { kind: "externref" };
@@ -120,13 +122,20 @@ export class ObjectLowering {
     return known !== undefined && known >= 0 && type >= 0 && this.#types.isSubtype(known, type);
   }
 
+  /** `[fields…] -> [address]`. */
+  #makeRecord({ type, isTemporary }: { readonly type: number; readonly isTemporary?: boolean }): Instr[] {
+    const { heap } = this.#module;
+    const held = isTemporary ? this.#locals.temporary(type) : undefined;
+    return held === undefined ? [call(heap.record(type))] : [call(heap.temporaryRecord(type)), tee(held)];
+  }
+
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
     const { heap } = this.#module;
     switch (instr.op) {
       case "record.new": {
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
         const primitive = this.#types.primitive(instr.type);
-        const code = primitive ? PRIMITIVES[primitive].box() : [call(heap.record(instr.type))];
+        const code = primitive ? PRIMITIVES[primitive].box() : this.#makeRecord(instr);
         this.#produce(stack, code, reference(instr.type));
         break;
       }

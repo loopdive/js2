@@ -11,6 +11,7 @@ import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, isIndexName, SYMBOL } from "../analysis/object-flow/objects.js";
+import { codeAround } from "../analysis/object-flow/start-up.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
@@ -24,8 +25,8 @@ export function spelledKey(node: Access): string | undefined {
 
 /** The function whose `this` and `new.target` the code at `node` means. */
 export function functionAround(node: ts.Node): ts.Node | undefined {
-  let at = node.parent;
-  while (at && (!api.isFunctionLike(at) || api.isArrowFunction(at))) at = at.parent;
+  let at = codeAround(node);
+  while (at && (!api.isFunctionLike(at) || api.isArrowFunction(at))) at = codeAround(at);
   return at;
 }
 
@@ -57,10 +58,10 @@ export interface GeneralUses {
   isAddend(object: AbstractObject): boolean;
 }
 
-export function generalUses(source: ts.SourceFile, known: KnownTypes): GeneralUses {
+export function generalUses(known: KnownTypes): GeneralUses {
   const uses = new Uses(known);
   uses.ofObjects();
-  uses.visit(source);
+  for (const source of known.sources) uses.visit(source);
   const { addends } = known.flow.conversions;
   return {
     has: (object) => uses.areAll || uses.found.has(object),

@@ -2,18 +2,27 @@
 //
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
-import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isTopLevelClass } from "../../../shared/class-syntax.js";
+import {
+  isConstantDeclarationList,
+  isTopLevelStatementDeclaration,
+  isVarDeclarationList,
+} from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
+import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
+const isConstant = ({ parent }: ts.VariableDeclaration): boolean =>
+  api.isVariableDeclarationList(parent) && isConstantDeclarationList(parent);
+const isTopLevelLexical = (node: ts.Declaration): boolean =>
+  isTopLevelClass(node) || (isTopLevelStatementDeclaration(node) && !isVar(node as ts.VariableDeclaration));
 
 export class Names {
   readonly #cells = new Map<object, Cell>();
@@ -26,6 +35,10 @@ export class Names {
   readonly #vars = new Map<ts.Symbol, ts.VariableDeclaration>();
   /** Those of them that code reads before. */
   readonly #readBefore = new Set<ts.Symbol>();
+  /** The `let`, `const` and classes at the top of the file. */
+  readonly #lexical = new Map<ts.Symbol, ts.Declaration>();
+  /** For each place that reads one of them, whether it can run before the declaration has, which throws. */
+  readonly #lexicalReads = new Map<ts.Identifier, boolean>();
   readonly #atTop = new Map<string, ts.Symbol>();
   /** Those of them that are properties of the global object. */
   readonly #properties = new Map<string, ts.Symbol>();
@@ -33,7 +46,7 @@ export class Names {
   constructor(
     private readonly flow: ProgramFlow,
     private readonly checker: ts.TypeChecker,
-    private readonly index: ReturnType<typeof indexSource>,
+    private readonly index: ReturnType<typeof indexSources>,
     private readonly refine: (node: ts.Node, value: Known) => Known,
     private readonly isCompiled: boolean,
   ) {
@@ -41,19 +54,21 @@ export class Names {
       const { name } = declaration;
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
-      if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
+      if (index.isAtTop(declaration) && !api.isExternalModule(declaration.getSourceFile()))
+        this.#atTop.set(symbol.name, symbol);
       if (index.isGlobalProperty(declaration)) this.#properties.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
       if (hidden) {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
         this.#start(symbol, open(hidden, declaration));
       } else if (index.isExported(declaration)) {
-        this.#hidden.set(symbol, index.exportedSince);
+        this.#hidden.set(symbol, index.exportedSince(declaration));
         this.#startExported(symbol, declaration);
       }
       const variable = api.isBindingElement(declaration)
         ? api.walkUpBindingElementsAndPatterns(declaration)
         : declaration;
+      if (isTopLevelLexical(variable)) this.#lexical.set(symbol, variable);
       if (!api.isVariableDeclaration(variable)) continue;
       if (index.startsUndefined(variable)) this.#start(symbol, UNDEFINED);
       else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
@@ -61,7 +76,7 @@ export class Names {
     }
   }
 
-  /** The declaration of a script, where the checker takes a class or a function for the one of the browser. */
+  /** The declaration of a file without imports and exports, where the checker takes a class or a function for the one of the browser. */
   atTop(name: string): ts.Symbol | undefined {
     return this.#atTop.get(name);
   }
@@ -76,7 +91,7 @@ export class Names {
   /** `export { local }`: other code gets what the name holds. */
   export(symbol: ts.Symbol | undefined, local: ts.Identifier): void {
     this.#startExported(symbol, local);
-    this.#give(this.read(symbol, local), this.index.exportedSince);
+    this.#give(this.read(symbol, local), this.index.exportedSince(local));
   }
 
   #give(value: Known, since: number): void {
@@ -92,7 +107,9 @@ export class Names {
       return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first, at);
+    const lexical = this.#lexical.get(symbol);
     if (isBefore) this.#readBefore.add(symbol);
+    if (lexical) this.#lexicalReads.set(at, this.#lexicalReads.get(at) || this.flow.clock.isBefore(lexical, at));
     const value = isBefore ? join(this.#cell(symbol), UNDEFINED) : this.#cell(symbol);
     // The checker does not say what a name inside `with` declares.
     if (this.isDynamic) return join(value, open("name that code the file does not spell out can reach", at));
@@ -108,6 +125,30 @@ export class Names {
 
   isWrittenOnce(symbol: ts.Symbol): boolean {
     return this.index.stores.get(symbol)?.length === 1;
+  }
+
+  /**
+   * (#9178) `name` reads a `let`, `const` or class at the top of the file once its declaration has run. False where it
+   * only stores, and in code that nothing is known to run.
+   */
+  isInitialized(name: ts.Identifier): boolean {
+    return this.#lexicalReads.get(name) === false && !this.isDynamic;
+  }
+
+  /** The declaration of `symbol` gives it the only value that `name`, which reads it, finds. */
+  hasOneValue(symbol: ts.Symbol, name: ts.Identifier): boolean {
+    const { valueDeclaration: declaration } = symbol;
+    if (!declaration || !api.isVariableDeclaration(declaration)) return false;
+    return isVar(declaration) ? this.isWrittenOnce(symbol) : this.isInitialized(name) && !this.index.stores.has(symbol);
+  }
+
+  /** (#9165) Every read of the name that does not throw finds one value. */
+  isFixed(symbol: ts.Symbol): boolean {
+    const { valueDeclaration: declaration } = symbol;
+    if (!declaration || this.isDynamic) return false;
+    if (api.isVariableDeclaration(declaration)) return isConstant(declaration);
+    const isCode = api.isClassDeclaration(declaration) || api.isFunctionDeclaration(declaration);
+    return isCode && !this.#hidden.has(symbol) && !this.index.stores.has(symbol);
   }
 
   /** Nothing in the loop around `step`, or in another function, stores in the name. */

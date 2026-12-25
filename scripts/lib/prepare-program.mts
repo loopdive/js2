@@ -22,10 +22,7 @@ export function prepareProgram(
   }: { view?: CheckerView; unlowerableBodies?: AbortBodies; backend?: "wasmgc" | "linear" } = {},
 ) {
   const entry = `./${fileName}`;
-  const ast = analyzeMultiSource({ [entry]: text }, entry, undefined, {
-    ...standaloneSourceAnalysis(false),
-    allowJs: true,
-  });
+  const ast = analyzeMultiSource({ [entry]: text }, entry, undefined, { ...standaloneSourceAnalysis(), allowJs: true });
   const lane = { backend, target: "standalone" } as const;
   const checker = view(ast.checker);
   const prepare = () =>

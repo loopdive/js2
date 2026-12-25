@@ -13,8 +13,8 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
+import { programModules } from "../analysis/object-flow/program-modules.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
-import { importsFiles } from "../analysis/object-flow/source-index.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
@@ -24,10 +24,10 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
-import { isImportCall } from "../modules/dynamic-imports.js";
+import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import type { SealedCallable } from "./sealed-callables.js";
+import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -78,13 +78,11 @@ export interface SealedProgramStorage {
 }
 
 /**
- * Whether the analysis of `source`, which costs about as much as checking its types, can find something: the source makes
- * objects with a constructor of its own, and no other module can get them.
+ * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something:
+ * the source makes objects with a constructor of the program.
  */
 const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  !importsFiles(source) &&
-  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker)) &&
-  !contains(source, isImportCall);
+  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker));
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
   isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
@@ -95,19 +93,28 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
   !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
 
 /**
- * What is known of the program's sealed constructors; undefined where it has none. The analysis reads one file and
- * takes it for the whole program, so a program of several, one that imports, a library and a program on one (#8635) have
- * none.
+ * What is known of the program's sealed constructors; undefined where it has none. `sources` stand in the order in which
+ * they run. (#9165) Several are analysed together, where the imports between them say all that each gets of the others. A
+ * library and a program on one (#8635) have none: the analysis would take the one for all of the program.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
-  { checker, entrySourceGoal, libraryRole }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal" | "libraryRole">,
+  {
+    checker,
+    entrySource,
+    entrySourceGoal,
+    libraryRole,
+  }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal" | "libraryRole">,
+  exports: ModuleExports,
 ): SealedFacts | undefined {
-  const [source, ...others] = sources;
-  if (libraryRole || !source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
-  const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" || undefined };
-  const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
-  const facts = known && sealedFacts(source, known);
+  const entry = entrySource ?? sources[0];
+  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, checker))) return undefined;
+  const isScript = entrySourceGoal === "script";
+  const modules = programModules({ sources, entry, isScript }, checker, exports);
+  if (!modules) return undefined;
+  const assumptions = { isCompiled: true, isScript, modules };
+  const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
+  const facts = known && sealedFacts(known);
   return facts?.constructors.length ? facts : undefined;
 }
 
@@ -119,7 +126,8 @@ export function prepareSealedProgram(
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
-  const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;
+  const unitOf = ({ layout }: SealedConstructor): IrUnitId =>
+    identity.unitIdByDeclaration.get(codeOf(layout.declaration)!)!;
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {

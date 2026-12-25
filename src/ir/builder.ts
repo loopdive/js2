@@ -1387,7 +1387,7 @@ export class IrFunctionBuilder {
    * `args[i]` matches `shape.constructorParams[i]`. The arity check below
    * catches mistakes early.
    */
-  emitClassNew(shape: IrClassShape, args: readonly IrValueId[]): IrValueId {
+  emitClassNew(shape: IrClassShape, args: readonly IrValueId[], isTemporary = false): IrValueId {
     if (args.length !== shape.constructorParams.length) {
       throw new Error(
         `IrFunctionBuilder: class.new arg count ${args.length} != constructor arity ${shape.constructorParams.length} (func ${this.id.name}, class ${shape.className})`,
@@ -1401,6 +1401,7 @@ export class IrFunctionBuilder {
     this.pushInstr({
       kind: "class.new",
       shape,
+      ...(isTemporary && { isTemporary }),
       ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
       args: [...args],
       result,

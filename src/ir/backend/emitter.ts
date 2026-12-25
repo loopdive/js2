@@ -274,8 +274,9 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // `{op:"record.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
   // `STRUCT_SET` over a VM heap (struct ref ≡ f64(heapIndex), null ≡ f64(-1)).
   /** Allocate an aggregate from `fieldCount` values already on the stack
-   * (canonical field order, field0 deepest); leaves the new struct ref. */
-  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: S): void;
+   * (canonical field order, field0 deepest); leaves the new struct ref.
+   * (#9205) `isTemporary`: nothing reaches it any more when the function ends. */
+  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: S, isTemporary?: boolean): void;
   /** struct ref on stack -> the named field's value. */
   emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: S): void;
   /** struct ref + value on stack -> writes the named field (void). */

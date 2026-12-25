@@ -86,7 +86,10 @@ export class Functions {
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
         name: "IArguments",
-        inherent: (name) => (name === "length" ? NUMBER : name === "callee" ? only("Function") : undefined),
+        inherent: (name) => {
+          if (name === "length") return NUMBER;
+          return name === "callee" ? only("Function", this.flow.madeAt(fn, "function") ?? "Function") : undefined;
+        },
         prototype: this.flow.builtIns.prototype("Object"),
         isIterable: true,
       }),

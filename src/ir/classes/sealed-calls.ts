@@ -122,8 +122,8 @@ export type SealedCallLowering = (
   source: SealedCallSource,
 ) => IrValueId | undefined;
 
-/** The inputs of a body, which its code can hand on as its `arguments`. */
-const ownArguments = new WeakMap<IrFunctionBuilder, readonly IrValueId[]>();
+/** The inputs of a body, which its code can hand on: as its `arguments`, and its `this` with `super(…)`. */
+const ownInputs = new WeakMap<IrFunctionBuilder, ReturnType<typeof enterSealedBody>>();
 
 /** Whether the value is an instance of one of the constructors. */
 export function isOneOf(
@@ -146,9 +146,9 @@ export function sealedCallLowering(
 ): SealedCallLowering {
   return (call, builder, source) => {
     const known = calls.get(call);
-    // Only a body has its arguments at hand, and not the code of the function object, which runs for other calls.
-    const own = ownArguments.get(builder);
-    if (!known || (known.args === "own" && !own)) return undefined;
+    // Only a body has its inputs at hand, and not the code of the function object, which runs for other calls.
+    const own = ownInputs.get(builder);
+    if (!known || ((known.args === "own" || known.self === "own") && !own)) return undefined;
     const { access } = known;
     const receiver = access && source.value(access.expression);
     if (known.mayBeNullish) {
@@ -156,8 +156,12 @@ export function sealedCallLowering(
       const then = builder.collectBodyInstrs(() => source.readMethod(spelledKey(access!)!, receiver!));
       builder.emitIfStmt({ cond, then, else: [] });
     }
-    const self = known.self && known.self === access?.expression ? receiver : known.self && source.value(known.self);
-    const given = known.args === "own" ? own! : known.args.map(source.value);
+    const selfOf = (self: SealedCall["self"]): IrValueId | undefined => {
+      if (self === "own") return own!.self;
+      return self && self === access?.expression ? receiver : self && source.value(self);
+    };
+    const self = selfOf(known.self);
+    const given = known.args === "own" ? own!.parameters : known.args.map(source.value);
     const run = ({ callable }: SealedTarget): IrValueId => runBody(builder, bodies.get(callable)!, self, given);
     const [first, ...others] = known.targets;
     if (others.length === 0 && !known.mayLackMethod) return run(first!);
@@ -231,6 +235,7 @@ export function enterSealedBody(
   const { result } = signature;
   builder.convertReturns((value) => (result && value !== null ? intoContent(builder, value, result) : null));
   const [self, parameters] = signature.self ? [values[0], values.slice(1)] : [undefined, values];
-  ownArguments.set(builder, parameters);
-  return { self, parameters };
+  const own = { self, parameters };
+  ownInputs.set(builder, own);
+  return own;
 }

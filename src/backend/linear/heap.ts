@@ -2,11 +2,15 @@
 //
 // (#8381) The functions that build, fill and copy records and sequences, each added to the module at its first use.
 // The allocator hands out zero memory, so a constructor writes only what is not zero.
+//
+// (#9205) A record that nothing reaches any more when its function ends goes on a list of its type, where the next one of
+// that kind takes its block from. The list goes through the count of the header, which nothing reads in a record.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, i64, loop, op, set, tee, trapIf } from "./emit.js";
+import type { FreeRecords } from "./free-records.js";
+import { call, get, I32, i32, i64, loop, op, set, tee, trapIf, when } from "./emit.js";
 import type { MemoryRegions } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
 import {
@@ -16,6 +20,7 @@ import {
   HEADER_COUNT,
   HEADER_TYPE,
   type Layouts,
+  load,
   type SequenceLayout,
   store,
 } from "./record-layout.js";
@@ -29,6 +34,7 @@ export class Heap {
   readonly #layouts: Layouts;
   readonly #regions: MemoryRegions;
   readonly #allocator: BumpAllocator;
+  readonly #free: FreeRecords;
 
   constructor(
     sink: ModuleSink,
@@ -36,12 +42,14 @@ export class Heap {
     layouts: Layouts,
     regions: MemoryRegions,
     allocator: BumpAllocator,
+    free: FreeRecords,
   ) {
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
     this.#regions = regions;
     this.#allocator = allocator;
+    this.#free = free;
   }
 
   /** `[payload bytes] -> []`: a new block of `type` in `address`, its header written but for the length of a sequence. */
@@ -55,19 +63,43 @@ export class Heap {
 
   /** `[fields…] -> [address]`. */
   record(type: number): number {
+    return this.#record(`__new_${type}`, type, (address) => [
+      i32(this.#layouts.record(type).size),
+      ...this.#block(type, address),
+    ]);
+  }
+  /** The same in the block of a record that is no longer in use, where there is one. */
+  temporaryRecord(type: number): number {
+    const free = this.#free.of(type);
+    return this.#record(`__new_temporary_${type}`, type, (address) => [
+      free.read,
+      tee(address),
+      when(
+        [...headerWord(address, HEADER_COUNT), ...load({ ...HEADER_COUNT, offset: 0 }), free.write],
+        [i32(this.#layouts.record(type).size), ...this.#block(type, address)],
+      ),
+    ]);
+  }
+  /** `block` puts the address of a block of `type` in the local. */
+  #record(name: string, type: number, block: (address: number) => Instr[]): number {
     const params = this.#types.record(type).fields.map((field) => this.#types.carrier(field.type));
     const address = params.length;
-    return this.#sink.helper(`__new_${type}`, params, [I32], [I32], () => {
-      const { size, words, fields } = this.#layouts.record(type);
+    return this.#sink.helper(name, params, [I32], [I32], () => {
+      const { words, fields } = this.#layouts.record(type);
       return [
-        i32(size),
-        ...this.#block(type, address),
+        ...block(address),
         ...header(address, HEADER_COUNT, [i32(1)]),
         ...words.flatMap(({ offset, value }) => [get(address), i32(value), ...store({ storage: "i32", offset })]),
         ...fields.flatMap((field, index) => [get(address), get(index), ...store(field)]),
         get(address),
       ];
     });
+  }
+  /** `[] -> []`: the record in the local `address`, or none where that is 0, is no longer in use. */
+  giveBack(type: number, address: number): Instr[] {
+    const free = this.#free.of(type);
+    const body = (): Instr[] => [...header(0, HEADER_COUNT, [free.read]), get(0), free.write];
+    return [get(address), when([get(address), call(this.#sink.helper(`__free_${type}`, [I32], [], [], body))])];
   }
 
   /** The carrier of a value the sequence stores. */
@@ -180,9 +212,11 @@ export class Heap {
 }
 
 /** Write a word of the header of the block in `address`. */
-function header(address: number, { offset, storage }: FieldLayout, value: Instr[]): Instr[] {
-  return [get(address), i32(-offset), op("i32.sub"), ...value, ...store({ offset: 0, storage })];
+function header(address: number, field: FieldLayout, value: Instr[]): Instr[] {
+  return [...headerWord(address, field), ...value, ...store({ ...field, offset: 0 })];
 }
+/** `[] -> [address]`: where the header field lies, which is before the address of the object. */
+const headerWord = (address: number, { offset }: FieldLayout): Instr[] => [get(address), i32(-offset), op("i32.sub")];
 
 /** Null traps for an empty range, too. */
 const checkNonNullRange = (sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] => [

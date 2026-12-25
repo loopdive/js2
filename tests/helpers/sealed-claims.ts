@@ -14,6 +14,8 @@ import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
+import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
+import { isDerivedConstructor } from "../../src/shared/class-syntax.ts";
 import { ts } from "../../src/ts-api.ts";
 
 export interface CheckedStructs {
@@ -63,8 +65,20 @@ const isStoreOnly = (node: ts.Node): boolean =>
   node.parent.left === node &&
   node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
-const isConstructor = (node: ts.Node): node is ts.FunctionDeclaration | ts.FunctionExpression =>
-  (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.body !== undefined;
+/** (#9150) The code of a class too, where `this` is there from the start or after a leading `super(…)`. */
+const isChecked = (
+  node: ts.Node,
+): node is ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration | ts.ConstructorDeclaration =>
+  (ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    (ts.isMethodDeclaration(node) && ts.isClassLike(node.parent)) ||
+    (ts.isConstructorDeclaration(node) && (!isDerivedConstructor(node) || startsWithSuper(node)))) &&
+  node.body !== undefined;
+
+const startsWithSuper = ({ body }: ts.ConstructorDeclaration): boolean => {
+  const [first] = body?.statements ?? [];
+  return first !== undefined && ts.isExpressionStatement(first) && isSuperCall(first.expression);
+};
 
 const keyOf = (node: ts.AccessExpression): string =>
   ts.isPropertyAccessExpression(node) ? node.name.text : (node.argumentExpression as ts.StringLiteral).text;
@@ -75,7 +89,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     allowJs: true,
   });
   const known = knownTypes(entryFile, checker, { isCompiled: true });
-  const facts = sealedFacts(entryFile, known);
+  const facts = sealedFacts(known);
   const { contexts, functions } = known.flow;
   const isReached = (fn: ts.Node): boolean => contexts.each(fn, () => functions.isReached(fn)).some(Boolean);
   const constructorAt = (node: ts.Node, context: Context | undefined): SealedConstructor | undefined =>
@@ -83,6 +97,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const constructorOf = new Map(facts.constructors.map((each) => [each.layout, each]));
   const wrong = new Set<string>();
   const made = new Map<object, SealedConstructor>();
+  /** (#9150) The classes that the run has defined. */
+  const classes = new WeakMap<object, ts.Node>();
   /** Those whose constructor came to its end. */
   const isDone = new Set<object>();
   /** What each constructor keeps: its `prototype`, and values on it. Two can have one name. */
@@ -200,15 +216,18 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (context) madeIn.set(fn, context);
       return fn;
     },
+    defined(index: number, made: object): void {
+      classes.set(made, nodes[index]!);
+    },
     entered(index: number, self: object, target: unknown, passed: ArrayLike<unknown>, context?: Context): void {
       const node = nodes[index]!;
       // Where the analysis takes code for dead, every claim about what that code does can be wrong.
       if (!isReached(node)) wrong.add(`${place(node)}: runs`);
       if (facts.receivesObject(node) && Object(self) !== self) wrong.add(`${place(node)}: this`);
-      const maker = constructorAt(node, context);
-      // Behind `super(…)` it runs on the object of a class, and an object that is made to be a prototype has no struct.
+      // Behind `super(…)` it runs on the object of another class, and one that is made to be a prototype has no struct.
+      const maker = constructorAt((target && classes.get(target)) ?? node, context);
       const isHeir = running.length > 0 && !facts.constructions.has(running.at(-1)!);
-      if (target && maker && !isHeir && !/^class\b/.test(String(target))) {
+      if (target && maker && !isHeir && (classes.has(target) || !/^class\b/.test(String(target)))) {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
@@ -276,13 +295,18 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver");
     } else if (ts.isNewExpression(node))
       mark(node, node, "constructed", `__check.constructing(${nodes.length}),${callingAt(node)}`);
-    else if (ts.isCallExpression(node) && (hasContext.has(node) || views.some(({ calls }) => calls.has(node))))
+    else if (
+      ts.isCallExpression(node) &&
+      !isSuperCall(node) &&
+      (hasContext.has(node) || views.some(({ calls }) => calls.has(node)))
+    )
       mark(node, node, "returned", callingAt(node));
-    else if (isConstructor(node)) {
+    else if (isChecked(node)) {
       const directives = node.body!.statements.filter(
         (each) => ts.isExpressionStatement(each) && ts.isStringLiteral(each.expression),
       );
-      const at = directives.at(-1)?.end ?? node.body!.getStart() + 1;
+      const afterSuper = isDerivedConstructor(node) ? node.body!.statements[0]!.end : undefined;
+      const at = afterSuper ?? directives.at(-1)?.end ?? node.body!.getStart() + 1;
       const start =
         contextsOf(node).length > 0 ? `const ${nameOf(node)}=__check.here(${nodes.length}${contextAt(node)});` : "";
       const open = `;__check.entered(${nodes.length},this,new.target,arguments${contextAt(node)});${start}`;
@@ -291,13 +315,18 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (ts.isFunctionExpression(node) && contextAt(node))
         marks.push({ from: node.getStart(), to: node.end, open: "__check.made(", close: `${contextAt(node)})` });
     }
+    if (ts.isClassLike(node)) {
+      const at = node.members.pos;
+      marks.push({ from: at, to: at, open: `static{__check.defined(${nodes.length},this)}`, close: "" });
+      nodes.push(node);
+    }
     ts.forEachChild(node, visit);
   };
   const views = [facts, ...facts.bodies.values()];
   const hasContext = new Set<ts.Node>();
   const callingAt = (node: ts.Node): string => (hasContext.has(node) ? `__check.calling(${nodes.length}),` : "");
   const findContexts = (node: ts.Node): void => {
-    if (isConstructor(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
+    if (isChecked(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
     ts.forEachChild(node, findContexts);
   };
   findContexts(entryFile);

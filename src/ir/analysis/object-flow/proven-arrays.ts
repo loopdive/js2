@@ -39,7 +39,7 @@ const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
   return typeof type.origin.at === "string" ? type.origin.at : undefined;
 };
 
-export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenArrays {
+export function provenArrays(known: KnownTypes): ProvenArrays {
   const { flow } = known;
   /** The arrays that a literal or `Array` makes. The other methods of the language make arrays at a call too. */
   const isMaker = (node: ts.Node | string): node is ts.Expression => {
@@ -66,7 +66,7 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
   const uses = new Uses(known);
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
   if (accepted.size > 0) {
-    uses.visit(source);
+    for (const source of known.sources) uses.visit(source);
     uses.ofObjects(accepted);
   }
   /** Something else is done with the array, and so perhaps with what it holds. */
