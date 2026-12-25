@@ -97,6 +97,14 @@ import {
 import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
+  buildBuiltInLinkDefinition,
+  buildFreezeBuiltInsDefinition,
+  buildHardenMarkDefinition,
+  buildMayOverrideDefinition,
+  isFrozenBuiltIn,
+} from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
+import { buildFindsBuiltInDefinition, LINK_KEYS } from "../../../runtime/wasmgc/values/built-in-key-bodies.js";
+import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
 } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
@@ -387,6 +395,7 @@ function objectIntegrityOperands(
   return {
     ...objectStaticOperands(dependencies, tx, d),
     partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
+    ...(d.freezesBuiltIns && { isFrozenBuiltIn: isFrozenBuiltIn(d) }),
   };
 }
 function sourceFunctionInit(
@@ -559,6 +568,11 @@ const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = [])
       ...after,
     ],
   }),
+});
+/** (#9262) A row over the built-ins as the realm stores them. */
+const builtInRow = (signature: Signature, build: typeof buildFreezeBuiltInsDefinition): Row => ({
+  signature,
+  body: ({ kernel }, tx) => build(nativeBuiltinFunctionOperands(tx, kernel)),
 });
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF: NativeSourceObjectOperation = {
@@ -1122,6 +1136,19 @@ const ROWS = {
       });
     },
   },
+  "js.object.finds-built-in": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: LINK_KEYS,
+    body: (dependencies, tx) => {
+      const key = literalKey(tx, dependencies);
+      const linkKeys = { constructor: key("constructor"), prototype: key("prototype") };
+      return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
+    },
+  },
+  "js.object.built-in-link": builtInRow({ params: [EXTERNREF], results: [EXTERNREF] }, buildBuiltInLinkDefinition),
+  "js.object.harden-mark": builtInRow({ params: [EXTERNREF, I32], results: [I32] }, buildHardenMarkDefinition),
+  "js.object.freeze-built-ins": builtInRow({ params: [I32], results: [] }, buildFreezeBuiltInsDefinition),
+  "js.object.may-override": builtInRow({ params: [EXTERNREF, EXTERNREF], results: [I32] }, buildMayOverrideDefinition),
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildStringBuffer(stringLayout(tx, kernel)),

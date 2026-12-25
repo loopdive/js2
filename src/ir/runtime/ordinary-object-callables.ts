@@ -456,6 +456,20 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7692) Whether a member the realm left out would answer the access (`UNHELD_ACCESS`, the selector) of a key
   // before any property the receiver's chain holds.
   "js.object.unheld": declaration("js.object.unheld", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
+  // (#9190) Whether a read of a string key reaches what the language, not the program, put there.
+  "js.object.finds-built-in": declaration("js.object.finds-built-in", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#9315) As arrays: every object and function that the realm holds but the global object, and the own keys that one
+  // of them has. `Reflect.ownKeys` refuses one whose other keys the program does not name.
+  "js.object.built-ins": declaration("js.object.built-ins", [], [EXTERNAL]),
+  "js.object.built-in-keys": declaration("js.object.built-in-keys", [EXTERNAL], [EXTERNAL]),
+  // (#9315) The prototype a built-in stores: null also where the realm does not know it. It changes with the prototype.
+  "js.object.built-in-link": declaration("js.object.built-in-link", [EXTERNAL], [EXTERNAL]),
+  // (#9262) Freeze them. (#9315) The flag: leave the global object as it is.
+  "js.object.freeze-built-ins": declaration("js.object.freeze-built-ins", [BOOLEAN], []),
+  // (#9315) Give an object that is no proxy the mark of `harden`, or take it. Answers whether it had the mark.
+  "js.object.harden-mark": declaration("js.object.harden-mark", [EXTERNAL, BOOLEAN], [BOOLEAN]),
+  // (#9262) Whether that made the own property of the key read-only: then another object may still have its own.
+  "js.object.may-override": declaration("js.object.may-override", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7561) A new wrapper of the already converted primitive, for the wrapper constructor `selector` (its index in
   // `NATIVE_WRAPPER_CONSTRUCTORS`); and what the realm answers of a wrapper (`WRAPPER_DATA`): an object's primitive
   // data, or thisXValue where the method is a held wrapper prototype's `valueOf` / `toString`.
