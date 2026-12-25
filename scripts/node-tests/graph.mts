@@ -19,7 +19,8 @@ import {
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
 import { libraryFacts } from "../../src/node-library/library-file.ts";
 import { provides, unknownOfProcess } from "../node-lib/program.mts";
-import { type ModuleReference, sourceFacts } from "./source-facts.mts";
+import { givenFiles } from "./given-files.mts";
+import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
 import { lacksName, SEEN_AT_END, unverifiedInLibrary } from "./unverified.mts";
 
 /** Node's module that counts what a program still has to do, and hears of its rejections. */
@@ -93,7 +94,8 @@ function isUnseen({ globals, modules }: NodeParts): (reason: string) => boolean 
 
 /**
  * The graph of the test at `entry`. A module is provided when the resolver finds its source inside `checkout`, or when a
- * program without ES modules requires one of Node's own that loads on js2's bindings (`scripts/node-lib`).
+ * program without ES modules requires one of Node's own that loads on js2's bindings (`scripts/node-lib`); a module under
+ * `internal/` only where the test has the option for it.
  */
 export function loadTestGraph(entry: string, checkout: string, library: NodeLibrary): TestGraph {
   const root = realpathSync(checkout);
@@ -109,6 +111,9 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   let esModules = false;
+  const exposesInternals = flagsOf(readFileSync(start, "utf8"))?.includes("--expose-internals") === true;
+  const isBuiltin = (name: string): boolean =>
+    builtinModules.includes(name) || (exposesInternals && name.startsWith("internal/"));
   const builtins = new Set<string>();
   const follow = ({ specifier, required }: ModuleReference, file: string, absent: Absent): void => {
     const target = specifier === COMPUTED_SPECIFIER ? null : resolver.resolve(specifier, file);
@@ -118,8 +123,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
       return;
     }
     const builtin = moduleName(specifier);
-    const provided =
-      required && (builtins.has(builtin) || (builtinModules.includes(builtin) && provides(library, builtin)));
+    const provided = required && (builtins.has(builtin) || (isBuiltin(builtin) && provides(library, builtin)));
     if (provided) {
       files.get(file)!.set(specifier, { builtin });
       builtins.add(builtin);
@@ -151,16 +155,17 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   if (esModules) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
   const parts = nodePartsOf(library, files);
   const entryKey = "./test.js";
+  const given = givenFiles([...files.keys()], root);
   return {
     ...known,
     script: {
       parts,
       whole: () => ({
-        files: { [entryKey]: commonJsProgram(library, files, start, root, parts) },
+        files: { [entryKey]: commonJsProgram(library, files, start, root, parts, given) },
         entryKey,
         projectResolutions: {},
       }),
-      onLibrary: () => programOnNodeLibrary(files, start, parts),
+      onLibrary: () => programOnNodeLibrary(files, start, parts, given),
     },
     unverified: [...new Set([...unverified, ...doubtsOf(library, known.sources, parts)])].filter(isUnseen(parts)),
   };

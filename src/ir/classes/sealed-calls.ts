@@ -22,10 +22,11 @@ import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
+import type { Access } from "./sealed-places.js";
 import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
-import { emitNullishTest } from "../control-flow/logical-select.js";
+import { throwIfNullish } from "./present-values.js";
 
 /** The types of a function's own body. */
 export interface SealedSignature {
@@ -115,6 +116,18 @@ export interface SealedCallSource {
   throwNotCallable(): IrValueId;
 }
 
+/** The value before the dot of a method call, once the [[Get]] of the method has thrown for undefined and null. */
+export function receiverOf(
+  access: Access,
+  { mayBeNullish }: Pick<SealedCall, "mayBeNullish">,
+  builder: IrFunctionBuilder,
+  { value, readMethod }: SealedCallSource,
+): IrValueId {
+  const receiver = value(access.expression);
+  if (!mayBeNullish) return receiver;
+  return throwIfNullish(builder, receiver, () => readMethod(spelledKey(access)!, receiver));
+}
+
 /** Lowers a call whose function is known, or gives undefined where it is not. */
 export type SealedCallLowering = (
   call: ts.CallExpression,
@@ -150,12 +163,7 @@ export function sealedCallLowering(
     const own = ownArguments.get(builder);
     if (!known || (known.args === "own" && !own)) return undefined;
     const { access } = known;
-    const receiver = access && source.value(access.expression);
-    if (known.mayBeNullish) {
-      const cond = emitNullishTest(builder, receiver!);
-      const then = builder.collectBodyInstrs(() => source.readMethod(spelledKey(access!)!, receiver!));
-      builder.emitIfStmt({ cond, then, else: [] });
-    }
+    const receiver = access && receiverOf(access, known, builder, source);
     const self = known.self && known.self === access?.expression ? receiver : known.self && source.value(known.self);
     const given = known.args === "own" ? own! : known.args.map(source.value);
     const run = ({ callable }: SealedTarget): IrValueId => runBody(builder, bodies.get(callable)!, self, given);
@@ -204,7 +212,10 @@ const callBody = (
   { result }: SealedSignature,
 ): IrValueId | null => builder.emitCall(target, args, result ? result.type : null);
 
-/** The entry of the function object: `this` and the arguments are dynamic values, and so is the result. */
+/**
+ * The entry of the function object: `this` is a dynamic value, and so are the result and the arguments, except where the
+ * contract of a declaration names the type of one.
+ */
 export function callFromEntry(
   builder: IrFunctionBuilder,
   body: IrFuncRef,
