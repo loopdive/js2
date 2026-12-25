@@ -31,6 +31,9 @@
   are still shortened on the default path.
 - Under WASI, `console.log("caught: " + e.message)` and other text that is known only
   at run time print the text instead of `[object]`.
+- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
+  waits, and an unhandled rejection prints its error and ends the program with exit
+  code 1. The program went on or ended silently.
 
 ## v0.72.0 - 2026-12-24
 
