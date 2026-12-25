@@ -43,7 +43,7 @@ export function generatorLoweringOption(nativeFrames: boolean): IrGeneratorLower
  * (#7850) GeneratorStart runs no body statement: the body runs on the first `next`. (#8038) It hands out the home of
  * the generator's own function object (`ownFunctionObject`), as OrdinaryCreateFromConstructor links each generator
  * object to its `prototype`. A generator whose binding holds no fixed function object (a written binding, a
- * declaration in a module graph) refuses by name.
+ * declaration in a module without an initializer) refuses by name.
  */
 export function generatorHome(ownFunctionObject: ModuleBindingGlobal | undefined, name: string): ModuleBindingGlobal {
   if (ownFunctionObject) return ownFunctionObject;
