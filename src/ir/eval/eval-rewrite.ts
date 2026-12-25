@@ -25,6 +25,8 @@ export interface EvalRewrite {
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
   readonly atScript: string[];
+  /** What each name is that a further Script declares: a script may repeat a `var` alone. */
+  readonly byScripts: Map<string, "var" | "lexical">;
 }
 
 export const newRewrite = (facts: InlineEvalFacts): EvalRewrite => ({
@@ -32,6 +34,7 @@ export const newRewrite = (facts: InlineEvalFacts): EvalRewrite => ({
   fresh: new Map(),
   declaring: new Set(),
   atScript: [],
+  byScripts: new Map(),
 });
 
 /** A call of a function at the script's start with the arrow function body `body`. */
@@ -39,4 +42,12 @@ export function runAtScriptStart({ atScript }: EvalRewrite, body: string): strin
   const name = `${WRITTEN_NAME_PREFIX}text_${atScript.length}`;
   atScript.push(`const ${name} = () => ${body}; `);
   return `${name}()`;
+}
+
+/** The name that holds what the built-in `path` (`Object.isExtensible`) was before the program's first statement. */
+export function heldBuiltin({ atScript }: EvalRewrite, path: string): string {
+  const held = `${WRITTEN_NAME_PREFIX}${path.replace(".", "_")}`;
+  const declaration = `const ${held} = ${path}; `;
+  if (!atScript.includes(declaration)) atScript.push(declaration);
+  return held;
 }

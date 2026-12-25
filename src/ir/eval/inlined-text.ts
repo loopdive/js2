@@ -18,7 +18,7 @@ import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
 import { placeNames, textMayName } from "./eval-name-places.js";
-import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
+import { type EvalRewrite, type InlineEvalFacts, heldBuiltin, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterParameter } from "./text-at-call.js";
@@ -38,14 +38,7 @@ export function inlinedText(
   const { script, text, direct } = site;
   const { facts, fresh, declaring } = rewrite;
   const isEval = kind !== "script";
-  if (!isValidEvalSite(site) || hasOtherMeaningInCaller(script.sourceFile)) return undefined;
-  if (
-    !direct &&
-    !script.bodyIsStrict &&
-    isStrictContext(call) &&
-    !meansTheSameStrict(call, site, facts.observesGlobalObject)
-  )
-    return undefined;
+  if (!meansTheSameInCaller(call, site, facts)) return undefined;
   const atScript = !direct && !(isEval && bindsTheSameAtCall(call, site, fresh));
   // An arrow function of the script has no lowering of `arguments`, an unbound name there.
   if (atScript && (!facts.isOnlyScript || textMayName(text, "arguments"))) return undefined;
@@ -53,8 +46,16 @@ export function inlinedText(
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
   const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript);
+  const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
-    places && declarationEdits(script, places, !atScript && callerBody(call) ? "globalThis" : "this", isEval);
+    places &&
+    declarationEdits(
+      script,
+      places,
+      !atScript && callerBody(call) ? "globalThis" : "this",
+      held,
+      facts.observesGlobalObject,
+    );
   if (!declarations) return undefined;
   const freshNames = [...places].filter(([, place]) => place === "fresh").map(([name]) => name);
   // The caller has its `var`s whatever the guess is worth.
@@ -68,6 +69,19 @@ export function inlinedText(
   if (!atScript) return expressions ?? `(() => ${run})()`;
   return runAtScriptStart(rewrite, run);
 }
+
+/** Whether the statements of `site` run as code of the caller as they do in a script of their own. */
+export const meansTheSameInCaller = (
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  { observesGlobalObject }: InlineEvalFacts,
+): boolean =>
+  isValidEvalSite(site) &&
+  !hasOtherMeaningInCaller(site.script.sourceFile) &&
+  (site.direct ||
+    site.script.bodyIsStrict ||
+    !isStrictContext(call) ||
+    meansTheSameStrict(call, site, observesGlobalObject));
 
 /** `(0, a, b)` for the text `a; b`. */
 const expressionsOf = ({ sourceFile, statements }: ParsedEvalScript): string =>

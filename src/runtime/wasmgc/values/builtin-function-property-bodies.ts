@@ -688,8 +688,7 @@ export function buildBuiltinFunctionExtensibility(
         { op: "i32.and" },
         { op: "i32.eqz" },
       ];
-  const guard = prevent ? abortIfUnmodelled(d, bag(d)) : requireOwnedExtensibility(d);
-  return { locals: [], body: [...guard, ...body] };
+  return { locals: [], body: [...requireOwnedExtensibility(d), ...body] };
 }
 /** Own data assignment only: 2 needs prototype [[Set]], 3 needs accessor invocation. */
 export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {

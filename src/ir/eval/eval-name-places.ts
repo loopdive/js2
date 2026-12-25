@@ -57,7 +57,7 @@ export function placeNames(
       ? "caller"
       : isGlobal
         ? !isHidden && "global"
-        : (!isSeen || namedOnlyAfter(owner, call, name)) && "fresh";
+        : (!isSeen || (namedOnlyAfter(owner, call, name) && !deletesName(owner))) && "fresh";
     if (!place) return undefined;
     places.set(name, place);
   }
@@ -84,23 +84,23 @@ const mayCreateGlobal = (script: ts.SourceFile, name: string): boolean =>
   !["hasOwnProperty", "propertyIsEnumerable", "call"].some((asked) => sourceWritesMemberNamed(script, asked));
 
 /**
- * Whether the function `owner` runs `call` once, before all of its code that names `name`: `call` is in a statement of
- * the body itself, outside every operand that may not run, and the name stands only after it, in no hoisted function.
+ * Whether the function or script `owner` runs `call` once, before all of its code that names `name`: `call` is in a
+ * statement of the body itself, outside every operand that may not run, and the name stands only after it, in no
+ * hoisted function.
  */
-function namedOnlyAfter(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
+export function namedOnlyAfter(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
   let statement: ts.Node = call;
   for (; !ts.isStatement(statement); statement = statement.parent)
     if (ts.isConditionalExpression(statement) || isShortCircuit(statement) || ts.isFunctionLike(statement))
       return false;
   if (!(ts.isExpressionStatement(statement) || ts.isVariableStatement(statement))) return false;
-  if (!ts.isBlock(statement.parent) || statement.parent.parent !== owner) return false;
+  if (statement.parent !== (ts.isSourceFile(owner) ? owner : (owner as ts.FunctionLikeDeclaration).body)) return false;
   const early = (node: ts.Node, hoisted: boolean): boolean => {
     if (node === call) return false;
     if (hoisted || node.pos < call.end) {
       if (ts.isIdentifier(node) && node.text === name) return !bindsBelow(node, owner);
       if (codeMayName(node, name)) return true;
     }
-    if (ts.isDeleteExpression(node) && deletesName(node)) return true;
     return ts.forEachChild(node, (child) => early(child, hoisted || ts.isFunctionDeclaration(node))) === true;
   };
   return ts.forEachChild(owner, (child) => early(child, false)) !== true;
@@ -180,12 +180,12 @@ const isBareDeclaration = (node: ts.Node): boolean =>
   ts.isVariableDeclaration(node) && !node.initializer && ts.isVariableStatement(node.parent.parent);
 
 /** Whether `node` is a string that names `name` and may run as code. */
-function codeMayName(node: ts.Node, name: string): boolean {
+export function codeMayName(node: ts.Node, name: string): boolean {
   const text = heldString(node);
   return text !== undefined && textMayName(text, name) && runsAsCode(node);
 }
 
-/** The string may be the text, or a part of it, of an `eval` or `Function` call: in one, or held by a variable. */
+/** The string may be the text, or a part of it, of a call of `eval`, `Function` or the test host's `evalScript`: in one, or held by a variable. */
 const runsAsCode = (node: ts.Node): boolean =>
   ts.findAncestor(
     node,
@@ -195,7 +195,8 @@ const runsAsCode = (node: ts.Node): boolean =>
   ) !== undefined;
 
 const namesDynamicCode = (node: ts.Node): boolean =>
-  (ts.isIdentifier(node) && DYNAMIC_CODE_NAMES.has(node.text)) || ts.forEachChild(node, namesDynamicCode) === true;
+  (ts.isIdentifier(node) && (DYNAMIC_CODE_NAMES.has(node.text) || node.text === "evalScript")) ||
+  ts.forEachChild(node, namesDynamicCode) === true;
 
 /** Whether the caller's variable environment binds `name` before the call. */
 function callerDeclares(owner: ts.Node, call: ts.CallExpression, name: string): boolean {

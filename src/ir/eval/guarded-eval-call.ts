@@ -12,14 +12,16 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
 const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 
+/** The end of the program, as at every string that reaches the realm's `eval` as a value. */
+export const ABORT = `${BUILT_IN}("")`;
+
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
- * the text whatever runs. Then the other call has no right scope, and the program aborts, as at every string that
- * reaches the realm's `eval` as a value.
+ * the text whatever runs. Then the other call has no right scope, and the program ends ({@link ABORT}).
  */
 export function guardedEvalCall(call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string {
   const args = call.arguments.map((argument) => argument.getText()).join(", ");
-  const other = declaresInCaller ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
+  const other = declaresInCaller ? ABORT : `${CALLEE}(${args})`;
   return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
 }
 
