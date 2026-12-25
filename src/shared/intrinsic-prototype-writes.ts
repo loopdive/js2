@@ -89,7 +89,7 @@ interface PrototypeUse {
   readonly computedStoreKeys: ts.Expression[];
   /** A member of an object which exists may be written, defined or removed under such a name. */
   unspelledChange: boolean;
-  /** Names read, written or called as a member: `x.k`, but for those of `objectIterationStatic`. */
+  /** Names a member access may spell: of `x.k`, but for those of `objectIterationStatic`, and every string's text. */
   readonly memberNames: Set<string>;
   /** `Object.keys`, `.values` or `.entries` is named, of an `Object` the file does not declare. */
   objectIterationStatic: boolean;
@@ -223,6 +223,15 @@ export function sourceMayWriteBindingUnseen(
   const use = prototypeUse(sourceFile);
   const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
   return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective || writes.has(name);
+}
+
+/**
+ * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
+ * not spell, or as a property of the global object, by a member of that name or a computed one.
+ */
+export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
+  const { memberNames, globalObjectEscapes } = prototypeUse(sourceFile);
+  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes || memberNames.has(name);
 }
 
 /**
@@ -411,9 +420,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (ofObject) found.objectIterationStatic = true;
         else found.memberNames.add(node.name.text);
       }
-      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
+      if (ts.isStringLiteralLike(node)) found.memberNames.add(node.text);
+      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node)))
         found.spelledNames.add(node.text);
-      }
       const created = createdFrom(node);
       if (created !== undefined) found.createPrototypes.push(created);
       const text = nameText(node);

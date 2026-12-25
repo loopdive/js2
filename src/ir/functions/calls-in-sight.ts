@@ -2,6 +2,9 @@
 /** (#8886, #8968, #9065) The functions all of whose calls the source spells, and what those pass for a parameter. */
 import { hasDynamicScope, identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { aliasedSymbol } from "../../shared/aliased-symbol.js";
+import { type AnnexBBlockFunction, annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
+import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
+import { sourceMayTakeScriptFunction } from "../../shared/intrinsic-prototype-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
@@ -22,13 +25,14 @@ export function callsInSight(
 ): CallsInSight {
   const calls = new Map<ts.Declaration, ts.CallExpression[]>();
   // A direct eval may call any function of its module.
-  if (sources.some(hasDynamicScope)) return calls;
+  if (sources.some((source) => hasDynamicScope(source) || hidesNameByBlockFunction(checker, source))) return calls;
   const names = new Set<string>();
   const areExportsNamed = entry !== undefined && !sources.some(readsWholeModule);
   for (const source of sources)
     for (const statement of source.statements) {
       if (ts.isImportDeclaration(statement)) renamedImports(statement).forEach((name) => names.add(name));
       if (!isClosedFunction(statement) || callReadsBinding(checker, statement)) continue;
+      if (!ts.isExternalModule(source) && !isClosedInScript(statement, sources)) continue;
       if (statement.modifiers?.length && (!areExportsNamed || source === entry)) continue;
       calls.set(statement, []);
       names.add(statement.name.text);
@@ -85,18 +89,46 @@ function renamedImports({ importClause }: ts.ImportDeclaration): readonly string
   return bindings.elements.filter(({ propertyName }) => propertyName).map(({ name }) => name.text);
 }
 
-/** A module's own function: no script global another script calls, and no entry but its parameters. */
+/** A function with no entry but its parameters. */
 function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
   return (
     ts.isFunctionDeclaration(statement) &&
     statement.name !== undefined &&
     statement.body !== undefined &&
-    ts.isExternalModule(statement.getSourceFile()) &&
     (statement.modifiers?.every(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) ?? true) &&
     statement.asteriskToken === undefined &&
     // The arguments behind a rest parameter are read by the entry's count, which every parameter then shares.
     !statement.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&
     !readsArguments(statement)
+  );
+}
+
+/**
+ * (#9417) A script's function is a property of the global object, too. In sloppy code one that reads its `this` is
+ * called through its value, and two of its parameters may have one name, which the checker takes for the first.
+ */
+function isClosedInScript(fn: NamedFunction, sources: readonly ts.SourceFile[]): boolean {
+  return (
+    !readsAmbientThisGlobal(fn) &&
+    new Set(fn.parameters.map(({ name }) => name.getText())).size === fn.parameters.length &&
+    !sources.some((source) => sourceMayTakeScriptFunction(source, fn.name.text))
+  );
+}
+
+/**
+ * (#9417) Whether a function in `root` has a `var` made by a function in a block (§B.3.2.1) that hides an outer name:
+ * `function f() { { function g() {} } return g; }` beside another `g`. The checker reads every file as strict code,
+ * where the name stays in the block, and takes the `g` that `f` returns for the outer one.
+ */
+function hidesNameByBlockFunction(checker: ts.TypeChecker, root: ts.Node): boolean {
+  if (ts.isSourceFile(root) && ts.isExternalModule(root)) return false;
+  const hidesOuter = ({ declaration, writesVar, varExists }: AnnexBBlockFunction): boolean =>
+    writesVar &&
+    !varExists &&
+    checker.resolveName(declaration.name.text, root, ts.SymbolFlags.Value, false) !== undefined;
+  return (
+    (ts.isFunctionLike(root) && annexBBlockFunctions(root).some(hidesOuter)) ||
+    forEachChild(root, (child) => hidesNameByBlockFunction(checker, child)) === true
   );
 }
 
