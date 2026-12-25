@@ -27,6 +27,7 @@ function genuine(strings = false, recursive = false): PreparedIrProgram {
   if (existing) return existing;
   // Recursive source is collected, not executed: its real call survives the
   // middle-end's small-function inliner, unlike the retained scalar fixture.
+  // A compact build does not unfold it (#9381).
   const files = recursive
     ? { "./entry.ts": "export function main(x: number): number { return main(x - 1); }" }
     : strings
@@ -35,7 +36,11 @@ function genuine(strings = false, recursive = false): PreparedIrProgram {
   const { packet } = sourcePacket(files);
   const policy = { target: "standalone", backend: "wasmgc", stringConst: { storage: "native" } } as const;
   const program = requireProgram(
-    prepareTypedIrProgram(packet, strings ? { ...typedOptions, policy, runtimePolicies: [policy] } : typedOptions),
+    prepareTypedIrProgram(packet, {
+      ...typedOptions,
+      controls: { ...typedOptions.controls, prefer: "compact" },
+      ...(strings && { policy, runtimePolicies: [policy] }),
+    }),
   );
   cache.set(key, program);
   return program;

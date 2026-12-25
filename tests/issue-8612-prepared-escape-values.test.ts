@@ -2,13 +2,14 @@
 //
 // (#8612) `escape` and `unescape` as values on the Prepared path. Their direct calls are
 // `tests/issue-8400-prepared-escape.test.ts`.
-import { runInNewContext } from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
+/** For a program that changes a global: Node runs it in a realm of its own. */
+const agreesInOwnRealm = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
 const ADD = `var out = "";
 function add(v) { out = out + v + ","; }`;
@@ -29,10 +30,9 @@ try { new escape("a"); } catch (e) { add(e instanceof TypeError); }
 try { functions[1]({ toString: function () { throw "thrown"; } }); } catch (e) { add(e); }`);
   }, 240_000);
 
-  // A bare name reads the intrinsic, so a program that changes the global's property must not go on (#8679).
-  it("a write of the global object's property is the named abort, not a wrong answer", async () => {
-    const source = 'var g = globalThis; g.escape = function (x) { return "mine"; }; escape("a b");';
-    const frame = await abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {}));
-    expect(frame).toContain("unmodelled:%GlobalObject%");
-  }, 240_000);
+  it(
+    "a write of the global object's property is what the name reads",
+    () => agrees(`var g = globalThis; g.escape = function (x) { return "mine"; }; var out = escape("a b");`),
+    240_000,
+  );
 });

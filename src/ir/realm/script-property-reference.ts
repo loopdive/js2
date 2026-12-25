@@ -8,7 +8,6 @@ import { isTypeofOperand, namesGlobalProperty } from "../bindings/identifier-rea
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
-import { memberReference } from "../dynamic/dynamic-member-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { CarrierReference } from "../lowering/reference-forms.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";

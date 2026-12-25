@@ -27,6 +27,7 @@ import {
 } from "../../../runtime/wasmgc/values/number-format-radix-bodies.js";
 import {
   buildIndexTextDefinition,
+  KEPT_INDEX_TEXTS,
   KEPT_INDEX_TEXT_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import {
@@ -137,7 +138,7 @@ function recipes(input: NativeNumberFormatResourceInput) {
       key: texts.global,
       role: ["number-format", "index-texts"],
       space: "global",
-      name: "__index_texts",
+      name: KEPT_INDEX_TEXTS,
       valueType: { kind: "ref", typeKey: texts.type },
       mutable: false,
     },
