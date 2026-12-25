@@ -22,7 +22,7 @@ import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
-  isObjectPrototypeMethod,
+  isObjectPrototypeName,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -1185,7 +1185,7 @@ function globalObjectKeys(
   const { stored: names = [], live: writtenNames = [], unseeded: replaceable = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const asked = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
-  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeMethod(key) && !asked.includes(key)))
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeName(key) && !asked.includes(key)))
     fail("a global-object property read names a global the realm holds");
   // (#8635) The storage of a whole runtime holds each global function, so a write of one that is not live aborts.
   const [live, unseeded] = whole ? [asked.filter((name) => !replaceable.includes(name)), []] : [asked, replaceable];

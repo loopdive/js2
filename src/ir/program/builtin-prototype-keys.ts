@@ -203,9 +203,13 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
-/** Whether a realm holds `name` of `Object.prototype` as a method, which its global object then answers to a bare name. */
-export const isObjectPrototypeMethod = (name: string): boolean =>
-  nativeObjectPrototypeMethod(name) !== undefined || objectPrototypeConversion(name) !== undefined;
+/** Whether `name` is a property of `Object.prototype` that a realm holds only with the Object family. */
+export const heldWithObjectFamily = (name: string): boolean =>
+  name === "constructor" || objectPrototypeConversion(name) !== undefined;
+
+/** Whether a realm holds `name` of `Object.prototype`, which its global object then answers to a bare name. */
+export const isObjectPrototypeName = (name: string): boolean =>
+  nativeObjectPrototypeMethod(name) !== undefined || heldWithObjectFamily(name);
 
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
