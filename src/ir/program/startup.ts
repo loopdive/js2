@@ -103,7 +103,7 @@ export interface IrModuleInitPlan {
   readonly readsUnstoredGlobalKey?: true;
   /**
    * (#8855) The initializer has a prologue, which no statement of the source asks for: it makes the source's function
-   * objects or installs the realm's built-in caller (`startup-prologues.ts`).
+   * objects, installs the realm's built-in caller or only owns template homes (`startup-prologues.ts`).
    */
   readonly prologue?: true;
   /**

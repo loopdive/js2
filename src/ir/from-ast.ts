@@ -151,7 +151,7 @@ import {
 } from "./realm/realm-static-call.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/math-method-table.js";
 import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
-import { lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
+import { callTemplateTag, lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { readsForHeadTdz, refuseForHeadWrite, forHeadShadowNames } from "./bindings/for-head-lexical.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
@@ -4444,14 +4444,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     const lit = expr as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
     return cx.builder.emitStringConst(lit.text);
   }
-  if (
-    ts.isTaggedTemplateExpression(expr) &&
-    functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    !cx.objectEnvironment
-  ) {
-    const value = lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
-    if (value !== undefined) return value;
-  }
+  if (ts.isTaggedTemplateExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
+    return lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
   if (ts.isTemplateExpression(expr)) {
     return lowerTemplateExpression(expr, cx);
   }
@@ -11910,8 +11904,12 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
 const referenceFormHost = (cx: LowerCtx): ReferenceFormHost => ({
   operand: (expr) => lowerDynamicStoreOperand(expr, cx),
   compound: (operand, operator, rhs, reference) => lowerCarrierCompound(operand, operator, rhs, reference, cx),
-  call: (expr, callee, thisValue) =>
-    functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
+  call: (expr, callee, thisValue) => {
+    const host = functionObjectLoweringHost(cx);
+    return ts.isCallExpression(expr)
+      ? functionObjects.lowerReceiverCall(expr, callee, thisValue, host)
+      : callTemplateTag(expr, callee, thisValue, cx.resolver?.templateHome?.(expr), host);
+  },
 });
 
 const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost & SuperReferenceHost => ({

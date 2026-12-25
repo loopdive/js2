@@ -113,6 +113,19 @@ it.each<[string, Readonly<Record<string, string>>, number]>([
     },
     11,
   ],
+  [
+    "(#9123) a module's tagged template, beside one that runs code",
+    {
+      "a.js": "export function g(tag) { return tag`x`; }",
+      "b.js": "export var n = [1, 2];",
+      "m.js": `import { g } from './a.js'; import { n } from './b.js'; function h(tag) { return tag\`x\`; }
+        export function run() {
+          var same = function (s) { return s; };
+          return (g(same) === g(same) ? 1 : 0) + (h(same) === h(same) ? 2 : 0) + (g(same) === h(same) ? 4 : 0) + n.length * 8;
+        }`,
+    },
+    19,
+  ],
 ])("%s", async (_label, files, answer) => expect(await run(files)).toBe(answer), SLOW);
 
 const LIBRARY = `const realm = globalThis;
