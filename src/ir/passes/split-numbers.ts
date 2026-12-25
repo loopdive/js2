@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { copiesInto, numberBoxes, numberJoins, numberSlots, type NumberJoin } from "../analysis/number-homes.js";
-import { isNumberReader, isNeedlessShortcut, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
+import { isNeedlessShortcut, isNumberReader, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -217,8 +217,13 @@ export function splitNumbers(fn: IrFunction): IrFunction {
   if (boxes.size === 0) return fn;
   const joins = numberJoins(fn, boxes);
   const slots = numberSlots(fn, (value) => boxes.has(value) || joins.has(value));
-  const tests = testedAsNumbers(fn, new Set(joins.keys()), copiesInto(slots));
-  for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
+  let tests: NumberTests;
+  let before: number;
+  do {
+    before = joins.size;
+    tests = testedAsNumbers(fn, new Set(joins.keys()), copiesInto(slots));
+    for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
+  } while (joins.size !== before);
   if (joins.size === 0 && slots.size === 0) return fn;
   return new NumberSplitter(fn, { boxes, joins, slots, tests }).apply(fn);
 }

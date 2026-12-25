@@ -20,8 +20,8 @@
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant, boxed or not, becomes an operand (N = 10 by
-//     default). (#9114) Nor is the call for any other value counted where a
-//     number test failed. The size budget below does count them.
+//     default). (#9114) Nor is an `if` counted that only calls for the
+//     general operation where a number test failed. The size budget below does count them.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -477,7 +477,7 @@ function inlineBody(
   return { ...body, operations, size, hasPredicate };
 }
 
-/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or a failed number test's call. */
+/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or as the choice between numbers and a call. */
 function freeOperations(): (instr: IrInstr) => boolean {
   const constants = new Set<IrValueId>();
   const numberTests = new Set<IrValueId>();

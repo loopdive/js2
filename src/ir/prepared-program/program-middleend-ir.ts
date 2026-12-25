@@ -102,9 +102,11 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const withoutBoxes = (fn: IrFunction) => (nativeNumbers ? forwardBoxedNumbers(splitNumbers(joinsInSlots(fn))) : fn);
+  /** The number passes, over what `prepare` makes of a function. */
+  const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction) =>
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
   const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
+    const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validate(clean);
   });
@@ -125,7 +127,7 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn);
+        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
         const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validate(next);
       }),

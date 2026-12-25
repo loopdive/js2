@@ -64,4 +64,11 @@ An agent with fresh context found no wrong result on either backend. Fixed after
 After the merge with main: 133 to 96 ms for the first program of the table, Acorn parses itself in the same 30 ms, navier-stokes
 keeps its module byte for byte.
 
+A second review after that merge, 380 more random functions without a difference, found:
+
+- A loop that compares without helpers was 20 % slower: the shortcut was dropped where one of the two variables stayed
+  whole in the end. The choice is now repeated until it no longer changes, and that program keeps its module.
+- 450 calls of such helpers in one loop take 15 s to compile, 3.6 before: `carryLocalReferenceFacts` takes time that grows
+  faster than the function, and the function is twice as large now. Not changed here.
+
 After the fixes 120 more random functions with such helpers agree with node for 44 argument pairs each (360 in all).
