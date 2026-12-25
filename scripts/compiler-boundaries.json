@@ -8878,6 +8878,11 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/shared/contracts/forced-misses.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/numeric-loop-index.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -5,6 +5,7 @@
  * `dynamic-function-methods.ts`), the visit of a possibly absent element and its copy, Set / DeletePropertyOrThrow with
  * `true` of an element, which (#8552) its index names, never a text key, and the Set of `length`.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -399,6 +400,7 @@ export function unlessRemovedByRealm(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
+  if (forcesMiss()) return ordinary(result);
   const [removed, missed] = [b.fresh(), b.fresh()];
   return [
     realmCall(remove, [call.receiver], removed),

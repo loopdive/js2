@@ -5448,63 +5448,6 @@ function templateSubstitutionToString(value: IrValueId, source: ts.Expression, c
   return asString;
 }
 
-/**
- * #5092 — the two arm families `typeof`'s runtime tag dispatch may test.
- *
- * (2026-08-28 review repair) These come from the mixed-conditional PROOF, not
- * from `checker.getTypeAtLocation` at the operand's syntactic location. The
- * checker reports the ASSERTED type there, so
- * `typeof ((c ? 7 : "s") as number | boolean)` compiled to a number-vs-BOOLEAN
- * dispatch and answered `"boolean"` on the string arm — a wrong answer, not a
- * demote. An assertion is not runtime evidence: this walk strips the erased
- * wrappers and follows a local `const` to its initializer (the provenance rule
- * `makeIrPrimitiveExpressionClassifier` already applies), then reads the arms
- * off the same proof the carrier's box tags were emitted from. `whenTrue` stays
- * first so the emitted `tag.test` interrogates the then-arm's honest tag. An
- * operand whose dynamic value is not backed by that proof returns null and
- * demotes exactly as before.
- */
-function exactDynamicPrimitiveTypeofFamilies(
-  expression: ts.Expression,
-  cx: LowerCtx,
-  seen: ReadonlySet<ts.VariableDeclaration> = new Set(),
-): readonly [IrPrimitiveExpressionFamily, IrPrimitiveExpressionFamily] | null {
-  if (!cx.checker) return null;
-  try {
-    const candidate = skipOuterExpressions(expression);
-    if (ts.isConditionalExpression(candidate)) {
-      const proof = proveMixedPrimitiveConditional(candidate, cx);
-      return proof === null ? null : [proof.whenTrue, proof.whenFalse];
-    }
-    if (!ts.isIdentifier(candidate)) return null;
-    const symbol = cx.checker.getSymbolAtLocation(candidate);
-    const declaration = [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])].find(
-      (node): node is ts.VariableDeclaration =>
-        node !== undefined && ts.isVariableDeclaration(node) && node.getSourceFile() === candidate.getSourceFile(),
-    );
-    if (declaration?.initializer === undefined || seen.has(declaration)) return null;
-    return exactDynamicPrimitiveTypeofFamilies(declaration.initializer, cx, new Set(seen).add(declaration));
-  } catch {
-    return null;
-  }
-}
-
-function lowerExactDynamicPrimitiveTypeof(
-  inner: IrValueId,
-  families: readonly [IrPrimitiveExpressionFamily, IrPrimitiveExpressionFamily],
-  cx: LowerCtx,
-): IrValueId {
-  const tagFor = (family: IrPrimitiveExpressionFamily) =>
-    family === "number" ? JS_TAG_IDS.NumberF64 : family === "boolean" ? JS_TAG_IDS.Boolean : JS_TAG_IDS.String;
-  const labelFor = (family: IrPrimitiveExpressionFamily): string => (family === "boolean" ? "boolean" : family);
-  return cx.builder.emitIfElseValue(
-    cx.builder.emitTagTest(inner, tagFor(families[0])),
-    () => cx.builder.emitStringConst(labelFor(families[0])),
-    () => cx.builder.emitStringConst(labelFor(families[1])),
-    { kind: "string" },
-  );
-}
-
 /** Lower `typeof <expr>`; a `void x` leaf is its f64 NaN sentinel under the value's hint, so it is split (#7361). */
 function lowerTypeOf(expr: ts.TypeOfExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
@@ -5539,7 +5482,7 @@ function lowerTypeOfVoidLeaves(operand: ts.Expression, cx: LowerCtx): IrValueId 
   return lowerConditionalBranches(e, cx, lowerTypeOfVoidLeaves, () => ({ kind: "string" }));
 }
 
-/** `typeof <operand>` by static fold (slice 1), or #5092's exact tag dispatch for a two-family dynamic carrier. */
+/** `typeof <operand>`: a constant where the type of the value is known, else a question to the value (#7104). */
 function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   // (#7106 S1b) `typeof <unshadowed ambient global>` is a constant tag: the selector's `ambientTypeofTag` proof.
   const ambientTag = globalTypeofTag(operand, cx);
@@ -5548,12 +5491,7 @@ function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const innerType = cx.builder.typeOf(inner);
   const tag = staticTypeOfFor(innerType);
   if (tag === null) {
-    if (innerType.kind === "dynamic") {
-      const families = exactDynamicPrimitiveTypeofFamilies(operand, cx);
-      if (families !== null) return lowerExactDynamicPrimitiveTypeof(inner, families, cx);
-      // #7104 — the general case: every partition through the lane's `__typeof`.
-      return cx.builder.emitDynTypeof(inner);
-    }
+    if (innerType.kind === "dynamic") return cx.builder.emitDynTypeof(inner);
     demoteToLegacy(
       "operand-coercion-unsupported",
       `ir/from-ast: typeof of non-static IrType (${describeIrType(innerType)}) is deferred (${cx.funcName})`,
