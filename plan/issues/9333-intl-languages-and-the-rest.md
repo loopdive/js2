@@ -38,8 +38,7 @@ And without a file of their own: `toLocaleString`, `localeCompare` and `toLocale
 
 1. **One compile.** A library is compiled for each program that names it: 12 to 74 s and up to 1.4 GB (#8873). Use the store of compiled
    libraries (#9263), so that the files of `intl402` share one. Measure before CI counts the folder.
-2. **Languages.** `third_party/formatjs/import-data.mjs` takes them already. A program gets the languages whose tags its source spells, English
-   always, and more by an option of the compiler. The patterns of dates are 300 KB for a language: pack them first.
+2. **Languages**: done with #9586. A program gets the languages whose tags its strings spell, English always.
 3. **`Segmenter`** on packed tables of the Unicode properties, beside `src/stdlib/intl`: done with #9519.
 4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles: done with #9517.
 5. **Agreement** of `Number.prototype.toLocaleString` and the others: they call the library where the program has it.
