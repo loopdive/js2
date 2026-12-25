@@ -4,7 +4,7 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource } from "./ir/realm-library/program-parts.js";
+import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -50,12 +50,17 @@ import {
   type PreparedPresentationFinalizationReceipt,
   type IrProgramPresentationResult,
   type IrProgramPresentationGap,
+  type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
-import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
-import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
+import { compileIrLibrary } from "./compiler/ir-program-driver.js";
+import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import {
+  preparedPipelineArtifacts,
+  preparedPresentationRequest,
+  type PreparedPipelineInput,
+} from "./compiler/prepared-pipeline-request.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
@@ -110,7 +115,7 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
+import { jsHostModeRemovedError, resolveCompileTargetProfile } from "./target-profile.js";
 import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
 import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
@@ -1173,18 +1178,17 @@ function runPipeline(input: PipelineInput): CompileResult {
   });
 }
 
-/**
- * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
- * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
- */
-export function runPreparedIrPipelinePresentation(
-  input: PipelineInput &
-    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
-      /** (#8894) The modules an `import()` of a single-source program may load. */
-      readonly importableModules?: readonly ts.SourceFile[];
-    },
-  unlowerableBodies?: AbortBodies,
-): PreparedIrPipelinePresentationResult {
+/** The checks of the sources, and what the prepared driver is asked for if they pass. */
+function preparedPipelineRequest(
+  input: PreparedPipelineInput,
+  unlowerableBodies: AbortBodies | undefined,
+):
+  | Extract<PreparedIrPipelinePresentationResult, { kind: "output-failed" }>
+  | {
+      readonly kind: "request";
+      readonly request: IrProgramPresentationRequest;
+      readonly targetProfile: ReturnType<typeof resolveCompileTargetProfile>;
+    } {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
   const { options, entryAst, multiAst, errors } = snapshot;
   const diagnostics = multiAst ?? {
@@ -1215,36 +1219,38 @@ export function runPreparedIrPipelinePresentation(
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
-  const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
-  const prepared = prepareIrProgramPresentation({
-    preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
-      // import and the sources of its literal dynamic-code sites.
-      sourceFiles: multiAst?.sourceFiles ?? [
-        entryAst.sourceFile,
-        ...snapshot.userSourceFiles.filter(isLibrarySource),
-        ...(snapshot.importableModules ?? []),
-        ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
-      ],
-      entrySource: entryAst.sourceFile,
-      checker: entryAst.checker,
-      policy: preparedPresentationPolicy(backendOptions.backend, target),
-      deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
-      unlowerableBodies,
-      literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
-    },
-    backendOptions,
-    output: {
-      errors,
-      options,
-      entryAst,
-      diagnosticAnchor: snapshot.diagnosticAnchor,
-      sourcesContent: snapshot.sourcesContent,
-      codegenOptions: Object.freeze({ link: snapshot.codegenOptions.link }),
-    },
-  });
+  const request = preparedPresentationRequest(snapshot, targetProfile, unlowerableBodies);
+  return { kind: "request", request, targetProfile };
+}
+
+/** (#8635) Compile the sources as a library, which `runPreparedIrPipelinePresentation` takes. */
+export function compilePreparedLibrary(input: PreparedPipelineInput) {
+  const prepared = preparedPipelineRequest(input, undefined);
+  if (prepared.kind !== "request") return prepared;
+  const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
+  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+}
+
+/**
+ * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
+ * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions. (#8635) `library`: what the
+ * program is on top of.
+ */
+export function runPreparedIrPipelinePresentation(
+  input: PreparedPipelineInput,
+  unlowerableBodies?: AbortBodies,
+  library?: CompiledLibrary,
+): PreparedIrPipelinePresentationResult {
+  if (library)
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+      markOnCompiledLibrary(source, library.globals);
+  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  if (requested.kind !== "request") return requested;
+  const { request, targetProfile } = requested;
+  const { options } = request.output;
+  if (library && options.emitWat !== false)
+    throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a program on a library has no text form");
+  const prepared = prepareIrProgramPresentation({ ...request, library: library?.prefix });
   if (prepared.kind !== "prepared-presentation") return prepared;
   const finalization: PreparedMixedFinalization | undefined = prepared.requiresDetachedFinalization
     ? { token: beginPreparedPresentationFinalization(prepared) }
@@ -1259,6 +1265,7 @@ export function runPreparedIrPipelinePresentation(
       emitWatOutput: options.emitWat !== false,
       emitSourceMap: options.sourceMap === true,
       relocatableObject: false,
+      library,
     },
     finalization,
     wit,
@@ -1278,37 +1285,6 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
-  };
-}
-
-/** Preserve produced artifact fields without inventing legacy route telemetry. */
-function preparedPipelineArtifacts(
-  result: CompileResult,
-): Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>["artifacts"] {
-  return {
-    binary: result.binary,
-    wat: result.wat,
-    dts: result.dts,
-    importsHelper: result.importsHelper,
-    success: result.success,
-    errors: result.errors,
-    stringPool: result.stringPool,
-    sourceMap: result.sourceMap,
-    imports: result.imports,
-    runtimeRecGroupFingerprint: result.runtimeRecGroupFingerprint,
-    targetProfile: result.targetProfile,
-    hostImportInventory: result.hostImportInventory,
-    hostImportSummary: result.hostImportSummary,
-    capabilityRequirements: result.capabilityRequirements,
-    capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
-    wit: result.wit,
-    hasMain: result.hasMain,
-    hasTopLevelStatements: result.hasTopLevelStatements,
-    exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
-    adapterManifest: result.adapterManifest,
-    explanation: result.explanation,
   };
 }
 
@@ -1336,12 +1312,14 @@ function finalizePipelineModule(
     emitSourceMap: boolean;
     /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
     relocatableObject: boolean;
+    /** (#8635) The library the module is on top of. Its own module is finished, so the last rewriting is left out. */
+    library?: CompiledLibrary;
   },
   finalization?: PreparedMixedFinalization,
   wit?: PreparedWitFinalization,
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
-  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject } = output;
+  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject, library } = output;
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
@@ -1421,8 +1399,11 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
-    if (relocatableObject) {
+    if (input.preparedStartup)
+      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
+    if (library) {
+      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));

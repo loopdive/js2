@@ -73,9 +73,12 @@ export function computeRecGroups(
   return planPhysicalTypeSection(indexPhysicalTypes(types), forcedGroups).groups.map(({ start, end }) => [start, end]);
 }
 
-/** Emit a complete Wasm binary from an IR module */
-export function emitBinary(mod: WasmModule): Uint8Array {
-  return emitBinaryInternal(mod, "plain").binary;
+/** How many entries of a module another one carries already (#8635). */
+export type ModuleStart = Readonly<Record<"types" | "functions" | "tags" | "globals" | "declaredFuncRefs", number>>;
+
+/** Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). */
+export function emitBinary(mod: WasmModule, start?: ModuleStart): Uint8Array {
+  return emitBinaryInternal(mod, "plain", start).binary;
 }
 
 /**
@@ -102,7 +105,11 @@ export function emitBinaryWithSourceMap(mod: WasmModule): EmitResult {
   return { binary, sourceMapEntries };
 }
 
-function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult & RelocatableEmitResult {
+function emitBinaryInternal(
+  mod: WasmModule,
+  encoding: BodyEncoding,
+  start?: ModuleStart,
+): EmitResult & RelocatableEmitResult {
   const relocations: CodeRelocation[] = [];
   try {
     setValidationCtx(readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod));
@@ -112,7 +119,7 @@ function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult
     const finalLayout = resolveLayout(mod);
     setIndexResolution({ layout: finalLayout, relocations: encoding === "relocatable" ? relocations : null });
     setInstrArrayEmitCache(null);
-    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain");
+    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain", start);
     return { ...emitted, relocations, layout: finalLayout };
   } finally {
     setValidationCtx(null);
@@ -123,7 +130,21 @@ function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult
 
 type UnguardedEmitResult = EmitResult & Pick<RelocatableEmitResult, "codeSectionIndex">;
 
-function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean): UnguardedEmitResult {
+/** The module without the entries before `start`. Types stay, because the groups of a type section need all of them. */
+const entriesAfter = (mod: WasmModule, start: ModuleStart): WasmModule => ({
+  ...mod,
+  functions: mod.functions.slice(start.functions),
+  tags: mod.tags.slice(start.tags),
+  globals: mod.globals.slice(start.globals),
+  declaredFuncRefs: mod.declaredFuncRefs.slice(start.declaredFuncRefs),
+});
+
+function emitBinaryWithSourceMapUnguarded(
+  whole: WasmModule,
+  recordBodies: boolean,
+  start: ModuleStart | undefined,
+): UnguardedEmitResult {
+  const mod = start ? entriesAfter(whole, start) : whole;
   const enc = new WasmEncoder();
   const sourceMapEntries: SourceMapEntry[] = [];
 
@@ -131,7 +152,7 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   enc.bytes([0x00, 0x61, 0x73, 0x6d]); // \0asm
   enc.bytes([0x01, 0x00, 0x00, 0x00]); // version 1
 
-  emitTypeSection(mod, enc);
+  emitTypeSection(mod, enc, start?.types ?? 0);
   emitImportSection(mod, enc);
   emitFunctionSection(mod, enc);
   emitTableSection(mod, enc);
@@ -144,13 +165,13 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean
   emitDataCountSection(mod, enc);
   const codeSectionIndex = emitCodeSection(mod, enc, recordBodies, sourceMapEntries);
   emitDataSection(mod, enc);
-  emitNameSection(mod, enc);
+  emitNameSection(whole, enc);
 
   return { binary: enc.finish(), sourceMapEntries, codeSectionIndex };
 }
 
-function emitTypeSection(mod: WasmModule, enc: WasmEncoder): void {
-  if (mod.types.length === 0) return;
+function emitTypeSection(mod: WasmModule, enc: WasmEncoder, first: number): void {
+  if (mod.types.length <= first) return;
   // Compute rec-group boundaries: any type with a forward reference (typeIdx > self)
   // must share a rec group with the referenced types so that WasmGC validation
   // accepts the cross-type reference. Without this, a class struct registered
@@ -162,7 +183,7 @@ function emitTypeSection(mod: WasmModule, enc: WasmEncoder): void {
     ? [[mod.canonicalRuntimeRecGroup.start, mod.canonicalRuntimeRecGroup.end] as const]
     : [];
   const table = indexPhysicalTypes(mod.types);
-  const { groups } = planPhysicalTypeSection(table, forcedGroups);
+  const groups = planPhysicalTypeSection(table, forcedGroups).groups.filter((group) => group.start >= first);
   enc.section(SECTION.type, (s) => {
     s.u32(groups.length);
     for (const { start, end, recursive } of groups) {
