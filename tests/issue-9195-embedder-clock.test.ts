@@ -34,7 +34,7 @@ describe.each(["standalone", "linear"] as const)("#9195 the embedder's clock on 
     expect(now!()).toBe(NOW);
     expect(text!()).toBe("2026-12-25T13:05:06.789Z");
     expect(year!()).toBe(2026);
-    time += 1000;
+    time += 1000.7;
     expect(now!()).toBe(NOW + 1000);
   });
 
@@ -49,11 +49,11 @@ describe.each(["standalone", "linear"] as const)("#9195 the embedder's clock on 
     expect(started!()).toBe(`at ${NOW}`);
   });
 
-  it("keeps a program closed that reads no clock", async () => {
-    const result = await build(
-      "const day = new Date(0); export function f(): number { return day.getTime(); }",
-      target,
-    );
+  it.each([
+    "const day = new Date(0); export function f(): number { return day.getTime(); }",
+    "let k = 0; function now() { return Date.now(); } if (k === 1) k = now(); export function f(): number { return k; }",
+  ])("keeps a program closed that reads no clock: %s", async (source) => {
+    const result = await build(source, target);
     expect(result.imports).toEqual([]);
     expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))).toEqual([]);
   });
