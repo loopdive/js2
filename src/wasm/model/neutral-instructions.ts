@@ -9,7 +9,16 @@
 // read the same way: `ref` is an object of a declared type, `externref` a JavaScript value, `anyref` any object.
 
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
-import type { BlockType, FuncHandle, Instr, LocalDef, Positioned, TryTableCatch, TypeHandle } from "./instructions.js";
+import type {
+  BlockType,
+  FuncHandle,
+  Instr,
+  LocalDef,
+  Positioned,
+  RareArm,
+  TryTableCatch,
+  TypeHandle,
+} from "./instructions.js";
 
 type GcOp =
   | `struct.${string}`
@@ -40,6 +49,7 @@ export interface Conditional<I> {
   blockType: BlockType;
   then: I[];
   else?: I[];
+  rare?: RareArm;
 }
 export interface TryTable<I> {
   op: "try_table";

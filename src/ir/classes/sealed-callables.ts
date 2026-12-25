@@ -19,7 +19,7 @@ import { isSuperCall } from "../objects/super-syntax.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
 /** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
-export type SealedFunction = (ts.FunctionExpression | ClassCode) & { readonly body: ts.Block };
+export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | ClassCode) & { readonly body: ts.Block };
 type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration;
 
 /** The code that a call or `new` of the function or class runs, or undefined for a class without a constructor. */
@@ -141,7 +141,7 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
  */
 function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
   return (
-    ((api.isFunctionExpression(fn) && !fn.name) || isClassCode(fn)) &&
+    (hasNoOwnScope(fn) || isClassCode(fn)) &&
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
     fn.parameters.every(
@@ -152,6 +152,10 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
     nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
   );
 }
+
+/** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
+const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
+  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
   (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
