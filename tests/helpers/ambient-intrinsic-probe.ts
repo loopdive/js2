@@ -5,6 +5,7 @@
 // post-claim error); and ask the admission predicate directly, against a real
 // checker with the lib loaded.
 
+import "../../scripts/lib/direct-path.mjs";
 import { expect } from "vitest";
 
 import { compile } from "../../src/index.js";

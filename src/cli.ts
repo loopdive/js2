@@ -84,8 +84,12 @@ Options:
                     aggregate/global escapes fall back, with explicit
                     __arena_reset/__arena_used exports retained). Linear target
                     only.
-  --ir              Compile on the IR path (#8980): fewer wrong answers, but it
-                    refuses some programs and its code can be slower. Off by default.
+  --no-ir           Use the legacy compiler. The default is the IR path (#9177),
+                    which stops with an error at what it does not support yet
+                    (--target wasi, --link, --wit, --utf8-storage, the web page,
+                    timers).
+  --ir              Compile a program on the IR path without what it does not
+                    support: that code throws when it is reached (#8980).
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -218,7 +222,7 @@ let emitWit = false;
 let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
-let ir = false;
+let ir: boolean | undefined;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -310,8 +314,8 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--utf8-storage") {
     utf8Storage = true;
-  } else if (arg === "--ir") {
-    ir = true;
+  } else if (arg === "--ir" || arg === "--no-ir") {
+    ir = arg === "--ir";
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -481,7 +485,7 @@ const compileOptions = {
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
-  ...(ir ? { ir: true } : {}),
+  ...(ir === undefined ? {} : { ir }),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),

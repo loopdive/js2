@@ -18,6 +18,7 @@ import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
@@ -57,7 +58,7 @@ export function optimizePreparedIrProgramIr(
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, beforeInlining, unrolled, afterInlining } = functionPasses(
+  const { hygiene, validateStep, beforeInlining, unrolled, afterInlining } = functionPasses(
     {
       standalone,
       nativeNumbers,
@@ -67,6 +68,8 @@ export function optimizePreparedIrProgramIr(
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
       verifyIntermediateAllocations,
+      // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+      validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
     },
     { allocations, counters, finished: new Set() },
   );
@@ -89,7 +92,7 @@ export function optimizePreparedIrProgramIr(
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
         const next = hygiene(withoutLocalRecords(fn));
-        return next === hygienic[index] ? next : validate(next);
+        return next === hygienic[index] ? next : validateStep(next);
       }),
     },
     allocations,

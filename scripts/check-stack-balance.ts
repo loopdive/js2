@@ -34,6 +34,7 @@
  * Corpus: every `.ts` file under `website/playground/examples/`
  * (excluding `.d.ts`) — the same corpus as `check:ir-fallbacks`.
  */
+import "./lib/direct-path.mjs";
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from "node:fs";
 import { join, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

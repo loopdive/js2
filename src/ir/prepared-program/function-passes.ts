@@ -56,6 +56,7 @@ export interface FunctionPassChoices {
   readonly batch: StringConcatManyPolicy["batch"];
   readonly verifyDominanceNaive: boolean;
   readonly verifyIntermediateAllocations: boolean;
+  readonly validatesSteps: boolean;
 }
 
 export function functionPasses(choices: FunctionPassChoices, state: StageState) {
@@ -72,16 +73,17 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     if (choices.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
+  const validateStep = (fn: IrFunction): IrFunction => (choices.validatesSteps ? validate(fn) : fn);
   const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
     hygiene,
-    validate,
+    validateStep,
     beforeInlining: stage("before inlining", (fn) => {
       const forwarded = nativeNumbers
         ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox")))
         : fn;
-      return validate(
+      return validateStep(
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
     }),
