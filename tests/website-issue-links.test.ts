@@ -75,7 +75,7 @@ describe("website issue links", () => {
 
     // Every id referenced by the standalone root-cause buckets must correspond
     // to a real plan/issues/<id>-*.md, or the viewer will 404 on it.
-    const reportBuilder = join(ROOT, "scripts", "build-test262-report.mjs");
+    const reportBuilder = join(ROOT, "scripts", "lib", "test262-legacy-root-causes.mjs");
     if (!existsSync(reportBuilder)) return;
     const ids = new Set<string>();
     for (const m of read(reportBuilder).matchAll(/issues:\s*\[([^\]]*)\]/g)) {

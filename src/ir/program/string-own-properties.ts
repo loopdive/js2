@@ -7,14 +7,14 @@
  * (`js.object.string-primitive-index`), which the own-property queries of a string share.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import type { OwnPropertyQuery } from "./own-property-guards.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { isStringObject, realmCall } from "./dynamic-realm-calls.js";
+import { isStringObject, namedKey, realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
+import { byLiteral } from "./string-operands.js";
 import { PAST_THE_END, positions, stringLength, type Positions } from "./string-positions.js";
 
 /**
@@ -23,9 +23,6 @@ import { PAST_THE_END, positions, stringLength, type Positions } from "./string-
  */
 export const isStringOwnKey = (kind: CarrierKind, name: string): boolean =>
   kind === "string" && (name === "length" || isArrayIndexKey(name));
-
-/** What an access the member access cannot answer for such a key (its delete) needs, which the realm lacks. */
-export const STRING_OWN_KEYS = "its own length and index properties";
 
 /** The read of the constant key `name` off the string `recv`; `absent` reads a key it does not own. */
 export function stringConstantRead(
@@ -122,6 +119,23 @@ export function stringIndexWrite(
   return [...instrs, b.branch(missing, absent, readOnly, result, b.carrier)];
 }
 
+/** (#9215) `owned` where the string `recv` owns the constant key `name`, else `absent`: Booleans, as a delete answers. */
+export function stringConstantDelete(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  name: string,
+  owned: Arm,
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  if (name === "length") return owned(result);
+  if (!isArrayIndexKey(name)) return absent(result);
+  const { key, instrs } = namedKey(b, name);
+  const { missing, instrs: read } = indexOfKey(b, instr, recv, key);
+  return [...instrs, ...read, b.branch(missing, absent, owned, result, BOOLEAN)];
+}
+
 /** Whether `object` is a String object that owns the index the property key `key` names, into the Boolean `result`. */
 export function stringObjectOwnsIndex(
   b: ChainBuilders,
@@ -138,26 +152,6 @@ export function stringObjectOwnsIndex(
   return [...instrs, b.branch(string, owns, (r) => [booleanConst(false, r)], result, BOOLEAN)];
 }
 
-/** `then` where the string `key` is `name`, else `other`. */
-export function onStringKey(
-  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic" | "branch">,
-  instr: IrInstr,
-  key: IrValueId,
-  name: string,
-  then: Arm,
-  other: Arm,
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  const [text, named, same] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    b.text(name, text),
-    carried(text, named),
-    b.intrinsic(instr, "js.value.strict_eq", [key, named], same),
-    b.branch(same, then, other, result, resultType),
-  ];
-}
-
 /** The read of `key`, a string, off the string `recv`: its `length`, its code unit at an index `key` names, else `absent`. */
 export function stringKeyRead(
   b: MemberAccessBuilders,
@@ -172,7 +166,7 @@ export function stringKeyRead(
     return [...instrs, b.branch(missing, absent, (s) => [carried(unit, s)], r, b.carrier)];
   };
   const length = (r: IrValueId) => stringConstantRead(b, instr, recv, "length", absent, r);
-  return onStringKey(b, instr, key, "length", length, index, result, b.carrier);
+  return byLiteral(b, instr, key, [["length", length]], index, b.carrier)(result);
 }
 
 /** The write under the string `key` to the string `recv`: `readOnly` where it owns the key, else `absent`. */
@@ -186,7 +180,7 @@ export function stringKeyWrite(
   result: IrValueId,
 ): IrInstr[] {
   const index: Arm = (r) => stringIndexWrite(b, instr, recv, key, readOnly, absent, r);
-  return onStringKey(b, instr, key, "length", readOnly, index, result, b.carrier);
+  return byLiteral(b, instr, key, [["length", readOnly]], index, b.carrier)(result);
 }
 
 /**
@@ -207,5 +201,5 @@ export function stringOwnsKey(b: ChainBuilders, instr: IrInstr, query: OwnProper
     );
   if (enumerable) return index(r);
   const length: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  return onStringKey(b, instr, key, "length", length, index, r, CARRIER);
+  return byLiteral(b, instr, key, [["length", length]], index, CARRIER)(r);
 }
