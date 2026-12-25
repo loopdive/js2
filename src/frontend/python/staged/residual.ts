@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The program that is left: what could not be done at compile time, in the typed Python that this frontend translates. */
 import type { PythonPosition } from "../diagnostics.js";
-import type { Expression, Node, Statement } from "../syntax.js";
+import type { Annotation, Expression, Node, Statement } from "../syntax.js";
 import type { Dynamic, Scalar } from "./values.js";
 
 type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
@@ -9,6 +9,8 @@ type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
 export class Residual {
   /** Where the evaluated program is. */
   position: PythonPosition = { line: 1, column: 1 };
+  /** The kernels that may be called. */
+  readonly kernels = new Set<string>();
   private block: Statement[] = [];
   /** The variables that already hold the value of an expression, in this block and those around it. */
   private known = new Map<string, Dynamic>();
@@ -57,7 +59,13 @@ export class Residual {
   /** A new variable with the value of `expression`. */
   hold<T extends Dynamic["type"]>(type: T, expression: Expression): Dynamic & { readonly type: T } {
     const variable = this.fresh(type);
-    this.assign(variable, expression);
+    const { position } = this;
+    const element = /^list\[(\w+)\]$/.exec(type)?.[1];
+    // An empty list does not say what it is a list of.
+    const annotation: Annotation | undefined = element
+      ? { kind: "list", element: { kind: "name", name: element, position }, position }
+      : undefined;
+    this.emit({ kind: "assign", target: this.of(variable), annotation, value: expression });
     return variable;
   }
 
@@ -101,7 +109,9 @@ export class Residual {
     const main = "main_program";
     const { block, position } = this;
     const returns = { kind: "none", position } as const;
+    const kernels = [...this.kernels].map((name) => ({ name, local: name, position }));
     return [
+      { kind: "from", module: "_kernels", names: kernels, position },
       ...[...this.tables.values()].map(
         ({ name, value }): Statement => ({
           kind: "assign",

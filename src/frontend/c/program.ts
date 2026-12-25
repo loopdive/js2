@@ -9,6 +9,7 @@ import { CModule, type HostStub } from "./module.js";
 import { parseC } from "./parser.js";
 import { type CSource, type FindInclude, preprocess } from "./preprocessor.js";
 import type { DataSegment } from "./static-data.js";
+import type { TranslationUnit } from "./syntax.js";
 
 export interface CProgramOptions {
   /** Reads the files that the program includes with `#include "name"`. */
@@ -28,17 +29,22 @@ export interface CProgram {
 
 const START = "<start>";
 
-export function cProgram(source: CSource, { include, defines = {} }: CProgramOptions = {}): CProgram {
+/** The syntax of the program and of the library behind it. */
+export function cUnits(source: CSource, { include, defines = {} }: CProgramOptions = {}): readonly TranslationUnit[] {
   const find: FindInclude = (name, from) => {
     const own = from === undefined ? undefined : include?.(name, from);
     const text = HEADERS.get(name);
     return own ?? (text === undefined ? undefined : { name: `<${name}>`, text });
   };
   const unitOf = (file: CSource) => parseC(preprocess(file, find, defines), file.name);
+  return [unitOf(source), unitOf({ name: "<library>", text: LIBRARY })];
+}
+
+export function cProgram(source: CSource, options?: CProgramOptions): CProgram {
   const { name: fileName } = source;
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
   const allocations = new AllocSiteRegistry();
-  const module = new CModule([unitOf(source), unitOf({ name: "<library>", text: LIBRARY })], {
+  const module = new CModule(cUnits(source, options), {
     sourceId,
     start: { unitId: sourceUnitId(sourceId, "module-init", 0), name: START },
     allocations,

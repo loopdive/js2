@@ -26,7 +26,8 @@ def linear(input, weight, bias=None):
 def embedding(input, weight):
     count, size = weight.shape
     made = _empty((*input.shape, size))
-    _k.embedding(made._address, input.contiguous()._address, weight.contiguous()._address, input.numel(), count, size)
+    if _k.embedding(made._address, input.contiguous()._address, weight.contiguous()._address, input.numel(), count, size) == 0:
+        raise IndexError("index out of range in self")
     return made
 
 
@@ -67,7 +68,8 @@ def dropout(input, p=0.5, training=True, inplace=False):
 def cross_entropy(input, target, ignore_index=-100):
     rows, classes = input.shape
     made = _empty(())
-    _k.cross_entropy(made._address, input.contiguous()._address, target.contiguous()._address, rows, classes, ignore_index)
+    if _k.cross_entropy(made._address, input.contiguous()._address, target.contiguous()._address, rows, classes, ignore_index) == 0:
+        raise IndexError("Target is out of bounds.")
     return made
 
 

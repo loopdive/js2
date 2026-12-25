@@ -150,8 +150,8 @@ export interface Foreign {
 
 export interface FunctionDefinition extends Node {
   readonly kind: "function";
-  /** Its code is no Python, and `body` is empty. */
-  readonly foreign?: Foreign;
+  /** Its code is no Python, and `body` is empty. A kernel is C code of the frontend itself. */
+  readonly foreign?: Foreign | "kernel";
   readonly name: string;
   readonly parameters: readonly Parameter[];
   readonly returns: Annotation | undefined;
