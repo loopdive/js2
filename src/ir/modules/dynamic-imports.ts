@@ -6,6 +6,7 @@
  * A module that only `import()` reaches is `deferred`: startup does not run it, the first import of it does
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
  */
+import { type ImportCall, importPhase, type ImportPhase, isImportExpression } from "../../shared/import-calls.js";
 import { moduleFile } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { requestedType } from "../../shared/requested-module.js";
@@ -14,11 +15,6 @@ import { isLibrarySource } from "../realm-library/program-parts.js";
 import { evaluationOrder } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
-
-export type ImportCall = ts.CallExpression & { readonly expression: ts.ImportExpression };
-
-const isImportExpression = (node: ts.Node): node is ImportCall =>
-  ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
 
 /** (#9094) What `node` stands for, if it is the call a rewrite writes for something the compiler does not give. */
 export function unsupportedUseAt(node: ts.Node): string | undefined {
@@ -36,18 +32,19 @@ export interface ImportTarget {
   readonly specifiers: readonly string[];
 }
 
-/** The `import()` calls of one source. */
+/** The `import()` calls of one source in one phase. */
 export interface ImportSites {
+  /** The modules they answer the namespace of. */
   readonly targets: readonly ImportTarget[];
-  /** (#9089) The modules a computed specifier may name and cannot load (`foreignModules`). */
+  /** The modules they may name and cannot load: (#9089) `foreignModules`, (#9323) or all in a phase before evaluation. */
   readonly unloadable: readonly ImportTarget[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
 }
 
 export interface DynamicImports {
-  /** The calls of each source that has some. */
-  readonly sitesOf: ReadonlyMap<ts.SourceFile, ImportSites>;
+  /** The calls of each source that has some, by their phase. */
+  readonly sitesOf: ReadonlyMap<ts.SourceFile, ReadonlyMap<ImportPhase, ImportSites>>;
   /** Each module an `import()` answers the namespace of or evaluates: its namespace object holds its state. */
   readonly importable: ReadonlySet<ts.SourceFile>;
   /** The modules startup does not run, which are those the entry does not request. */
@@ -86,19 +83,29 @@ export function programDynamicImports({
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
-  const named = new Map([...calls].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]));
+  const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
+  const named = new Map(
+    [...evaluating].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]),
+  );
   const imported = new Set([...named.values()].flatMap((specifiers) => [...specifiers.keys()]));
-  const sitesOf = new Map<ts.SourceFile, ImportSites>();
-  for (const [source, held] of calls)
-    if (held.length > 0) {
+  const sitesOf = new Map<ts.SourceFile, Map<ImportPhase, ImportSites>>();
+  for (const [source, all] of calls) {
+    if (all.length === 0) continue;
+    const phases = new Map<ImportPhase, ImportSites>();
+    const add = (phase: ImportPhase, find: (held: readonly ImportCall[]) => Omit<ImportSites, "takeOptions">): void => {
+      const held = inPhase(all, phase);
+      if (held.length === 0) return;
+      phases.set(phase, { ...find(held), takeOptions: held.some(({ arguments: { length } }) => length > 1) });
+    };
+    add("evaluation", (held) => {
       const specifiers = named.get(source)!;
       const unloadable = held.some(isComputed) ? foreignModules(source, specifiers, modules, imported) : [];
-      sitesOf.set(source, {
-        targets: [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] })),
-        unloadable,
-        takeOptions: held.some(({ arguments: { length } }) => length > 1),
-      });
-    }
+      return { targets: targetsOf(specifiers), unloadable };
+    });
+    for (const phase of ["defer", "source"] as const)
+      add(phase, (held) => ({ targets: [], unloadable: targetsOf(spelledModules(source, held, modules, moduleOf)) }));
+    sitesOf.set(source, phases);
+  }
 
   const requests = moduleRequests(checker);
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
@@ -140,6 +147,12 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
 
 /** Each module and the specifiers that name it in one source. */
 type NamedModules = Map<ts.SourceFile, Set<string>>;
+
+const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): readonly ImportCall[] =>
+  calls.filter((call) => importPhase(call) === phase);
+
+const targetsOf = (named: NamedModules): readonly ImportTarget[] =>
+  [...named].map(([module, names]) => ({ module, specifiers: [...names] }));
 
 const isComputed = ({ arguments: [specifier] }: ImportCall): boolean =>
   !specifier || !ts.isStringLiteralLike(specifier);
@@ -193,6 +206,21 @@ function foreignModules(
   return modules
     .filter((module) => !imported.has(module))
     .map((module) => ({ module, specifiers: [spelledFrom(source, module)] }));
+}
+
+/**
+ * (#9323) Every module by its path from `source`, and as a literal of `held` names it. TypeScript resolves the specifier
+ * of no `import.source()`, so its module is found by the path.
+ */
+function spelledModules(
+  source: ts.SourceFile,
+  held: readonly ImportCall[],
+  modules: readonly ts.SourceFile[],
+  moduleOf: ModuleOf,
+): NamedModules {
+  const named = namedModules(source, held, modules, moduleOf);
+  for (const module of modules) addName(named, module, spelledFrom(source, module));
+  return named;
 }
 
 const spelledFrom = (source: ts.SourceFile, module: ts.SourceFile): string =>

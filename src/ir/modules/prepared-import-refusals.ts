@@ -34,6 +34,7 @@ import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { importPhase } from "../../shared/import-calls.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
@@ -315,6 +316,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     else if (isImportCall(node))
       imports.sitesOf
         .get(node.getSourceFile())
+        ?.get(importPhase(node))
         ?.targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)])
         .forEach((module) => readsNamespace(node, module));
     else if (ts.isPropertyAccessExpression(node)) {
