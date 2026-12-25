@@ -18,17 +18,12 @@ import { F64, booleanOf } from "./dynamic-value-types.js";
 
 /**
  * The method `kind` of the prototype whose receiver step `elementsOf` gives (ToObject, or ValidateTypedArray):
- * CreateArrayIterator (§23.1.5.1) of the object it answers. A String receiver is the run-time abort: the realm reads
- * no String object's indices through [[Get]].
+ * CreateArrayIterator (§23.1.5.1) of the object it answers.
  */
 export const arrayIteratorMethod =
   (kind: IterationKind, elementsOf: ElementsOf): Algorithm =>
   (b, call, result) =>
-    elementsOf(b, call, kind).receive(
-      (object) => (r) => createArrayIterator(b, object, kind, r),
-      result,
-      (r) => b.abort(call.instr, `Array.prototype.${kind} of a String`, r),
-    );
+    elementsOf(b, call, kind).receive((object) => (r) => createArrayIterator(b, object, kind, r), result);
 
 /** CreateArrayIterator(`object`, `kind`) (§23.1.5.1) into `result`. */
 export const createArrayIterator = (

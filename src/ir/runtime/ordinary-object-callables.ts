@@ -29,6 +29,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 const EXTERNAL: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 const FLAGS: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+const STRING: IrType = Object.freeze({ kind: "string" });
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
 function declaration(
@@ -453,6 +454,20 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7692) Whether a member the realm left out would answer the access (`UNHELD_ACCESS`, the selector) of a key
   // before any property the receiver's chain holds.
   "js.object.unheld": declaration("js.object.unheld", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
+  // (#9190) Whether a read of a string key reaches what the language, not the program, put there.
+  "js.object.finds-built-in": declaration("js.object.finds-built-in", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#9315) As arrays: every object and function that the realm holds but the global object, and the own keys that one
+  // of them has. `Reflect.ownKeys` refuses one whose other keys the program does not name.
+  "js.object.built-ins": declaration("js.object.built-ins", [], [EXTERNAL]),
+  "js.object.built-in-keys": declaration("js.object.built-in-keys", [EXTERNAL], [EXTERNAL]),
+  // (#9315) The prototype a built-in stores: null also where the realm does not know it. It changes with the prototype.
+  "js.object.built-in-link": declaration("js.object.built-in-link", [EXTERNAL], [EXTERNAL]),
+  // (#9262) Freeze them. (#9315) The flag: leave the global object as it is.
+  "js.object.freeze-built-ins": declaration("js.object.freeze-built-ins", [BOOLEAN], []),
+  // (#9315) Give an object that is no proxy the mark of `harden`, or take it. Answers whether it had the mark.
+  "js.object.harden-mark": declaration("js.object.harden-mark", [EXTERNAL, BOOLEAN], [BOOLEAN]),
+  // (#9262) Whether that made the own property of the key read-only: then another object may still have its own.
+  "js.object.may-override": declaration("js.object.may-override", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7561) A new wrapper of the already converted primitive, for the wrapper constructor `selector` (its index in
   // `NATIVE_WRAPPER_CONSTRUCTORS`); and what the realm answers of a wrapper (`WRAPPER_DATA`): an object's primitive
   // data, or thisXValue where the method is a held wrapper prototype's `valueOf` / `toString`.
@@ -575,7 +590,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
     [],
   ),
-  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
+  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [STRING, I32], [FLAGS]),
+  // (#9133) What the read consists of (`read-flat-strings.ts`): is the string flat, the flat one with its characters,
+  // and the unit of a flat string at one of its indices.
+  "js.object.string-is-flat": declaration("js.object.string-is-flat", [STRING], [BOOLEAN]),
+  "js.object.string-flatten": declaration("js.object.string-flatten", [STRING], [STRING]),
+  "js.object.flat-string-unit": declaration("js.object.flat-string-unit", [STRING, I32], [I32]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   "js.object.string-primitive-index": declaration("js.object.string-primitive-index", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
@@ -656,6 +676,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
+  // (#8903) Whether every code unit of a string is below a limit.
+  "js.object.string-normalized-below": declaration("js.object.string-normalized-below", [EXTERNAL, I32], [BOOLEAN]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
   // (#8920) The environment's time (`host-time.ts`).

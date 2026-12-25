@@ -122,14 +122,9 @@ export class LiveHeap {
   #fields(type: number): readonly Reference[] {
     let references = this.#references.get(type);
     if (!references) {
-      const { fields } = this.#layouts.record(type);
-      references = this.#types
-        .record(type)
-        .fields.flatMap(({ type: field }, index) =>
-          this.#types.isReference(field)
-            ? [{ offset: fields[index]!.offset, isValue: this.#types.isValue(field) }]
-            : [],
-        );
+      references = this.#layouts
+        .references(type)
+        .map(({ type: field, at }) => ({ offset: at.offset, isValue: this.#types.isValue(field) }));
       this.#references.set(type, references);
     }
     return references;

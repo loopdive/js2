@@ -135,5 +135,9 @@ describeVectorPrograms(
       "4",
       "8",
     ),
+    "one a function reads where a loop left a hole": calls(
+      `const d = new Array(n); for (let i = 1; i < n; i++) d[i] = i; return g(d); }\nfunction g(d) { let r = 0; for (let i = 0; i < d.length; i++) { const t = d[i]; r = r * 3 + (t === undefined ? 1 : t); } return r;`,
+      "6",
+    ),
   },
 );

@@ -162,9 +162,9 @@ function proofFor(
     if (!ts.isVariableStatement(statement)) return false;
     const { declarations } = statement.declarationList;
     const measured = changesOf(length)?.find((change) => change.kind === "measures");
-    if (!measured || !declarations.includes(length.declaration)) return false;
-    if (declarations.slice(declarations.indexOf(length.declaration)).some((each) => isChangedIn(each, claim)))
-      return false;
+    const at = declarations.findIndex((each) => each === length.declaration);
+    if (!measured || at < 0) return false;
+    if (declarations.slice(at).some((each) => isChangedIn(each, claim))) return false;
     if (claim.kind === "integer") return program.quantityOf(measured.size) === claim.variable;
     const { least, greatest, slack } = claim;
     const { holds } = operandOf(measured.size, measured.node);

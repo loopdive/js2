@@ -57,6 +57,8 @@ array of the realm does not. And it starts with holes, which a vector holds as N
 - A call in the loop that throws ends it early. Then the memory was taken for nothing, and an array of some hundred
   million elements traps.
 - A short array of which hardly any element is used costs its whole size, as it does in V8.
+- In a JavaScript file an array that is passed to a function keeps the hash table: TypeScript says `any[]`, and
+  `element-locals.ts` follows an array only inside its function. The same is true of `new Array(n).fill(0)`.
 - An allocation for `n + 1` elements does not say that `n` is an integer.
 
 ## Results
