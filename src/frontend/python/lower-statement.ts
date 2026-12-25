@@ -11,7 +11,7 @@ import { refuse } from "./diagnostics.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
-import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
+import type { Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
 import { targetOf, targetType } from "./targets.js";
 import { textOf } from "./texts.js";
 import { F64, I32, isList } from "./types.js";
@@ -128,10 +128,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   raise: (body, { error }) => {
     const { builder } = body;
-    const text = raisedText(body, error);
-    const length = textOf(body, text.length ?? lengthOf(body, text, error), error);
-    writeText(body, joined(body, [text.id, builder.emitStringConst(RAISED_MARK), length]).id);
-    builder.emitThrow(builder.emitCoerceToExternref(text.id));
+    const raised = raisedError(body, error);
+    const { raise } = body.module;
+    if (raise) raise(builder, raised.name, raised.message.id);
+    const thrown = raise ? raised.message : reported(body, raised, error);
+    builder.emitThrow(builder.emitCoerceToExternref(thrown.id));
     body.bound = undefined;
   },
   break: (body, at) => {
@@ -243,22 +244,38 @@ function forRange(body: PythonBody, statement: StatementOf<"for">, call: Express
   });
 }
 
-/** `ValueError: what is wrong`, as Python's own report ends; without the colon if there is no text. */
-function raisedText(body: PythonBody, error: Expression): PythonValue & { readonly length?: PythonValue } {
+interface RaisedError {
+  readonly name: string;
+  readonly message: PythonValue;
+  /** The message, if it is a constant. */
+  readonly constant?: string;
+}
+
+function raisedError(body: PythonBody, error: Expression): RaisedError {
   const [callee, args, keywords] = error.kind === "call" ? [error.callee, error.args, error.keywords] : [error, [], []];
   if (callee.kind !== "name" || !EXCEPTIONS.has(callee.name) || isOwnName(body, callee.name))
     return refuse("only a built-in exception can be raised", error);
   if (args.length > 1 || keywords.length) refuse("an exception takes one text", error);
+  const { name } = callee;
+  const given = args[0] ?? { kind: "str", value: "", position: error.position };
+  const message = lowerAs(body, given, "str", "the text of an exception");
+  return given.kind === "str" ? { name, message, constant: given.value } : { name, message };
+}
+
+/**
+ * Write what tells the host that an exception ends the program, and answer its text: `ValueError: what is wrong`, as
+ * Python's own report ends, without the colon if there is no message.
+ */
+function reported(body: PythonBody, { name, message, constant }: RaisedError, at: Node): PythonValue {
   const { builder } = body;
-  const [given] = args;
-  if (!given || given.kind === "str") {
-    const text = given?.value ? `${callee.name}: ${given.value}` : callee.name;
-    return {
-      ...lowerExpression(body, { kind: "str", value: text, position: error.position }),
-      length: intConstant(body, text.length),
-    };
-  }
-  const text = lowerAs(body, given, "str", "the text of an exception");
-  const full = (): IrValueId => joined(body, [builder.emitStringConst(`${callee.name}: `), text.id]).id;
-  return body.choose("str", truth(body, text), full, () => builder.emitStringConst(callee.name));
+  const alone = (): IrValueId => builder.emitStringConst(name);
+  const full = (): IrValueId => joined(body, [builder.emitStringConst(`${name}: `), message.id]).id;
+  const known = constant === undefined ? undefined : constant ? `${name}: ${constant}` : name;
+  const text: PythonValue =
+    known === undefined
+      ? body.choose("str", truth(body, message), full, alone)
+      : { type: "str", id: builder.emitStringConst(known) };
+  const length = known === undefined ? lengthOf(body, text, at) : intConstant(body, known.length);
+  writeText(body, joined(body, [text.id, builder.emitStringConst(RAISED_MARK), textOf(body, length, at)]).id);
+  return text;
 }

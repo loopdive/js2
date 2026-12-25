@@ -11,7 +11,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { refuse } from "./diagnostics.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
-import { ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+import { EXTERNREF, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
 
 /** The special methods whose meaning this frontend knows, and what they return. */
 const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
@@ -19,6 +19,9 @@ const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__str__", "str"],
   ["__repr__", "str"],
 ]);
+
+/** The field for `InstanceType.addHolder`. */
+export const HOLDER = "[[holder]]";
 
 export class InstanceType extends ReferenceType {
   /** An instance or None, which is the null reference: CPython does not check an annotation, so every value can be None. */
@@ -48,6 +51,15 @@ export class InstanceType extends ReferenceType {
       constructorParams: this.contents,
     };
     this.present = { kind: "class", shape };
+  }
+
+  /**
+   * Give the instances a place for the object that stands for them in JavaScript, which is null at first. Python has no
+   * name for it.
+   */
+  addHolder(): void {
+    this.layout.push({ name: HOLDER, type: EXTERNREF });
+    this.contents.push(EXTERNREF);
   }
 
   get fieldNames(): Iterable<string> {

@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { prepareIrProgramSources, captureTypedIrProgramInput, type IrProgramSourceInput } from "./program-source.js";
+import {
+  prepareIrProgramSources,
+  captureTypedIrProgramInput,
+  type IrProgramSourceInput,
+  type IrProgramSourcePreparation,
+} from "./program-source.js";
 import { resolveIrPreparationControlsFromEnv } from "./program-middleend.js";
 import { createGvnCounters } from "../passes/gvn-core.js";
 import { recordLegacyGvnCountersOnce } from "../passes/gvn.js";
@@ -20,6 +25,8 @@ export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
   /** (#9174) Runs once every source is lowered: `unlowerableBodies` is complete. It may throw to end the compile here. */
   readonly onSourcesLowered?: () => void;
+  /** (#9504) Adds code of another source language to the lowered sources, before anything looks at the whole program. */
+  readonly joinSources?: (sources: IrProgramSourcePreparation) => IrProgramSourcePreparation;
   readonly inlineProfile?: {
     readonly profile: CallTargetProfile;
     readonly hashesByFile: ReadonlyMap<string, string>;
@@ -65,9 +72,10 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "invalid-prepared-data",
       "native string output projection cannot request a runtime projection outside the standalone target",
     );
-  const source = prepareIrProgramSources(input);
-  if (source.kind !== "prepared") return source;
+  const sources = prepareIrProgramSources(input);
+  if (sources.kind !== "prepared") return sources;
   input.onSourcesLowered?.();
+  const source = input.joinSources?.(sources) ?? sources;
   const regexp =
     input.policy.target === "standalone" && input.policy.stringConst?.storage === "native"
       ? realizeRegExpLiteralCalls(source.ir.functions, source.allocations)

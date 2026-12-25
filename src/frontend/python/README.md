@@ -69,6 +69,30 @@ Not supported: inheritance, other special methods, class variables, properties,
 decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
 
+## Importing a Python file into TypeScript
+
+```ts
+import { mean, Point } from "./stats.py";
+```
+
+Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
+file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
+TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+
+| Python | TypeScript | At the border |
+| --- | --- | --- |
+| `int`, `float` | `number` | an `int` has to be a whole number up to ±(2^53 − 1) |
+| `bool`, `str` | `boolean`, `string` | a string with characters beyond U+FFFF is refused |
+| `list[T]` | `T[]` | copied: a change on one side does not reach the other |
+| a class | a class | the same object on both sides; fields are accessors |
+| `None` | `null` | `undefined` means None too |
+| an exception | an `Error` | with Python's name and message |
+
+A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started,
+unless a function changes it (`global`); names with `_` in front are not exported. The `name` of an imported function or
+class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method. Not
+supported yet: keyword arguments, callbacks, and using TypeScript from Python.
+
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
@@ -76,5 +100,7 @@ generators, slices, and everything else.
 `containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
 `builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
 `module.ts`; types: `types.ts`,
-`classes.ts`) → `program.ts`, the whole program.
+`classes.ts`) → `code.ts`, the code of one
+module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
+TypeScript side), `entries.ts` (what that side calls), `join.ts` (both in one program).
 `src/compiler/python-program.ts` compiles and runs it.

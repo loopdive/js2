@@ -126,6 +126,19 @@ def _list_text(items: list[T]) -> str:
         place += 1
     return text + "]"
 
+def _new_list() -> list[T]:
+    items: list[T] = []
+    return items
+
+def _add(items: list[T], item: T) -> None:
+    items.append(item)
+
+def _count(items: list[T]) -> int:
+    return len(items)
+
+def _item(items: list[T], place: int) -> T:
+    return items[place]
+
 def _repeated(items: list[T], count: int) -> list[T]:
     result: list[T] = []
     length = len(items)

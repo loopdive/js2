@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names a module defines: its functions, its classes and its variables. */
+import type { IrFunctionBuilder } from "../../ir/builder.js";
+import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
@@ -35,6 +37,11 @@ export interface ModuleVariable {
 
 /** Who gives functions, classes and variables their place in the program. */
 export interface ModuleStorage {
+  /**
+   * Throw the exception `name` in the way of the program around the Python code; `message` is a string. Without it an
+   * exception ends the program.
+   */
+  readonly raise: ((builder: IrFunctionBuilder, name: string, message: IrValueId) => void) | undefined;
   functionRef(signature: FunctionSignature): IrFuncRef;
   /** The function that makes an instance and runs `__init__` on it. */
   constructorRef(type: InstanceType): IrFuncRef;
@@ -120,6 +127,10 @@ export class PythonModule {
     return this.storage.constructorRef(type);
   }
 
+  get raise(): ModuleStorage["raise"] {
+    return this.storage.raise;
+  }
+
   /** Let `__init__` give the fields of `type` their types. */
   layOut(type: InstanceType): void {
     const initializer = type.method("__init__");
@@ -163,6 +174,19 @@ export class PythonModule {
   private resultOf(annotation: Annotation, element?: ValueType): ResultType {
     if (annotation.kind === "quoted") return this.resultOf(annotation.type, element);
     return annotation.kind === "none" ? "None" : this.typeOf(annotation, element);
+  }
+
+  /** The names of its functions and classes, in the order of the text. */
+  get defined(): Iterable<string> {
+    return this.definitions.keys();
+  }
+
+  /** The names that a function assigns through `global`. */
+  get changedByFunctions(): ReadonlySet<string> {
+    const bodies = [...this.definitions.values()].flatMap((definition) =>
+      definition.kind === "function" ? [definition.body] : [],
+    );
+    return new Set(bodies.flatMap((body) => assignedNames(body).globals));
   }
 
   variable(name: string): ModuleVariable | undefined {

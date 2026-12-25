@@ -18,6 +18,7 @@ import { type BridgedExport, callableExports } from "../value-bridge-exports.js"
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
+import { withPythonModules } from "../compiler/python-modules.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { programNeeds } from "./program-needs.js";
@@ -202,7 +203,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     );
   const refused = requestLacks(given, options);
   if (refused.length > 0) return failed(refused);
-  const program = await withNodeModules({ ...given, files });
+  const python = await withPythonModules({ ...given, files });
+  if (python.failures.length > 0)
+    return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  const program = await withNodeModules(python.program);
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -235,6 +239,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
+      joinSources: python.joinSources,
       unsupportedCode: "throw",
       exceptionKindExport: true,
     },
