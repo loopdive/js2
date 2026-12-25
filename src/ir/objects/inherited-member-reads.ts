@@ -11,7 +11,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ts } from "../../ts-api.js";
 import { takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
-import { objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
+import { objectPrototypeConversion, type RealmFamily } from "../program/builtin-prototype-keys.js";
 
 export type MemberAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 export type MemberKey = ts.MemberName | ts.StringLiteralLike;
@@ -24,11 +24,19 @@ const isOffThisOrPrototype = ({ expression }: MemberAccess): boolean =>
   expression.kind === ts.SyntaxKind.ThisKeyword ||
   (ts.isPropertyAccessExpression(expression) && expression.name.text === "prototype");
 
-/** (#8600) Whether `access`, no store, may read the member `name` of Object.prototype, also after `delete` of an own one. */
-export function readsRootMember(access: MemberAccess, name: MemberKey, mayReadRoot?: (name: MemberKey) => boolean) {
-  if (!isInheritedByAll(name.text)) return false;
-  if (name.text === "constructor" && isOffThisOrPrototype(access)) return false;
-  return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
+/**
+ * (#8600) The families of the prototypes on which `access`, no store, may find a member that objects and functions
+ * inherit, also after `delete` of an own one: Object.prototype, (#9416) for `constructor` Function.prototype too.
+ */
+export function rootFamiliesRead(
+  access: MemberAccess,
+  name: MemberKey,
+  mayReadRoot?: (name: MemberKey) => boolean,
+): readonly RealmFamily[] {
+  const isConstructor = name.text === "constructor";
+  if (!isInheritedByAll(name.text) || (isConstructor && isOffThisOrPrototype(access))) return [];
+  if (!isDeleteOperand(access) && mayReadRoot?.(name) === false) return [];
+  return isConstructor ? ["object", "function"] : ["object"];
 }
 
 /** (#9167) The wrappers whose prototype `access`, a read or a `delete` of `name`, may find that member on. */

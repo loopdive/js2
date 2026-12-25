@@ -96,7 +96,7 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
-  readsRootMember,
+  rootFamiliesRead,
   takenKey,
   takesConstructorValue,
   takesConversion,
@@ -860,7 +860,7 @@ export function programObjects(
       if (isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember))
         readPrimitives.add("Number");
       if (!isFoldedTagName(memberKey) && !isStoreOnlyTarget(memberRead)) {
-        if (readsRootMember(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add("object");
+        for (const family of rootFamiliesRead(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add(family);
         handsOnConstructor ||= takesConstructorValue(memberRead, memberKey);
         for (const wrapper of wrappersRead(memberRead, member, lane.wrappersOf)) readPrimitives.add(wrapper);
       }
