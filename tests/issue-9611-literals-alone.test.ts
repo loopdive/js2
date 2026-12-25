@@ -52,6 +52,22 @@ describe("#9611 literals in a program without constructors", { timeout: 120_000 
     expect((await run(source)).answer).toBe(engineAnswerOf(source));
   });
 
+  const THROWN =
+    "function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } } function* g() { yield 1; }";
+  it.each([
+    ["`call` on a generator's prototype", "Object.getPrototypeOf(g()).next.call({ a: 1 })"],
+    ["`call` on a generator", "g().next.call({ a: 1 })"],
+    ["`apply` on the iterator of an array", "[1].values().next.apply({ a: 1 }, [])"],
+    ["`call` on the prototype of a Map's iterators", "Object.getPrototypeOf(new Map().keys()).next.call({ a: 1 })"],
+    ["`Reflect.apply`", "Reflect.apply(g().throw, { a: 1 }, [])"],
+    ["`bind`", "g().return.bind({ a: 1 })()"],
+    ["a method of the literal", "({ next: g().next }).next()"],
+    ["`call` with a set-like", "Set.prototype.has.call({ a: 1 }, 1)"],
+  ])("throws like node where an iterator's method gets a literal from %s", async (_, code) => {
+    const source = `${THROWN} function test() { return t(function () { return ${code}; }); }`;
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  });
+
   it("does not look for them in a build without optimizers", async () => {
     expect(await structLiterals(MAKER, "fast")).toHaveLength(1);
     expect(await structLiterals(MAKER, "quick-build")).toEqual([]);

@@ -60,6 +60,13 @@ const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
+/** The owners of the prototypes that others than those of functions and plain objects inherit from. */
+const PARENTS: Readonly<Record<string, string>> = {
+  "%Iterator%.prototype": "Iterator",
+  "GeneratorFunction.prototype.prototype": "Iterator",
+  "AsyncGeneratorFunction.prototype.prototype": "AsyncIterator",
+};
+
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
@@ -169,12 +176,15 @@ export class BuiltIns {
     const { machine } = this;
     const iterator = machine.objectAt(at, "iterator", {
       name: generator?.isAsync ? "AsyncGenerator" : generator ? "Generator" : "Iterator<any>",
-      prototype: generator?.prototype ?? this.prototype("Iterator"),
+      prototype: generator?.prototype ?? this.prototype("%Iterator%"),
       isIterable: true,
     });
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
     for (const method of ["next", "return", "throw"]) {
-      const call: Code["call"] = (_, args) => {
+      const call: Code["call"] = (self, args) => {
+        // Another receiver is looked into, and the method throws.
+        const others = keep(self, (type) => type !== iterator);
+        machine.list(others, "receiver of an iterator's method", at);
         if (method === "next") generator?.sent.add(argument(args, 0));
         else if (method === "return") iterator.elements.add(argument(args, 0));
         else machine.thrown.add(argument(args, 0));
@@ -220,7 +230,8 @@ export class BuiltIns {
   #object(path: string): AbstractObject {
     const isFunction = isEngineFunction(path);
     const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
-    const above = path === "Object.prototype" ? NONE : this.prototype(inheritsCall ? "Function" : "Object");
+    const above =
+      path === "Object.prototype" ? NONE : this.prototype(PARENTS[path] ?? (inheritsCall ? "Function" : "Object"));
     return this.machine.objectAt(path, "built-in", {
       name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: above,
