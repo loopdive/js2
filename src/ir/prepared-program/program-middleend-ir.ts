@@ -7,6 +7,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { convertIndexes } from "../passes/convert-indexes.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
@@ -143,7 +144,7 @@ export function optimizePreparedIrProgramIr(
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return validate(branchOnOperands(batched));
+      return validate(branchOnOperands(hygiene(convertIndexes(batched))));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

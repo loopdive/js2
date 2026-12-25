@@ -168,6 +168,7 @@
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/function-uses.ts",
+        "src/ir/analysis/index-variables.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -16018,6 +16019,22 @@
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
+      "path": "src/ir/passes/rewriting.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8964",
+      "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
+    },
+    {
+      "path": "src/ir/passes/convert-indexes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9313",
+      "nextBoundary": "It reads the core node module, pure analyses and rewriting.ts, and becomes an ir-passes root together with that module."
+    },
+    {
       "path": "src/ir/passes/unroll-and-jam.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17487,6 +17504,11 @@
     },
     {
       "path": "src/shared/contracts/linear-memory-layout.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/integer-bias.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -22545,6 +22567,11 @@
     },
     {
       "path": "src/ir/analysis/word-operations.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/index-variables.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

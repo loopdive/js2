@@ -12,19 +12,16 @@ import { isWordOperator } from "../analysis/operator-ranges.js";
 import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
-  asValueId,
   mapArray,
-  mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
-  type IrInstrConst,
-  type IrInstrIf,
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { FreshValues, rewriteBuffer, withArmValues, type Computation } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
@@ -35,33 +32,26 @@ export function narrowIntegers(functions: readonly IrFunction[]): readonly IrFun
   return functions.map((fn) => (fn.asyncPlan ? fn : new IntegerNarrowing(fn, program.rangesOf(fn)).apply()));
 }
 
-/** An instruction, or one that has yet to get its answer. */
-type Computation =
-  | IrInstr
-  | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
-  | Pick<IrInstrConst, "kind" | "value">
-  | Pick<IrInstrUnary, "kind" | "op" | "rand">;
-
 class IntegerNarrowing {
   private readonly values: WordValues;
   /** The i32 of each number that is computed as one. */
   private readonly words = new Map<IrValueId, IrValueId>();
   /** The word that takes the place of an i32 converted from its number. */
   private readonly rename = new Map<IrValueId, IrValueId>();
-  private valueCount: number;
+  private readonly fresh: FreshValues;
 
   constructor(
     private readonly fn: IrFunction,
     private readonly ranges: IntegerRanges,
   ) {
     this.values = new WordValues(fn, ranges);
-    this.valueCount = fn.valueCount;
+    this.fresh = new FreshValues(fn.valueCount);
   }
 
   apply(): IrFunction {
     const { fn, values } = this;
     const blocks = mapArray(fn.blocks, (block) => {
-      const instrs = this.rewrite(block.instrs);
+      const instrs = rewriteBuffer(block.instrs, this.rewriteInstr);
       const terminator = renameTerminatorOperands(block.terminator, this.rename);
       return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
     });
@@ -69,17 +59,11 @@ class IntegerNarrowing {
     const slots = fn.slots?.map((slot) =>
       values.isWordSlot(slot.index) ? { ...slot, type: { kind: "i32" as const } } : slot,
     );
-    return { ...fn, blocks, slots, valueCount: this.valueCount };
+    return { ...fn, blocks, slots, valueCount: this.fresh.count };
   }
 
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const instr of buffer) this.rewriteInstr(mapNestedBuffers(instr, this.rewrite), out);
-    return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
-  };
-
   /** Rewrites one instruction, whose buffers already are. */
-  private rewriteInstr(instr: IrInstr, out: IrInstr[]): void {
+  private readonly rewriteInstr = (instr: IrInstr, out: IrInstr[]): void => {
     const { values, rename } = this;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
     if (values.isLeftOver(instr)) return;
@@ -103,7 +87,7 @@ class IntegerNarrowing {
     } else {
       out.push(renameDirectOperands(instr, rename));
     }
-  }
+  };
 
   /** `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. */
   private convertWord({ rand, result, site }: IrInstrUnary, word: IrValueId, out: IrInstr[]): void {
@@ -138,20 +122,10 @@ class IntegerNarrowing {
 
   /** `instr` on the words of its operands. */
   private withWords(instr: IrInstr, out: IrInstr[]): IrInstr {
-    if (instr.kind === "if") {
-      const [then, thenValue] = this.armWithWord(instr, instr.then, instr.thenValue);
-      const [otherwise, elseValue] = this.armWithWord(instr, instr.else, instr.elseValue);
-      return { ...instr, then, thenValue, else: otherwise, elseValue };
-    }
+    if (instr.kind === "if") return withArmValues(instr, (value, arm) => this.wordOf(value, instr, arm));
     const converted = mapDirectUses(instr, (value) => this.wordOf(value, instr, out));
     const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
     return op && op !== (instr as IrInstrBinary).op ? ({ ...converted, op } as IrInstrBinary) : converted;
-  }
-
-  private armWithWord(instr: IrInstrIf, arm: readonly IrInstr[], value: IrValueId) {
-    const instrs = [...arm];
-    const word = this.wordOf(value, instr, instrs);
-    return [instrs, word] as const;
   }
 
   /** An operand of `user` as a word. A number that is not computed as one is converted here. */
@@ -180,9 +154,7 @@ class IntegerNarrowing {
   }
 
   /** Emits what computes a new i32 for `user`. */
-  private answer(computation: Computation, { site }: Pick<IrInstr, "site">, out: IrInstr[]): IrValueId {
-    const result = asValueId(this.valueCount++);
-    out.push({ ...computation, result, resultType: I32, site } as IrInstr);
-    return result;
+  private answer(computation: Computation, user: Pick<IrInstr, "site">, out: IrInstr[]): IrValueId {
+    return this.fresh.answer(computation, I32, user, out);
   }
 }

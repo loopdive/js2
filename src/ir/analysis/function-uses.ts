@@ -1,9 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** How often a function uses each of its values. */
-import { collectTerminatorUses, directUses, type IrFunction, type IrValueId } from "../core/nodes.js";
+/** Where the values and the slots of a function are used. */
+import {
+  collectTerminatorUses,
+  directUses,
+  forEachInstrDeep,
+  type IrBlock,
+  type IrFunction,
+  type IrInstr,
+  type IrValueId,
+} from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
+import { stateSlotsOf } from "./effects.js";
 
+/** How often each value is used. */
 export function useCountsOf(fn: IrFunction): Map<IrValueId, number> {
   const counts = new Map<IrValueId, number>();
   const count = (value: IrValueId): unknown => counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -15,4 +25,47 @@ export function useCountsOf(fn: IrFunction): Map<IrValueId, number> {
     if (state.terminator.kind === "suspend") state.terminator.live.forEach(count);
   }
   return counts;
+}
+
+export interface SlotUses {
+  readonly reads: readonly IrValueId[];
+  /** Absent for a slot that is no f64, or that an instruction keeps its own state in. */
+  readonly writes?: readonly IrValueId[];
+}
+
+export interface FunctionUses {
+  readonly users: ReadonlyMap<IrValueId, readonly IrInstr[]>;
+  readonly slots: ReadonlyMap<number, SlotUses>;
+  /** What a block hands on as an f64, to its successor or to the caller. */
+  readonly passedOn: ReadonlySet<IrValueId>;
+}
+
+/** `isPassedOn` tells the blocks whose terminator counts as a use of an f64. */
+export function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean = () => true): FunctionUses {
+  const users = new Map<IrValueId, IrInstr[]>();
+  const reads = new Map<number, IrValueId[]>();
+  const writes = new Map<number, IrValueId[]>();
+  const state = new Set((fn.slots ?? []).flatMap((slot) => slot.stringBuilder?.presize?.boundSlot ?? []));
+  const add = <K, V>(lists: Map<K, V[]>, key: K, value: V): void => {
+    const list = lists.get(key);
+    if (list) list.push(value);
+    else lists.set(key, [value]);
+  };
+  for (const { instrs } of fn.blocks) {
+    for (const instr of instrs) {
+      forEachInstrDeep(instr, (nested) => {
+        for (const use of directUses(nested)) add(users, use, nested);
+        for (const slot of stateSlotsOf(nested)) state.add(slot);
+        if (nested.kind === "slot.read") add(reads, nested.slotIndex, nested.result!);
+        else if (nested.kind === "slot.write") add(writes, nested.slotIndex, nested.value);
+      });
+    }
+  }
+  const slots = new Map<number, SlotUses>();
+  for (const { index, type } of fn.slots ?? []) {
+    const isPlain = type.kind === "f64" && !state.has(index);
+    slots.set(index, { reads: reads.get(index) ?? [], writes: isPlain ? (writes.get(index) ?? []) : undefined });
+  }
+  const passedOn = new Set(fn.blocks.filter(isPassedOn).flatMap((block) => collectTerminatorUses(block)));
+  return { users, slots, passedOn };
 }

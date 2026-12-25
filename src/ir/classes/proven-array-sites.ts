@@ -127,9 +127,7 @@ class ProvenArray {
   /** The content of the element under `key`. */
   read({ number: key, generic }: ElementKey): IrValueId {
     const { builder, elements } = this;
-    const { index, isBelow } = indexBelow(builder, key, (at) =>
-      builder.emitBinary("i32.lt_u", at, builder.emitVecLenI32(this.#vector), I32),
-    );
+    const { index, isBelow } = this.#present(key);
     const other = () =>
       this.#ofOthers(
         elements.content,
@@ -137,6 +135,13 @@ class ProvenArray {
         elements.hole,
       );
     return builder.emitIfElseValue(isBelow, () => this.#get(index), other, elements.content);
+  }
+
+  /** The index that `key` names, and whether the vector has it. */
+  #present(key: IrValueId) {
+    return indexBelow(this.builder, key, (at) =>
+      this.builder.emitBinary("i32.lt_u", at, this.builder.emitVecLenI32(this.#vector), I32),
+    );
   }
 
   #get(index: IrValueId): IrValueId {
@@ -149,18 +154,15 @@ class ProvenArray {
 
   write({ number: key, generic }: ElementKey, content: IrValueId): void {
     const { builder, elements } = this;
-    const { index, isBelow } = indexBelow(builder, key, (at) =>
-      builder.emitBinary("i32.lt_u", at, word(builder, VECTOR_LIMIT), I32),
-    );
-    const own = () =>
-      when(
-        builder,
-        builder.emitBinary("i32.lt_u", index, builder.emitVecLenI32(this.#vector), I32),
-        () => this.#set(index, content),
-        () => setElement(builder, elements, this.#vector, index, content),
-      );
+    const { index, isBelow } = this.#present(key);
     const other = () => void builder.emitDynMemberSet(this.#others(), generic(), elements.from(content), false);
-    when(builder, isBelow, own, other);
+    const absent = () => {
+      const next = indexBelow(builder, key, (at) =>
+        builder.emitBinary("i32.lt_u", at, word(builder, VECTOR_LIMIT), I32),
+      );
+      when(builder, next.isBelow, () => setElement(builder, elements, this.#vector, next.index, content), other);
+    };
+    when(builder, isBelow, () => this.#set(index, content), absent);
   }
 
   length(): IrValueId {
