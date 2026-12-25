@@ -64,7 +64,7 @@ export function bindsTheSameAtCall(
   { script }: EvalTextSite,
   fresh: ReadonlyMap<ts.Node, ReadonlySet<string>>,
 ): boolean {
-  if (ts.isExternalModule(call.getSourceFile())) return false;
+  if (ts.isExternalModule(call.getSourceFile()) || ts.findAncestor(call, ts.isWithStatement)) return false;
   const between = new Set(namesBeforeScript(call));
   for (let body = callerBody(call); body; body = callerBody(body.parent.parent)) {
     between.add("arguments");

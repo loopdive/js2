@@ -7,7 +7,7 @@ import { ts } from "../../ts-api.js";
 import { applyEdits, type TextEdit } from "../../shared/written-over-source.js";
 import { completionEdits } from "./eval-completion.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
-import { evalTextSite, isValidEvalSite, literalEvalSite } from "./literal-eval-site.js";
+import { evalTextSite, INVALID_TEXT, isValidEvalSite, literalEvalSite, rejectsEvalSite } from "./literal-eval-site.js";
 
 /**
  * `text` with those evals written, each a call that asks what `eval` holds where code `mayReplaceEval`. Those in a
@@ -34,6 +34,7 @@ export function withOwnEvals(text: string, mayReplaceEval: boolean, isFunction: 
 
 function ownText(call: ts.CallExpression, mayReplaceEval: boolean): string | undefined {
   const literal = literalEvalSite(call);
+  if (literal && rejectsEvalSite(call, literal)) return INVALID_TEXT;
   const site = literal?.direct
     ? evalTextSite(call, true, withOwnEvals(literal.text, mayReplaceEval, false))
     : undefined;

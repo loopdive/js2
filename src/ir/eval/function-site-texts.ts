@@ -17,7 +17,7 @@ import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { fitsFunctionSourceText, functionSourceText } from "../../shared/contracts/function-source-text.js";
 import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { resolvesBelowScript } from "../analysis/ast-scope.js";
+import { needsArgumentsObject, resolvesBelowScript } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { freshWithStore } from "./fresh-with-store.js";
 import { knownFunctionPieces } from "./known-function-texts.js";
@@ -97,7 +97,7 @@ function functionTextIsValid(text: string, name: string, parameters: string): bo
 
 /**
  * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
- * it reads `eval` or stores into a global.
+ * it reads `eval` or stores into a global, or has no lowering as one: a declaration has no home that gives it an arguments object.
  */
 export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
   const pieces = functionPieces(texts);
@@ -107,7 +107,7 @@ export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDe
   if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters) || hasScriptOnlyEarlyError(sourceFile))
     return undefined;
   const declaration = literalFunctionDeclaration(sourceFile);
-  return leavesOwnScope(declaration) ? declaration : undefined;
+  return leavesOwnScope(declaration) || needsArgumentsObject(declaration) ? declaration : undefined;
 }
 
 /** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */

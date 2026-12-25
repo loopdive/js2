@@ -17,7 +17,7 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
-import { placeNames, textMayName } from "./eval-name-places.js";
+import { type NamePlace, placeNames, statementRunningOnce, textMayName } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
@@ -36,7 +36,7 @@ export function inlinedText(
   kind: TextKind,
 ): string | undefined {
   const { script, text, direct } = site;
-  const { facts, fresh, declaring } = rewrite;
+  const { facts, fresh, late, declaring } = rewrite;
   const isEval = kind !== "script";
   if (!isValidEvalSite(site) || hasOtherMeaningInCaller(script.sourceFile)) return undefined;
   if (
@@ -56,13 +56,15 @@ export function inlinedText(
   const declarations =
     places && declarationEdits(script, places, !atScript && callerBody(call) ? "globalThis" : "this", isEval);
   if (!declarations) return undefined;
-  const freshNames = [...places].filter(([, place]) => place === "fresh").map(([name]) => name);
-  // The caller has its `var`s whatever the guess is worth.
-  if (freshNames.length > 0 && kind === "guess") return undefined;
-  if (freshNames.length > 0) {
-    fresh.set(body!, new Set([...freshBefore, ...freshNames]));
+  const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
+  const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
+  if (freshNames.length + lateNames.length > 0) {
+    // The caller has its `var`s whatever the guess is worth.
+    if (kind === "guess") return undefined;
     declaring.add(call);
   }
+  if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
+  if (lateNames.length > 0) late.set(statementRunningOnce(body!.parent, call)!, lateNames);
   const expressions = holdsOnlyExpressions(script) && !script.bodyIsStrict ? expressionsOf(script) : undefined;
   const run = expressions ?? `{${completionEdits(script, !discardsValue(call), declarations)}\n}`;
   if (!atScript) return expressions ?? `(() => ${run})()`;

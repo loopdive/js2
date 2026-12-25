@@ -103,6 +103,9 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   return !!site && rejectsEvalSite(call, site);
 }
 
+/** A call that throws the realm's SyntaxError. */
+export const INVALID_TEXT = `(0, eval)("(")`;
+
 export function rejectsEvalSite(call: ts.CallExpression, site: EvalTextSite): boolean {
   // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
   // This is a Script syntax error even when declaration instantiation would fail.

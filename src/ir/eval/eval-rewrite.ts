@@ -21,6 +21,8 @@ export interface EvalRewrite {
   readonly facts: InlineEvalFacts;
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The `let`s each statement gets before it. */
+  readonly late: Map<ts.Statement, readonly string[]>;
   /** The calls whose texts have `var`s among those. */
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
@@ -30,6 +32,7 @@ export interface EvalRewrite {
 export const newRewrite = (facts: InlineEvalFacts): EvalRewrite => ({
   facts,
   fresh: new Map(),
+  late: new Map(),
   declaring: new Set(),
   atScript: [],
 });

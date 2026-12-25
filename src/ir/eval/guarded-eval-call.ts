@@ -15,11 +15,13 @@ const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
  * the text whatever runs. Then the other call has no right scope, and the program aborts, as at every string that
- * reaches the realm's `eval` as a value.
+ * reaches the realm's `eval` as a value. The same where the object of a `with` may hold the callee, which its call then
+ * gets as `this`.
  */
 export function guardedEvalCall(call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string {
   const args = call.arguments.map((argument) => argument.getText()).join(", ");
-  const other = declaresInCaller ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
+  const other =
+    declaresInCaller || ts.findAncestor(call, ts.isWithStatement) ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
   return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
 }
 

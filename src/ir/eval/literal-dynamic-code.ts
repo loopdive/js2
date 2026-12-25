@@ -31,6 +31,7 @@ import {
 import { localEvalVar, type LocalEvalVar } from "./local-eval-var.js";
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
@@ -453,6 +454,8 @@ export function literalDynamicCodeSiteRefusal(
   for (const [kind, key, sites] of kinds) {
     const receiverMayWrite = sites.length > 0 && contracts.ambientThisMayBeGlobal && mayWrite(key);
     for (const site of sites) {
+      // The rewrite that wrote an invalid text into the program asked there what the callee is (`guardedEvalCall`).
+      if (kind === "eval" && code.syntaxErrorEvalSites?.has(site as ts.CallExpression) && isWrittenIn(site)) continue;
       const name = literalSiteCallee(site);
       const body = kind === "eval" && ts.isCallExpression(site) && code.evalCalls.get(site);
       const target = body && compoundTarget(body);
@@ -494,6 +497,8 @@ export function literalDynamicCodeSiteRefusal(
     return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");
   return undefined;
 }
+
+const isWrittenIn = (node: ts.Node): boolean => isBroughtIn(node.getSourceFile(), node.getStart());
 
 /** The program's one script startup runs, every source of its own but the literal sites' texts; undefined when there are more. */
 function soleStartupScript(
