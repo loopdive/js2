@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9226) Calls of `eval` whose callee is another function: the program assigns the name, or a `with` object holds it.
-import { describe, expect, it } from "vitest";
-import { preparedLines, prints } from "./helpers/prepared-print-agreement.js";
+import { describe, it } from "vitest";
+import { prints } from "./helpers/prepared-print-agreement.js";
 
 const COUNT = `function count(n) { "use strict"; return n === 0 ? "end" : eval(n - 1); }`;
 
@@ -38,9 +38,6 @@ describe("#9226 a replaced eval", () => {
        scope.eval = scope.parseFloat; with (scope) { print(eval("1")); print(parseFloat("1")); }`,
       ["true", "true"],
     ],
+    ["a text that the realm's eval gets in a `with` body", `with ({ a: 1 }) { print(eval("a")); }`, ["1"]],
   ])("%s", { timeout: 60_000 }, (_title, source, lines) => prints(source, lines));
-
-  it("ends the program at a text that the realm's eval gets in a `with` body", { timeout: 60_000 }, () =>
-    expect(preparedLines(`with ({ a: 1 }) { print(eval("a")); }`)).rejects.toThrow(WebAssembly.RuntimeError),
-  );
 });
