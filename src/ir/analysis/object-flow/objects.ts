@@ -4,7 +4,8 @@
 import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
-import type { Fields, Start } from "./constructor-fields.js";
+import type { Context } from "./contexts.js";
+import { bothFields, type Fields, type Start } from "./constructor-fields.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
@@ -43,6 +44,11 @@ export type Key = string | typeof INDEX | typeof ANY;
 export const INDEX: unique symbol = Symbol("index");
 /** Taken to be no property that the language gives every object, such as `constructor`. */
 export const ANY: unique symbol = Symbol("any key");
+/** The reasons to `list` an object where the file reads or stores an index, or a key that it does not spell. */
+export const UNSPELLED = {
+  read: "property whose name is not spelled",
+  store: "store under a name that is not spelled",
+} as const;
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
@@ -115,8 +121,10 @@ export interface Origin {
   readonly at: ts.Node | string;
   /** The same, told apart by context. */
   readonly site: object | string;
+  /** The call of start-up code that the creating code belongs to, where it is told apart by it. */
+  readonly context?: Context;
   /** The code that creates it runs once. */
-  readonly isOnlyOne: boolean;
+  isOnlyOne(): boolean;
 }
 
 export class AbstractObject {
@@ -135,6 +143,8 @@ export class AbstractObject {
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
   listed?: Pick<Open, "reason" | "at">;
+  /** Something needs all of its properties, and not only those under some index. */
+  enumerated = false;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -223,12 +233,15 @@ export class AbstractObject {
     this.always(name);
   }
 
-  /** The same for all that a constructor stores first, which can turn out to be less than it looked like. */
+  /**
+   * The same for all that a constructor stores first, which can turn out to be less than it looked like. Two calls in one
+   * round can give different fields; only those of both stay, or the rounds would go on for ever.
+   */
   startWith(names: Fields): void {
     const before = this.#start ?? "all";
-    const isLess = names !== "all" && (before === "all" || [...before].some((name) => !names.has(name)));
-    if (isLess) this.progress.growth.count++;
-    this.#start = names;
+    const start = bothFields(before, names);
+    if (start !== "all" && (before === "all" || start.size < before.size)) this.progress.growth.count++;
+    this.#start = start;
   }
 
   /** What the statement that runs now makes certain of the property: nothing where it may store in another object. */
@@ -245,6 +258,7 @@ export class AbstractObject {
 
   /** `at` needs the list of its properties, or one whose name the file does not spell there. */
   list(reason: string, at: ts.Node): void {
+    this.enumerated ||= reason !== UNSPELLED.read && reason !== UNSPELLED.store;
     if (this.listed) return;
     this.listed = { reason, at };
     this.progress.growth.count++;
@@ -276,7 +290,19 @@ export class AbstractObject {
 
   /** The last moment at which the object can get another value for `name`. */
   lastStore(name: string): number {
-    return this.origin.isOnlyOne ? this.#properties.lastStore(name) : AFTER_THE_FILE;
+    return this.origin.isOnlyOne() ? this.#properties.lastStore(name) : AFTER_THE_FILE;
+  }
+
+  /** The one moment at which this object gets a value for `name`, as a plain property and from the file's own code. */
+  onlyStore(name: string): number | undefined {
+    const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined;
+    return isPlain && this.origin.isOnlyOne() && !this.#isGiven(name) ? this.#properties.onlyStore(name) : undefined;
+  }
+
+  /** Whether a read can find `name` without a store in this object: a store then fails where that is read-only. */
+  #isGiven(name: string): boolean {
+    const isAbove = [...this.chain()].some((above) => above !== this && above.offers(name));
+    return isAbove || this.prototypes.open !== undefined || this.shape.inherent?.(name) !== undefined;
   }
 
   /** Whether an object that inherits from this one can find something here under `name`. */
@@ -297,7 +323,8 @@ export class AbstractObject {
   }
 
   isAlways(name: string): boolean {
-    const isStarted = this.#start === "all" ? this.#properties.get(name) !== undefined : this.#start?.has(name);
+    // What only later statements store is not there yet, also where the constructor seems never to come to its end.
+    const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
     if (
       !(this.#always.has(name) || isStarted || this.#isSettled(name)) ||
       this.isRemoved(name) ||
@@ -382,6 +409,11 @@ export class AbstractObject {
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
   }
 
+  /** What the object itself can hold under some index. */
+  indexed(): Known {
+    return join(...this.#held(INDEX), this.elements, this.#others, this.iterated);
+  }
+
   /** The same with the key that each is stored under. */
   *entries(): Iterable<[Key, Known]> {
     for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
@@ -402,8 +434,7 @@ export class AbstractObject {
   #held(key: Key): readonly Cell[] {
     if (typeof key !== "string")
       return this.#properties.names().flatMap((name) => (spells(key, name) ? [this.#properties.get(name)!] : []));
-    if (this.#isSettled(key)) return this.#properties.current(key);
-    return [this.#properties.get(key)].filter((cell) => cell !== undefined);
+    return this.#properties.current(key, this.#isSettled(key));
   }
 
   #cellIn(cells: Map<string, Cell>, name: string): Cell {

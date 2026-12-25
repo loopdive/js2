@@ -16,6 +16,7 @@ import type { ScopeBinding } from "../from-ast.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { isCell } from "./entry-lexical-cells.js";
 import { bindLocalAs, mutableCaptureCell, type LaneContext, type CaptureCellContext } from "./closure-captures.js";
+import { storeInSlot } from "./entry-lexical-cells.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import { forStatementOf, iterationNames, storageWithin, type LocalDeclaration } from "./shared-bindings.js";
 
@@ -64,9 +65,7 @@ export function bindIteration(
       bindLocalAs(storage, name, readSlot(home), body);
       if (storage !== "cell") continue;
       const cell = mutableCaptureCell(name, "body-shape-rejected", body);
-      writeBacks.push(() =>
-        body.builder.emitSlotWrite(home.slotIndex, body.builder.emitRefCellGet(cell.value, cell.type.inner)),
-      );
+      writeBacks.push(() => storeInSlot(home, body.builder.emitRefCellGet(cell.value, cell.type.inner), body.builder));
     }
   return { homes, writeBack: () => writeBacks.forEach((write) => write()) };
 }
