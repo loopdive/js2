@@ -12,7 +12,8 @@ import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
-import { projectTruth } from "../passes/project-truth.js";
+import { projectConversion } from "../passes/project-conversion.js";
+import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
@@ -26,6 +27,7 @@ import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { widenIntegers } from "../passes/widen-integers.js";
+import { splitNumberJoins } from "../passes/split-number-joins.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
@@ -106,8 +108,10 @@ export function optimizePreparedIrProgramIr(
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
-    const clean = hygiene(standalone ? projectTruth(forwarded, nativeBoolean) : forwarded);
+    const forwarded = nativeNumbers
+      ? forwardBoxedNumbers(splitNumberJoins(projectConversion(fn, "js.number.unbox")))
+      : fn;
+    const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validate(clean);
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
@@ -175,7 +179,8 @@ export function optimizePreparedIrProgramIr(
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return validate(branchOnOperands(hygiene(slotsToValues(batched))));
+      const slotless = hygiene(slotsToValues(batched));
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(slotless) : slotless));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
