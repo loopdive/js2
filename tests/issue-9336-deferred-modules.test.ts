@@ -13,9 +13,6 @@ const SHOW = `const show = (...values) => console.log(values.map(String).join(" 
 
 const DEPENDENCY = `export const x = 1; export let then = 2;`;
 
-/** Where startup runs a module of a deferred graph: a use before that module's turn aborts, for it cannot run early. */
-const STARTUP_GUARD = ["startupModuleBeforeItsTurn"];
-
 /** Each of `uses` of a deferred namespace `ns`, twice, in a program of one module for each, and whether the module ran. */
 async function evaluatesAt(uses: readonly string[], evaluated: boolean): Promise<void> {
   const files: Record<string, string> = {};
@@ -89,7 +86,18 @@ describe("#9336 import defer", () => {
         `,
       },
       ["early runs", "entry runs", "late runs", "dep runs", "3"],
-      STARTUP_GUARD,
+    );
+  });
+
+  it("leaves a startup module its turn, and aborts at a use before that", async () => {
+    await modulesPrint(
+      {
+        "late.mjs": `console.log("late runs"); export const x = 1;`,
+        "first.mjs": `import defer * as ns from "./late.mjs"; export const late = () => ns.x; console.log("first runs");`,
+        "entry.mjs": `import { late } from "./first.mjs"; import "./late.mjs"; console.log(String(late()));`,
+      },
+      ["first runs", "late runs", "1"],
+      ["startupModuleBeforeItsTurn"],
     );
   });
 
@@ -107,7 +115,6 @@ describe("#9336 import defer", () => {
         `,
       },
       ["true false 1", "true"],
-      STARTUP_GUARD,
     );
   });
 
@@ -144,7 +151,6 @@ describe("#9336 import defer", () => {
         `,
       },
       ["true", "true", "1"],
-      STARTUP_GUARD,
     );
   });
 

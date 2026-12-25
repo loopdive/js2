@@ -121,7 +121,7 @@ export function deferredModulesText(graph: readonly GraphModule[], names: readon
   return [
     "// @ts-nocheck",
     EVALUATION,
-    graph.some(({ startup }) => startup) ? early : "function startupModuleBeforeItsTurn() {}",
+    graph.some(({ startup }) => startup && startup.begins > 0) ? early : "function startupModuleBeforeItsTurn() {}",
     "const modules = [",
     ...modules,
     "];",
