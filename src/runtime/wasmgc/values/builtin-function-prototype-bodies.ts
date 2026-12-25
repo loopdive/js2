@@ -46,19 +46,19 @@ const set = (index: number): PlainInstr => ({ op: "local.set", index });
 const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
-const object = (d: BuiltinFunctionPrototypeOperands, local: number): NeutralInstr[] => [
-  get(local),
-  { op: "value.to_object" },
-  { op: "object.as", type: d.objectTypeIdx },
-];
+/** The ordinary object in `local`. */
+export const ordinaryObject = (
+  d: Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx">,
+  local: number,
+): NeutralInstr[] => [get(local), { op: "value.to_object" }, { op: "object.as", type: d.objectTypeIdx }];
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
  * initial shape is known. (#8130) An object linked to an entry answers it.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): NeutralInstr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
+  ...abortIfUnmodelled(d, ordinaryObject(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
   ...entryLink(d, cursor, [
-    ...object(d, cursor),
+    ...ordinaryObject(d, cursor),
     { op: "record.get", type: d.objectTypeIdx, field: 0 },
     { op: "value.from_object" },
   ]),
@@ -67,11 +67,14 @@ const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Neutra
  * (#8130) Whether the link of the object in `cursor` is still the unresolved null it was created with
  * ({@link entryLinkedObjects}): null without the known-null mark.
  */
-const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): NeutralInstr[] => [
-  ...object(d, cursor),
+export const unresolvedLink = (
+  d: Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx">,
+  cursor: number,
+): NeutralInstr[] => [
+  ...ordinaryObject(d, cursor),
   { op: "record.get", type: d.objectTypeIdx, field: 0 },
   { op: "object.is_null" },
-  ...object(d, cursor),
+  ...ordinaryObject(d, cursor),
   { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
   n(flags.nullPrototype),
   { op: "i32.and" },
@@ -92,7 +95,7 @@ export const entryLink = (
       blockType: { kind: "val", type: { kind: "externref" } },
       body: [
         ...linked.flatMap(({ object: linkedObject, entry }): NeutralInstr[] => [
-          ...object(d, cursor),
+          ...ordinaryObject(d, cursor),
           { op: "global.get", index: linkedObject },
           { op: "value.to_object" },
           { op: "object.as", type: d.objectTypeIdx },
@@ -136,7 +139,7 @@ export function ordinaryParent(
         get(cursor),
         { op: "global.get", index: d.objectPrototype },
         call(d.sameValue),
-        ...object(d, cursor),
+        ...ordinaryObject(d, cursor),
         { op: "record.get", type: d.objectTypeIdx, field: 4 },
         n(128),
         { op: "i32.and" },
@@ -165,12 +168,12 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
     { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
-    ...object(d, bag),
+    ...ordinaryObject(d, bag),
     { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
     { op: "br_if", depth: 0 },
-    ...object(d, bag),
+    ...ordinaryObject(d, bag),
     get(1),
     call(d.findOrdinary),
     { op: "local.tee", index: entry },
@@ -228,7 +231,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                       { op: "global.get", index: d.generatorFunctionPrototype },
                       set(cursor),
                       ...(isWholeShape(d, d.generatorFunctionPrototype)
-                        ? [...object(d, cursor), get(1), call(d.findOrdinary)]
+                        ? [...ordinaryObject(d, cursor), get(1), call(d.findOrdinary)]
                         : findInStorage(d, cursor, 1)),
                       { op: "local.tee", index: entry },
                       { op: "object.is_null" },
@@ -404,7 +407,7 @@ export function buildBuiltinFunctionParentStep(
           op: "if",
           blockType: empty,
           then: [
-            ...object(d, cursor),
+            ...ordinaryObject(d, cursor),
             { op: "record.get", type: d.objectTypeIdx, field: 4 },
             n(128),
             { op: "i32.and" },
