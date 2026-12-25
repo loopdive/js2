@@ -18,18 +18,18 @@ function nodeAt(path) {
 
 /** `src/fs_event_wrap.cc` on what inotify reports: one event for changes of the same kind in a row. */
 module.exports.FSEvent = class FSEvent extends HandleWrap {
-  #node;
+  node;
   #name;
   #encoding;
   #last;
 
   get initialized() {
-    return this.#node !== undefined && !this.isClosing;
+    return this.node !== undefined && !this.isClosing;
   }
   start(path, isPersistent, isRecursive, encoding) {
     const node = nodeAt(path);
     if (typeof node === "number") return node;
-    this.#node = node;
+    this.node = node;
     this.#name = files.realpath(path).split("/").at(-1);
     this.#encoding = encoding;
     this.setActive(true);
@@ -39,7 +39,7 @@ module.exports.FSEvent = class FSEvent extends HandleWrap {
   }
   /** `kind` happened to `node`, or in the directory `node` to its entry `name`. */
   notice(node, kind, name = this.#name) {
-    if (node !== this.#node || this.#last === `${kind} ${name}`) return;
+    if (node !== this.node || this.#last === `${kind} ${name}`) return;
     this.#last = `${kind} ${name}`;
     library.internalBinding("timers").complete(() => {
       this.#last = undefined;

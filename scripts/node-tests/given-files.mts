@@ -7,8 +7,6 @@ import { join } from "node:path";
 const FIXTURE_CALL = /\bfixtures\.(path|fileURL|readSync|readKey)\(([^)]*)\)/g;
 const LITERALS = /^[\s,[\]]*(?:(?:'[^']*'|"[^"]*")[\s,[\]]*)+$/;
 const LITERAL = /'([^']*)'|"([^"]*)"/g;
-/** A test names a directory to use a few files of it; some hold whole packages. */
-const MOST_FIXTURES = 100;
 
 /** The paths under `test/fixtures` that `source` names with literals. */
 function fixturesNamed(source: string): string[] {
@@ -25,10 +23,9 @@ function fixturesNamed(source: string): string[] {
 function filesAt(path: string): string[] {
   if (!existsSync(path)) return [];
   if (!statSync(path).isDirectory()) return [path];
-  const files = readdirSync(path, { recursive: true, encoding: "utf8" })
+  return readdirSync(path, { recursive: true, encoding: "utf8" })
     .map((name) => join(path, name))
     .filter((file) => existsSync(file) && statSync(file).isFile());
-  return files.length > MOST_FIXTURES ? [] : files;
 }
 
 /** By name, the bytes as the characters of a string (`latin1`). */

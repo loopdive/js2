@@ -8,13 +8,16 @@ function groupsOf(text) {
   let address = text.split("%")[0];
   const [, ipv4] = /:(\d+\.\d+\.\d+\.\d+)$/.exec(address) ?? [];
   if (ipv4 !== undefined) {
+    if (!isIPv4(ipv4)) return undefined;
     const [a, b, c, d] = ipv4.split(".").map(Number);
     address = `${address.slice(0, -ipv4.length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
   }
-  const [head, tail] = address.split("::").map((part) => (part === "" ? [] : part.split(":")));
-  const zeros = tail === undefined ? [] : new Array(8 - head.length - tail.length).fill("0");
-  const groups = [...head, ...zeros, ...(tail ?? [])].map((group) => parseInt(group, 16));
-  return groups.length === 8 && groups.every((group) => group >= 0 && group <= 0xffff) ? groups : undefined;
+  const [head, tail, ...rest] = address.split("::").map((part) => (part === "" ? [] : part.split(":")));
+  const given = [...head, ...(tail ?? [])];
+  const isWhole = tail === undefined ? given.length === 8 : given.length < 8;
+  if (!isWhole || rest.length > 0 || !given.every((group) => /^[0-9a-f]{1,4}$/i.test(group))) return undefined;
+  const zeros = new Array(8 - given.length).fill("0");
+  return [...head, ...zeros, ...(tail ?? [])].map((group) => parseInt(group, 16));
 }
 
 /** RFC 5952: the first of the longest runs of zeros, if longer than one, is `::`. */
@@ -56,4 +59,12 @@ const isMulticast = (address) => {
   return first >= 224 && first <= 239;
 };
 
-module.exports = { MAPPED, groupsOf, isIPv4, canonical, unmapped, isAny, isLocal, isMulticast };
+/** Writes a place into the object of the program that asks for it; the number of the error where there is none. */
+function describe(place, out, error) {
+  if (place === undefined) return error;
+  const { address, port } = place;
+  Object.assign(out, { address, family: isIPv4(address) ? "IPv4" : "IPv6", port });
+  return 0;
+}
+
+module.exports = { MAPPED, describe, groupsOf, isIPv4, canonical, unmapped, isAny, isLocal, isMulticast };

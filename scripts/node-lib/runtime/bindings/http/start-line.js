@@ -27,6 +27,7 @@ const {
 /** What a message can be of. */
 const PROTOCOLS = ["HTTP", "RTSP", "ICE"];
 const VERSIONS = ["0.9", "1.0", "1.1", "2.0"];
+const PREFACE_END = "\r\n\r\nSM\r\n\r\n";
 const isLetter = (byte) => (byte | 32) >= 97 && (byte | 32) <= 122;
 
 Object.assign(states, {
@@ -141,7 +142,15 @@ Object.assign(states, {
     parser.text = "";
     if (!VERSIONS.includes(`${parser.major}.${parser.minor}`) && !parser.allows(LENIENT.VERSION))
       parser.fail("INVALID_VERSION", "Invalid HTTP version", 1);
-    parser.state = parser.isRequest ? states.requestLineEnd : states.statusStart;
+    if (parser.method === "PRI") parser.state = states.preface;
+    else parser.state = parser.isRequest ? states.requestLineEnd : states.statusStart;
+  },
+  /** What a client of HTTP/2 starts with, for whoever can go on with it. */
+  preface(parser, byte) {
+    if (byte !== PREFACE_END.charCodeAt(parser.text.length))
+      parser.fail("INVALID_VERSION", "Expected HTTP/2 Connection Preface");
+    parser.addToText(byte);
+    if (parser.text === PREFACE_END) parser.fail("PAUSED_H2_UPGRADE", "Pause on PRI/Upgrade", 1);
   },
   requestLineEnd(parser, byte) {
     if (byte === CR) parser.state = states.requestLineFeed;

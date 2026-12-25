@@ -2,21 +2,13 @@
 "use strict";
 // TCP between the sockets of the program: js2 reaches no other machine.
 const { library } = requireBuiltin;
-const { canonical, isAny, isIPv4, isLocal, unmapped, MAPPED } = library.internalBinding("net/addresses");
+const { canonical, describe, isAny, isIPv4, isLocal, unmapped, MAPPED } = library.internalBinding("net/addresses");
 const { Ports } = library.internalBinding("net/ports");
 const { ListeningHandle } = library.internalBinding("net/connection");
 const uv = library.internalBinding("uv");
 const constants = { SOCKET: 0, SERVER: 1, UV_TCP_IPV6ONLY: 1, UV_TCP_REUSEPORT: 2 };
 const LARGEST_SERVICE = 255;
 const ports = new Ports();
-
-const familyOf = (address) => (isIPv4(address) ? "IPv4" : "IPv6");
-/** Writes a place into the object of the program that asks for it. */
-function describe(place, out) {
-  if (place === undefined) return uv.UV_ENOTCONN;
-  Object.assign(out, { address: place.address, family: familyOf(place.address), port: place.port });
-  return 0;
-}
 
 class TCP extends ListeningHandle {
   #place;
@@ -63,10 +55,8 @@ class TCP extends ListeningHandle {
       return ports.at(target, port).find(({ isListening }) => isListening) ?? uv.UV_ECONNREFUSED;
     };
     return this.startConnecting(request, findServer, (server) => {
-      if (this.#place === undefined || isAny(this.#place.address)) {
-        const before = this.#place;
-        this.#place = before ? { ...before, address: target } : ports.take(this, target, 0);
-      }
+      this.#place ??= ports.take(this, target, 0);
+      if (isAny(this.#place.address)) this.#place.address = target;
       this.#remote = { address: target, port };
       const other = new TCP(constants.SOCKET);
       // A server for both kinds of address sees one of IPv4 as IPv6 maps it.
@@ -88,10 +78,10 @@ class TCP extends ListeningHandle {
   }
 
   getsockname(out) {
-    return this.#bindError || describe(this.#place, out);
+    return this.#bindError || describe(this.#place, out, uv.UV_ENOTCONN);
   }
   getpeername(out) {
-    return describe(this.#remote, out);
+    return describe(this.#remote, out, uv.UV_ENOTCONN);
   }
   // What only a network notices.
   setNoDelay() {

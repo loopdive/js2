@@ -13,15 +13,16 @@ function hears({ address: bound, isOnlyIPv6 }, address) {
 }
 
 module.exports.Ports = class Ports {
-  #places = new Set();
+  /** By port. */
+  #places = new Map();
   #lastFree = FIRST_FREE_PORT - 1;
 
+  #with(port) {
+    return this.#places.get(port) ?? [];
+  }
   #isTaken(place) {
-    return [...this.#places].some(
-      (other) =>
-        other.port === place.port &&
-        !(other.isShared && place.isShared) &&
-        (hears(other, place.address) || hears(place, other.address)),
+    return this.#with(place.port).some(
+      (other) => !(other.isShared && place.isShared) && (hears(other, place.address) || hears(place, other.address)),
     );
   }
   /** Gives `handle` the port, any free one for 0; undefined where another has it. */
@@ -32,15 +33,18 @@ module.exports.Ports = class Ports {
       place.port = this.#lastFree;
     }
     if (this.#isTaken(place)) return undefined;
-    this.#places.add(place);
+    this.#places.set(place.port, [...this.#with(place.port), place]);
     return place;
   }
   give(place) {
-    this.#places.delete(place);
+    if (place === undefined) return;
+    const others = this.#with(place.port).filter((other) => other !== place);
+    if (others.length > 0) this.#places.set(place.port, others);
+    else this.#places.delete(place.port);
   }
   /** The sockets that hear what comes for `address`: the one for just this address before those for any. */
   at(address, port) {
-    const places = [...this.#places].filter((place) => place.port === port && hears(place, address));
+    const places = this.#with(port).filter((place) => hears(place, address));
     return places.sort((one, other) => isAny(one.address) - isAny(other.address)).map(({ handle }) => handle);
   }
 };

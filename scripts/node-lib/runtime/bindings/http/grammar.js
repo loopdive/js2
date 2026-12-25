@@ -33,7 +33,7 @@ class ParseFailure {
 
 const isLineEnd = (byte) => byte === CR || byte === LF;
 
-/** By byte, whether it is among `characters` or in the range that `accepts` says. */
+/** By byte, whether `accepts` says so. */
 const tableOf = (accepts) => Uint8Array.from({ length: 256 }, (_, byte) => (accepts(byte) ? 1 : 0));
 const isAlphanumeric = (byte) => /[0-9A-Za-z]/.test(String.fromCharCode(byte));
 const IN_TOKEN = tableOf(
@@ -62,10 +62,10 @@ function collect(parser, table) {
 const lineFeed = (next, code, reason) => (parser, byte) => {
   if (byte === LF) {
     parser.at++;
-    return next(parser, true);
+    return next(parser);
   }
   if (!parser.allows(LENIENT.OPTIONAL_LF_AFTER_CR)) parser.fail(code, reason);
-  return next(parser, false);
+  return next(parser);
 };
 /** The same where only the state changes. */
 const lineFeedBefore = (state, code, reason) =>

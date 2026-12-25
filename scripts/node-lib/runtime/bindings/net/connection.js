@@ -29,14 +29,13 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
   #receivedSize = 0;
   /** What comes after that: nothing yet, the end, or an error. */
   #outcome;
+  /** Whether the program writes no more, and whether the other end knows. */
   #isEnded = false;
+  #hasEndedPeer = false;
   #userBuffer;
   /** Writes that wait until the other end has room, and the request to end after them. */
   #waiting = [];
 
-  get isConnected() {
-    return this.#peer !== undefined;
-  }
   /** Connects this handle and `other`. */
   join(other) {
     this.#peer = other;
@@ -136,7 +135,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
   #flush() {
     while (this.#waiting.length > 0 && this.#peer.#receivedSize < CAPACITY) {
       const { bytes, request } = this.#waiting.shift();
-      if (bytes === undefined) this.#peer.#finish(uv.UV_EOF);
+      if (bytes === undefined) this.#endPeer(uv.UV_EOF);
       else {
         this.writeQueueSize -= bytes.length;
         this.#peer.#receive(bytes);
@@ -238,11 +237,15 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     if (!this.isClosing) this.#leave(this.#receivedSize > 0 ? uv.UV_ECONNRESET : uv.UV_EOF);
     super.close(callback);
   }
+  #endPeer(outcome) {
+    this.#hasEndedPeer = true;
+    this.#peer.#finish(outcome);
+  }
   #leave(outcome) {
     this.#fail(uv.UV_ECANCELED);
     const peer = this.#peer;
     if (peer === undefined || peer.isClosing) return;
-    if (outcome !== uv.UV_EOF || !this.#isEnded) peer.#finish(outcome);
+    if (outcome !== uv.UV_EOF || !this.#hasEndedPeer) this.#endPeer(outcome);
     peer.#fail(uv.UV_ECONNRESET);
   }
 };
@@ -274,10 +277,11 @@ module.exports.ListeningHandle = class ListeningHandle extends module.exports.St
       if (isThere) {
         const other = makeOther(server);
         this.join(other);
-        server.report("onconnection", 0, other);
+        complete(() => (server.isClosing ? other.reset() : server.onconnection(0, other)));
       }
       if (!this.isClosing) this.update();
-      request.oncomplete?.(isThere ? 0 : server, this, request, isThere, isThere);
+      // A server hears of the connection before its client does.
+      complete(() => request.oncomplete?.(isThere ? 0 : server, this, request, isThere, isThere));
     });
     return 0;
   }

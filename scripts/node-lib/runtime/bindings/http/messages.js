@@ -16,16 +16,15 @@ const RTSP_ONLY = "DESCRIBE ANNOUNCE SETUP PLAY PAUSE TEARDOWN GET_PARAMETER SET
 );
 const RTSP_TOO = ["OPTIONS", "GET", "POST"];
 
-function joined(parts) {
-  const bytes = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.length;
-  }
-  return bytes;
+const isBlank = (character) => character === " " || character === "\t";
+/** A regular expression for the end would start again at each blank within. */
+function trimmed(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isBlank(text[start])) start++;
+  while (end > start && isBlank(text[end - 1])) end--;
+  return text.slice(start, end);
 }
-const trimmed = (text) => text.replace(/^[ \t]+|[ \t]+$/g, "");
 
 /**
  * Tells `sink` of each message: `onMessageBegin`, `onHeader(name, value)`, `onHeadersComplete`, which answers whether
@@ -64,7 +63,7 @@ class MessageParser {
       throw reason;
     }
     const { at } = this;
-    if (this.next.length > 0 && !this.isStopped) this.execute(joined(this.next));
+    if (this.next.length > 0 && !this.isStopped) this.execute(requireBuiltin("buffer").Buffer.concat(this.next));
     return at;
   }
   /** Bytes that come while `sink` still learns of those before them. */
@@ -215,9 +214,9 @@ class MessageParser {
   startBody() {
     const announcesBody = this.isChunked || this.contentLength > 0;
     const isOver = this.upgrade && (this.method === "CONNECT" || !this.isRequest || !this.hasBody || !announcesBody);
-    if (isOver || !this.hasBody) this.endMessage();
+    if (isOver || !this.hasBody || this.isBodyless()) this.endMessage();
     else if (this.isChunked) this.startChunkSize();
-    else if (this.hasTransferEncoding && (this.isRequest || this.needsEnd())) {
+    else if (this.hasTransferEncoding) {
       if (this.isRequest && !this.allows(LENIENT.CHUNKED_LENGTH | LENIENT.TRANSFER_ENCODING))
         this.fail("INVALID_TRANSFER_ENCODING", "Request has invalid `Transfer-Encoding`");
       this.state = states.untilEnd;
@@ -227,11 +226,14 @@ class MessageParser {
     } else if (this.needsEnd()) this.state = states.untilEnd;
     else this.endMessage();
   }
+  /** Whether it is a response that never has a body, whatever its headers say. */
+  isBodyless() {
+    const { status } = this;
+    return (status >= 100 && status < 200) || status === 204 || status === 304;
+  }
   /** Whether only the end of the connection ends the message. */
   needsEnd() {
-    const { status } = this;
-    if (this.isRequest || (status >= 100 && status < 200) || status === 204 || status === 304 || !this.hasBody)
-      return false;
+    if (this.isRequest || !this.hasBody || this.isBodyless()) return false;
     return !this.isChunked && (this.hasTransferEncoding || this.contentLength === undefined);
   }
   shouldKeepAlive() {

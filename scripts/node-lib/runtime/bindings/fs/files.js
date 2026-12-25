@@ -66,22 +66,18 @@ function touch(node, ...times) {
 
 const root = makeDirectory(0o755);
 
-/** Each hears by `notice` of what happens to a node, or to an entry of a directory. */
+/** Each hears by `notice` of what happens to its `node`, or to an entry of that directory. */
 const watchers = new Set();
 function tell(node, kind, name) {
   for (const watcher of watchers) watcher.notice(node, kind, name);
 }
 /** What changed in `node` itself: the directories that it is in say so too. */
 function tellOfChange(node) {
-  if (watchers.size === 0) return;
-  tell(node, "change");
-  const visit = (directory) => {
-    for (const [name, entry] of directory.entries) {
-      if (entry === node) tell(directory, "change", name);
-      if (isDirectory(entry)) visit(entry);
-    }
-  };
-  visit(root);
+  for (const watcher of watchers) {
+    watcher.notice(node, "change");
+    for (const [name, entry] of watcher.node.entries ?? [])
+      if (entry === node) watcher.notice(watcher.node, "change", name);
+  }
 }
 
 function put(directory, name, node) {
@@ -108,6 +104,9 @@ function absolutePath(path) {
   if (text === "") refuse("ENOENT");
   return text.startsWith("/") ? text : `${requireBuiltin.library.process.cwd()}/${text}`;
 }
+const byteLength = (text) => requireBuiltin("buffer").Buffer.byteLength(text);
+const isTooLong = (name) =>
+  name.length > LONGEST_NAME || (3 * name.length > LONGEST_NAME && byteLength(name) > LONGEST_NAME);
 const namesIn = (path) => path.split("/").filter((name) => name !== "" && name !== ".");
 
 /**
@@ -126,7 +125,7 @@ function find(path, isFollowed = true) {
     const { node: directory } = trail.at(-1);
     if (directory === undefined) refuse("ENOENT");
     if (!isDirectory(directory)) refuse("ENOTDIR");
-    if (name.length > LONGEST_NAME) refuse("ENAMETOOLONG");
+    if (isTooLong(name)) refuse("ENAMETOOLONG");
     if (name === "..") {
       if (trail.length > 1) trail.pop();
       continue;
@@ -154,12 +153,27 @@ function existing(path, isFollowed) {
 
 const nameOf = ({ trail }) => trail.map(({ name }) => name).join("/") || "/";
 
+/**
+ * The entry of a directory that `path` names, for what makes, moves or removes one: `a/` is `a` itself and not what a
+ * link there leads to. `dots` is a last name that is no entry's.
+ */
+function entryAt(path) {
+  const text = textOf(path);
+  const bare = text.replace(/(?<=[^/])\/+$/, "");
+  const { trail, name, node, parent } = find(bare, false);
+  return { trail, name, node, parent, hasSlash: bare !== text, dots: /(?:^|\/)(\.\.?)$/.exec(bare)?.[1] };
+}
+function existingEntryAt(path) {
+  const entry = entryAt(path);
+  return entry.node === undefined ? refuse("ENOENT") : entry;
+}
+
 /** Puts `make()` at `path`, where nothing may be. */
 function create(path, make) {
-  const { parent, name, node, isAsDirectory } = find(path, false);
+  const { parent, name, node, hasSlash, dots } = entryAt(path);
   if (node !== undefined) refuse("EEXIST");
   const made = make();
-  if (isAsDirectory && !isDirectory(made)) refuse("ENOENT");
+  if (dots || (hasSlash && !isDirectory(made))) refuse("ENOENT");
   put(parent, name, made);
   return made;
 }
@@ -197,15 +211,14 @@ const isWritable = ({ flags }) => (flags & O_ACCMODE) !== O_RDONLY;
 
 /** The state of `node` in the order of `StatsBase` (`FsStatsOffset`), as `TypedArray` holds it. */
 function statsOf(node, isBigint) {
-  const size = node.size ?? (isLink(node) ? requireBuiltin("buffer").Buffer.byteLength(node.target) : BLOCK_SIZE);
+  const size = node.size ?? (isLink(node) ? byteLength(node.target) : BLOCK_SIZE);
   const blocks = node.size === undefined ? 0 : Math.ceil(size / BLOCK_SIZE) * (BLOCK_SIZE / SECTOR_SIZE);
   const fields = [1, node.mode, node.links, node.uid, node.gid, 0, BLOCK_SIZE, node.number, size, blocks];
   fields.push(...node.accessed, ...node.modified, ...node.changed, ...node.born);
   return isBigint ? BigInt64Array.from(fields, BigInt) : Float64Array.from(fields);
 }
 
-function remove(path) {
-  const { parent, name } = existing(path, false);
+function removeEntry({ parent, name }) {
   if (parent === undefined) refuse("EBUSY");
   take(parent, name);
 }
@@ -215,10 +228,11 @@ Object.assign(module.exports, {
   textOf,
   watchers,
   statsOf,
-  remove,
+  remove: (path) => removeEntry(existingEntryAt(path)),
 
   directoryTypes: { S_IFDIR, S_IFLNK, S_IFSOCK },
   typeOf,
+  BLOCK_SIZE,
 
   stat: (path, isFollowed) => existing(path, isFollowed).node,
   realpath: (path) => nameOf(existing(path)),
@@ -254,6 +268,8 @@ Object.assign(module.exports, {
       made += `/${name}`;
       const { node } = find(made);
       if (node === undefined) {
+        // A link that leads nowhere.
+        if (find(made, false).node !== undefined) refuse("ENOENT");
         module.exports.mkdir(made, mode);
         first ??= made;
       } else if (!isDirectory(node)) refuse(index === names.length - 1 ? "EEXIST" : "ENOTDIR");
@@ -275,27 +291,29 @@ Object.assign(module.exports, {
   },
 
   unlink(path) {
-    const { node } = existing(path, false);
-    if (isDirectory(node)) refuse("EISDIR");
-    remove(path);
+    const entry = existingEntryAt(path);
+    if (isDirectory(entry.node)) refuse("EISDIR");
+    if (entry.hasSlash) refuse("ENOTDIR");
+    removeEntry(entry);
   },
 
   rmdir(path) {
-    const { node, parent } = existing(path, false);
-    if (!isDirectory(node)) refuse("ENOTDIR");
-    if (parent !== undefined && node.entries.size > 0) refuse("ENOTEMPTY");
-    remove(path);
+    const entry = existingEntryAt(path);
+    if (!isDirectory(entry.node)) refuse("ENOTDIR");
+    if (entry.dots === ".") refuse("EINVAL");
+    if (entry.dots || (entry.parent !== undefined && entry.node.entries.size > 0)) refuse("ENOTEMPTY");
+    removeEntry(entry);
   },
 
   rename(path, newPath) {
-    const from = existing(path, false);
-    const to = find(newPath, false);
-    if (from.parent === undefined || to.parent === undefined) refuse("EBUSY");
+    const from = entryAt(path);
+    const to = entryAt(newPath);
+    if (from.dots || to.dots || from.parent === undefined || to.parent === undefined) refuse("EBUSY");
+    if (from.node === undefined) refuse("ENOENT");
+    if ((from.hasSlash || to.hasSlash) && !isDirectory(from.node)) refuse("ENOTDIR");
     if (from.node === to.node) return;
     if (to.trail.some(({ node }) => node === from.node)) refuse("EINVAL");
-    if (to.node === undefined) {
-      if (to.isAsDirectory && !isDirectory(from.node)) refuse("ENOTDIR");
-    } else {
+    if (to.node !== undefined) {
       if (isDirectory(from.node) && !isDirectory(to.node)) refuse("ENOTDIR");
       if (!isDirectory(from.node) && isDirectory(to.node)) refuse("EISDIR");
       if (to.node.entries?.size > 0) refuse("ENOTEMPTY");
@@ -317,7 +335,7 @@ Object.assign(module.exports, {
       node = makeFile(withoutMask(mode));
       put(parent, name, node);
     } else if (isExclusive) refuse("EEXIST");
-    if (isLink(node)) refuse("ELOOP");
+    if (isLink(node)) refuse(flags & O_DIRECTORY ? "ENOTDIR" : "ELOOP");
     if (typeOf(node) === S_IFSOCK) refuse("ENXIO");
     if (isDirectory(node) ? isWritable({ flags }) || flags & O_CREAT : flags & O_DIRECTORY)
       refuse(isDirectory(node) ? "EISDIR" : "ENOTDIR");

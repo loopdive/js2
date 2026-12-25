@@ -2,7 +2,7 @@
 "use strict";
 // UDP between the sockets of the program: js2 reaches no other machine.
 const { library } = requireBuiltin;
-const { canonical, isAny, isIPv4, isLocal, isMulticast } = library.internalBinding("net/addresses");
+const { canonical, describe, isAny, isIPv4, isLocal, isMulticast } = library.internalBinding("net/addresses");
 const { Ports } = library.internalBinding("net/ports");
 const { HandleWrap } = library.internalBinding("handle_wrap");
 const uv = library.internalBinding("uv");
@@ -122,23 +122,18 @@ class UDP extends HandleWrap {
     return 0;
   }
 
-  #describe(place, out) {
-    if (place === undefined) return uv.UV_EBADF;
-    Object.assign(out, { address: place.address, family: isIPv4(place.address) ? "IPv4" : "IPv6", port: place.port });
-    return 0;
-  }
   getsockname(out) {
-    return this.#describe(this.#place, out);
+    return describe(this.#place, out, uv.UV_EBADF);
   }
   getpeername(out) {
-    return this.#remote === undefined ? uv.UV_ENOTCONN : this.#describe(this.#remote, out);
+    return describe(this.#remote, out, uv.UV_ENOTCONN);
   }
   /** Of what comes, or else of what goes; a `size` of 0 only asks. */
   bufferSize(size, isReceived, context) {
     const isTooLarge = size > 0x7fffffff;
     if (this.#place === undefined || isTooLarge) {
       const code = isTooLarge ? "EINVAL" : "EBADF";
-      const message = library.internalBinding("uv").getErrorMessage(uv[`UV_${code}`]);
+      const message = uv.getErrorMessage(uv[`UV_${code}`]);
       const syscall = isReceived ? "uv_recv_buffer_size" : "uv_send_buffer_size";
       Object.assign(context, { errno: uv[`UV_${code}`], code, message, syscall });
       return undefined;

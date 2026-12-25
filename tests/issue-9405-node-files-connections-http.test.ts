@@ -83,7 +83,10 @@ describe("#9405 files", () => {
     ["copy", "/a/f", "/a"], ["rename", "/a/h", "/a/g"], ["stat", "/a/f"], ["rmdir", "/a"], ["rmdir", "/a/f"], ["mkdir", "/a/d"],
     ["rename", "/a", "/a/d/e"], ["rename", "/a/f", "/a/d"], ["rename", "/a/d", "/a/f"], ["rename", "/a/d", "/d"],
     ["stat", "/a"], ["read", "/a/../d/../a/s"], ["read", "/a/f/"], ["unlink", "/a/f"], ["read", "/a/s"], ["unlink", "/a/f"],
-    ["list", "/"], ["mkdir", `/${"x".repeat(256)}`], ["write", "/d/", "x", NEW], ["read", ""],
+    ["list", "/"], ["mkdir", "/real"], ["symlink", "/ln", "real"],
+    ["rmdir", "/ln/"], ["rename", "/ln/", "/q"], ["unlink", "/ln/"], ["unlink", "/d/"], ["rmdir", "/real/."], ["rmdir", "/real/.."],
+    ["mkdir", "/x/."], ["mkdir", "/ln/"], ["mkdir", "/y/"], ["rename", "/y/", "/z/"], ["rename", "/real/.", "/q"], ["list", "/"],
+    ["mkdir", `/${"é".repeat(200)}`], ["mkdir", `/${"x".repeat(256)}`], ["write", "/d/", "x", NEW], ["read", ""],
   ];
 
   it("answers as the files of the system do", () => {
@@ -192,6 +195,48 @@ describe("#9405 connections", () => {
     expect(node.activeHandles.size).toBe(0);
   });
 
+  it("tells of the end also where the program leaves while its last bytes wait", () => {
+    const { node, uv, client, accepted, listen, WriteWrap, ShutdownWrap } = connect();
+    const wrap = (Wrap: any) => Object.assign(new Wrap(), { oncomplete() {} });
+    for (let count = 0; count < 3; count++) client.writeBuffer(wrap(WriteWrap), new Uint8Array(600_000));
+    client.shutdown(wrap(ShutdownWrap));
+    client.close();
+    node.settle();
+    const heard = listen(accepted);
+    node.settle();
+    expect(heard.at(-1)).toBe(uv.UV_EOF);
+    accepted.close();
+  });
+
+  it("tells a server of a connection before its client, who may close the server", () => {
+    const { node, server, place, TCP, TCPConnectWrap } = connect();
+    const heard: string[] = [];
+    server.onconnection = () => heard.push("server");
+    const request = Object.assign(new TCPConnectWrap(), { oncomplete: () => heard.push("client") });
+    new TCP(0).connect(request, "127.0.0.1", place.port);
+    node.settle();
+    expect(heard).toEqual(["server", "client"]);
+  });
+
+  it("frees the port of a client that closes", () => {
+    const { node, place, TCP, TCPConnectWrap } = connect();
+    for (let count = 0; count < 2; count++) {
+      const client = new TCP(0);
+      const request = Object.assign(new TCPConnectWrap(), { oncomplete: vi.fn() });
+      client.bind("0.0.0.0", 40_000);
+      expect(client.connect(request, "127.0.0.1", place.port)).toBe(0);
+      node.settle();
+      client.close();
+    }
+  });
+
+  it("knows an address from a text that is none", () => {
+    const { canonical } = nodeBindings().internalBinding("net/addresses");
+    // prettier-ignore
+    expect(["1:0:0::a", "::FFFF:1.2.3.4", "::1%lo", "1z::", "1::2::3", "1:2:3:4:5:6:7:8::1", "1:2", "256.1.1.1"].map(canonical))
+      .toEqual(["1::a", "::ffff:1.2.3.4", "::1", undefined, undefined, undefined, undefined, undefined]);
+  });
+
   it("gives a port once, and refuses where nobody listens", () => {
     const { node, uv, place, TCP, TCPConnectWrap } = connect();
     const second = new TCP(1);
@@ -248,6 +293,9 @@ describe("#9405 HTTP/1", () => {
     ["another protocol", REQUEST, "CONNECT a:1 HTTP/1.1\r\n\r\nrest", [[["1.1", [], 5, "a:1", true, true], ["end"]], 24]],
     ["a response until the end", RESPONSE, `${OK}\r\nabc`, [[["1.1", [], 200, "OK", false, false], ["body", "abc"]], 22]],
     ["a response without a body", RESPONSE, "HTTP/1.1 304 No\r\n\r\n", [[["1.1", [], 304, "No", false, true], ["end"]], 19]],
+    ["a response that has no body whatever it says", RESPONSE, "HTTP/1.1 204 No\r\nContent-Length: 2\r\n\r\n",
+      [[["1.1", ["Content-Length", "2"], 204, "No", false, true], ["end"]], 38]],
+    ["the start of HTTP/2", REQUEST, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", [[], "HPE_PAUSED_H2_UPGRADE", "Pause on PRI/Upgrade", 24]],
     ["a word that is no method", REQUEST, "FOO /\r\n", [[], "HPE_INVALID_METHOD", "Invalid method encountered", 1]],
     ["a method of RTSP", REQUEST, "PLAY / HTTP/1.1\r\n", [[], "HPE_INVALID_CONSTANT", "Invalid method for HTTP/x.x request", 11]],
     ["a version that is none", REQUEST, "GET / HTTP/3.1\r\n", [[], "HPE_INVALID_VERSION", "Invalid HTTP version", 14]],

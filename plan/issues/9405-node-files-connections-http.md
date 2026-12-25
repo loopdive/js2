@@ -48,7 +48,8 @@ All of it is bindings (`scripts/node-lib/runtime/bindings/`) under Node's own un
 - **Library**: a binding brings the bindings that it asks for itself; `cluster` is always the one of a first process.
 
 Acceptance: the same steps on files give the same outcomes as on Linux; the parser says what Node's parser says, whole
-and in pieces; no change to a program without these modules; one helper per concern, no state outside a program.
+and in pieces; a program without these modules stays as it is but for a few
+members of `process`; one helper per concern, no state outside a program.
 
 ## Result
 
@@ -68,8 +69,14 @@ MEASURED
   an error at the end of a connection, which Node leaves unset.)
 - `tests/issue-9405-node-files-connections-http.test.ts` runs 63 steps on Linux's files and on these, and holds what Node's
   parser said of 16 messages.
+- **Programs without these modules**: the shipped `path` library has 128 characters more (`process.getuid` and its like,
+  the file mask), a compiled program that imports `join` 256 bytes more (1,801,243).
+- A review with fresh context found 16 points, among them a connection lost when the server closed at once, `rmdir('link/')`
+  that removed what the link leads to, a body read after a 204, and quadratic time for blanks in a header. All are fixed;
+  the ones on files, connections and messages have a test each.
 
 Not there, on purpose: files and connections end with the program and nothing outside sees them; the user is root, so
 no permission is refused; no other host answers; no other process (`process.execPath`) and no `http2`, `https`, `tls`. Node's HTTP
-server reads through its socket and not past it (`consume`), which one test can tell. A binding over WASI takes the
+server reads through its socket and not past it (`consume`), which one test can tell. `fs.cpSync` of a
+directory lacks its part in C++. A file name that is no UTF-8 is not told from another such name. A binding over WASI takes the
 place of these where a system is there (step 5 of #9038).

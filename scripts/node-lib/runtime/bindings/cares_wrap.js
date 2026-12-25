@@ -4,22 +4,22 @@
 const { library } = requireBuiltin;
 const { canonical, groupsOf, isIPv4 } = library.internalBinding("net/addresses");
 const LOCAL_ADDRESSES = ["127.0.0.1", "::1"];
+const ORDERS = { DNS_ORDER_VERBATIM: 0, DNS_ORDER_IPV4_FIRST: 1, DNS_ORDER_IPV6_FIRST: 2 };
 Object.assign(module.exports, {
+  ...ORDERS,
   AF_INET: 2,
   AF_INET6: 10,
   AF_UNSPEC: 0,
   AI_ADDRCONFIG: 32,
   AI_ALL: 16,
   AI_V4MAPPED: 8,
-  DNS_ORDER_VERBATIM: 0,
-  DNS_ORDER_IPV4_FIRST: 1,
-  DNS_ORDER_IPV6_FIRST: 2,
 });
 module.exports.GetAddrInfoReqWrap = class GetAddrInfoReqWrap {};
-module.exports.getaddrinfo = (request, name, family) => {
+module.exports.getaddrinfo = (request, name, family, hints, order) => {
   const { UV_EAI_NONAME } = library.internalBinding("uv");
-  const known = canonical(name) ? [canonical(name)] : name === "localhost" ? LOCAL_ADDRESSES : [];
+  const known = canonical(name) ? [canonical(name)] : name.toLowerCase() === "localhost" ? LOCAL_ADDRESSES : [];
   const addresses = known.filter((address) => family === 0 || isIPv4(address) === (family === 4));
+  if (order === ORDERS.DNS_ORDER_IPV6_FIRST) addresses.reverse();
   library.internalBinding("timers").complete(() => {
     if (addresses.length === 0) request.oncomplete(UV_EAI_NONAME);
     else request.oncomplete(null, addresses);

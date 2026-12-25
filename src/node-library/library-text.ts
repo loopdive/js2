@@ -99,6 +99,8 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
       { name: "internal/fs/recursive_watch", members: ["watch"] },
       { name: "internal/fs/rimraf", members: ["rm", "rmdir", "mkdtempDisposable"] },
       { name: "internal/fs/cp/cp", members: ["cp", "cpSync"] },
+      { name: "internal/fs/cp/cp-sync", members: ["cp", "cpSync"] },
+      { name: "util", members: ["cp", "cpSync"] },
       {
         name: "internal/fs/streams",
         members: [
@@ -167,7 +169,7 @@ function bindingsOf(library: LibraryFiles, files: readonly LibraryFile[]): strin
       : files.flatMap((file) => file.bindings.map(({ name }) => name)),
   );
   for (const name of names)
-    for (const [, asked] of bindingSource(library, name)?.matchAll(/internalBinding\("([^"]+)"\)/g) ?? [])
+    for (const [, asked] of bindingSource(library, name)?.matchAll(/library\.internalBinding\("([^"]+)"\)/g) ?? [])
       names.add(asked!);
   return [...names];
 }

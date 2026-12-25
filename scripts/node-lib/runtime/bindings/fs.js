@@ -10,7 +10,7 @@ const binding = module.exports;
 const STATS_FIELDS = 18;
 const STATFS_FIELDS = 8;
 const TMPFS_MAGIC = 0x01021994;
-const BLOCK_SIZE = 4096;
+const { BLOCK_SIZE } = files;
 
 Object.assign(binding, { FSReqCallback, kUsePromises });
 // Most programs watch no file.
