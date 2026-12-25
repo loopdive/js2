@@ -157,7 +157,7 @@ describe("#7350 B3e — named run-time aborts", () => {
 });
 
 // (#8266) A typed number's method is GetV's (§7.3.3): it is read from the realm's Number.prototype, which a program
-// holds once it can reach it (`new Number(…)`), and a run-time abort at the read (#8474) in a program that holds none.
+// holds once it can reach it (`new Number(…)`) or (#9167) reads such a method.
 describe("#7350 B3e, #8266 — typed-number receivers", () => {
   it.each(
     atBothLevels([
@@ -165,18 +165,10 @@ describe("#7350 B3e, #8266 — typed-number receivers", () => {
         "a literal and a variable",
         "var w = new Number(0); var n = 255; var out = (255).toString(16) + n.toString(2) + n.toString() + (0.5).toString(2);",
       ],
+      ["a literal alone", "var out = (255).toString(16);"],
+      ["a variable alone", "var n = 255; var out = n.toString();"],
     ]),
   )("agree: %s", (_name, body) => agrees(body), SLOW);
-  it.each(["var out = (255).toString(16);", "var n = 255; var out = n.toString();"])(
-    "abort at the read without Number.prototype: %s",
-    (body) =>
-      abortsAtRunTime(
-        body + CALLS,
-        runnerOptions(),
-        "member read 'toString' of a number needs Number.prototype's properties",
-      ),
-    SLOW,
-  );
 });
 
 /**
