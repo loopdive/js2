@@ -7335,6 +7335,14 @@
       "nextBoundary": "Which names of a file are a module (#9439); pure syntax, moves with outline.ts."
     },
     {
+      "path": "src/node-library/whole-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
+    },
+    {
       "path": "src/node-library/with-node-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9602,7 +9610,7 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
     },
     {
-      "path": "src/ir-option/on-compiled-console.ts",
+      "path": "src/ir-option/on-compiled-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

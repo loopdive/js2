@@ -9,7 +9,8 @@ import { librarySupply, type SourceSupply, withUses } from "./realm-library-supp
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIME_ORIGIN_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 import { WEB_LIBRARY_PARTS } from "./web-library.js";
 
-const HOST_LIBRARIES: readonly SourceSupply[] = [
+/** Those that need nothing of the web. */
+export const HOST_LIBRARIES: readonly SourceSupply[] = [
   TIMER_LIBRARY,
   MICROTASK_LIBRARY,
   PERFORMANCE_LIBRARY,
@@ -20,7 +21,7 @@ const HOST_LIBRARIES: readonly SourceSupply[] = [
 
 export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS];
 
-const globalsOf = (supplies: readonly SourceSupply[]): ReadonlySet<string> =>
+export const globalsOf = (supplies: readonly SourceSupply[]): ReadonlySet<string> =>
   new Set(supplies.flatMap(({ library }) => library.globals));
 
 /** The globals of the page or of Node that js2 has itself: timers, `TextDecoder`, `URL` and the like. */

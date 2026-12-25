@@ -34,7 +34,7 @@ export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
-  isScript?: boolean,
+  { isScript, isLibrary }: { readonly isScript?: boolean; readonly isLibrary?: boolean } = {},
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
@@ -54,9 +54,11 @@ export function provenTypes(
     ...numbers.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
     ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
   ];
+  // The flow takes its file for the whole program, which a library is not.
+  if (isLibrary) return proven;
   const heldNumbers: ReadonlySet<ts.Node> = new Set(numbers);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
-  // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
+  // Another module could change the objects and built-ins it reads, too.
   // Where no module does more than pass values, the entry, whose results the host gets.
   const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
   if (others.length > 0) return proven;

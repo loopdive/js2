@@ -22,7 +22,7 @@ import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
-import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
+import { LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
@@ -33,7 +33,7 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { compileOnConsole } from "./on-compiled-console.js";
+import { compileOnLibrary } from "./on-compiled-library.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, systemModule, systemUse, type SystemUse } from "./system-program.js";
 
@@ -81,7 +81,7 @@ function checkerErrors(
 ): CompileError[] {
   return diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
-    .filter((diagnostic) => !missesLibraryGlobal(GLOBAL_LIBRARIES, diagnostic) && !(system && missesSystem(diagnostic)))
+    .filter((diagnostic) => !missesLibraryGlobal(LIBRARY_GLOBALS, diagnostic) && !(system && missesSystem(diagnostic)))
     .map((diagnostic) => ({
       ...placeIn(diagnostic.file!, diagnostic.start ?? 0),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
@@ -328,9 +328,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     : javaScript.entry;
   if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
     javaScript.files[entry] += JOBS_EXPORTS;
-  const compileWith = (more: Partial<Test262CompileOptions>) =>
+  const compileWith = (more: Partial<Test262CompileOptions>, onLibrary: IrPathProgram["files"] = {}) =>
     compileMulti(
-      javaScript.files,
+      { ...javaScript.files, ...onLibrary },
       entry,
       {
         allowJs: true,
@@ -346,7 +346,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const { result, warnings: libraryWarnings } = await compileOnConsole(ast, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnLibrary(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),

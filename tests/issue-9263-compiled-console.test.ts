@@ -84,6 +84,8 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
       "[ 1 ]\n",
     ],
     [`console.log([new TextEncoder().encode("é").length]);`, "[ 2 ]\n"],
+    // (#9294) On the library the time would stand still.
+    [`console.log([new Date().getFullYear() > 2000]);`, "[ true ]\n"],
     // The library is named in code that only runs as text.
     [`const f = new Function("return typeof TextEncoder"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
   ])("is compiled as ever, with a warning, where it does not fit on the library: %s", async (source, printed) => {
@@ -124,10 +126,9 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
       texts.push(text);
       return compiled;
     };
-    const types = async (text: string) => (await compiledLibrary(text, compiling))?.prefix.types.length;
-    expect(await types("a")).toBeUndefined();
-    const { read, write } = openCacheDirectory(directory, "libraries");
-    useLibraryStore({ read, write });
+    const store = openCacheDirectory(directory, "libraries");
+    const { read, write } = store;
+    const types = async (text: string) => (await compiledLibrary(text, store, compiling)).prefix.types.length;
     expect(await types("a")).toBeGreaterThan(0);
     expect(await types("a")).toBeGreaterThan(0);
     expect(texts).toEqual(["a"]);

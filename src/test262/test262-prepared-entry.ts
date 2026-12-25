@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
-import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
+import { GLOBAL_LIBRARIES, globalsOf } from "../compiler/global-libraries.js";
 import { intlLibrary } from "../compiler/intl-library.js";
 import { joinWebLibrary } from "../compiler/web-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
@@ -75,6 +75,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly projectResolutions?: ProjectModuleResolutions;
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
+  /** (#9294) The sources are a library, on which programs run that this compile does not see. */
+  readonly isLibrary?: boolean;
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
@@ -629,7 +631,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
+        ...(standalone ? standaloneSourceAnalysis(scriptGoal, options.isLibrary) : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -637,9 +639,10 @@ function present(
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
     if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    const globals = globalsOf(analysis.libraries);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
-      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(analysis.libraries, diagnostic),
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(globals, diagnostic),
     );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
@@ -717,7 +720,9 @@ function presentWithTexts(
     const libraries = joinWebLibrary(sources);
     joins(libraries);
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+    const withSources = libraries.length ? analyze(programFiles) : analyzedAst;
+    const held = new Set(compiled?.globals);
+    const programAst = withoutDiagnostics(withSources, (diagnostic) => missesLibraryGlobal(held, diagnostic));
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
     );

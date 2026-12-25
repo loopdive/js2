@@ -40,7 +40,7 @@ export type RealmLibrarySupply = SourceSupply | CompiledSupply;
 /** What joins the program's graph, and what the program is emitted on. */
 export interface DemandedLibraries {
   readonly sources: readonly SourceSupply[];
-  readonly compiled?: CompiledLibrary;
+  readonly compiled?: CompiledLibrary & Pick<RealmLibrary, "globals">;
   /** (#9338) The same libraries as text, where `compiled` has one. */
   readonly asSources?: readonly SourceSupply[];
 }
@@ -111,9 +111,15 @@ export function demandedLibraries(
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
   );
-  const demanded = supplies.filter((supply) => used.has(supply));
+  const compiledOnes = [...used].filter((supply) => supply.kind === "compiled");
+  const isHeldBy = (whole: RealmLibrary, { globals, members }: RealmLibrary): boolean =>
+    globals.every((name) => whole.globals.includes(name)) && members.every((name) => whole.members.includes(name));
+  // (#9294) A compiled library can hold others.
+  const isInCompiled = (supply: RealmLibrarySupply): boolean =>
+    supply.kind === "source" && compiledOnes.some(({ library }) => isHeldBy(library, supply.library));
+  const demanded = supplies.filter((supply) => used.has(supply) && !isInCompiled(supply));
   const sources = demanded.filter((supply) => supply.kind === "source");
-  const [compiled, ...others] = demanded.filter((supply) => supply.kind === "compiled");
+  const [compiled, ...others] = compiledOnes;
   if (compiled === undefined) return { sources };
   const allSources = demanded.flatMap(sourceOf);
   const asSources = allSources.length === demanded.length ? allSources : undefined;
@@ -146,12 +152,11 @@ export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: 
 /** TypeScript's "Cannot find name", without and with the advice to change the target library. */
 const MISSING_NAMES: readonly number[] = [2304, 2584];
 
-/** (#9157) Whether `diagnostic` misses a global that a library of the program defines: its types do not tell. */
+/** (#9157) Whether `diagnostic` misses one of `globals`, which a library of the program defines: its types do not tell. */
 export const missesLibraryGlobal = (
-  supplies: readonly RealmLibrarySupply[],
+  globals: ReadonlySet<string>,
   { code, file, start = 0, length = 0 }: ts.Diagnostic,
 ): boolean => {
   if (file === undefined || !MISSING_NAMES.includes(code)) return false;
-  const name = file.text.slice(start, start + length);
-  return supplies.some(({ library }) => library.globals.includes(name));
+  return globals.has(file.text.slice(start, start + length));
 };

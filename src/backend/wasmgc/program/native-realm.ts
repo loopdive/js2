@@ -466,6 +466,7 @@ function beginRealm(
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...(uses("js.object.bind-export") ? { moduleBindings: true as const } : {}),
     },
     {
       arguments: substrate.arguments,

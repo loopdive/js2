@@ -14,6 +14,7 @@ export const REALM_LIBRARY_OPTIONS: Test262CompileOptions = {
   skipSemanticDiagnostics: true,
   sourceMap: false,
   emitWat: false,
+  isLibrary: true,
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 };
 
