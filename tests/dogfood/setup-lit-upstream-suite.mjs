@@ -14,9 +14,10 @@ function sha1(buffer) {
   return createHash("sha1").update(buffer).digest("hex");
 }
 
-// The three tarballs that actually contain lit's implementation. `lit` itself
-// ships a barrel that re-exports them, so compiling `lit/index.js` compiles
-// nothing — these are the published bytes under test.
+// The three tarballs that actually contain lit's implementation, and the one
+// package they depend on. `lit` itself ships a barrel that re-exports them, so
+// compiling `lit/index.js` compiles nothing — these are the published bytes
+// under test.
 export function setupLitImplementation({ force = false } = {}) {
   const pin = loadLitUpstreamSuitePin();
   const root = join(HERE, ".lit-implementation");
@@ -55,8 +56,11 @@ export function setupLitImplementation({ force = false } = {}) {
   // its OWN published `exports` map rather than through a hand-rolled path
   // rewrite that could silently pick a file npm would never serve.
   rmSync(nodeModules, { recursive: true, force: true });
-  mkdirSync(join(nodeModules, "@lit"), { recursive: true });
-  for (const entry of packages) symlinkSync(entry.packageDir, join(nodeModules, entry.linkAs));
+  for (const entry of packages) {
+    const link = join(nodeModules, entry.linkAs);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(entry.packageDir, link);
+  }
 
   return { root, nodeModules, packages, pin };
 }
@@ -87,7 +91,8 @@ export function setupLitUpstreamSuite({ force = false } = {}) {
   // The tag must carry the same versions the tarball pins name, or the tests
   // and the implementation under test are not the same lit.
   for (const entry of pin.implementation) {
-    const manifest = join(root, "packages", entry.name === "@lit/reactive-element" ? "reactive-element" : entry.name, "package.json");
+    const directory = entry.name.replace("@lit-labs/", "labs/").replace("@lit/", "");
+    const manifest = join(root, "packages", directory, "package.json");
     const version = JSON.parse(readFileSync(manifest, "utf-8")).version;
     if (version !== entry.version) {
       throw new Error(

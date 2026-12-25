@@ -113,6 +113,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  listsStringKeys,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
   nativeIndexKeyInventory,
@@ -458,6 +459,7 @@ function beginRealm(
     {
       ...builtinRows,
       ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
+      ...(requirements.description.features.some(listsStringKeys) ? { listsStringKeys: true as const } : {}),
       ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),

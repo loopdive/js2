@@ -35,7 +35,8 @@ import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instru
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
-import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
+import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { OWN_KEY_LISTS, STRING_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
@@ -258,8 +259,12 @@ const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requ
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
-  "js.object.own-keys": (requests) => requests.partialOwnKeys,
+  // (#9351) The table of the global object knows its names.
+  "js.object.own-keys": (requests) => requests.partialOwnKeys.filter((id) => id !== GLOBAL_OBJECT_ID),
 };
+
+/** (#9011) Whether the operation `feature` lists the string keys of an object. */
+export const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
 
 /**
  * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys

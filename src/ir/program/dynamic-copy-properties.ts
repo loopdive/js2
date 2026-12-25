@@ -11,7 +11,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
 import { indexKey } from "./dynamic-index-operations.js";
@@ -19,8 +19,8 @@ import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-lo
 import type { ValueStep } from "./dynamic-iterator-protocol.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
-import { objectStatic, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds, propertyKeyKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -227,7 +227,10 @@ function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly I
   };
 }
 
-/** Steps 4.c.i-ii of one key: its own descriptor, then its value and `store` where that descriptor is enumerable. */
+/**
+ * Steps 4.c.i-ii of one key: its value and `store` where it is an own enumerable property. A key a proxy lists without
+ * owning it, or one a getter deleted, is none.
+ */
 function storeIfEnumerable(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -235,26 +238,14 @@ function storeIfEnumerable(
   key: IrValueId,
   store: Store,
 ): IrInstr[] {
-  const [descriptor, absent, flag, enumerable, value] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, descriptor, "enumerable", flag);
-  b.kinds.learn(descriptor, ["undefined", "object"]);
+  const [owned, enumerable, value] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    ...objectStatic(b, instr, "getOwnPropertyDescriptor", [from, key], descriptor),
-    // A key a proxy lists without owning it, or one a getter deleted, has no descriptor.
-    ...b.kindTest(instr, "undefined", descriptor, absent),
-    statementIf(
-      absent,
-      [],
-      [
-        ...read.instrs,
-        read.get,
-        b.intrinsic(instr, "js.value.to_boolean", [flag], enumerable),
-        statementIf(enumerable, [
-          ...computedMemberAccess(b.memberAccess, { instr, recv: from, key, mode: { kind: "read" } }, value),
-          ...store(key, value),
-        ]),
-      ],
-    ),
+    ...ownsProperty(b, instr, { object: from, key, known: undefined, enumerable: true })(owned),
+    b.intrinsic(instr, "js.value.to_boolean", [owned], enumerable),
+    statementIf(enumerable, [
+      ...computedMemberAccess(b.memberAccess, { instr, recv: from, key, mode: { kind: "read" } }, value),
+      ...store(key, value),
+    ]),
   ];
 }
 

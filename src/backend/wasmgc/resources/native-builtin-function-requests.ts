@@ -110,6 +110,8 @@ export interface NativeBuiltinFunctionRequirements {
    * (`freeze`, `seal`, `isFrozen`, `isSealed`) and (#8005) for Reflect.ownKeys.
    */
   readonly completeOwnKeys?: true;
+  /** (#9011) The program lists the string keys of any object, the global object's too. */
+  readonly listsStringKeys?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
@@ -206,7 +208,13 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects", "forInKeys"] as const;
+  const flags = [
+    "completeOwnNames",
+    "completeOwnKeys",
+    "listsStringKeys",
+    "nonExtensibleObjects",
+    "forInKeys",
+  ] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalKeys", ...flags].includes(key)))
     fail("unknown requirement field");
   for (const flag of flags) if (input[flag] !== undefined && input[flag] !== true) fail("invalid " + flag + " request");

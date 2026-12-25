@@ -1,8 +1,8 @@
 // (#7013) Standalone lane for the npm upstream unit suites.
 //
 // Every upstream suite measures its package in this lane: the generated test
-// module compiles with `target: "standalone"`, pure WasmGC, instantiated with an
-// EMPTY import object. The JS-host lane (`target: "gc"`, a host import object,
+// module compiles with `target: "standalone"`, pure WasmGC, and gets the clocks and
+// timers any embedder has (`upstream-standalone-host.mjs`), nothing else. The JS-host lane (`target: "gc"`, a host import object,
 // `wrapExports`) left main with #8057; `JS2WASM_UPSTREAM_TARGET` accepts only
 // `standalone` (or nothing) and rejects `gc` / `js-host`.
 //
@@ -20,11 +20,10 @@
 //   keeps the report's names and error texts.
 // - Async tests settle through the module's own native Promise job queue: the
 //   host calls the compiler-emitted `__drain_microtasks` export, which runs the
-//   Wasm-owned jobs. There is no host event loop behind a standalone module, so
-//   a test that waits on a real timer or host I/O stays pending and is
-//   reported as such — that is a genuine standalone gap, not harness noise.
-// - The compiled package code gets NO host imports. A binary that still
-//   declares any import is recorded as a `host-import` compile failure with the
+//   Wasm-owned jobs, and then the module's timers as they fall due. A test that
+//   waits on host I/O stays pending and is reported as such — that is a genuine
+//   standalone gap, not harness noise.
+// - A binary that declares any import but the embedder's services is recorded as a `host-import` compile failure with the
 //   import names, never instantiated with stubs.
 
 import { realpathSync } from "node:fs";
@@ -32,6 +31,7 @@ import { Worker } from "node:worker_threads";
 import { dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { instantiateWithServices, isEmbedderService, runNextTimer } from "./upstream-standalone-host.mjs";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 import { jsHostModeRemovedError } from "../../src/target-profile.ts";
 
@@ -170,6 +170,8 @@ const TEXT_ERROR = 1;
 const TEXT_REJECTION = 2;
 const MAX_TEXT = 4000;
 const MAX_DRAIN_ROUNDS = 10_000;
+/** How long a test may wait for its own timers. */
+const TIMER_BUDGET_MS = 10_000;
 const STANDALONE_INIT_TIMEOUT_MS = 120_000;
 
 function readText(exports, kind, index) {
@@ -213,7 +215,10 @@ function trapFrames(thrown) {
 function standaloneHostImports(module, linkNamespaces) {
   return WebAssembly.Module.imports(module)
     .filter(
-      ({ module: ns, name, kind }) => !linkNamespaces.has(ns) && !(ns === "env" && name === "__exn" && kind === "tag"),
+      ({ module: ns, name, kind }) =>
+        !linkNamespaces.has(ns) &&
+        !(ns === "env" && name === "__exn" && kind === "tag") &&
+        !isEmbedderService({ module: ns, name }),
     )
     .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`);
 }
@@ -230,8 +235,8 @@ export class StandaloneHostImportError extends Error {
 }
 
 /**
- * Validate and instantiate a standalone compile result with an EMPTY host
- * import object. Throws `StandaloneHostImportError` when the consumer or any
+ * Validate and instantiate a standalone compile result with the embedder's
+ * services as its only imports. Throws `StandaloneHostImportError` when the consumer or any
  * linked provider declares a host import.
  */
 export async function instantiateStandaloneResult(result) {
@@ -247,7 +252,7 @@ export async function instantiateStandaloneResult(result) {
     const { instantiateLinkedProject } = await import("../../src/index.ts");
     return (await instantiateLinkedProject(result, {})).instance;
   }
-  return (await WebAssembly.instantiate(result.binary, {})).instance;
+  return instantiateWithServices(await WebAssembly.compile(result.binary));
 }
 
 /** Run every queued native Promise job; `false` when the queue never went quiet. */
@@ -274,9 +279,13 @@ function runStandaloneTest(instance, index, onStart) {
     if (outcome === 2) {
       const quiet = drainStandaloneMicrotasks(exports);
       outcome = Number(exports.upstreamStandaloneOutcome());
+      const deadline = performance.now() + TIMER_BUDGET_MS;
+      while (outcome === 2 && runNextTimer(exports, deadline)) {
+        outcome = Number(exports.upstreamStandaloneOutcome());
+      }
       if (outcome === 2) {
         error = quiet
-          ? "standalone: async test never settled (its job queue drained empty; it awaits host time or I/O)"
+          ? "standalone: async test never settled (its job queue drained empty; it awaits host I/O)"
           : "standalone: async test never settled (microtask queue did not go quiet)";
       }
     } else {
@@ -335,7 +344,7 @@ export async function runStandaloneUpstreamTestsIsolated(result, { testTimeoutMs
   if ((result.linkedModules ?? []).length > 0) {
     return runStandaloneUpstreamTests(await instantiateStandaloneResult(result));
   }
-  await instantiateStandaloneResult(result); // the zero-import check, on this thread
+  await instantiateStandaloneResult(result); // the import check, on this thread
   const names = [];
   const statuses = [];
   const errors = [];
@@ -368,6 +377,8 @@ function runWorkerFrom(binary, startIndex, testTimeoutMs, onMessage) {
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./upstream-standalone-run-worker.mjs", import.meta.url), {
       workerData: { binary, startIndex },
+      // The lane reads TypeScript modules of js2, whatever loads them in the process that asks.
+      execArgv: ["--import", "tsx"],
     });
     let timer;
     // Instantiation + module init get their own, longer deadline; after the
@@ -399,7 +410,7 @@ function runWorkerFrom(binary, startIndex, testTimeoutMs, onMessage) {
 
 /** Worker-thread body for `runStandaloneUpstreamTestsIsolated`. */
 export async function standaloneRunWorkerMain({ binary, startIndex }, post) {
-  const { instance } = await WebAssembly.instantiate(binary, {});
+  const instance = await instantiateStandaloneResult({ binary });
   try {
     instance.exports.__module_init?.();
     drainStandaloneMicrotasks(instance.exports);

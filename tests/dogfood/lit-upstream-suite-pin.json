@@ -37,6 +37,16 @@
       "integrity": "sha512-aFKhNToWxoyhkNDmWZwEva2SlQia+jfG0fjIWV//YeTaWrVnOxD89dPKfigCUspXFmjzOEUQpOkejH5Ly6sG0w==",
       "entryModule": "package/lit-element.js",
       "linkAs": "lit-element"
+    },
+    {
+      "name": "@lit-labs/ssr-dom-shim",
+      "version": "1.6.0",
+      "tarball": "fixtures/lit-ssr-dom-shim-1.6.0.tgz",
+      "registryTarball": "https://registry.npmjs.org/@lit-labs/ssr-dom-shim/-/ssr-dom-shim-1.6.0.tgz",
+      "shasum": "693e129b809741fd23e98fcb57e41fd3d082db1a",
+      "integrity": "sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ==",
+      "entryModule": "package/index.js",
+      "linkAs": "@lit-labs/ssr-dom-shim"
     }
   ],
   "testFiles": [
@@ -99,5 +109,5 @@
     "packages/lit-element/src/test/lit-element_styling_test.ts",
     "packages/lit-element/src/test/lit-element_test.ts"
   ],
-  "_note": "The published `lit` tarball is a FOUR-LINE BARREL — it re-exports `lit-element` and `lit-html` and contains no implementation, which is why the package-entry card for `lit` compiles to ~200 bytes and proves almost nothing. The implementation actually shipped to npm lives in the three packages pinned under `implementation`, and those are what this suite compiles. lit's own tests are not in any tarball, so the matching monorepo tag is acquired and its immutable commit verified. The tag `lit@3.3.3` carries lit-html 3.3.3, @lit/reactive-element 2.1.2 and lit-element 4.2.2 — byte-for-byte the versions pinned above, so there is zero version skew between the tests and the implementation under test. testFiles is the ENTIRE `src/test` tree of all three packages (58 files); which of them can be scored is decided at run time and reported by reason, never by hand-picking files here."
+  "_note": "The published `lit` tarball is a FOUR-LINE BARREL \u2014 it re-exports `lit-element` and `lit-html` and contains no implementation, which is why the package-entry card for `lit` compiles to ~200 bytes and proves almost nothing. The implementation actually shipped to npm lives in the three packages pinned under `implementation`, and those are what this suite compiles. lit's own tests are not in any tarball, so the matching monorepo tag is acquired and its immutable commit verified. The tag `lit@3.3.3` carries lit-html 3.3.3, @lit/reactive-element 2.1.2 and lit-element 4.2.2 \u2014 byte-for-byte the versions pinned above, so there is zero version skew between the tests and the implementation under test. testFiles is the ENTIRE `src/test` tree of all three packages (58 files); which of them can be scored is decided at run time and reported by reason, never by hand-picking files here."
 }
