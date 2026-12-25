@@ -6,7 +6,6 @@ import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
-import { BUILTIN_IDENTITY_ONLY_FLAG } from "../src/runtime/wasmgc/values/builtin-function-layouts.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import {
@@ -574,9 +573,10 @@ it("reuses only the live source bag's call absence and reads the current parent 
     .split(/^ +return\s*$/m)[0]!;
   expect(warmParent).toMatch(/^ +local.get \d+\s*\n +local.get \d+\s*\n +ref.eq\s*$/m);
   expect(warmParent).not.toMatch(/^ +ref\.(test|cast)/m);
-  const mergedMask = BUILTIN_IDENTITY_ONLY_FLAG | REALM_BRAND.generatorFunction;
   expect(native).toMatch(
-    new RegExp(`struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${mergedMask}\\s*\n +i32.and\\s*\n +br_if 0`),
+    new RegExp(
+      `struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${REALM_BRAND.generatorFunction}\\s*\n +i32.and\\s*\n +br_if 0`,
+    ),
   );
   const retire = functions.find((body) => body.startsWith("$__retire_layout "));
   for (const index of published) expect(retire).toMatch(new RegExp(`global\\.set ${index}\\b`));

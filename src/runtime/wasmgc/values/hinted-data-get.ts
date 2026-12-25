@@ -199,7 +199,8 @@ export function buildHintedDataGet(
         miss,
         ...ready(),
         ...checkedKey(),
-        ...branchOnForgedBuiltin(d, base),
+        // An authentic builtin's own data counts like a source closure's; its parent is the full lookup's.
+        ...(sourceClosurePrototypeOnly ? branchOnBuiltinMetadata : branchOnForgedBuiltin)(d, base),
         get(base),
         { op: "object.as", type: d.rootTypeIdx },
         ...bag(d.rootTypeIdx, !sourceClosurePrototypeOnly),
@@ -211,11 +212,9 @@ export function buildHintedDataGet(
         ...(d.derivedConstructorBag !== undefined
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
-        // An authentic builtin's own data counts like a source closure's; its parent is the full lookup's.
-        get(0),
-        { op: "value.to_object" },
-        set(base),
-        ...branchOnBuiltinMetadata(d, base),
+        ...(sourceClosurePrototypeOnly
+          ? []
+          : [get(0), { op: "value.to_object" } as const, set(base), ...branchOnBuiltinMetadata(d, base)]),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx, true),

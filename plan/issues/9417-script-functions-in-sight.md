@@ -98,6 +98,9 @@ Measured on 2026-12-25, x64 cloud machine, Node 25.9.0, `-O4`.
   proven types (a store under a computed key into an array that nothing is known of may now change
   `String.prototype`), and its code is byte for byte the one of main on both backends.
 - Every fourth of the 1,446 files again on the state after the second review: none lost.
+- `f.call(…)` in strict code: since #9367 a guarded read of `Function.prototype.call` no longer had the form that
+  `source-closure-call-proof.ts` recognises, so it lost its shortcut (two tests of #7756 were red on main). The probe
+  now tests for a built-in function first, as before, and the shortcut expects the shorter read of the parent.
 
 ## Not covered
 
