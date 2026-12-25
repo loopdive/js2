@@ -8,6 +8,7 @@ module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
     "--async-context-frame": true,
     "--diagnostic-dir": "",
     "--disable-warning": [],
+    "--dns-result-order": "",
     "--enable-source-maps": false,
     "--eval": undefined,
     "--experimental-print-required-tla": false,

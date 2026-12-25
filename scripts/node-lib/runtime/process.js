@@ -53,6 +53,12 @@ const process = {
   // `entry.js` sets it.
   _exiting: false,
   cwd: () => cwd,
+  // Its only user is root (`bindings/fs/files.js`).
+  getuid: () => 0,
+  geteuid: () => 0,
+  getgid: () => 0,
+  getegid: () => 0,
+  getgroups: () => [0],
   // js2 has no such streams; Node's modules ask whether one is a terminal, to color their messages.
   stderr: { isTTY: false, columns: undefined },
   stdout: { isTTY: false, columns: undefined },
@@ -110,7 +116,7 @@ absent(process, [
   "_debugEnd", "_debugProcess", "_fatalException", "_getActiveHandles", "_getActiveRequests", "_kill",
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
   "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
-  "getActiveResourcesInfo", "getBuiltinModule", "getegid", "geteuid", "getgid", "getgroups", "getuid",
+  "getActiveResourcesInfo", "getBuiltinModule", 
   "hasUncaughtExceptionCaptureCallback", "hrtime", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
   "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
   "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref", "uptime",
