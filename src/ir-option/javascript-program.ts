@@ -84,7 +84,8 @@ function plainExports(source: ts.SourceFile, checker: ts.TypeChecker): EditedTex
     ...typeExportEdits(statement, checker),
     ...defaultExportEdits(statement),
   ]);
-  const startsNothing = ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
+  const startsNothing =
+    !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
   return editText(source.text, edits);
 }
