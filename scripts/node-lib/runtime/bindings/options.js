@@ -6,12 +6,15 @@ module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
   return {
     "--abort-on-uncaught-exception": false,
     "--async-context-frame": true,
+    "--diagnostic-dir": "",
+    "--disable-warning": [],
     "--enable-source-maps": false,
     "--experimental-print-required-tla": false,
     // `--no-X` answers for the option `--X`.
     "--no-deprecation": false,
     "--pending-deprecation": false,
     "--permission": false,
+    "--redirect-warnings": "",
     "--unhandled-rejections": "",
   };
 };
