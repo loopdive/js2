@@ -273,15 +273,19 @@ module.exports.ListeningHandle = class ListeningHandle extends module.exports.St
     complete(() => {
       this.#isConnecting = false;
       const server = this.isClosing ? uv.UV_ECANCELED : findServer();
-      const isThere = typeof server !== "number";
-      if (isThere) {
+      let status = server;
+      if (typeof server !== "number") {
+        status = 0;
         const other = makeOther(server);
         this.join(other);
         complete(() => (server.isClosing ? other.reset() : server.onconnection(0, other)));
       }
       if (!this.isClosing) this.update();
-      // A server hears of the connection before its client does.
-      complete(() => request.oncomplete?.(isThere ? 0 : server, this, request, isThere, isThere));
+      // A server hears of the connection before its client does, which may have closed its end by then.
+      complete(() => {
+        if (this.isClosing) status = uv.UV_ECANCELED;
+        request.oncomplete?.(status, this, request, status === 0, status === 0);
+      });
     });
     return 0;
   }

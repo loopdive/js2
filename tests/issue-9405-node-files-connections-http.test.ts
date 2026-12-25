@@ -218,6 +218,16 @@ describe("#9405 connections", () => {
     expect(heard).toEqual(["server", "client"]);
   });
 
+  it("tells a client that closes before it hears of its connection that this was canceled", () => {
+    const { node, uv, server, place, TCP, TCPConnectWrap } = connect();
+    const client = new TCP(0);
+    server.onconnection = () => client.close();
+    const request = Object.assign(new TCPConnectWrap(), { oncomplete: vi.fn() });
+    client.connect(request, "127.0.0.1", place.port);
+    node.settle();
+    expect(request.oncomplete.mock.calls.map(([status]) => status)).toEqual([uv.UV_ECANCELED]);
+  });
+
   it("frees the port of a client that closes", () => {
     const { node, place, TCP, TCPConnectWrap } = connect();
     for (let count = 0; count < 2; count++) {
