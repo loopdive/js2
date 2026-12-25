@@ -7,21 +7,23 @@
  * follows calls from module to module. The object flow (`object-flow/known-types.ts`) follows values through properties,
  * closures and results of one file. Each answer is declared as if the source said it (`checker/declared-types.ts`), so
  * the lowering has no special case. Only functions all of whose calls are in sight count: another caller would hand over
- * a dynamic value.
+ * a dynamic value. (#9173) So do function literals (`known-closures.ts`), whose form `shared/known-closures.ts` keeps for
+ * the lowering of their calls.
  */
 import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { aliasedSymbol } from "../../shared/aliased-symbol.js";
-import { identifierValueSymbol } from "../../shared/binding-writes.js";
+import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
-import { isNumber, type Known } from "../analysis/object-flow/known.js";
+import { isNumber, type Known, onlyHolds } from "../analysis/object-flow/known.js";
 import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
-import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { enclosingFunction } from "./function-declaration-values.js";
 import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
-import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
+import { recordKnownClosure } from "../../shared/known-closures.js";
+import { type KnownClosureGroup, knownClosures } from "./known-closures.js";
+import { isDeclaredNumber, numberParameters, takesConstantType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
@@ -31,7 +33,7 @@ export function provenTypes(
   entry: ts.SourceFile,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
-  if (calls.size === 0) return [];
+  if (sources.some(hasDynamicScope)) return [];
   const typedArrays = typedArrayFlow({
     sources,
     calls: () => calls,
@@ -62,7 +64,19 @@ export function provenTypes(
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
-  return proven;
+  return [...proven, ...knownClosures(source, types).flatMap(declaredByCalls)];
+}
+
+/**
+ * The whole form is declared, also where it says `any`: else the checker gives a variable of several functions the type
+ * of the first one's body.
+ */
+function declaredByCalls({ literals, calls, closure }: KnownClosureGroup): readonly ProvenDeclaration[] {
+  [...literals, ...calls].forEach((node) => recordKnownClosure(node, closure));
+  return [...literals].flatMap((literal) => [
+    { declaration: literal, type: closure.result },
+    ...literal.parameters.map((declaration, index) => ({ declaration, type: closure.parameters[index]! })),
+  ]);
 }
 
 function declaredByGroup({ type, places }: TypedArrayGroup, checker: ts.TypeChecker): readonly ProvenDeclaration[] {
@@ -107,11 +121,7 @@ function onlyPassesValues(source: ts.SourceFile, checker: ts.TypeChecker): boole
 
 function typesInFunction(fn: NamedFunction, types: KnownTypes, calls: CallsInSight): readonly ProvenDeclaration[] {
   const parameters = fn.parameters.filter(
-    (parameter) =>
-      takesProvenType(parameter) &&
-      // A value stored into it later would need a conversion of its own.
-      !parameterIsWritten(parameter) &&
-      passedArguments(parameter, calls) !== undefined,
+    (parameter) => takesConstantType(parameter) && passedArguments(parameter, calls) !== undefined,
   );
   return [...parameters, ...(fn.type ? [] : [fn])].flatMap((declaration) => {
     const type = provenType(types.declared(declaration));
@@ -119,9 +129,7 @@ function typesInFunction(fn: NamedFunction, types: KnownTypes, calls: CallsInSig
   });
 }
 
-function provenType({ types, open }: Known): ProvenType | undefined {
-  if (open || types.size === 0) return undefined;
-  const held = [...types];
-  if (held.every(isNumber)) return "number";
-  return held.every((type) => type === "string") ? "string" : undefined;
+function provenType(known: Known): ProvenType | undefined {
+  if (onlyHolds(known, isNumber)) return "number";
+  return onlyHolds(known, (type) => type === "string") ? "string" : undefined;
 }

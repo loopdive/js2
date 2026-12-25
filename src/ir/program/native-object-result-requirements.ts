@@ -218,6 +218,7 @@ function projectedIntent(instruction: IrInstr, types: ReadonlyMap<IrValueId, IrT
       resultType: instruction.resultType,
     };
   if (instruction.kind !== "coerce.to_externref" || instruction.resultType?.kind !== "callable") return undefined;
+  if (instruction.isKnownCallable) return undefined;
   const type = types.get(instruction.value);
   if (
     (type?.kind === "closure" || type?.kind === "callable") &&

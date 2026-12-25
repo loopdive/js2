@@ -8,6 +8,7 @@ import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
 import { ts } from "../ts-api.js";
 
 const KEYWORDS: Readonly<Record<Extract<ProvenType, string>, ts.KeywordTypeSyntaxKind>> = {
+  any: ts.SyntaxKind.AnyKeyword,
   number: ts.SyntaxKind.NumberKeyword,
   string: ts.SyntaxKind.StringKeyword,
 };

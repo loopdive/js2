@@ -134,9 +134,10 @@ describe("#7363 A3 — function values keep their homes beside called eval sourc
 
   // The called source adds its own init and nothing else: it makes no function object, and a call through a static
   // function value stays the closure's direct call.
+  // (#9173) Its name keeps the function out of the calls a program without `eval` proves.
   it.each([
     ["a declaration read as a value", "function f() { return 1; }\nf.x = 2;\nif (f.x !== 2 || f() !== 1) throw 1;"],
-    ["a static function value", "var g = function () { return 1; };\nif (g() !== 1) throw 1;"],
+    ["a static function value", "var g = function named() { return 1; };\nif (g() !== 1) throw 1;"],
   ])("lowers the entry as without the site: %s", async (_label, body) => {
     expect(await functions(body, 'eval("1");')).toBe((await functions(body, "")) + 1);
   });

@@ -54,6 +54,7 @@ function startsOf({ types, open: unknown }: Known): Start[] | undefined {
 
 export class Functions {
   readonly #activations = new Map<object, Activation>();
+  readonly #callers = new Map<ts.Node, Set<ts.Node>>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
@@ -88,6 +89,11 @@ export class Functions {
 
   isReached(fn: ts.Node): boolean {
     return this.#activations.get(this.flow.contexts.run(fn))?.isReached === true;
+  }
+
+  /** (#9173) The code that calls `fn`, itself or as a built-in does with a callback. */
+  callersOf(fn: ts.Node): ReadonlySet<ts.Node> {
+    return this.#callers.get(fn) ?? new Set();
   }
 
   /** `fn` runs with these values. */
@@ -149,10 +155,13 @@ export class Functions {
     const isConstructor = kind === "Function" && (api.isFunctionExpression(fn) || api.isFunctionDeclaration(fn));
     const { contexts } = this.flow;
     const around = contexts.at(fn);
-    const call = (self: Known, args: Arguments, at: ts.Node): Known =>
-      contexts.within(around ?? (this.#isCalledBy(object, at) ? contexts.ofCall(fn, at) : undefined), () =>
-        this.#run(fn, self, args),
-      );
+    const callers = this.#callers.get(fn) ?? new Set();
+    this.#callers.set(fn, callers);
+    const call = (self: Known, args: Arguments, at: ts.Node): Known => {
+      callers.add(at);
+      const context = around ?? (this.#isCalledBy(object, at) ? contexts.ofCall(fn, at) : undefined);
+      return contexts.within(context, () => this.#run(fn, self, args));
+    };
     const { parameters, body } = fn;
     const start: Start = { parameters, body };
     const create = (): AbstractObject =>

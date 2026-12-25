@@ -1937,10 +1937,7 @@ export class IrFunctionBuilder {
     if (valueType.kind !== "closure" || !closureSignatureEquals(valueType.signature, signature)) {
       throw new Error(`IrFunctionBuilder: callable pack requires an exact closure signature (func ${this.id.name})`);
     }
-    const resultType: IrType = { kind: "callable", signature };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
-    return result;
+    return this.#callable(value, signature);
   }
 
   /**
@@ -1962,9 +1959,18 @@ export class IrFunctionBuilder {
       definition.args.length !== 3
     )
       throw new Error(`IrFunctionBuilder: callable result requires its actual ordinary Get (func ${this.id.name})`);
+    return this.#callable(value, signature);
+  }
+
+  /** (#9173) The dynamic `value` as the function of `signature` that it is known to be. */
+  emitCallableOf(value: IrValueId, signature: IrClosureSignature): IrValueId {
+    return this.#callable(this.emitCoerceToExternref(value), signature, { isKnownCallable: true });
+  }
+
+  #callable(value: IrValueId, signature: IrClosureSignature, known?: { readonly isKnownCallable: true }): IrValueId {
     const resultType: IrType = { kind: "callable", signature };
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, ...known, result, resultType });
     return result;
   }
 
