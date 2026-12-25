@@ -4,7 +4,7 @@
  * What the program waits on without a time at which it ends (`HandleWrap` in `src/handle_wrap.cc`): a socket, a file
  * that is watched. While one is active and has its reference, the program goes on.
  */
-const { activeHandles, complete } = requireBuiltin.library.internalBinding("timers");
+const { setHandleActive, complete } = requireBuiltin.library.internalBinding("timers");
 let lastAsyncId = 0;
 
 module.exports.HandleWrap = class HandleWrap {
@@ -14,8 +14,7 @@ module.exports.HandleWrap = class HandleWrap {
   #asyncId = --lastAsyncId;
 
   #update() {
-    if (this.#isActive && this.#hasReference) activeHandles.add(this);
-    else activeHandles.delete(this);
+    setHandleActive(this, this.#isActive && this.#hasReference);
   }
   /** For the classes below this one. */
   setActive(isActive) {

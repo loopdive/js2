@@ -13,7 +13,12 @@ const LARGEST_LENGTH = 2 ** 64;
 /** Those that say where a message ends. */
 const FRAMING_HEADERS = ["connection", "content-length", "proxy-connection", "transfer-encoding", "upgrade"];
 const VERSIONS = ["0.9", "1.0", "1.1", "2.0"];
-const PROTOCOL = "HTTP/";
+/** What a message can be of, and with which methods. */
+const PROTOCOLS = ["HTTP", "RTSP", "ICE"];
+const RTSP_ONLY = "DESCRIBE ANNOUNCE SETUP PLAY PAUSE TEARDOWN GET_PARAMETER SET_PARAMETER REDIRECT RECORD FLUSH".split(
+  " ",
+);
+const RTSP_TOO = ["OPTIONS", "GET", "POST"];
 
 const LENIENT = {
   HEADERS: 1,
@@ -62,6 +67,15 @@ function hexDigit(byte) {
   return (byte | 32) >= 97 && (byte | 32) <= 102 ? (byte | 32) - 87 : -1;
 }
 
+function joined(parts) {
+  const bytes = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.length;
+  }
+  return bytes;
+}
 const trimmed = (text) => text.replace(/^[ \t]+|[ \t]+$/g, "");
 
 /** Adds the bytes from `at` that `table` has to `text`; whether another one follows them. */
@@ -187,10 +201,13 @@ const states = {
     if (byte === SPACE && parser.text === "" && parser.isRequest) return;
     if (parser.text === "" && parser.isRequest && byte === TAB)
       parser.fail("INVALID_URL", "Invalid characters in url", 1);
-    const expected = PROTOCOL.charCodeAt(parser.text.length);
-    if (byte !== expected) parser.fail("INVALID_CONSTANT", "Expected HTTP/, RTSP/ or ICE/");
-    parser.text += String.fromCharCode(byte);
-    if (parser.text === PROTOCOL) parser.state = states.major;
+    const known = parser.isRequest ? PROTOCOLS : [PROTOCOLS[0]];
+    const longer = parser.text + String.fromCharCode(byte);
+    if (!known.some((protocol) => `${protocol}/`.startsWith(longer)))
+      parser.fail("INVALID_CONSTANT", "Expected HTTP/, RTSP/ or ICE/");
+    parser.text = longer;
+    if (byte === SLASH) parser.state = states.major;
+    else if (parser.isRequest) parser.checkMethod(longer);
   },
   major(parser, byte) {
     if (!isDigit(byte)) parser.fail("INVALID_VERSION", "Invalid major version");
@@ -296,6 +313,9 @@ const states = {
       parser.fail("INVALID_HEADER_TOKEN", "Invalid header value char", 1);
     if (parser.headerKind === "content-length" && parser.contentLength !== undefined && !isLineEnd(byte))
       parser.fail("UNEXPECTED_CONTENT_LENGTH", "Duplicate Content-Length");
+    // Whoever stands before this program could take another coding for the last one.
+    if (parser.headerKind === "transfer-encoding" && parser.isChunked && parser.isStrictAboutCodings())
+      parser.fail("INVALID_TRANSFER_ENCODING", "Invalid `Transfer-Encoding` header value", 1);
     parser.state = states.value;
     return AGAIN;
   },
@@ -484,6 +504,7 @@ class MessageParser {
     if (this.isPaused) throw new ParseFailure("PAUSED", "Paused", 0);
     if (this.failure !== undefined) throw this.failure;
     this.isStopped = false;
+    this.next = [];
     try {
       while (this.at < bytes.length && !this.isStopped) if (this.state(this, bytes[this.at]) !== AGAIN) this.at++;
     } catch (reason) {
@@ -491,7 +512,16 @@ class MessageParser {
         reason instanceof ParseFailure ? reason : new ParseFailure("JS_EXCEPTION", "JS Exception", this.at);
       throw reason;
     }
-    return this.at;
+    const { at } = this;
+    if (this.next.length > 0 && !this.isStopped) this.execute(joined(this.next));
+    return at;
+  }
+  /** Bytes that come while `sink` still learns of those before them. */
+  readNext(bytes) {
+    this.next.push(bytes);
+  }
+  stop() {
+    this.isStopped = true;
   }
 
   /** The connection has ended. */
@@ -515,7 +545,19 @@ class MessageParser {
   /** `count` more bytes of what a message starts with. */
   track(count, offset = 0) {
     this.headerSize += count;
-    if (this.headerSize >= this.largestHeaders) this.fail("HEADER_OVERFLOW", "Header overflow", offset);
+    if (this.headerSize >= this.largestHeaders) this.failForSize(Math.min(offset, this.bytes.length - this.at));
+  }
+  failForSize(offset = 0) {
+    this.fail("HEADER_OVERFLOW", "Header overflow", offset);
+  }
+  checkMethod(protocol) {
+    const { method } = this;
+    if (protocol === "ICE" && method !== "SOURCE")
+      this.fail("INVALID_CONSTANT", "Expected SOURCE method for ICE/x.x request", 1);
+    if (protocol === "RTSP" && !RTSP_ONLY.includes(method) && !RTSP_TOO.includes(method))
+      this.fail("INVALID_CONSTANT", "Invalid method for RTSP/x.x request", 1);
+    if (protocol === "HTTP" && RTSP_ONLY.includes(method))
+      this.fail("INVALID_CONSTANT", "Invalid method for HTTP/x.x request", 1);
   }
   trackExtensions(count) {
     this.extensionSize += count;
@@ -554,6 +596,9 @@ class MessageParser {
       this.fail("INVALID_TRANSFER_ENCODING", "Transfer-Encoding can't be present with Content-Length", 1);
     this.state = states.valueStart;
   }
+  isStrictAboutCodings() {
+    return this.isRequest && !this.allows(LENIENT.TRANSFER_ENCODING);
+  }
   /** What came of a value since `start` can already be wrong. */
   checkValue(start) {
     const offset = start - this.at;
@@ -570,7 +615,7 @@ class MessageParser {
         this.fail("INVALID_CONTENT_LENGTH", "Invalid character in Content-Length", offset + wrong - before);
       }
     }
-    if (this.headerKind !== "transfer-encoding" || !this.isRequest || this.allows(LENIENT.TRANSFER_ENCODING)) return;
+    if (this.headerKind !== "transfer-encoding" || !this.isStrictAboutCodings()) return;
     const end = /(?:^|,)[ \t]*chunked[ \t]*,/i.exec(this.text);
     if (end === null) return;
     const before = this.text.length - (this.at - start);
@@ -663,7 +708,7 @@ class MessageParser {
     const hasSwitched = this.status === 101 && !this.upgrade;
     this.state = hasSwitched ? states.switched : isKept ? states.begin : states.closed;
     // The rest is for whom the program gives the connection to.
-    this.isStopped = this.upgrade || this.status === 101;
+    if (this.upgrade || this.status === 101) this.stop();
     this.sink.onMessageComplete();
   }
 }

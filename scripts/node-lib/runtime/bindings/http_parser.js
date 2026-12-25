@@ -49,9 +49,11 @@ class ConnectionsList {
 }
 
 class HTTPParser {
-  #parser = new MessageParser(this.#sink(), methods);
+  #parser = new MessageParser(this.#sink(), allMethods);
   #headers = [];
   #url = "";
+  #fieldCount = 0;
+  #mostFields = 0;
   #hasFlushed = false;
   #hasHeaders = false;
   #isExecuting = false;
@@ -66,6 +68,7 @@ class HTTPParser {
       onMessageBegin: () => {
         this.#headers = [];
         this.#url = "";
+        this.#fieldCount = 0;
         this.#hasFlushed = false;
         this.#hasHeaders = false;
         this.startedAt = now();
@@ -73,6 +76,11 @@ class HTTPParser {
         this[ON_BEGIN]?.();
       },
       onHeader: (name, value) => {
+        // A program can say how many it takes, by twice the count.
+        if (this.#fieldCount === 0) this.#mostFields = this.maxHeaderPairs;
+        this.#fieldCount += 2;
+        if (typeof this.#mostFields === "number" && this.#mostFields > 0 && this.#fieldCount > this.#mostFields)
+          this.#parser.failForSize();
         if (this.#headers.length === 2 * (MOST_HEADERS - 1)) this.#flush();
         this.#headers.push(name, value);
       },
@@ -107,6 +115,7 @@ class HTTPParser {
       if (isRequest) url = this.#url;
     }
     this.#headers = [];
+    this.#fieldCount = 0;
     this.#hasHeaders = true;
     return this[ON_HEADERS_COMPLETE]?.(
       parser.major,
@@ -149,6 +158,10 @@ class HTTPParser {
     }
   }
   execute(buffer) {
+    if (this.#isExecuting) {
+      this.#parser.readNext(buffer);
+      return buffer.length;
+    }
     return this.#attempt(() => this.#parser.execute(buffer));
   }
   finish() {
@@ -177,8 +190,11 @@ class HTTPParser {
   }
   close() {
     this.remove();
+    this.free();
   }
-  free() {}
+  free() {
+    this.#parser.stop();
+  }
 }
 absent(HTTPParser.prototype, ["consume", "unconsume"]);
 

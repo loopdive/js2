@@ -66,9 +66,11 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     this.#userBuffer = buffer;
   }
 
+  hasPendingRead() {
+    return this.#receivedSize > 0 || this.#outcome !== undefined;
+  }
   #pump() {
-    const hasNews = this.#receivedSize > 0 || this.#outcome !== undefined;
-    if (this.#isPumping || !this.#isReading || !hasNews) return;
+    if (this.#isPumping || !this.#isReading || !this.hasPendingRead()) return;
     this.#isPumping = true;
     complete(() => {
       this.#isPumping = false;
