@@ -5475,7 +5475,7 @@ function exactDynamicPrimitiveTypeofFamilies(
   try {
     const candidate = skipOuterExpressions(expression);
     if (ts.isConditionalExpression(candidate)) {
-      const proof = proveMixedPrimitiveConditional(candidate, cx);
+      const proof = requireMixedPrimitiveConditionalProof(candidate, "`typeof` operand", cx);
       return proof === null ? null : [proof.whenTrue, proof.whenFalse];
     }
     if (!ts.isIdentifier(candidate)) return null;
