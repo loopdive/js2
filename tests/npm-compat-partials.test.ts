@@ -21,6 +21,7 @@ function partial(names: string[], sourceRevision = "source", downloadBase = 0) {
       compile: { success: true },
       validation: { validates: true },
       tests: { status: "measured", passed: 1, total: 1 },
+      perf: { lanes: { standaloneDynamic: { status: "measured", ratio: 1 } } },
     })),
   };
 }
@@ -198,9 +199,9 @@ describe("npm-compat partial aggregation", () => {
       "react · standalone · runtime dynamic",
       "acorn · standalone · runtime dynamic",
     ]);
-    // The history point carries no packages: the one package measured this run
-    // produced no timing. Stale rows are not backdated into it.
-    expect(result.perfHistory.runs.at(-1)?.packages).toEqual({});
+    // No history point: the one package measured this run produced no timing.
+    // Stale rows are not backdated into one.
+    expect(result.perfHistory.runs).toEqual([]);
   });
 
   it("keeps a stale row's OWN measurement time instead of creeping it forward each refresh", () => {
@@ -319,10 +320,10 @@ describe("npm-compat refresh matrix wiring", () => {
     expect(refresh).toContain("github.repository == 'loopdive/js2'");
     expect(refresh).toContain("fail-fast: false");
 
-    // Per-PACKAGE serialization: each row coalesces on its own queue, so a
-    // slow or failing package never delays another package's measurement.
-    expect(refresh).toContain("group: npm-compat-pkg-${{ matrix.package }}");
-    expect(refresh).toMatch(/concurrency:[\s\S]*?cancel-in-progress: false/);
+    // (#9608) One measuring run at a time: a newer merge replaces the waiting run, and no package has a queue that
+    // lets a second run start beside the first.
+    expect(refresh).toMatch(/^concurrency:\n {2}group: npm-compat-refresh\n {2}cancel-in-progress: false$/m);
+    expect(refresh.match(/concurrency:/g)).toHaveLength(1);
 
     // Matrices are planned from the catalog at run time — adding a package
     // must never require a YAML edit.
