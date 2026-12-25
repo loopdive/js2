@@ -163,10 +163,15 @@ export type IrProgramPresentationStartup =
       readonly unitIds: readonly IrUnitId[];
       readonly exportName: "__module_init";
     };
+/**
+ * What a presented program still says about its source. (#9290) It has no bodies: the analyses of the acceptance live
+ * as long as they do, and the stages behind the presentation read only the module.
+ */
+export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi">;
 export type IrProgramPresentationResult =
   | {
       readonly kind: "prepared-presentation";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly output: PipelineOutputContext;
       readonly startup: IrProgramPresentationStartup;
@@ -204,7 +209,7 @@ export type PreparedIrPresentationArtifacts = Pick<
 export type PreparedIrPipelinePresentationResult =
   | {
       readonly kind: "artifacts";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
@@ -1107,9 +1112,10 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
         registerPropertyReadSlots(mod.types, reads);
     }
   }
+  const { inventory, units, derivedUnits, abi } = program;
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
-    program,
+    program: Object.freeze({ inventory, units, derivedUnits, abi }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),
     startup,

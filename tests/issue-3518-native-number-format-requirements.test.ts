@@ -325,7 +325,7 @@ describe("complete prepared formatter demand joins", () => {
               owner: `main__ir_async_state_${state}`,
               view,
               root: { kind: "block", index: 0, id: 0 },
-              path: [],
+              path: undefined,
               instructionIndex,
             })),
           ),

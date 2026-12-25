@@ -445,7 +445,8 @@ export function planNativeStringValuePhysical(
     declarations: recipes.flatMap((recipe) => recipe.declarations),
     reservationSteps: recipes.flatMap((recipe) => recipe.reservationSteps),
   }) as NativeStringValuePhysicalPlan;
-  issuedPlans.set(plan, { demands, invocationRequirements, realmLiterals, literalIndex });
+  const plans = issuedPlans.get(demands) ?? new WeakMap();
+  issuedPlans.set(demands, plans.set(plan, { invocationRequirements, realmLiterals, literalIndex }));
   return {
     kind: "planned",
     ...(output ? { outputRequirements } : {}),
@@ -460,17 +461,15 @@ type NativeStringLiteralIndex = ReadonlyMap<IrUnitId, ReadonlyMap<string, readon
 
 /**
  * What `planNativeStringValuePhysical` planned each plan from (its options are in the plan itself). A provenance map,
- * not `issuedPacks`: a use also checks which demands and dependencies the plan was issued for.
+ * not `issuedPacks`: a use also checks which demands and dependencies the plan was issued for. (#9290) The demands
+ * lead to their plans, never a plan to its demands: the finished module keeps its plan, and they are far larger.
  */
-const issuedPlans = new WeakMap<
-  NativeStringValuePhysicalPlan,
-  {
-    readonly demands: NativeStringValueDemands;
-    readonly literalIndex: NativeStringLiteralIndex;
-    readonly invocationRequirements?: NativeInvocationRequirements;
-    readonly realmLiterals?: NativeRealmLiteralPlan;
-  }
->();
+interface IssuedPlan {
+  readonly literalIndex: NativeStringLiteralIndex;
+  readonly invocationRequirements?: NativeInvocationRequirements;
+  readonly realmLiterals?: NativeRealmLiteralPlan;
+}
+const issuedPlans = new WeakMap<NativeStringValueDemands, WeakMap<NativeStringValuePhysicalPlan, IssuedPlan>>();
 
 /**
  * `input.plan` was issued by `planNativeStringValuePhysical` for exactly `input`'s demands, invocation requirements and
@@ -478,23 +477,23 @@ const issuedPlans = new WeakMap<
  * disagree with them: a use checks the issue, never re-plans (#7354 Perf6, as Perf4/Perf5 for the realm and
  * invocation requirements).
  */
-function assertPlanIssuedForInput(input: NativeStringValueReservationInput): void {
-  const issued = issuedPlans.get(input.plan);
-  if (!issued || issued.demands !== input.demands)
-    fail("demand/plan mismatch: the plan was not issued for these demands");
+function planIssuedForInput(input: NativeStringValueReservationInput): IssuedPlan {
+  const issued = issuedPlans.get(input.demands)?.get(input.plan);
+  if (!issued) fail("demand/plan mismatch: the plan was not issued for these demands");
   if (issued.invocationRequirements !== input.invocationRequirements)
     fail("missing exact issued invocation requirements");
   const utf8Storage = input.plan.literalRequirements.utf8Storage;
   if (issued.realmLiterals !== readNativeRealmLiteralInput(input, utf8Storage)?.realmLiterals)
     fail("missing exact issued realm literals");
+  return issued;
 }
 
-/** As `assertPlanIssuedForInput`, for a caller holding its own options: the plan was issued under the same ones. */
+/** As `planIssuedForInput`, for a caller holding its own options: the plan was issued under the same ones. */
 export function assertNativeStringValuePlanIssued(
   input: NativeStringValueReservationInput,
   options: { readonly utf8Storage: boolean; readonly stringConcatEmptyIdentity?: boolean },
 ): void {
-  assertPlanIssuedForInput(input);
+  planIssuedForInput(input);
   if (
     input.plan.literalRequirements.utf8Storage !== options.utf8Storage ||
     (input.plan.output && input.plan.output.options.emptyIdentity !== (options.stringConcatEmptyIdentity ?? true))
@@ -514,7 +513,7 @@ interface Owner {
 }
 const owners = new WeakMap<NativeStringValueReservations, Owner>();
 export function assertNativeStringValueReservationInput(input: NativeStringValueReservationInput): void {
-  assertPlanIssuedForInput(input);
+  planIssuedForInput(input);
   if (input.plan.output) {
     if (!input.outputRequirements || input.outputRequirements.demands !== input.demands)
       fail("missing exact output requirements");
@@ -704,7 +703,7 @@ export function reserveNativeStringValueResources(
     fail("reservation steps do not cover the captured population exactly once");
   owners.set(pack, {
     input: Object.freeze({ ...input }),
-    literalIndex: issuedPlans.get(input.plan)!.literalIndex,
+    literalIndex: planIssuedForInput(input).literalIndex,
     rows: Object.freeze(orderedRows),
     filled: false,
   });
