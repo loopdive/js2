@@ -6777,6 +6777,86 @@
       "nextBoundary": "Takes the export descriptions as input; moves with the value bridge prelude."
     },
     {
+      "path": "src/node-library/library-file.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "What one file of Node's library needs (#9227); pure text analysis, moves with library-text.ts."
+    },
+    {
+      "path": "src/node-library/outline.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "The pieces of a file of Node's library that can be left out (#9227); moves with cut-files.ts."
+    },
+    {
+      "path": "src/node-library/cut-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Cuts Node's library to what a program reaches (#9227); moves with library-text.ts."
+    },
+    {
+      "path": "src/node-library/primordials.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Node's primordials as generated text (#9227); moves with library-text.ts."
+    },
+    {
+      "path": "src/node-library/library-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Node's modules as program text (#9227); a source join like compiler/realm-library-supply.ts."
+    },
+    {
+      "path": "src/node-library/shipped-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "The generated files as a library (#9227); moves with library-text.ts."
+    },
+    {
+      "path": "src/node-library/shipped-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Which of Node's modules a program can import (#9227); moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/module-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "JSDoc types of Node's modules (#9227); moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/module-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Joins Node's modules to a program's files (#9227); moves with ir-option/compile.ts."
+    },
+    {
+      "path": "src/node-library/generated/node-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9227",
+      "nextBoundary": "Generated text of Node's lib and scripts/node-lib/runtime (#9227), written by scripts/build-node-library.mts."
+    },
+    {
       "path": "src/ir-option/javascript-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

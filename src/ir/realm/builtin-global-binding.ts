@@ -27,6 +27,8 @@ import {
   sourceNamesGlobalObject,
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -580,15 +582,22 @@ export function foldsBuiltinMember(
   return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).foldsBuiltinMember);
 }
 
-/** (#8635) A program on a library reads the realm's globals by their names, so a library cannot bind one of them. */
-export function refuseReplacedGlobal(sourceFiles: readonly ts.SourceFile[]): void {
+/**
+ * (#8635) A program on a library reads the realm's globals by their names, so a library cannot bind one of them. (#9186)
+ * The storage of the library holds each global function, so a program on it cannot declare one.
+ */
+export function refuseReplacedGlobal(sourceFiles: readonly ts.SourceFile[], role: LibraryRole): void {
   const { stores, declarations } = bindingFacts(sourceFiles, NO_REPEATED, NO_CALLS);
-  const name = [stores, ...declarations.values()].flatMap((names) => [...names]).find(realmGlobalMayHold);
+  const declared = [...declarations.values()].flatMap((names) => [...names]);
+  const name =
+    role === "library"
+      ? [...stores, ...declared].find(realmGlobalMayHold)
+      : declared.find((held) => GLOBAL_FUNCTION_IDS.has(held));
   if (name !== undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
       "build",
-      `a library binds the realm's global '${name}'`,
+      `a ${role === "library" ? role : "program on a library"} binds the realm's global '${name}'`,
     );
 }
 
