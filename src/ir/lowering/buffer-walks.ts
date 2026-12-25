@@ -23,7 +23,7 @@ import {
 export function collectIrUses(instr: IrInstr): readonly IrValueId[] {
   // The emission pushes the closure twice: as the implicit `__self` argument and as the source of the funcref. It needs
   // a local, or its (possibly side-effecting) subtree would be emitted twice.
-  return instr.kind === "closure.call" ? [...directUses(instr), instr.callee] : entryUses(instr);
+  return instr.kind === "closure.call" && !instr.target ? [...directUses(instr), instr.callee] : entryUses(instr);
 }
 
 /**

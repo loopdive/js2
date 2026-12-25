@@ -662,6 +662,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
+import { constantCallee } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
@@ -7254,6 +7255,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const known = cx.resolver?.knownCallSignature?.(expr);
   if (known)
     return lowerClosureCall(lowerExpr(expr.expression, cx, irDynamic()), known, expr.arguments, cx, statementPosition);
+  const constant = lowerConstantCall(expr, cx);
+  if (constant !== undefined) return constant;
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
     return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
@@ -7579,6 +7582,25 @@ function lowerClosureCall(
     args,
     signature.returnType,
   );
+}
+
+/** (#9360) A call whose callee is one source function whatever the program does ({@link constantCallee}). */
+function lowerConstantCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
+  const fn =
+    cx.checker && functionObjects.onPreparedDynamicLane(cx.resolver) ? constantCallee(expr, cx.checker) : undefined;
+  const signature = fn && cx.resolver?.dynamicClosureSignature?.(fn);
+  const unitId = fn && cx.identityContext?.unitIdByDeclaration.get(fn);
+  if (!signature || !unitId || !isDynamicClosureSignature(signature)) return undefined;
+  const callee = lowerExpr(expr.expression, cx, irDynamic());
+  const args = signature.params.map((_, i) => {
+    const argument = expr.arguments[i];
+    if (!argument) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    return argumentInCarrier(lowerExpr(argument, cx, irDynamic()), argument, irDynamic(), cx);
+  });
+  for (const extra of expr.arguments.slice(signature.params.length)) lowerDiscardedExpression(extra, cx);
+  const target = irUnitFuncRef({ unitId, name: (expr.expression as ts.Identifier).text });
+  const closure = functionObjects.knownCallee(callee, signature, cx.builder);
+  return cx.builder.emitClosureCall(closure, args, signature.returnType, target)!;
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {

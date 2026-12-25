@@ -523,6 +523,28 @@ function moduleEnvironment(module: ts.SourceFile): ReadonlySet<string> {
 export const namesBoundInBody = (scope: VarScope): readonly string[] =>
   scope.body ? [...functionVarEnvironment(scope), ...scopeNames(scope.body)] : [];
 
+const sharedVarNames = new WeakMap<VarScope, ReadonlySet<string>>();
+
+/**
+ * (#9360) Whether a `var`, or a block's function (Annex B), of `fn` is the variable `name`. It stores into the binding a
+ * parameter or a function declaration of that name has, though the checker gives it a symbol of its own.
+ */
+export function declaresVarNamed(fn: VarScope, name: string): boolean {
+  let names = sharedVarNames.get(fn);
+  if (!names) {
+    const own = new Set<string>();
+    if (fn.body) collectVarAndTopLevelDecls(fn.body, own, false, opensVarScope);
+    addBlockFunctionNames(fn, own);
+    sharedVarNames.set(fn, (names = own));
+  }
+  return names.has(name);
+}
+
+/** The names of the block functions of `fn` that write a variable of it when they are evaluated. */
+function addBlockFunctionNames(fn: VarScope, out: Set<string>): void {
+  for (const row of annexBBlockFunctions(fn)) if (row.writesVar) out.add(row.declaration.name.text);
+}
+
 const functionVarEnvironments = new WeakMap<VarScope, ReadonlySet<string>>();
 
 function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
@@ -530,7 +552,7 @@ function functionVarEnvironment(fn: VarScope): ReadonlySet<string> {
   if (!names) {
     const own = new Set<string>();
     collectFunctionOwnLocals(fn, own, opensVarScope);
-    for (const row of annexBBlockFunctions(fn)) if (row.writesVar) own.add(row.declaration.name.text);
+    addBlockFunctionNames(fn, own);
     functionVarEnvironments.set(fn, (names = own));
   }
   return names;

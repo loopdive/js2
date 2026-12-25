@@ -828,6 +828,8 @@ export interface IrInstrClosureCap extends IrInstrBase {
 export interface IrInstrClosureCall extends IrInstrBase {
   readonly kind: "closure.call";
   readonly callee: IrValueId;
+  /** (#9360) The code of `callee`, where the call site knows it: then a direct call. */
+  readonly target?: IrFuncRef;
   readonly args: readonly IrValueId[];
 }
 

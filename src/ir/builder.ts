@@ -1177,14 +1177,20 @@ export class IrFunctionBuilder {
 
   /**
    * Invoke a closure value. Caller passes `resultType` (= signature.returnType)
-   * for the SSA def, or null for a void call in statement position.
+   * for the SSA def, or null for a void call in statement position. `target` is the closure's code, if known.
    */
-  emitClosureCall(callee: IrValueId, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
+  emitClosureCall(
+    callee: IrValueId,
+    args: readonly IrValueId[],
+    resultType: IrType | null,
+    target?: IrFuncRef,
+  ): IrValueId | null {
     this.calledSource = true;
     const result = this.freshResult(resultType);
     this.pushInstr({
       kind: "closure.call",
       callee,
+      ...(target && { target }),
       args: [...args],
       result,
       resultType,

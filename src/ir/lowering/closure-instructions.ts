@@ -91,6 +91,10 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
       // into a Wasm local instead of re-emitting its producing tree.
       emitRootSelf();
       for (const a of instr.args) emitValue(a, out);
+      if (instr.target) {
+        emitter.emitCall(resolver.resolveFunc(instr.target), out);
+        return;
+      }
       emitRootSelf();
       emitter.emitClosureFuncGet({ ...cl, structTypeIdx: rootTypeIdx }, out);
       // The struct's `func` field is typed as the abstract `funcref`
