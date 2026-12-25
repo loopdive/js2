@@ -12,10 +12,10 @@ func-budget-allow:
   # S1's whole-program receiver-flow walk is one traversal with a per-node-kind
   # switch; splitting it per kind would scatter the flow state it threads.
   - src/codegen/receiver-flow-analysis.ts::analyzeReceiverFlow
-status: suspended
+status: ready
 assignee: ttraenkler/dev-acorn-codegen
 created: 2026-07-27
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -782,3 +782,7 @@ been measured in isolation.
 
 Current admission rate remains this issue's S1 figure: **150 of 2,363**
 non-`this` accesses (6.3%).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-01. The open points above are unchanged.

@@ -1,9 +1,10 @@
 ---
 id: 4718
 title: "ES2015 for-of closes generators on abrupt throw"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 depends_on:
   - 4937
 loc-budget-allow:
@@ -103,3 +104,7 @@ Exact Test262 runner results (`runTest262File`, pnpm 10.30.2), host and standalo
 Focused regression `tests/issue-4718.test.ts`: 14/14 tests passed (7 files × 2
 lanes). TypeScript 5 and TypeScript 7 typechecks passed; full lint and Prettier
 format checks passed, and the touched-file lint check was clean.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `0944f729c9` (2026-08-25); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

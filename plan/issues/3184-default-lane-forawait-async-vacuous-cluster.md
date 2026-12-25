@@ -1,7 +1,9 @@
 ---
 id: 3184
 title: "default lane: for-await-of / async-dstr vacuous cluster — 489 fails (383 'callback never executed'), async paths silently no-op"
-status: ready
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-12
 priority: high
 feasibility: hard
@@ -98,3 +100,7 @@ swallowed by the host bridge (`Promise_then` / `__make_callback` family in
 
 `plan/log/2026-07-12-fable-codebase-audit.md` §F1 — full decomposition of the
 1,544-record vacuous family.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
