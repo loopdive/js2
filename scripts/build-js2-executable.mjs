@@ -6,7 +6,7 @@
 //
 //   node scripts/build-js2-executable.mjs [output file, default dist/js2]
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,13 @@ const withoutOldPath = {
   },
 };
 
+const libraryFolder = join(ROOT, "node_modules", "typescript", "lib");
+const typescriptLibrary = Object.fromEntries(
+  readdirSync(libraryFolder)
+    .filter((name) => /^lib\.es.*\.d\.ts$/.test(name))
+    .map((name) => [name, readFileSync(join(libraryFolder, name), "utf8")]),
+);
+
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "js2-executable-"));
 try {
@@ -51,7 +58,11 @@ try {
     target: `node${major}`,
     external: ["binaryen", "typescript7", "typescript7/*"],
     plugins: [inlineRealmLibraries, withoutOldPath],
-    define: { JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version), "import.meta.url": "__fileUrl" },
+    define: {
+      JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
+      TYPESCRIPT_LIBRARY: JSON.stringify(typescriptLibrary),
+      "import.meta.url": "__fileUrl",
+    },
     banner: { js: 'const __fileUrl = require("node:url").pathToFileURL(__filename).href;' },
     logLevel: "warning",
   });
@@ -61,6 +72,11 @@ try {
   execFileSync(process.execPath, ["--build-sea", config], { stdio: "inherit" });
   // macOS runs no executable whose signature does not match its content.
   if (process.platform === "darwin") execFileSync("codesign", ["--force", "--sign", "-", output], { stdio: "inherit" });
+  // Away from this checkout and its environment, as on another machine.
+  const program = join(work, "check.js");
+  writeFileSync(program, "console.log(typeof Symbol.iterator + new Map([[1, 2]]).size);");
+  const printed = execFileSync(output, [program], { cwd: work, env: {}, encoding: "utf8" });
+  if (printed !== "symbol1\n") throw new Error(`the executable does not run a program: ${printed}`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

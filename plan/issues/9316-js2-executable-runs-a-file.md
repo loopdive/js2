@@ -43,6 +43,10 @@ compiled before (`Array.prototype.map`); 6.3 / 5.0 / 3.3 (`Promise.all`); 13.1 /
 163 sampled files through test262.fyi's runner, three at a time: 122 pass, in 7.5 minutes. Of the files of `built-ins`,
 `language`, `annexB` and `harness` that pass in CI, 16 fail there, all by its limit of 10 seconds, 14 of them `Temporal`.
 
+The executable carries the declarations of the built-ins, which the compiler otherwise reads from the TypeScript package:
+the first version only worked on a machine that had one. The build now runs a program away from the checkout. It also
+stores what a first compile built, which saves another 0.2 to 0.7 seconds per start.
+
 ## Limits
 
 - An uncaught error is named, but its message is not printed: the IR path exports the kinds only (`__exn_render_kind`).

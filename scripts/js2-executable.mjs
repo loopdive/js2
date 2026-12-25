@@ -5,7 +5,8 @@
 // compiler, so that a start of the executable does not load it again.
 import { writeSync } from "node:fs";
 import { startupSnapshot } from "node:v8";
-import { runProgram } from "../src/run/run-program.ts";
+import { preloadLibFiles } from "../src/checker/index.ts";
+import { compileProgram, runProgram } from "../src/run/run-program.ts";
 import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 
 const USAGE = `Usage: js2 [--module] <file.js>
@@ -35,6 +36,18 @@ async function main(args) {
     process.exitCode = 1;
   }
 }
+
+// The compiler reads what the built-ins are from the TypeScript package, which is not beside the executable.
+preloadLibFiles(TYPESCRIPT_LIBRARY);
+
+// What the first compile reads and builds is stored with it.
+const FIRST_PROGRAM = "console.log('' + [1].map((x) => x + 1));";
+compileProgram(
+  { entry: "first.js", linked: { "first.js": FIRST_PROGRAM }, importable: [], linksModules: false },
+  { module: false, libraries: TEST262_REALM_LIBRARIES },
+).then(({ success, errors }) => {
+  if (!success) throw new Error(`the first program does not compile: ${errors[0]?.message}`);
+});
 
 // An executable's arguments start after its own path, which Node gives twice.
 startupSnapshot.setDeserializeMainFunction(() => main(process.argv.slice(2)));

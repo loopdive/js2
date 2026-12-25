@@ -34,7 +34,11 @@ type Exports = Readonly<Record<string, unknown>>;
 /** What stands before a reason that is this compiler's and not the program's. */
 const UNSUPPORTED = "js2: not supported yet: ";
 
-function compileProgram(files: ProgramFiles, { module, libraries }: RunRequest): Promise<CompileResult> {
+/** Compiles the program. Every later compile in this process starts with what this one read and built. */
+export function compileProgram(
+  files: ProgramFiles,
+  { module, libraries }: Omit<RunRequest, "file">,
+): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
     target: "standalone",
