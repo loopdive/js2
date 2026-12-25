@@ -166,6 +166,53 @@ code {
   font-family: var(--mono);
   font-size: 12px;
 }
+.shares {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin: 4px 0;
+}
+.share-row {
+  --proven: #34d399;
+  --guessed: #fbbf24;
+  --dynamic: #f87171;
+}
+.shares .proven {
+  background: var(--proven);
+}
+.shares .guessed {
+  background: var(--guessed);
+}
+.shares .dynamic {
+  background: var(--dynamic);
+}
+.share-row > span {
+  display: inline-block;
+  margin-right: 20px;
+}
+.share-row > span::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+}
+.share-row > .proven::before {
+  background: var(--proven);
+}
+.share-row > .guessed::before {
+  background: var(--guessed);
+}
+.share-row > .dynamic::before {
+  background: var(--dynamic);
+}
+.types ul {
+  padding: 12px 0 0 20px;
+}
+.types p {
+  max-width: 80ch;
+  margin-top: 8px;
+}
 .performance details {
   border-bottom: 1px solid var(--line);
 }

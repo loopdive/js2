@@ -1,23 +1,18 @@
 {
   "version": "1.6.0",
   "built": "2026-12-25",
-  "commit": "cb08077277c422fb52598d7766248b1f9780ecbd",
+  "commit": "4f65cea26eebc67253d2cf53a43a074a560e777e",
   "schemaVersion": 1,
+  "types": { "proven": 260, "guessed": 168, "dynamic": 661 },
   "functionCount": 103,
   "functions": [
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 1049,
       "name": "isValidCSSUnit",
-      "cost": 0.0001,
-      "placeCount": 8,
+      "cost": 0,
+      "placeCount": 6,
       "places": [
-        {
-          "line": 1050,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `color` is not proven",
-          "count": 2
-        },
         {
           "line": 1050,
           "work": "looks up a property by name",
@@ -49,16 +44,21 @@
           "count": 1
         }
       ],
-      "time": 0.2133
+      "time": 0.2326
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 17,
       "name": "tinycolor",
-      "cost": 0.0006,
-      "placeCount": 71,
+      "cost": 0.0012,
+      "placeCount": 118,
       "places": [
-        { "line": 30, "work": "stores a property by name", "count": 7 },
+        { "line": 30, "work": "stores a property by name", "count": 35 },
+        { "line": 31, "work": "stores a property by name", "count": 5 },
+        { "line": 37, "work": "stores a property by name", "count": 5 },
+        { "line": 38, "work": "stores a property by name", "count": 5 },
+        { "line": 39, "work": "stores a property by name", "count": 5 },
+        { "line": 40, "work": "stores a property by name", "count": 5 },
         {
           "line": 22,
           "work": "compares values of unknown type",
@@ -105,12 +105,6 @@
           "count": 2
         },
         { "line": 26, "work": "compares values of unknown type", "count": 1 },
-        {
-          "line": 27,
-          "work": "compares values of unknown type",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 1
-        },
         { "line": 30, "work": "looks up a property by name", "count": 2 },
         {
           "line": 30,
@@ -118,43 +112,22 @@
           "reason": "the type of the property `round` is not proven",
           "count": 1
         },
-        { "line": 31, "work": "stores a property by name", "count": 1 },
         {
           "line": 37,
           "work": "compares values of unknown type",
           "reason": "the type of the property `round` is not proven",
           "count": 1
-        },
-        { "line": 37, "work": "stores a property by name", "count": 1 },
-        {
-          "line": 38,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `round` is not proven",
-          "count": 1
-        },
-        { "line": 38, "work": "stores a property by name", "count": 1 }
+        }
       ],
-      "time": 0.1872
+      "time": 0.1911
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 1056,
       "name": "stringInputToObject",
-      "cost": 0.0033,
-      "placeCount": 421,
+      "cost": 0.0032,
+      "placeCount": 379,
       "places": [
-        {
-          "line": 1057,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 8
-        },
-        {
-          "line": 1057,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `color` is not proven",
-          "count": 6
-        },
         { "line": 1141, "work": "looks up a property by name", "count": 8 },
         {
           "line": 1141,
@@ -204,38 +177,43 @@
           "reason": "the type of `match` is not proven",
           "count": 4
         },
-        {
-          "line": 1057,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `trimLeft` is not proven",
-          "count": 4
-        },
-        {
-          "line": 1057,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `trimRight` is not proven",
-          "count": 4
-        },
         { "line": 1123, "work": "puts a number in a box", "count": 4 },
-        { "line": 1140, "work": "puts a number in a box", "count": 4 }
+        { "line": 1140, "work": "puts a number in a box", "count": 4 },
+        {
+          "line": 1141,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `1` is not proven",
+          "count": 4
+        },
+        {
+          "line": 1142,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `2` is not proven",
+          "count": 4
+        },
+        {
+          "line": 1143,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `3` is not proven",
+          "count": 4
+        },
+        {
+          "line": 1144,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `4` is not proven",
+          "count": 4
+        }
       ],
-      "time": 0.1833
+      "time": 0.1516
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 304,
       "name": "inputToRGB",
       "cost": 0.0005,
-      "placeCount": 71,
+      "placeCount": 68,
       "places": [
         { "line": 345, "work": "puts a number in a box", "count": 3 },
-        {
-          "line": 323,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `r` is not proven",
-          "count": 2
-        },
-        { "line": 323, "work": "turns an unknown value into a number or text", "count": 2 },
         { "line": 346, "work": "puts a number in a box", "count": 2 },
         { "line": 347, "work": "puts a number in a box", "count": 2 },
         {
@@ -312,24 +290,30 @@
           "reason": "the type of the property `min` is not proven",
           "count": 1
         },
-        { "line": 347, "work": "looks up a property by name", "count": 2 }
+        { "line": 347, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 347,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `max` is not proven",
+          "count": 1
+        },
+        {
+          "line": 347,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `min` is not proven",
+          "count": 1
+        }
       ],
-      "time": 0.1261
+      "time": 0.1371
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 955,
       "name": "bound01",
-      "cost": 0.0183,
-      "placeCount": 24,
+      "cost": 0.0178,
+      "placeCount": 22,
       "places": [
         { "line": 958, "work": "puts a number in a box", "count": 4 },
-        {
-          "line": 958,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `n` is not proven",
-          "count": 2
-        },
         { "line": 958, "work": "looks up a property by name", "count": 2 },
         {
           "line": 958,
@@ -408,14 +392,14 @@
           "count": 1
         }
       ],
-      "time": 0.0826
+      "time": 0.0839
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 214,
       "name": "_applyModification",
-      "cost": 0.0093,
-      "placeCount": 45,
+      "cost": 0.0111,
+      "placeCount": 53,
       "places": [
         { "line": 215, "work": "searches an element of an unknown object", "count": 1 },
         {
@@ -431,6 +415,9 @@
           "reason": "the type of an intermediate result is not proven",
           "count": 1
         },
+        { "line": 216, "work": "stores a property by name", "count": 5 },
+        { "line": 217, "work": "stores a property by name", "count": 5 },
+        { "line": 218, "work": "stores a property by name", "count": 5 },
         { "line": 215, "work": "looks up a property by name", "count": 6 },
         {
           "line": 215,
@@ -442,13 +429,6 @@
           "line": 215,
           "work": "compares values of unknown type",
           "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 2
-        },
-        { "line": 215, "work": "turns an unknown value into a number or text", "count": 2 },
-        {
-          "line": 215,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -469,9 +449,6 @@
           "reason": "the type of an intermediate result is not proven",
           "count": 1
         },
-        { "line": 216, "work": "stores a property by name", "count": 1 },
-        { "line": 217, "work": "stores a property by name", "count": 1 },
-        { "line": 218, "work": "stores a property by name", "count": 1 },
         {
           "line": 215,
           "work": "calls a function that is not known",
@@ -501,16 +478,28 @@
           "work": "puts a number in a box",
           "reason": "the code that takes it stores a property by name",
           "count": 1
+        },
+        {
+          "line": 215,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `concat` is not proven",
+          "count": 1
+        },
+        {
+          "line": 215,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `apply` is not proven",
+          "count": 1
         }
       ],
-      "time": 0.0554
+      "time": 0.0549
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 508,
       "name": "rgbToHex",
-      "cost": 0.1551,
-      "placeCount": 182,
+      "cost": 0.1352,
+      "placeCount": 150,
       "places": [
         {
           "line": 509,
@@ -525,24 +514,6 @@
           "reason": "the type of an intermediate result is not proven",
           "count": 24
         },
-        {
-          "line": 509,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `name` is not proven",
-          "count": 12
-        },
-        {
-          "line": 509,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `message` is not proven",
-          "count": 12
-        },
-        {
-          "line": 512,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 12
-        },
         { "line": 512, "work": "looks up an element of an unknown object", "count": 6 },
         {
           "line": 512,
@@ -550,17 +521,23 @@
           "reason": "the type of the property `charAt` is not proven",
           "count": 6
         },
+        {
+          "line": 509,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `name` is not proven",
+          "count": 6
+        },
+        {
+          "line": 509,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `message` is not proven",
+          "count": 6
+        },
         { "line": 512, "work": "puts a number in a box", "count": 6 },
         {
           "line": 512,
           "work": "calls a function that is not known",
           "reason": "the type of the property `charAt` is not proven",
-          "count": 6
-        },
-        {
-          "line": 513,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
           "count": 6
         },
         {
@@ -611,9 +588,21 @@
           "work": "calls a function that is not known",
           "reason": "the type of the property `toString` is not proven",
           "count": 3
+        },
+        {
+          "line": 513,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `charAt` is not proven",
+          "count": 3
+        },
+        {
+          "line": 513,
+          "work": "looks up a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 3
         }
       ],
-      "time": 0.0348
+      "time": 0.0336
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
@@ -622,68 +611,13 @@
       "cost": 0,
       "placeCount": 3,
       "places": [{ "line": 364, "work": "puts a number in a box", "count": 3 }],
-      "time": 0.0158
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 413,
-      "name": "hslToRgb",
-      "cost": 0.0002,
-      "placeCount": 19,
-      "places": [
-        { "line": 431, "work": "puts a number in a box", "count": 3 },
-        { "line": 435, "work": "puts a number in a box", "count": 3 },
-        { "line": 415, "work": "puts a number in a box", "reason": "`h` holds any value", "count": 1 },
-        { "line": 416, "work": "puts a number in a box", "reason": "`s` holds any value", "count": 1 },
-        { "line": 417, "work": "puts a number in a box", "reason": "`l` holds any value", "count": 1 },
-        { "line": 431, "work": "calls a function that is not known", "count": 1 },
-        { "line": 432, "work": "calls a function that is not known", "count": 1 },
-        { "line": 433, "work": "puts a number in a box", "count": 1 },
-        { "line": 433, "work": "calls a function that is not known", "count": 1 },
-        {
-          "line": 436,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 1
-        },
-        {
-          "line": 437,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 1
-        },
-        {
-          "line": 438,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 1
-        },
-        {
-          "line": 436,
-          "work": "tests whether a value is a number",
-          "reason": "the type of `r` is not proven",
-          "count": 1
-        },
-        {
-          "line": 437,
-          "work": "tests whether a value is a number",
-          "reason": "the type of `g` is not proven",
-          "count": 1
-        },
-        {
-          "line": 438,
-          "work": "tests whether a value is a number",
-          "reason": "the type of `b` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0.0139
+      "time": 0.0171
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 375,
       "name": "rgbToHsl",
-      "cost": 0.0278,
+      "cost": 0.0301,
       "placeCount": 31,
       "places": [
         {
@@ -788,13 +722,68 @@
           "count": 1
         }
       ],
-      "time": 0.0135
+      "time": 0.0164
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 413,
+      "name": "hslToRgb",
+      "cost": 0.0002,
+      "placeCount": 19,
+      "places": [
+        { "line": 431, "work": "puts a number in a box", "count": 3 },
+        { "line": 435, "work": "puts a number in a box", "count": 3 },
+        { "line": 415, "work": "puts a number in a box", "reason": "`h` holds any value", "count": 1 },
+        { "line": 416, "work": "puts a number in a box", "reason": "`s` holds any value", "count": 1 },
+        { "line": 417, "work": "puts a number in a box", "reason": "`l` holds any value", "count": 1 },
+        { "line": 431, "work": "calls a function that is not known", "count": 1 },
+        { "line": 432, "work": "calls a function that is not known", "count": 1 },
+        { "line": 433, "work": "puts a number in a box", "count": 1 },
+        { "line": 433, "work": "calls a function that is not known", "count": 1 },
+        {
+          "line": 436,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 437,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 438,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 436,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `r` is not proven",
+          "count": 1
+        },
+        {
+          "line": 437,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `g` is not proven",
+          "count": 1
+        },
+        {
+          "line": 438,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `b` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0148
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 99,
       "name": "toHsl",
-      "cost": 0.0005,
+      "cost": 0.0006,
       "placeCount": 9,
       "places": [
         { "line": 100, "work": "looks up a property by name", "count": 3 },
@@ -825,14 +814,53 @@
           "count": 1
         }
       ],
-      "time": 0.0118
+      "time": 0.014
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 1001,
+      "name": "convertToPercentage",
+      "cost": 0.0004,
+      "placeCount": 2,
+      "places": [
+        {
+          "line": 1002,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `n` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1003,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `n` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0099
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 222,
+      "name": "lighten",
+      "cost": 0.0002,
+      "placeCount": 2,
+      "places": [
+        {
+          "line": 223,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `_applyModification` is not proven",
+          "count": 1
+        },
+        { "line": 223, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0.0079
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 986,
       "name": "isOnePointZero",
-      "cost": 0.0164,
-      "placeCount": 17,
+      "cost": 0.0157,
+      "placeCount": 15,
       "places": [
         {
           "line": 987,
@@ -847,12 +875,6 @@
           "count": 2
         },
         { "line": 987, "work": "searches an element of an unknown object", "count": 1 },
-        {
-          "line": 987,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `n` is not proven",
-          "count": 2
-        },
         { "line": 987, "work": "looks up an element of an unknown object", "count": 1 },
         {
           "line": 987,
@@ -886,30 +908,13 @@
           "count": 1
         }
       ],
-      "time": 0.0088
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 222,
-      "name": "lighten",
-      "cost": 0.0002,
-      "placeCount": 2,
-      "places": [
-        {
-          "line": 223,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `_applyModification` is not proven",
-          "count": 1
-        },
-        { "line": 223, "work": "looks up a property by name", "count": 1 }
-      ],
-      "time": 0.0087
+      "time": 0.0068
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 118,
       "name": "toHexString",
-      "cost": 0.0034,
+      "cost": 0.0037,
       "placeCount": 4,
       "places": [
         {
@@ -926,37 +931,29 @@
         },
         { "line": 119, "work": "looks up a property by name", "count": 1 }
       ],
-      "time": 0.0073
+      "time": 0.0064
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 1001,
-      "name": "convertToPercentage",
-      "cost": 0.0004,
+      "line": 946,
+      "name": "boundAlpha",
+      "cost": 0.0002,
       "placeCount": 2,
       "places": [
-        {
-          "line": 1002,
-          "work": "tests whether a value is a number",
-          "reason": "the type of `n` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1003,
-          "work": "tests whether a value is a number",
-          "reason": "the type of `n` is not proven",
-          "count": 1
-        }
+        { "line": 947, "work": "puts a number in a box", "reason": "`a` holds any value", "count": 1 },
+        { "line": 949, "work": "puts a number in a box", "reason": "`a` holds any value", "count": 1 }
       ],
-      "time": 0.0073
+      "time": 0.0054
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 576,
       "name": "_lighten",
-      "cost": 0.0001,
-      "placeCount": 16,
+      "cost": 0.0003,
+      "placeCount": 24,
       "places": [
+        { "line": 579, "work": "stores a property by name", "count": 4 },
+        { "line": 580, "work": "stores a property by name", "count": 4 },
         { "line": 577, "work": "puts a number in a box", "reason": "`amount` holds any value", "count": 2 },
         {
           "line": 579,
@@ -998,7 +995,7 @@
         {
           "line": 579,
           "work": "puts a number in a box",
-          "reason": "a helper of the compiler takes any value",
+          "reason": "the code that takes it stores a property by name",
           "count": 1
         },
         {
@@ -1038,31 +1035,13 @@
           "count": 1
         }
       ],
-      "time": 0.0065
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 946,
-      "name": "boundAlpha",
-      "cost": 0.0004,
-      "placeCount": 4,
-      "places": [
-        {
-          "line": 947,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `a` is not proven",
-          "count": 2
-        },
-        { "line": 947, "work": "puts a number in a box", "reason": "`a` holds any value", "count": 1 },
-        { "line": 949, "work": "puts a number in a box", "reason": "`a` holds any value", "count": 1 }
-      ],
-      "time": 0.0063
+      "time": 0.0052
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 168,
       "name": "toString",
-      "cost": 0.0401,
+      "cost": 0.0434,
       "placeCount": 47,
       "places": [
         {
@@ -1181,13 +1160,13 @@
           "count": 1
         }
       ],
-      "time": 0.004
+      "time": 0.0025
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 996,
       "name": "pad2",
-      "cost": 0.0096,
+      "cost": 0.0104,
       "placeCount": 12,
       "places": [
         {
@@ -1216,13 +1195,13 @@
           "count": 1
         }
       ],
-      "time": 0.0028
+      "time": 0.0024
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 991,
       "name": "isPercentage",
-      "cost": 0.0145,
+      "cost": 0.0157,
       "placeCount": 15,
       "places": [
         {
@@ -1271,16 +1250,17 @@
           "count": 1
         }
       ],
-      "time": 0.002
+      "time": 0.0018
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 78,
       "name": "setAlpha",
-      "cost": 0.0009,
-      "placeCount": 11,
+      "cost": 0.0019,
+      "placeCount": 19,
       "places": [
-        { "line": 79, "work": "stores a property by name", "count": 1 },
+        { "line": 79, "work": "stores a property by name", "count": 5 },
+        { "line": 80, "work": "stores a property by name", "count": 5 },
         { "line": 80, "work": "looks up a property by name", "count": 2 },
         {
           "line": 80,
@@ -1288,7 +1268,6 @@
           "reason": "the type of the property `round` is not proven",
           "count": 1
         },
-        { "line": 80, "work": "stores a property by name", "count": 1 },
         { "line": 80, "work": "puts a number in a box", "count": 1 },
         {
           "line": 80,
@@ -1305,7 +1284,7 @@
         {
           "line": 80,
           "work": "puts a number in a box",
-          "reason": "a helper of the compiler takes any value",
+          "reason": "the code that takes it stores a property by name",
           "count": 1
         },
         {
@@ -1321,7 +1300,7 @@
           "count": 1
         }
       ],
-      "time": 0.002
+      "time": 0.0017
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
@@ -1455,7 +1434,7 @@
           "count": 1
         }
       ],
-      "time": 0.0015
+      "time": 0.0014
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
@@ -1510,23 +1489,16 @@
           "count": 1
         }
       ],
-      "time": 0.0015
+      "time": 0.0006
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 980,
-      "name": "parseIntFromHex",
-      "cost": 0,
-      "placeCount": 2,
-      "places": [
-        {
-          "line": 981,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `val` is not proven",
-          "count": 2
-        }
-      ],
-      "time": 0.0015
+      "line": 115,
+      "name": "toHex",
+      "cost": 0.0018,
+      "placeCount": 3,
+      "places": [{ "line": 116, "work": "looks up a property by name", "count": 3 }],
+      "time": 0.0004
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
@@ -1535,23 +1507,14 @@
       "cost": 0,
       "placeCount": 0,
       "places": [],
-      "time": 0.0012
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 115,
-      "name": "toHex",
-      "cost": 0.0017,
-      "placeCount": 3,
-      "places": [{ "line": 116, "work": "looks up a property by name", "count": 3 }],
-      "time": 0.0008
+      "time": 0.0004
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 522,
       "name": "rgbaToHex",
-      "cost": 0.178,
-      "placeCount": 205,
+      "cost": 0.1538,
+      "placeCount": 167,
       "places": [
         {
           "line": 523,
@@ -1561,28 +1524,10 @@
         },
         { "line": 523, "work": "looks up a property by name", "count": 27 },
         {
-          "line": 526,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 16
-        },
-        {
           "line": 523,
           "work": "looks up a property by name",
           "reason": "the type of an intermediate result is not proven",
           "count": 24
-        },
-        {
-          "line": 523,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `name` is not proven",
-          "count": 12
-        },
-        {
-          "line": 523,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `message` is not proven",
-          "count": 12
         },
         { "line": 526, "work": "looks up an element of an unknown object", "count": 8 },
         {
@@ -1599,10 +1544,16 @@
           "count": 8
         },
         {
-          "line": 527,
+          "line": 523,
           "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 8
+          "reason": "the type of the property `name` is not proven",
+          "count": 6
+        },
+        {
+          "line": 523,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `message` is not proven",
+          "count": 6
         },
         {
           "line": 527,
@@ -1652,6 +1603,18 @@
           "work": "calls a function that is not known",
           "reason": "the type of the property `round` is not proven",
           "count": 3
+        },
+        {
+          "line": 523,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 3
+        },
+        {
+          "line": 527,
+          "work": "looks up a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 4
         }
       ],
       "time": 0
@@ -1660,7 +1623,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 272,
       "name": "tinycolor.fromRatio",
-      "cost": 0.1369,
+      "cost": 0.1482,
       "placeCount": 119,
       "places": [
         { "line": 278, "work": "searches a property by name", "count": 8 },
@@ -1750,7 +1713,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 146,
       "name": "toPercentageRgbString",
-      "cost": 0.047,
+      "cost": 0.0509,
       "placeCount": 54,
       "places": [
         {
@@ -1804,7 +1767,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 135,
       "name": "toRgbString",
-      "cost": 0.0425,
+      "cost": 0.046,
       "placeCount": 54,
       "places": [
         {
@@ -1875,7 +1838,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 92,
       "name": "toHsvString",
-      "cost": 0.034,
+      "cost": 0.0368,
       "placeCount": 42,
       "places": [
         {
@@ -1975,7 +1938,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 108,
       "name": "toHslString",
-      "cost": 0.034,
+      "cost": 0.0368,
       "placeCount": 42,
       "places": [
         {
@@ -2073,257 +2036,12 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 1009,
-      "name": "convertDecimalToHex",
-      "cost": 0.0306,
-      "placeCount": 38,
-      "places": [
-        {
-          "line": 1010,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `toString` is not proven",
-          "count": 5
-        },
-        { "line": 1010, "work": "looks up a property by name", "count": 9 },
-        {
-          "line": 1010,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 8
-        },
-        {
-          "line": 1010,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `name` is not proven",
-          "count": 4
-        },
-        {
-          "line": 1010,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `message` is not proven",
-          "count": 4
-        },
-        {
-          "line": 1010,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `d` is not proven",
-          "count": 2
-        },
-        { "line": 1010, "work": "puts a number in a box", "count": 2 },
-        {
-          "line": 1010,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `round` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1010,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it looks up a property by name",
-          "count": 1
-        },
-        {
-          "line": 1010,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `round` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1010,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `toString` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 66,
-      "name": "getLuminance",
-      "cost": 0.0217,
-      "placeCount": 30,
-      "places": [
-        {
-          "line": 76,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 3
-        },
-        { "line": 73, "work": "puts a number in a box", "count": 2 },
-        { "line": 74, "work": "puts a number in a box", "count": 2 },
-        { "line": 75, "work": "puts a number in a box", "count": 2 },
-        {
-          "line": 73,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `pow` is not proven",
-          "count": 1
-        },
-        {
-          "line": 74,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `pow` is not proven",
-          "count": 1
-        },
-        {
-          "line": 75,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `pow` is not proven",
-          "count": 1
-        },
-        {
-          "line": 68,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `toRgb` is not proven",
-          "count": 1
-        },
-        {
-          "line": 73,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `pow` is not proven",
-          "count": 1
-        },
-        {
-          "line": 74,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `pow` is not proven",
-          "count": 1
-        },
-        {
-          "line": 75,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `pow` is not proven",
-          "count": 1
-        },
-        {
-          "line": 76,
-          "work": "puts a number in a box",
-          "reason": "the function returns any value",
-          "fix": "if `<module-init>__closure_24` can only return a number, return one on every path",
-          "count": 1
-        },
-        { "line": 68, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 70,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 71,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 72,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        { "line": 73, "work": "looks up a property by name", "count": 1 },
-        { "line": 74, "work": "looks up a property by name", "count": 1 },
-        { "line": 75, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 70,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `r` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 701,
-      "name": "tinycolor.readability",
-      "cost": 0.0215,
-      "placeCount": 26,
-      "places": [
-        {
-          "line": 704,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `getLuminance` is not proven",
-          "count": 4
-        },
-        {
-          "line": 704,
-          "work": "finds out whether + adds or joins text",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 704,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it finds out whether + adds or joins text",
-          "count": 3
-        },
-        {
-          "line": 704,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 4
-        },
-        { "line": 704, "work": "looks up a property by name", "count": 2 },
-        {
-          "line": 704,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `max` is not proven",
-          "count": 1
-        },
-        {
-          "line": 704,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `min` is not proven",
-          "count": 1
-        },
-        {
-          "line": 702,
-          "work": "calls a function that is not known",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 1
-        },
-        {
-          "line": 703,
-          "work": "calls a function that is not known",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 1
-        },
-        {
-          "line": 704,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `max` is not proven",
-          "count": 1
-        },
-        {
-          "line": 704,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `min` is not proven",
-          "count": 1
-        },
-        {
-          "line": 704,
-          "work": "puts a number in a box",
-          "reason": "the function returns any value",
-          "fix": "if `<module-init>__closure_62` can only return a number, return one on every path",
-          "count": 1
-        },
-        {
-          "line": 704,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 4
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 746,
       "name": "tinycolor.mostReadable",
-      "cost": 0.0214,
-      "placeCount": 25,
+      "cost": 0.028,
+      "placeCount": 29,
       "places": [
+        { "line": 768, "work": "stores a property by name", "count": 4 },
         {
           "line": 756,
           "work": "looks up a key of unknown type",
@@ -2429,12 +2147,246 @@
           "work": "looks up a property by name",
           "reason": "the type of `tinycolor` is not proven",
           "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 1009,
+      "name": "convertDecimalToHex",
+      "cost": 0.027,
+      "placeCount": 32,
+      "places": [
+        {
+          "line": 1010,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 5
+        },
+        { "line": 1010, "work": "looks up a property by name", "count": 9 },
+        {
+          "line": 1010,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 8
+        },
+        { "line": 1010, "work": "puts a number in a box", "count": 2 },
+        {
+          "line": 1010,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `name` is not proven",
+          "count": 2
         },
         {
-          "line": 762,
+          "line": 1010,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `message` is not proven",
+          "count": 2
+        },
+        {
+          "line": 1010,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `round` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1010,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a property by name",
+          "count": 1
+        },
+        {
+          "line": 1010,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `round` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1010,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 66,
+      "name": "getLuminance",
+      "cost": 0.0235,
+      "placeCount": 30,
+      "places": [
+        {
+          "line": 76,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 3
+        },
+        { "line": 73, "work": "puts a number in a box", "count": 2 },
+        { "line": 74, "work": "puts a number in a box", "count": 2 },
+        { "line": 75, "work": "puts a number in a box", "count": 2 },
+        {
+          "line": 73,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `pow` is not proven",
+          "count": 1
+        },
+        {
+          "line": 74,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `pow` is not proven",
+          "count": 1
+        },
+        {
+          "line": 75,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `pow` is not proven",
+          "count": 1
+        },
+        {
+          "line": 68,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toRgb` is not proven",
+          "count": 1
+        },
+        {
+          "line": 73,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `pow` is not proven",
+          "count": 1
+        },
+        {
+          "line": 74,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `pow` is not proven",
+          "count": 1
+        },
+        {
+          "line": 75,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `pow` is not proven",
+          "count": 1
+        },
+        {
+          "line": 76,
+          "work": "puts a number in a box",
+          "reason": "the function returns any value",
+          "fix": "if `<module-init>__closure_24` can only return a number, return one on every path",
+          "count": 1
+        },
+        { "line": 68, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 70,
           "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 71,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 72,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        { "line": 73, "work": "looks up a property by name", "count": 1 },
+        { "line": 74, "work": "looks up a property by name", "count": 1 },
+        { "line": 75, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 70,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `r` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 701,
+      "name": "tinycolor.readability",
+      "cost": 0.0233,
+      "placeCount": 26,
+      "places": [
+        {
+          "line": 704,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `getLuminance` is not proven",
+          "count": 4
+        },
+        {
+          "line": 704,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 704,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 3
+        },
+        {
+          "line": 704,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 4
+        },
+        { "line": 704, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 704,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `max` is not proven",
+          "count": 1
+        },
+        {
+          "line": 704,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `min` is not proven",
+          "count": 1
+        },
+        {
+          "line": 702,
+          "work": "calls a function that is not known",
           "reason": "the type of `tinycolor` is not proven",
           "count": 1
+        },
+        {
+          "line": 703,
+          "work": "calls a function that is not known",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 704,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `max` is not proven",
+          "count": 1
+        },
+        {
+          "line": 704,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `min` is not proven",
+          "count": 1
+        },
+        {
+          "line": 704,
+          "work": "puts a number in a box",
+          "reason": "the function returns any value",
+          "fix": "if `<module-init>__closure_62` can only return a number, return one on every path",
+          "count": 1
+        },
+        {
+          "line": 704,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 4
         }
       ],
       "time": 0
@@ -2443,7 +2395,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 446,
       "name": "rgbToHsv",
-      "cost": 0.0191,
+      "cost": 0.0207,
       "placeCount": 23,
       "places": [
         {
@@ -2542,91 +2494,9 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 1158,
-      "name": "validateWCAG2Parms",
-      "cost": 0.0147,
-      "placeCount": 16,
-      "places": [
-        {
-          "line": 1168,
-          "work": "compares values of unknown type",
-          "reason": "the type of `level` is not proven",
-          "count": 2
-        },
-        {
-          "line": 1171,
-          "work": "compares values of unknown type",
-          "reason": "the type of `size` is not proven",
-          "count": 2
-        },
-        {
-          "line": 1166,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `level` is not proven",
-          "count": 2
-        },
-        {
-          "line": 1167,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `size` is not proven",
-          "count": 2
-        },
-        {
-          "line": 1166,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `toUpperCase` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1167,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `toLowerCase` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1166,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `toUpperCase` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1167,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `toLowerCase` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1166,
-          "work": "looks up a property by name",
-          "reason": "the type of `parms` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1166,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `level` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1167,
-          "work": "looks up a property by name",
-          "reason": "the type of `parms` is not proven",
-          "count": 1
-        },
-        {
-          "line": 1167,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `size` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 127,
       "name": "toRgb",
-      "cost": 0.0136,
+      "cost": 0.0147,
       "placeCount": 19,
       "places": [
         { "line": 129, "work": "looks up a property by name", "count": 2 },
@@ -2695,17 +2565,135 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 535,
-      "name": "rgbaToArgbHex",
-      "cost": 0.0116,
-      "placeCount": 114,
+      "line": 1158,
+      "name": "validateWCAG2Parms",
+      "cost": 0.0119,
+      "placeCount": 12,
       "places": [
         {
-          "line": 537,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
+          "line": 1168,
+          "work": "compares values of unknown type",
+          "reason": "the type of `level` is not proven",
           "count": 2
         },
+        {
+          "line": 1171,
+          "work": "compares values of unknown type",
+          "reason": "the type of `size` is not proven",
+          "count": 2
+        },
+        {
+          "line": 1166,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `toUpperCase` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1167,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `toLowerCase` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1166,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toUpperCase` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1167,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toLowerCase` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1166,
+          "work": "looks up a property by name",
+          "reason": "the type of `parms` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1166,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `level` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1167,
+          "work": "looks up a property by name",
+          "reason": "the type of `parms` is not proven",
+          "count": 1
+        },
+        {
+          "line": 1167,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `size` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 717,
+      "name": "tinycolor.isReadable",
+      "cost": 0.0115,
+      "placeCount": 13,
+      "places": [
+        { "line": 722, "work": "compares values of unknown type", "count": 4 },
+        {
+          "line": 722,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the property `level` is not proven",
+          "count": 1
+        },
+        {
+          "line": 722,
+          "work": "looks up a property by name",
+          "reason": "the type of `wcag2Parms` is not proven",
+          "count": 2
+        },
+        {
+          "line": 718,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `readability` is not proven",
+          "count": 1
+        },
+        { "line": 722, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 718,
+          "work": "looks up a property by name",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 725,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 728,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 731,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 535,
+      "name": "rgbaToArgbHex",
+      "cost": 0.0092,
+      "placeCount": 100,
+      "places": [
         {
           "line": 536,
           "work": "compares values of unknown type",
@@ -2719,19 +2707,19 @@
           "reason": "the type of an intermediate result is not proven",
           "count": 24
         },
+        { "line": 537, "work": "looks up an element of an unknown object", "count": 1 },
         {
           "line": 536,
           "work": "turns an unknown value into a number or text",
           "reason": "the type of the property `name` is not proven",
-          "count": 12
+          "count": 6
         },
         {
           "line": 536,
           "work": "turns an unknown value into a number or text",
           "reason": "the type of the property `message` is not proven",
-          "count": 12
+          "count": 6
         },
-        { "line": 537, "work": "looks up an element of an unknown object", "count": 1 },
         {
           "line": 536,
           "work": "compares values of unknown type",
@@ -2799,173 +2787,9 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 717,
-      "name": "tinycolor.isReadable",
-      "cost": 0.0106,
-      "placeCount": 13,
-      "places": [
-        { "line": 722, "work": "compares values of unknown type", "count": 4 },
-        {
-          "line": 722,
-          "work": "finds out whether + adds or joins text",
-          "reason": "the type of the property `level` is not proven",
-          "count": 1
-        },
-        {
-          "line": 722,
-          "work": "looks up a property by name",
-          "reason": "the type of `wcag2Parms` is not proven",
-          "count": 2
-        },
-        {
-          "line": 718,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `readability` is not proven",
-          "count": 1
-        },
-        { "line": 722, "work": "puts a number in a box", "count": 1 },
-        {
-          "line": 718,
-          "work": "looks up a property by name",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 1
-        },
-        {
-          "line": 725,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 728,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 731,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 243,
-      "name": "_applyCombination",
-      "cost": 0.0085,
-      "placeCount": 36,
-      "places": [
-        { "line": 244, "work": "searches an element of an unknown object", "count": 1 },
-        {
-          "line": 244,
-          "work": "searches an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        { "line": 244, "work": "looks up an element of an unknown object", "count": 1 },
-        {
-          "line": 244,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        { "line": 244, "work": "looks up a property by name", "count": 6 },
-        {
-          "line": 244,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `concat` is not proven",
-          "count": 2
-        },
-        {
-          "line": 244,
-          "work": "compares values of unknown type",
-          "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 2
-        },
-        { "line": 244, "work": "turns an unknown value into a number or text", "count": 2 },
-        {
-          "line": 244,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 244,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 3
-        },
-        {
-          "line": 244,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `call` is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "stores a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `slice` is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `call` is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it calls a function that is not known",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "calls a function that is not known",
-          "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it stores a property by name",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `concat` is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `apply` is not proven",
-          "count": 1
-        },
-        {
-          "line": 244,
-          "work": "looks up a property by name",
-          "reason": "the type of the parameter `fn` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 935,
       "name": "flip",
-      "cost": 0.0083,
+      "cost": 0.009,
       "placeCount": 68,
       "places": [
         { "line": 939, "work": "searches a property by name", "count": 8 },
@@ -3044,9 +2868,124 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 243,
+      "name": "_applyCombination",
+      "cost": 0.0088,
+      "placeCount": 32,
+      "places": [
+        { "line": 244, "work": "searches an element of an unknown object", "count": 1 },
+        {
+          "line": 244,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        { "line": 244, "work": "looks up an element of an unknown object", "count": 1 },
+        {
+          "line": 244,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        { "line": 244, "work": "looks up a property by name", "count": 6 },
+        {
+          "line": 244,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `concat` is not proven",
+          "count": 2
+        },
+        {
+          "line": 244,
+          "work": "compares values of unknown type",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 2
+        },
+        {
+          "line": 244,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 3
+        },
+        {
+          "line": 244,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `call` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `call` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `concat` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `apply` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `fn` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 1
+        },
+        {
+          "line": 244,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 149,
       "name": "toName",
-      "cost": 0.0049,
+      "cost": 0.0053,
       "placeCount": 7,
       "places": [
         {
@@ -3069,9 +3008,104 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 647,
+      "name": "_analogous",
+      "cost": 0.0043,
+      "placeCount": 58,
+      "places": [
+        { "line": 654, "work": "stores a property by name", "count": 8 },
+        {
+          "line": 654,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the property `h` is not proven",
+          "count": 2
+        },
+        {
+          "line": 654,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        { "line": 655, "work": "looks up a property by name", "count": 4 },
+        {
+          "line": 655,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `push` is not proven",
+          "count": 2
+        },
+        { "line": 655, "work": "stores an element of an unknown object", "count": 2 },
+        { "line": 655, "work": "stores a property by name", "count": 2 },
+        {
+          "line": 654,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 2
+        },
+        {
+          "line": 654,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 2
+        },
+        {
+          "line": 655,
+          "work": "calls a function that is not known",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 2
+        },
+        {
+          "line": 655,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 2
+        },
+        { "line": 655, "work": "puts a number in a box", "count": 2 },
+        {
+          "line": 655,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `push` is not proven",
+          "count": 2
+        },
+        {
+          "line": 654,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 653,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 2
+        },
+        { "line": 653, "work": "stores a property by name", "count": 4 },
+        {
+          "line": 655,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 2
+        },
+        {
+          "line": 653,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `results` is not proven",
+          "count": 2
+        },
+        {
+          "line": 653,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        { "line": 648, "work": "puts a number in a box", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 124,
       "name": "toHex8String",
-      "cost": 0.0034,
+      "cost": 0.0037,
       "placeCount": 4,
       "places": [
         {
@@ -3094,7 +3128,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 681,
       "name": "tinycolor.mix",
-      "cost": 0.0033,
+      "cost": 0.0036,
       "placeCount": 44,
       "places": [
         { "line": 682, "work": "puts a number in a box", "reason": "`amount` holds any value", "count": 2 },
@@ -3197,104 +3231,9 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 647,
-      "name": "_analogous",
-      "cost": 0.003,
-      "placeCount": 46,
-      "places": [
-        {
-          "line": 654,
-          "work": "finds out whether + adds or joins text",
-          "reason": "the type of the property `h` is not proven",
-          "count": 2
-        },
-        {
-          "line": 654,
-          "work": "stores a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        { "line": 655, "work": "looks up a property by name", "count": 4 },
-        {
-          "line": 655,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `push` is not proven",
-          "count": 2
-        },
-        { "line": 655, "work": "stores an element of an unknown object", "count": 2 },
-        { "line": 655, "work": "stores a property by name", "count": 2 },
-        {
-          "line": 654,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it finds out whether + adds or joins text",
-          "count": 2
-        },
-        {
-          "line": 654,
-          "work": "puts a number in a box",
-          "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 655,
-          "work": "calls a function that is not known",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 2
-        },
-        {
-          "line": 655,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it stores a property by name",
-          "count": 2
-        },
-        { "line": 655, "work": "puts a number in a box", "count": 2 },
-        {
-          "line": 655,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `push` is not proven",
-          "count": 2
-        },
-        {
-          "line": 654,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 653,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 2
-        },
-        {
-          "line": 655,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `length` is not proven",
-          "count": 2
-        },
-        {
-          "line": 653,
-          "work": "tests whether a value is a number",
-          "reason": "the type of `results` is not proven",
-          "count": 2
-        },
-        {
-          "line": 653,
-          "work": "stores a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        { "line": 648, "work": "puts a number in a box", "count": 1 },
-        { "line": 648, "work": "puts a number in a box", "reason": "`results` holds any value", "count": 1 },
-        { "line": 649, "work": "puts a number in a box", "reason": "`slices` holds any value", "count": 1 }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 659,
       "name": "_monochromatic",
-      "cost": 0.0025,
+      "cost": 0.0027,
       "placeCount": 37,
       "places": [
         { "line": 668, "work": "puts a number in a box", "count": 3 },
@@ -3387,50 +3326,9 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 211,
-      "name": "clone",
-      "cost": 0.0024,
-      "placeCount": 31,
-      "places": [
-        { "line": 212, "work": "looks up a property by name", "count": 16 },
-        {
-          "line": 212,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `toString` is not proven",
-          "count": 5
-        },
-        {
-          "line": 212,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `name` is not proven",
-          "count": 4
-        },
-        {
-          "line": 212,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `message` is not proven",
-          "count": 4
-        },
-        {
-          "line": 212,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `toString` is not proven",
-          "count": 1
-        },
-        {
-          "line": 212,
-          "work": "calls a function that is not known",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 121,
       "name": "toHex8",
-      "cost": 0.0023,
+      "cost": 0.0025,
       "placeCount": 4,
       "places": [{ "line": 122, "work": "looks up a property by name", "count": 4 }],
       "time": 0
@@ -3439,7 +3337,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 138,
       "name": "toPercentageRgb",
-      "cost": 0.0022,
+      "cost": 0.0023,
       "placeCount": 25,
       "places": [
         {
@@ -3526,9 +3424,50 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 211,
+      "name": "clone",
+      "cost": 0.0022,
+      "placeCount": 27,
+      "places": [
+        { "line": 212, "work": "looks up a property by name", "count": 16 },
+        {
+          "line": 212,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 5
+        },
+        {
+          "line": 212,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `name` is not proven",
+          "count": 2
+        },
+        {
+          "line": 212,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `message` is not proven",
+          "count": 2
+        },
+        {
+          "line": 212,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 1
+        },
+        {
+          "line": 212,
+          "work": "calls a function that is not known",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 618,
       "name": "polyad",
-      "cost": 0.0015,
+      "cost": 0.0016,
       "placeCount": 24,
       "places": [
         { "line": 626, "work": "puts a number in a box", "count": 2 },
@@ -3636,51 +3575,9 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 158,
-      "name": "toFilter",
-      "cost": 0.0012,
-      "placeCount": 16,
-      "places": [
-        { "line": 159, "work": "looks up a property by name", "count": 4 },
-        {
-          "line": 164,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 4
-        },
-        {
-          "line": 159,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the result of `rgbaToArgbHex` is not proven",
-          "count": 2
-        },
-        {
-          "line": 164,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the result of `rgbaToArgbHex` is not proven",
-          "count": 2
-        },
-        {
-          "line": 166,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `secondHex8String` is not proven",
-          "count": 2
-        },
-        {
-          "line": 163,
-          "work": "calls a function that is not known",
-          "reason": "the type of `tinycolor` is not proven",
-          "count": 1
-        },
-        { "line": 161, "work": "looks up a property by name", "count": 1 }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 546,
       "name": "tinycolor.random",
-      "cost": 0.0012,
+      "cost": 0.0013,
       "placeCount": 14,
       "places": [
         {
@@ -3742,11 +3639,50 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 158,
+      "name": "toFilter",
+      "cost": 0.0011,
+      "placeCount": 14,
+      "places": [
+        { "line": 159, "work": "looks up a property by name", "count": 4 },
+        {
+          "line": 164,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 4
+        },
+        {
+          "line": 159,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the result of `rgbaToArgbHex` is not proven",
+          "count": 2
+        },
+        {
+          "line": 164,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the result of `rgbaToArgbHex` is not proven",
+          "count": 2
+        },
+        {
+          "line": 163,
+          "work": "calls a function that is not known",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 1
+        },
+        { "line": 161, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 583,
       "name": "_brighten",
-      "cost": 0.0006,
-      "placeCount": 72,
+      "cost": 0.0008,
+      "placeCount": 84,
       "places": [
+        { "line": 586, "work": "stores a property by name", "count": 4 },
+        { "line": 587, "work": "stores a property by name", "count": 4 },
+        { "line": 588, "work": "stores a property by name", "count": 4 },
         { "line": 586, "work": "puts a number in a box", "count": 4 },
         { "line": 587, "work": "puts a number in a box", "count": 3 },
         { "line": 588, "work": "puts a number in a box", "count": 3 },
@@ -3808,24 +3744,6 @@
           "work": "compares values of unknown type",
           "reason": "the type of the property `min` is not proven",
           "count": 1
-        },
-        {
-          "line": 587,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `max` is not proven",
-          "count": 1
-        },
-        {
-          "line": 587,
-          "work": "stores a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 588,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `round` is not proven",
-          "count": 1
         }
       ],
       "time": 0
@@ -3834,7 +3752,7 @@
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
       "line": 542,
       "name": "tinycolor.equals",
-      "cost": 0.0006,
+      "cost": 0.0007,
       "placeCount": 7,
       "places": [
         {
@@ -3859,6 +3777,43 @@
           "line": 544,
           "work": "compares values of unknown type",
           "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/tinycolor2/esm/tinycolor.js",
+      "line": 83,
+      "name": "toHsv",
+      "cost": 0.0006,
+      "placeCount": 9,
+      "places": [
+        { "line": 84, "work": "looks up a property by name", "count": 3 },
+        { "line": 85, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 86,
+          "work": "looks up a property by name",
+          "reason": "the type of the result of `rgbToHsv` is not proven",
+          "count": 1
+        },
+        {
+          "line": 87,
+          "work": "looks up a property by name",
+          "reason": "the type of the result of `rgbToHsv` is not proven",
+          "count": 1
+        },
+        {
+          "line": 88,
+          "work": "looks up a property by name",
+          "reason": "the type of the result of `rgbToHsv` is not proven",
+          "count": 1
+        },
+        { "line": 89, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 86,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `h` is not proven",
           "count": 1
         }
       ],
@@ -3914,36 +3869,91 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 83,
-      "name": "toHsv",
-      "cost": 0.0005,
-      "placeCount": 9,
+      "line": 566,
+      "name": "_saturate",
+      "cost": 0.0003,
+      "placeCount": 24,
       "places": [
-        { "line": 84, "work": "looks up a property by name", "count": 3 },
-        { "line": 85, "work": "puts a number in a box", "count": 1 },
+        { "line": 569, "work": "stores a property by name", "count": 4 },
+        { "line": 570, "work": "stores a property by name", "count": 4 },
+        { "line": 567, "work": "puts a number in a box", "reason": "`amount` holds any value", "count": 2 },
         {
-          "line": 86,
-          "work": "looks up a property by name",
-          "reason": "the type of the result of `rgbToHsv` is not proven",
+          "line": 569,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the property `s` is not proven",
           "count": 1
         },
         {
-          "line": 87,
-          "work": "looks up a property by name",
-          "reason": "the type of the result of `rgbToHsv` is not proven",
+          "line": 569,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
           "count": 1
         },
         {
-          "line": 88,
-          "work": "looks up a property by name",
-          "reason": "the type of the result of `rgbToHsv` is not proven",
+          "line": 570,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
           "count": 1
         },
-        { "line": 89, "work": "looks up a property by name", "count": 1 },
+        { "line": 567, "work": "puts a number in a box", "count": 1 },
         {
-          "line": 86,
+          "line": 568,
+          "work": "calls a function that is not known",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 568,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toHsl` is not proven",
+          "count": 1
+        },
+        {
+          "line": 569,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 569,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 569,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 1
+        },
+        {
+          "line": 571,
+          "work": "calls a function that is not known",
+          "reason": "the type of `tinycolor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 568,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 569,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 570,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 569,
           "work": "tests whether a value is a number",
-          "reason": "the type of the property `h` is not proven",
+          "reason": "the type of `amount` is not proven",
           "count": 1
         }
       ],
@@ -3980,147 +3990,98 @@
     },
     {
       "file": "node_modules/tinycolor2/esm/tinycolor.js",
-      "line": 484,
-      "name": "hsvToRgb",
-      "cost": 0.0002,
-      "placeCount": 25,
+      "line": 262,
+      "name": "triad",
+      "cost": 0.0003,
+      "placeCount": 3,
       "places": [
         {
-          "line": 494,
+          "line": 263,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 3
-        },
-        { "line": 497, "work": "puts a number in a box", "count": 3 },
-        {
-          "line": 488,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `floor` is not proven",
           "count": 1
         },
-        { "line": 494, "work": "looks up an element of an unknown object", "count": 1 },
-        { "line": 495, "work": "looks up an element of an unknown object", "count": 1 },
-        { "line": 496, "work": "looks up an element of an unknown object", "count": 1 },
-        { "line": 485, "work": "puts a number in a box", "reason": "`h` holds any value", "count": 1 },
-        { "line": 486, "work": "puts a number in a box", "reason": "`s` holds any value", "count": 1 },
-        { "line": 487, "work": "puts a number in a box", "reason": "`v` holds any value", "count": 1 },
         {
-          "line": 488,
+          "line": 263,
           "work": "calls a function that is not known",
-          "reason": "the type of the property `floor` is not proven",
+          "reason": "the type of the property `_applyCombination` is not proven",
           "count": 1
         },
-        {
-          "line": 489,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 1
-        },
-        {
-          "line": 493,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it tests whether a value is a number",
-          "count": 1
-        },
-        { "line": 488, "work": "looks up a property by name", "count": 1 },
-        { "line": 494, "work": "looks up a property by name", "count": 1 },
-        { "line": 495, "work": "looks up a property by name", "count": 1 },
-        { "line": 496, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 489,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 493,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 498,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an element is not proven",
-          "count": 1
-        },
-        {
-          "line": 499,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an element is not proven",
-          "count": 1
-        }
+        { "line": 263, "work": "looks up a property by name", "count": 1 }
       ],
       "time": 0
     }
   ],
   "work": [
-    { "name": "compares values of unknown type", "count": 360, "cost": 0.2485 },
-    { "name": "turns an unknown value into a number or text", "count": 334, "cost": 0.1812 },
-    { "name": "looks up a property by name", "count": 827, "cost": 0.1732 },
-    { "name": "puts a number in a box", "count": 333, "cost": 0.13 },
-    { "name": "calls a function that is not known", "count": 267, "cost": 0.1052 },
-    { "name": "looks up an element of an unknown object", "count": 121, "cost": 0.0375 },
-    { "name": "searches a property by name", "count": 28, "cost": 0.0342 },
-    { "name": "stores a property by name", "count": 87, "cost": 0.0325 },
-    { "name": "finds out whether + adds or joins text", "count": 28, "cost": 0.0206 },
-    { "name": "tests whether a value is a number", "count": 171, "cost": 0.0118 },
-    { "name": "searches an element of an unknown object", "count": 6, "cost": 0.0113 },
-    { "name": "looks up a key of unknown type", "count": 9, "cost": 0.0099 },
-    { "name": "stores an element of an unknown object", "count": 8, "cost": 0.0029 },
-    { "name": "lists the property names of an unknown object", "count": 2, "cost": 0.001 },
+    { "name": "compares values of unknown type", "count": 359, "cost": 0.269 },
+    { "name": "looks up a property by name", "count": 827, "cost": 0.1875 },
+    { "name": "puts a number in a box", "count": 333, "cost": 0.1407 },
+    { "name": "calls a function that is not known", "count": 267, "cost": 0.1139 },
+    { "name": "turns an unknown value into a number or text", "count": 162, "cost": 0.1041 },
+    { "name": "stores a property by name", "count": 223, "cost": 0.0448 },
+    { "name": "looks up an element of an unknown object", "count": 121, "cost": 0.0406 },
+    { "name": "searches a property by name", "count": 28, "cost": 0.037 },
+    { "name": "finds out whether + adds or joins text", "count": 28, "cost": 0.0223 },
+    { "name": "tests whether a value is a number", "count": 171, "cost": 0.0128 },
+    { "name": "searches an element of an unknown object", "count": 6, "cost": 0.0123 },
+    { "name": "looks up a key of unknown type", "count": 9, "cost": 0.0107 },
+    { "name": "stores an element of an unknown object", "count": 8, "cost": 0.0032 },
+    { "name": "lists the property names of an unknown object", "count": 2, "cost": 0.0011 },
     { "name": "constructs with a function that is not known", "count": 1, "cost": 0 }
   ],
   "unproven": [
-    { "name": "the property `round`", "count": 84, "cost": 0.0598 },
-    { "name": "the property `toString`", "count": 72, "cost": 0.0496 },
-    { "name": "the property `charAt`", "count": 42, "cost": 0.0436 },
-    { "name": "`i` in tinycolor.fromRatio", "count": 32, "cost": 0.0351 },
-    { "name": "an element in rgbaToHex", "count": 38, "cost": 0.0314 },
-    { "name": "the property `name`", "count": 48, "cost": 0.0283 },
-    { "name": "the property `message`", "count": 48, "cost": 0.0283 },
-    { "name": "an element in rgbToHex", "count": 29, "cost": 0.024 },
-    { "name": "an intermediate result in rgbaToHex", "count": 31, "cost": 0.0238 },
-    { "name": "an intermediate result in rgbToHex", "count": 29, "cost": 0.0208 },
-    { "name": "`color` in tinycolor.fromRatio", "count": 17, "cost": 0.0208 },
-    { "name": "`format` in toString", "count": 17, "cost": 0.0193 },
-    { "name": "an intermediate result in toHsvString", "count": 12, "cost": 0.0113 },
-    { "name": "an intermediate result in toHslString", "count": 12, "cost": 0.0113 },
-    { "name": "an intermediate result in toRgbString", "count": 12, "cost": 0.0113 },
-    { "name": "an intermediate result in toPercentageRgbString", "count": 12, "cost": 0.0113 },
-    { "name": "the property `max`", "count": 22, "cost": 0.0085 },
-    { "name": "the property `min`", "count": 22, "cost": 0.0085 },
-    { "name": "the property `_roundA`", "count": 8, "cost": 0.0076 },
-    { "name": "the parameter `colorList` in tinycolor.mostReadable", "count": 6, "cost": 0.0072 },
-    { "name": "an intermediate result in tinycolor.readability", "count": 10, "cost": 0.0068 },
-    { "name": "the property `indexOf`", "count": 6, "cost": 0.0064 },
-    { "name": "the property `pow`", "count": 6, "cost": 0.0062 },
-    { "name": "an intermediate result in rgbToHsl", "count": 7, "cost": 0.0057 },
-    { "name": "the property `_a`", "count": 9, "cost": 0.0051 },
-    { "name": "the parameter `c` in pad2", "count": 6, "cost": 0.0049 },
-    { "name": "an intermediate result in convertDecimalToHex", "count": 8, "cost": 0.0045 },
-    { "name": "the property `join`", "count": 6, "cost": 0.0044 },
-    { "name": "the property `level`", "count": 4, "cost": 0.0043 },
-    { "name": "the property `toHexString`", "count": 4, "cost": 0.0038 },
-    { "name": "the property `getLuminance`", "count": 4, "cost": 0.0038 },
-    { "name": "an intermediate result in _applyModification", "count": 12, "cost": 0.0037 },
-    { "name": "an intermediate result in _applyCombination", "count": 8, "cost": 0.0035 },
-    { "name": "`args` in tinycolor.mostReadable", "count": 4, "cost": 0.0028 },
-    { "name": "`tinycolor` in tinycolor.mostReadable", "count": 4, "cost": 0.0026 },
-    { "name": "`n` in bound01", "count": 5, "cost": 0.0025 },
-    { "name": "the parameter `n` in isOnePointZero", "count": 3, "cost": 0.0025 },
-    { "name": "the property `size`", "count": 3, "cost": 0.0025 },
-    { "name": "an intermediate result in toHexString", "count": 3, "cost": 0.0025 },
-    { "name": "the property `hasOwnProperty`", "count": 6, "cost": 0.0023 },
-    { "name": "the property `length`", "count": 18, "cost": 0.0023 },
-    { "name": "`level` in validateWCAG2Parms", "count": 2, "cost": 0.0023 },
-    { "name": "`size` in validateWCAG2Parms", "count": 2, "cost": 0.0023 },
-    { "name": "the property `toLowerCase`", "count": 4, "cost": 0.0021 },
-    { "name": "the property `abs`", "count": 2, "cost": 0.0021 },
-    { "name": "the property `toUpperCase`", "count": 2, "cost": 0.0021 },
-    { "name": "the property `toRgbString`", "count": 4, "cost": 0.0021 },
-    { "name": "an element in rgbaToArgbHex", "count": 2, "cost": 0.0019 },
-    { "name": "the parameter `o` in flip", "count": 16, "cost": 0.0019 },
-    { "name": "the parameter `d` in convertDecimalToHex", "count": 2, "cost": 0.0019 }
-  ]
+    { "name": "the property `round`", "count": 84, "cost": 0.0647 },
+    { "name": "the property `toString`", "count": 72, "cost": 0.0537 },
+    { "name": "the property `charAt`", "count": 42, "cost": 0.0472 },
+    { "name": "`i` in tinycolor.fromRatio", "count": 32, "cost": 0.038 },
+    { "name": "an intermediate result in rgbaToHex", "count": 31, "cost": 0.0258 },
+    { "name": "an intermediate result in rgbToHex", "count": 29, "cost": 0.0225 },
+    { "name": "`color` in tinycolor.fromRatio", "count": 17, "cost": 0.0225 },
+    { "name": "`format` in toString", "count": 17, "cost": 0.0209 },
+    { "name": "the property `name`", "count": 24, "cost": 0.0153 },
+    { "name": "the property `message`", "count": 24, "cost": 0.0153 },
+    { "name": "an intermediate result in toHsvString", "count": 12, "cost": 0.0123 },
+    { "name": "an intermediate result in toHslString", "count": 12, "cost": 0.0123 },
+    { "name": "an intermediate result in toRgbString", "count": 12, "cost": 0.0123 },
+    { "name": "an intermediate result in toPercentageRgbString", "count": 12, "cost": 0.0123 },
+    { "name": "the property `max`", "count": 22, "cost": 0.0092 },
+    { "name": "the property `min`", "count": 22, "cost": 0.0092 },
+    { "name": "the property `_roundA`", "count": 8, "cost": 0.0082 },
+    { "name": "the parameter `colorList` in tinycolor.mostReadable", "count": 6, "cost": 0.0078 },
+    { "name": "an element in rgbaToHex", "count": 12, "cost": 0.0074 },
+    { "name": "an intermediate result in tinycolor.readability", "count": 10, "cost": 0.0074 },
+    { "name": "the property `indexOf`", "count": 6, "cost": 0.007 },
+    { "name": "the property `pow`", "count": 6, "cost": 0.0067 },
+    { "name": "an intermediate result in rgbToHsl", "count": 7, "cost": 0.0061 },
+    { "name": "the property `_a`", "count": 9, "cost": 0.0055 },
+    { "name": "an element in rgbToHex", "count": 9, "cost": 0.0055 },
+    { "name": "the parameter `c` in pad2", "count": 6, "cost": 0.0053 },
+    { "name": "an intermediate result in convertDecimalToHex", "count": 8, "cost": 0.0049 },
+    { "name": "the property `join`", "count": 6, "cost": 0.0047 },
+    { "name": "the property `toHexString`", "count": 4, "cost": 0.0041 },
+    { "name": "the property `getLuminance`", "count": 4, "cost": 0.0041 },
+    { "name": "an intermediate result in _applyModification", "count": 10, "cost": 0.0038 },
+    { "name": "an intermediate result in _applyCombination", "count": 6, "cost": 0.0036 },
+    { "name": "`args` in tinycolor.mostReadable", "count": 4, "cost": 0.0031 },
+    { "name": "`tinycolor` in tinycolor.mostReadable", "count": 4, "cost": 0.0029 },
+    { "name": "the property `level`", "count": 2, "cost": 0.0027 },
+    { "name": "an intermediate result in toHexString", "count": 3, "cost": 0.0027 },
+    { "name": "the property `hasOwnProperty`", "count": 6, "cost": 0.0025 },
+    { "name": "the property `length`", "count": 18, "cost": 0.0025 },
+    { "name": "`level` in validateWCAG2Parms", "count": 2, "cost": 0.0025 },
+    { "name": "`size` in validateWCAG2Parms", "count": 2, "cost": 0.0025 },
+    { "name": "the property `toLowerCase`", "count": 4, "cost": 0.0023 },
+    { "name": "the property `abs`", "count": 2, "cost": 0.0022 },
+    { "name": "the property `toUpperCase`", "count": 2, "cost": 0.0022 },
+    { "name": "the property `toRgbString`", "count": 4, "cost": 0.0022 },
+    { "name": "the parameter `o` in flip", "count": 16, "cost": 0.002 },
+    { "name": "an intermediate result in toHex8String", "count": 2, "cost": 0.002 },
+    { "name": "`hexNames` in toName", "count": 1, "cost": 0.002 },
+    { "name": "the property `toName`", "count": 2, "cost": 0.002 },
+    { "name": "the property `toHex8String`", "count": 2, "cost": 0.002 },
+    { "name": "`tinycolor` in tinycolor.readability", "count": 2, "cost": 0.002 }
+  ],
+  "runs": { "proven": 254, "guessed": 200, "dynamic": 1130 },
+  "repeated": 114,
+  "guessable": 101
 }

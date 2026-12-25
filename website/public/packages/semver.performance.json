@@ -1,16 +1,17 @@
 {
   "version": "7.8.6",
   "built": "2026-12-25",
-  "commit": "cb08077277c422fb52598d7766248b1f9780ecbd",
+  "commit": "4f65cea26eebc67253d2cf53a43a074a560e777e",
   "schemaVersion": 1,
+  "types": { "proven": 173, "guessed": 353, "dynamic": 1744 },
   "functionCount": 267,
   "functions": [
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 36,
       "name": "new SemVer",
-      "cost": 0.0015,
-      "placeCount": 201,
+      "cost": 0.0018,
+      "placeCount": 237,
       "places": [
         {
           "line": 92,
@@ -36,79 +37,42 @@
           "line": 92,
           "work": "compares values of unknown type",
           "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 15
+          "count": 16
         },
         {
           "line": 92,
           "work": "compares values of unknown type",
           "reason": "the type of the property `constructor` is not proven",
-          "count": 10
+          "count": 11
         },
-        { "line": 103, "work": "looks up a property by name", "count": 11 },
-        { "line": 92, "work": "looks up a property by name", "count": 8 },
+        { "line": 57, "work": "stores a property by name", "count": 6 },
+        { "line": 58, "work": "stores a property by name", "count": 6 },
+        { "line": 61, "work": "stores a property by name", "count": 6 },
+        { "line": 69, "work": "stores a property by name", "count": 6 },
+        { "line": 72, "work": "stores a property by name", "count": 6 },
+        { "line": 73, "work": "stores a property by name", "count": 6 },
+        { "line": 74, "work": "stores a property by name", "count": 6 },
+        { "line": 90, "work": "stores a property by name", "count": 6 },
+        { "line": 92, "work": "stores a property by name", "count": 6 },
+        { "line": 103, "work": "stores a property by name", "count": 6 },
+        { "line": 103, "work": "looks up a property by name", "count": 10 },
         {
           "line": 103,
           "work": "looks up an element of an unknown object",
           "reason": "the type of an intermediate result is not proven",
           "count": 4
         },
-        {
-          "line": 63,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of `re` is not proven",
-          "count": 2
-        },
-        { "line": 72, "work": "looks up a property by name", "count": 5 },
-        { "line": 73, "work": "looks up a property by name", "count": 5 },
-        { "line": 74, "work": "looks up a property by name", "count": 5 },
-        { "line": 89, "work": "looks up a property by name", "count": 5 },
-        { "line": 50, "work": "looks up a property by name", "count": 4 },
-        {
-          "line": 72,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 73,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 74,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 76,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `major` is not proven",
-          "count": 2
-        }
+        { "line": 92, "work": "looks up a property by name", "count": 7 }
       ],
-      "time": 0.5574
+      "time": 0.5951
     },
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 220,
       "name": "SemVer.inc",
-      "cost": 0.0308,
-      "placeCount": 268,
+      "cost": 0.0331,
+      "placeCount": 354,
       "places": [
-        {
-          "line": 325,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of the property `prerelease` is not proven",
-          "count": 4
-        },
-        {
-          "line": 354,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of the property `build` is not proven",
-          "count": 4
-        },
         {
           "line": 325,
           "work": "looks up an element of an unknown object",
@@ -153,6 +117,12 @@
         },
         {
           "line": 319,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calculates with values of unknown type",
+          "count": 2
+        },
+        {
+          "line": 319,
           "work": "calculates with values of unknown type",
           "reason": "the type of an element of the property `prerelease` is not proven",
           "count": 1
@@ -189,30 +159,27 @@
           "count": 1
         },
         {
-          "line": 319,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it calculates with values of unknown type",
-          "count": 1
-        },
-        {
           "line": 320,
           "work": "puts a number in a box",
           "reason": "`i` holds any value",
           "fix": "if `i` can only be a number, make it one from its first value on",
           "count": 1
         },
-        { "line": 318, "work": "looks up a property by name", "count": 1 },
-        { "line": 319, "work": "looks up a property by name", "count": 1 }
+        { "line": 237, "work": "stores a property by name", "count": 6 },
+        { "line": 238, "work": "stores a property by name", "count": 6 },
+        { "line": 239, "work": "stores a property by name", "count": 6 },
+        { "line": 244, "work": "stores a property by name", "count": 6 }
       ],
-      "time": 0.0748
+      "time": 0.0763
     },
     {
       "file": "node_modules/semver/classes/range.js",
       "line": 17,
       "name": "new Range",
-      "cost": 0.0041,
-      "placeCount": 310,
+      "cost": 0.0046,
+      "placeCount": 354,
       "places": [
+        { "line": 73, "work": "stores a property by name", "count": 6 },
         { "line": 72, "work": "looks up a property by name", "count": 11 },
         { "line": 49, "work": "compares values of unknown type", "count": 4 },
         {
@@ -238,13 +205,13 @@
           "line": 49,
           "work": "compares values of unknown type",
           "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 30
+          "count": 32
         },
         {
           "line": 49,
           "work": "compares values of unknown type",
           "reason": "the type of the property `constructor` is not proven",
-          "count": 20
+          "count": 22
         },
         {
           "line": 66,
@@ -272,68 +239,39 @@
           "line": 66,
           "work": "compares values of unknown type",
           "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 15
+          "count": 16
         },
-        { "line": 71, "work": "looks up a property by name", "count": 3 },
-        { "line": 49, "work": "looks up an element of an unknown object", "count": 1 },
         {
           "line": 66,
           "work": "compares values of unknown type",
           "reason": "the type of the property `constructor` is not proven",
-          "count": 10
+          "count": 11
         },
-        { "line": 66, "work": "looks up an element of an unknown object", "count": 1 }
+        { "line": 71, "work": "looks up a property by name", "count": 3 },
+        { "line": 49, "work": "looks up an element of an unknown object", "count": 1 }
       ],
-      "time": 0.0705
+      "time": 0.0632
     },
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 107,
       "name": "SemVer.format",
-      "cost": 0.0049,
-      "placeCount": 38,
+      "cost": 0.0029,
+      "placeCount": 36,
       "places": [
-        {
-          "line": 110,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of the property `prerelease` is not proven",
-          "count": 4
-        },
         {
           "line": 110,
           "work": "looks up an element of an unknown object",
           "reason": "the type of the property `prerelease` is not proven",
           "count": 2
         },
+        { "line": 108, "work": "stores a property by name", "count": 6 },
+        { "line": 110, "work": "stores a property by name", "count": 6 },
         { "line": 109, "work": "looks up a property by name", "count": 5 },
         {
           "line": 110,
           "work": "compares values of unknown type",
           "reason": "the type of the property `join` is not proven",
-          "count": 2
-        },
-        {
-          "line": 108,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `major` is not proven",
-          "count": 2
-        },
-        {
-          "line": 108,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `minor` is not proven",
-          "count": 2
-        },
-        {
-          "line": 108,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `patch` is not proven",
-          "count": 2
-        },
-        {
-          "line": 110,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -343,7 +281,6 @@
           "count": 2
         },
         { "line": 108, "work": "looks up a property by name", "count": 3 },
-        { "line": 108, "work": "stores a property by name", "count": 1 },
         {
           "line": 109,
           "work": "looks up a property by name",
@@ -357,7 +294,6 @@
           "reason": "the type of the property `prerelease` is not proven",
           "count": 2
         },
-        { "line": 110, "work": "stores a property by name", "count": 1 },
         { "line": 109, "work": "puts a number in a box", "count": 1 },
         {
           "line": 110,
@@ -373,13 +309,13 @@
           "count": 1
         }
       ],
-      "time": 0.0412
+      "time": 0.0468
     },
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 119,
       "name": "SemVer.compare",
-      "cost": 0.0115,
+      "cost": 0.0114,
       "placeCount": 24,
       "places": [
         {
@@ -469,41 +405,13 @@
         },
         { "line": 128, "work": "looks up a property by name", "count": 1 }
       ],
-      "time": 0.0347
-    },
-    {
-      "file": "node_modules/semver/functions/compare.js",
-      "line": 10,
-      "name": "compare",
-      "cost": 0.0031,
-      "placeCount": 4,
-      "places": [
-        {
-          "line": 11,
-          "work": "constructs with a function that is not known",
-          "reason": "the type of `SemVer` is not proven",
-          "count": 2
-        },
-        {
-          "line": 11,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `compare` is not proven",
-          "count": 1
-        },
-        {
-          "line": 11,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0.0322
+      "time": 0.034
     },
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 135,
       "name": "SemVer.compareMain",
-      "cost": 0.0168,
+      "cost": 0.0167,
       "placeCount": 35,
       "places": [
         {
@@ -629,14 +537,14 @@
           "count": 1
         }
       ],
-      "time": 0.0222
+      "time": 0.0274
     },
     {
       "file": "node_modules/semver/classes/range.js",
       "line": 110,
       "name": "Range.parseRange",
-      "cost": 0.0273,
-      "placeCount": 823,
+      "cost": 0.0196,
+      "placeCount": 592,
       "places": [
         {
           "line": 172,
@@ -644,7 +552,6 @@
           "reason": "the type of the property `value` is not proven",
           "count": 20
         },
-        { "line": 172, "work": "looks up an element of an unknown object", "count": 3 },
         {
           "line": 172,
           "work": "looks up an element of an unknown object",
@@ -662,24 +569,6 @@
           "work": "compares values of unknown type",
           "reason": "the type of the property `value` is not proven",
           "count": 20
-        },
-        {
-          "line": 128,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an element is not proven",
-          "count": 2
-        },
-        {
-          "line": 136,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an element is not proven",
-          "count": 2
-        },
-        {
-          "line": 140,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an element is not proven",
-          "count": 2
         },
         {
           "line": 172,
@@ -705,19 +594,13 @@
           "reason": "the type of an element is not proven",
           "count": 1
         },
+        { "line": 172, "work": "looks up an element of an unknown object", "count": 1 },
         { "line": 172, "work": "compares values of unknown type", "count": 10 },
         {
           "line": 146,
           "work": "looks up an element of an unknown object",
           "reason": "the type of an intermediate result is not proven",
           "count": 6
-        },
-        { "line": 179, "work": "looks up an element of an unknown object", "count": 6 },
-        {
-          "line": 172,
-          "work": "tests whether a value is a number",
-          "reason": "the type of an element is not proven",
-          "count": 3
         },
         {
           "line": 172,
@@ -737,67 +620,69 @@
           "work": "looks up a property by name",
           "reason": "the type of an element is not proven",
           "count": 14
+        },
+        {
+          "line": 136,
+          "work": "looks up a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 14
+        },
+        {
+          "line": 140,
+          "work": "looks up a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 14
+        },
+        {
+          "line": 146,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 8
+        },
+        { "line": 146, "work": "calls a function that is not known", "count": 4 },
+        {
+          "line": 146,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
         }
       ],
-      "time": 0.018
+      "time": 0.0176
     },
     {
-      "file": "node_modules/semver/classes/range.js",
-      "line": 206,
-      "name": "Range.test",
-      "cost": 0.0089,
-      "placeCount": 18,
+      "file": "node_modules/semver/functions/compare.js",
+      "line": 10,
+      "name": "compare",
+      "cost": 0.003,
+      "placeCount": 4,
       "places": [
-        { "line": 219, "work": "looks up a property by name", "count": 5 },
-        { "line": 213, "work": "constructs with a function that is not known", "count": 1 },
         {
-          "line": 219,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it compares values of unknown type",
+          "line": 11,
+          "work": "constructs with a function that is not known",
+          "reason": "the type of `SemVer` is not proven",
           "count": 2
         },
         {
-          "line": 220,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of the property `set` is not proven",
+          "line": 11,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `compare` is not proven",
           "count": 1
         },
         {
-          "line": 219,
+          "line": 11,
           "work": "looks up a property by name",
-          "reason": "the type of the property `set` is not proven",
-          "count": 2
-        },
-        {
-          "line": 219,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `length` is not proven",
+          "reason": "the type of an intermediate result is not proven",
           "count": 1
-        },
-        { "line": 220, "work": "looks up a property by name", "count": 2 },
-        {
-          "line": 220,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of the property `set` is not proven",
-          "count": 1
-        },
-        {
-          "line": 220,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it looks up a key of unknown type",
-          "count": 1
-        },
-        { "line": 220, "work": "calls a function that is not known", "count": 1 },
-        { "line": 213, "work": "looks up a property by name", "count": 1 }
+        }
       ],
-      "time": 0.0163
+      "time": 0.0143
     },
     {
       "file": "node_modules/semver/internal/lrucache.js",
       "line": 14,
       "name": "LRUCache.get",
-      "cost": 0.0925,
-      "placeCount": 143,
+      "cost": 0.0902,
+      "placeCount": 139,
       "places": [
         {
           "line": 21,
@@ -853,7 +738,6 @@
           "reason": "the type of the property `get` is not proven",
           "count": 3
         },
-        { "line": 21, "work": "looks up an element of an unknown object", "count": 3 },
         {
           "line": 21,
           "work": "looks up an element of an unknown object",
@@ -884,6 +768,7 @@
           "reason": "the type of the parameter `key` is not proven",
           "count": 2
         },
+        { "line": 21, "work": "looks up an element of an unknown object", "count": 1 },
         {
           "line": 21,
           "work": "looks up a property by name",
@@ -910,23 +795,104 @@
         },
         { "line": 15, "work": "looks up a property by name", "count": 1 }
       ],
-      "time": 0.015
+      "time": 0.0135
+    },
+    {
+      "file": "node_modules/semver/classes/range.js",
+      "line": 206,
+      "name": "Range.test",
+      "cost": 0.0094,
+      "placeCount": 19,
+      "places": [
+        { "line": 219, "work": "looks up a property by name", "count": 5 },
+        { "line": 213, "work": "constructs with a function that is not known", "count": 1 },
+        {
+          "line": 219,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 2
+        },
+        {
+          "line": 220,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the property `set` is not proven",
+          "count": 1
+        },
+        {
+          "line": 219,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `set` is not proven",
+          "count": 2
+        },
+        {
+          "line": 219,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        },
+        { "line": 220, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 220,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the property `set` is not proven",
+          "count": 1
+        },
+        { "line": 220, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 220,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 1
+        },
+        { "line": 220, "work": "calls a function that is not known", "count": 1 },
+        { "line": 213, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0.0132
+    },
+    {
+      "file": "node_modules/semver/classes/comparator.js",
+      "line": 71,
+      "name": "Comparator.test",
+      "cost": 0.0057,
+      "placeCount": 12,
+      "places": [
+        { "line": 80, "work": "constructs with a function that is not known", "count": 1 },
+        { "line": 86, "work": "looks up a property by name", "count": 3 },
+        {
+          "line": 74,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `semver` is not proven",
+          "count": 1
+        },
+        {
+          "line": 74,
+          "work": "compares values of unknown type",
+          "reason": "the type of `version` is not proven",
+          "count": 1
+        },
+        { "line": 72, "work": "calls a function that is not known", "count": 1 },
+        { "line": 86, "work": "calls a function that is not known", "count": 1 },
+        { "line": 72, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 72,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `options` is not proven",
+          "count": 1
+        },
+        { "line": 74, "work": "looks up a property by name", "count": 1 },
+        { "line": 80, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0.0114
     },
     {
       "file": "node_modules/semver/classes/range.js",
       "line": 553,
       "name": "testSet",
-      "cost": 0.0033,
-      "placeCount": 75,
+      "cost": 0.0034,
+      "placeCount": 78,
       "places": [
         { "line": 554, "work": "looks up a property by name", "count": 4 },
         { "line": 566, "work": "looks up a property by name", "count": 4 },
-        {
-          "line": 567,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of the parameter `set` is not proven",
-          "count": 2
-        },
         { "line": 572, "work": "looks up a property by name", "count": 4 },
         {
           "line": 554,
@@ -939,12 +905,6 @@
           "work": "looks up a key of unknown type",
           "reason": "the type of the parameter `set` is not proven",
           "count": 1
-        },
-        {
-          "line": 555,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `version` is not proven",
-          "count": 2
         },
         {
           "line": 566,
@@ -1025,299 +985,27 @@
           "reason": "the type of the parameter `set` is not proven",
           "fix": "if the loop does not change this property of `set`, read it once before the loop",
           "count": 2
-        }
-      ],
-      "time": 0.0115
-    },
-    {
-      "file": "node_modules/semver/functions/compare-build.js",
-      "line": 10,
-      "name": "compareBuild",
-      "cost": 0.0004,
-      "placeCount": 6,
-      "places": [
+        },
         {
-          "line": 11,
-          "work": "constructs with a function that is not known",
-          "reason": "the type of `SemVer` is not proven",
+          "line": 566,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `length` is not proven",
           "count": 1
         },
         {
-          "line": 12,
-          "work": "constructs with a function that is not known",
-          "reason": "the type of `SemVer` is not proven",
-          "count": 1
-        },
-        {
-          "line": 13,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 13,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `compare` is not proven",
-          "count": 1
-        },
-        {
-          "line": 13,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `compareBuild` is not proven",
+          "line": 567,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `set` is not proven",
           "count": 1
         }
       ],
-      "time": 0.0107
-    },
-    {
-      "file": "node_modules/semver/classes/comparator.js",
-      "line": 71,
-      "name": "Comparator.test",
-      "cost": 0.0058,
-      "placeCount": 12,
-      "places": [
-        { "line": 80, "work": "constructs with a function that is not known", "count": 1 },
-        { "line": 86, "work": "looks up a property by name", "count": 3 },
-        {
-          "line": 74,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `semver` is not proven",
-          "count": 1
-        },
-        {
-          "line": 74,
-          "work": "compares values of unknown type",
-          "reason": "the type of `version` is not proven",
-          "count": 1
-        },
-        { "line": 72, "work": "calls a function that is not known", "count": 1 },
-        { "line": 86, "work": "calls a function that is not known", "count": 1 },
-        { "line": 72, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 72,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `options` is not proven",
-          "count": 1
-        },
-        { "line": 74, "work": "looks up a property by name", "count": 1 },
-        { "line": 80, "work": "looks up a property by name", "count": 1 }
-      ],
-      "time": 0.01
-    },
-    {
-      "file": "node_modules/semver/classes/range.js",
-      "line": 10,
-      "name": "the module's own code",
-      "cost": 0.0001,
-      "placeCount": 23,
-      "places": [
-        {
-          "line": 238,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `exports` is not proven",
-          "count": 5
-        },
-        {
-          "line": 231,
-          "work": "constructs with a function that is not known",
-          "reason": "the type of the property `exports` is not proven",
-          "count": 1
-        },
-        {
-          "line": 248,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of the property `src` is not proven",
-          "count": 1
-        },
-        {
-          "line": 248,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `source` is not proven",
-          "count": 2
-        },
-        {
-          "line": 248,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of the property `src` is not proven",
-          "count": 2
-        },
-        {
-          "line": 228,
-          "work": "stores a property by name",
-          "reason": "the type of the parameter `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 245,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `exports` is not proven",
-          "count": 2
-        },
-        {
-          "line": 248,
-          "work": "looks up a property by name",
-          "reason": "the type of an element of the property `src` is not proven",
-          "count": 2
-        },
-        { "line": 233, "work": "calls a function that is not known", "count": 1 },
-        { "line": 16, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 228,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 235,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 237,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 238,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        },
-        { "line": 248, "work": "looks up a property by name", "count": 1 }
-      ],
-      "time": 0.0099
-    },
-    {
-      "file": "node_modules/semver/ranges/max-satisfying.js",
-      "line": 19,
-      "name": "a function without a name",
-      "cost": 0.0007,
-      "placeCount": 13,
-      "places": [
-        {
-          "line": 20,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `v` is not proven",
-          "count": 2
-        },
-        { "line": 25, "work": "constructs with a function that is not known", "count": 1 },
-        { "line": 20, "work": "looks up a property by name", "count": 3 },
-        {
-          "line": 20,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `test` is not proven",
-          "count": 1
-        },
-        {
-          "line": 20,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 1
-        },
-        {
-          "line": 20,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 1
-        },
-        {
-          "line": 20,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `test` is not proven",
-          "count": 1
-        },
-        {
-          "line": 22,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `compare` is not proven",
-          "count": 1
-        },
-        { "line": 22, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 20,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `lastIndex` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0.0095
-    },
-    {
-      "file": "node_modules/semver/functions/cmp.js",
-      "line": 21,
-      "name": "cmp",
-      "cost": 0.0001,
-      "placeCount": 24,
-      "places": [
-        { "line": 22, "work": "compares values of unknown type", "count": 10 },
-        {
-          "line": 62,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `op` is not proven",
-          "count": 2
-        },
-        {
-          "line": 30,
-          "work": "compares values of unknown type",
-          "reason": "the type of `a` is not proven",
-          "count": 1
-        },
-        {
-          "line": 39,
-          "work": "compares values of unknown type",
-          "reason": "the type of `a` is not proven",
-          "count": 1
-        },
-        {
-          "line": 44,
-          "work": "calls a function that is not known",
-          "reason": "the type of `eq` is not proven",
-          "count": 1
-        },
-        {
-          "line": 47,
-          "work": "calls a function that is not known",
-          "reason": "the type of `neq` is not proven",
-          "count": 1
-        },
-        {
-          "line": 50,
-          "work": "calls a function that is not known",
-          "reason": "the type of `gt` is not proven",
-          "count": 1
-        },
-        {
-          "line": 53,
-          "work": "calls a function that is not known",
-          "reason": "the type of `gte` is not proven",
-          "count": 1
-        },
-        {
-          "line": 56,
-          "work": "calls a function that is not known",
-          "reason": "the type of `lt` is not proven",
-          "count": 1
-        },
-        {
-          "line": 59,
-          "work": "calls a function that is not known",
-          "reason": "the type of `lte` is not proven",
-          "count": 1
-        },
-        { "line": 25, "work": "looks up a property by name", "reason": "the type of `a` is not proven", "count": 1 },
-        { "line": 28, "work": "looks up a property by name", "reason": "the type of `b` is not proven", "count": 1 },
-        { "line": 34, "work": "looks up a property by name", "reason": "the type of `a` is not proven", "count": 1 },
-        { "line": 37, "work": "looks up a property by name", "reason": "the type of `b` is not proven", "count": 1 }
-      ],
-      "time": 0.0069
+      "time": 0.0114
     },
     {
       "file": "node_modules/semver/functions/sort.js",
       "line": 10,
       "name": "sort",
-      "cost": 0.0129,
+      "cost": 0.0128,
       "placeCount": 26,
       "places": [
         { "line": 10, "work": "looks up an element of an unknown object", "count": 10 },
@@ -1377,14 +1065,365 @@
           "count": 1
         }
       ],
-      "time": 0.0067
+      "time": 0.0068
+    },
+    {
+      "file": "node_modules/semver/internal/parse-options.js",
+      "line": 8,
+      "name": "parseOptions",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0.0068
+    },
+    {
+      "file": "node_modules/semver/ranges/max-satisfying.js",
+      "line": 19,
+      "name": "a function without a name",
+      "cost": 0.0005,
+      "placeCount": 11,
+      "places": [
+        { "line": 25, "work": "constructs with a function that is not known", "count": 1 },
+        { "line": 20, "work": "looks up a property by name", "count": 3 },
+        {
+          "line": 20,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `test` is not proven",
+          "count": 1
+        },
+        {
+          "line": 20,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 20,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 20,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `test` is not proven",
+          "count": 1
+        },
+        {
+          "line": 22,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `compare` is not proven",
+          "count": 1
+        },
+        { "line": 22, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 20,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `lastIndex` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0063
+    },
+    {
+      "file": "node_modules/semver/functions/cmp.js",
+      "line": 21,
+      "name": "cmp",
+      "cost": 0.0001,
+      "placeCount": 22,
+      "places": [
+        { "line": 22, "work": "compares values of unknown type", "count": 10 },
+        {
+          "line": 30,
+          "work": "compares values of unknown type",
+          "reason": "the type of `a` is not proven",
+          "count": 1
+        },
+        {
+          "line": 39,
+          "work": "compares values of unknown type",
+          "reason": "the type of `a` is not proven",
+          "count": 1
+        },
+        {
+          "line": 44,
+          "work": "calls a function that is not known",
+          "reason": "the type of `eq` is not proven",
+          "count": 1
+        },
+        {
+          "line": 47,
+          "work": "calls a function that is not known",
+          "reason": "the type of `neq` is not proven",
+          "count": 1
+        },
+        {
+          "line": 50,
+          "work": "calls a function that is not known",
+          "reason": "the type of `gt` is not proven",
+          "count": 1
+        },
+        {
+          "line": 53,
+          "work": "calls a function that is not known",
+          "reason": "the type of `gte` is not proven",
+          "count": 1
+        },
+        {
+          "line": 56,
+          "work": "calls a function that is not known",
+          "reason": "the type of `lt` is not proven",
+          "count": 1
+        },
+        {
+          "line": 59,
+          "work": "calls a function that is not known",
+          "reason": "the type of `lte` is not proven",
+          "count": 1
+        },
+        { "line": 25, "work": "looks up a property by name", "reason": "the type of `a` is not proven", "count": 1 },
+        { "line": 28, "work": "looks up a property by name", "reason": "the type of `b` is not proven", "count": 1 },
+        { "line": 34, "work": "looks up a property by name", "reason": "the type of `a` is not proven", "count": 1 },
+        { "line": 37, "work": "looks up a property by name", "reason": "the type of `b` is not proven", "count": 1 }
+      ],
+      "time": 0.0063
+    },
+    {
+      "file": "node_modules/semver/functions/compare-build.js",
+      "line": 10,
+      "name": "compareBuild",
+      "cost": 0.0004,
+      "placeCount": 6,
+      "places": [
+        {
+          "line": 11,
+          "work": "constructs with a function that is not known",
+          "reason": "the type of `SemVer` is not proven",
+          "count": 1
+        },
+        {
+          "line": 12,
+          "work": "constructs with a function that is not known",
+          "reason": "the type of `SemVer` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 13,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `compare` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `compareBuild` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0062
+    },
+    {
+      "file": "node_modules/semver/classes/range.js",
+      "line": 10,
+      "name": "the module's own code",
+      "cost": 0.0001,
+      "placeCount": 25,
+      "places": [
+        { "line": 228, "work": "stores a property by name", "count": 5 },
+        {
+          "line": 238,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `exports` is not proven",
+          "count": 5
+        },
+        {
+          "line": 231,
+          "work": "constructs with a function that is not known",
+          "reason": "the type of the property `exports` is not proven",
+          "count": 1
+        },
+        {
+          "line": 248,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the property `src` is not proven",
+          "count": 1
+        },
+        {
+          "line": 228,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 245,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `exports` is not proven",
+          "count": 2
+        },
+        {
+          "line": 248,
+          "work": "looks up a property by name",
+          "reason": "the type of an element of the property `src` is not proven",
+          "count": 2
+        },
+        { "line": 233, "work": "calls a function that is not known", "count": 1 },
+        {
+          "line": 248,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        { "line": 16, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 228,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 235,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 237,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 238,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        },
+        { "line": 248, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0.0055
+    },
+    {
+      "file": "node_modules/semver/ranges/max-satisfying.js",
+      "line": 10,
+      "name": "maxSatisfying",
+      "cost": 0.0214,
+      "placeCount": 50,
+      "places": [
+        {
+          "line": 19,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `next` is not proven",
+          "count": 6
+        },
+        { "line": 19, "work": "looks up an element of an unknown object", "count": 5 },
+        { "line": 19, "work": "calls a function that is not known", "count": 5 },
+        {
+          "line": 19,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 3
+        },
+        {
+          "line": 19,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `versions` is not proven",
+          "count": 2
+        },
+        {
+          "line": 19,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of the parameter `versions` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 2
+        },
+        {
+          "line": 19,
+          "work": "looks up a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 3
+        },
+        { "line": 19, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 19,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "stores a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `next` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `forEach` is not proven",
+          "count": 5
+        },
+        {
+          "line": 19,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `lastIndex` is not proven",
+          "count": 2
+        },
+        {
+          "line": 19,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 2
+        },
+        { "line": 15, "work": "constructs with a function that is not known", "count": 1 }
+      ],
+      "time": 0.0054
     },
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 161,
       "name": "SemVer.comparePre",
-      "cost": 0.0318,
-      "placeCount": 74,
+      "cost": 0.0327,
+      "placeCount": 76,
       "places": [
         { "line": 167, "work": "looks up a property by name", "count": 9 },
         { "line": 169, "work": "looks up a property by name", "count": 9 },
@@ -1472,184 +1511,122 @@
           "count": 1
         }
       ],
-      "time": 0.0063
+      "time": 0.0045
     },
     {
-      "file": "node_modules/semver/ranges/max-satisfying.js",
-      "line": 10,
-      "name": "maxSatisfying",
-      "cost": 0.0226,
-      "placeCount": 52,
+      "file": "node_modules/semver/classes/semver.js",
+      "line": 20,
+      "name": "isPrereleaseIdentifier",
+      "cost": 0.001,
+      "placeCount": 44,
       "places": [
+        { "line": 26, "work": "looks up a property by name", "count": 4 },
         {
-          "line": 19,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `next` is not proven",
-          "count": 6
-        },
-        { "line": 19, "work": "looks up an element of an unknown object", "count": 5 },
-        { "line": 19, "work": "calls a function that is not known", "count": 5 },
-        {
-          "line": 19,
+          "line": 26,
           "work": "puts a number in a box",
-          "reason": "the code that takes it calls a function that is not known",
-          "count": 3
-        },
-        {
-          "line": 19,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of the parameter `versions` is not proven",
+          "reason": "the code that takes it compares values of unknown type",
           "count": 2
         },
+        { "line": 27, "work": "puts a number in a box", "count": 2 },
         {
-          "line": 19,
-          "work": "searches an element of an unknown object",
-          "reason": "the type of the parameter `versions` is not proven",
+          "line": 27,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `prerelease` is not proven",
           "count": 1
         },
         {
-          "line": 19,
-          "work": "puts a number in a box",
-          "reason": "a helper of the compiler takes any value",
-          "count": 2
+          "line": 27,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
         },
         {
-          "line": 19,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 19,
+          "line": 26,
           "work": "looks up a property by name",
-          "reason": "the type of an element is not proven",
-          "count": 3
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
         },
-        { "line": 19, "work": "looks up a property by name", "count": 2 },
         {
-          "line": 19,
+          "line": 26,
           "work": "compares values of unknown type",
-          "reason": "the type of the property `exec` is not proven",
+          "reason": "the type of the property `length` is not proven",
           "count": 1
         },
         {
-          "line": 19,
+          "line": 27,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `prerelease` is not proven",
+          "count": 1
+        },
+        {
+          "line": 27,
           "work": "looks up an element of an unknown object",
           "reason": "the type of an intermediate result is not proven",
           "count": 1
         },
         {
-          "line": 19,
-          "work": "stores a property by name",
-          "reason": "the type of an element is not proven",
-          "count": 1
-        },
-        {
-          "line": 19,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 1
-        },
-        {
-          "line": 19,
+          "line": 27,
           "work": "puts a number in a box",
-          "reason": "the code that takes it stores a property by name",
+          "reason": "the code that takes it looks up a key of unknown type",
           "count": 1
         },
         {
-          "line": 19,
+          "line": 27,
           "work": "calls a function that is not known",
-          "reason": "the type of the property `next` is not proven",
+          "reason": "the type of `compareIdentifiers` is not proven",
           "count": 1
         },
+        { "line": 22, "work": "looks up a property by name", "count": 8 },
         {
-          "line": 19,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `forEach` is not proven",
+          "line": 20,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `exports` is not proven",
           "count": 5
         },
         {
-          "line": 19,
+          "line": 22,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 2
+        },
+        {
+          "line": 20,
           "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 19,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `lastIndex` is not proven",
-          "count": 2
-        },
-        {
-          "line": 19,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `length` is not proven",
-          "count": 2
-        }
-      ],
-      "time": 0.006
-    },
-    {
-      "file": "node_modules/semver/internal/parse-options.js",
-      "line": 8,
-      "name": "parseOptions",
-      "cost": 0,
-      "placeCount": 0,
-      "places": [],
-      "time": 0.0054
-    },
-    {
-      "file": "node_modules/semver/functions/satisfies.js",
-      "line": 7,
-      "name": "satisfies",
-      "cost": 0.0006,
-      "placeCount": 11,
-      "places": [
-        { "line": 9, "work": "constructs with a function that is not known", "count": 1 },
-        {
-          "line": 13,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `version` is not proven",
-          "count": 2
-        },
-        {
-          "line": 13,
-          "work": "looks up a property by name",
-          "reason": "the type of `range` is not proven",
+          "reason": "the type of `module` is not proven",
           "count": 3
         },
         {
-          "line": 13,
+          "line": 21,
           "work": "compares values of unknown type",
-          "reason": "the type of the property `test` is not proven",
+          "reason": "the type of the property `split` is not proven",
           "count": 1
         },
         {
-          "line": 13,
+          "line": 22,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 22,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `prerelease` is not proven",
+          "count": 2
+        },
+        {
+          "line": 22,
           "work": "compares values of unknown type",
-          "reason": "the type of the property `exec` is not proven",
+          "reason": "the type of the property `length` is not proven",
           "count": 1
         },
         {
-          "line": 13,
+          "line": 21,
           "work": "calls a function that is not known",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 1
-        },
-        {
-          "line": 13,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `test` is not proven",
-          "count": 1
-        },
-        {
-          "line": 13,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `lastIndex` is not proven",
+          "reason": "the type of the property `split` is not proven",
           "count": 1
         }
       ],
-      "time": 0.0049
+      "time": 0.0045
     },
     {
       "file": "node_modules/semver/functions/inc.js",
@@ -1714,31 +1691,117 @@
           "count": 1
         }
       ],
-      "time": 0.0043
+      "time": 0.0034
+    },
+    {
+      "file": "node_modules/semver/classes/comparator.js",
+      "line": 10,
+      "name": "the module's own code",
+      "cost": 0.0001,
+      "placeCount": 12,
+      "places": [
+        { "line": 146, "work": "stores a property by name", "count": 5 },
+        {
+          "line": 146,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 149,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `exports` is not proven",
+          "count": 2
+        },
+        { "line": 15, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 148,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 149,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        },
+        {
+          "line": 151,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.003
+    },
+    {
+      "file": "node_modules/semver/functions/gte.js",
+      "line": 10,
+      "name": "gte",
+      "cost": 0,
+      "placeCount": 3,
+      "places": [
+        {
+          "line": 10,
+          "work": "compares values of unknown type",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "calls a function that is not known",
+          "reason": "the type of `compare` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 1
+        }
+      ],
+      "time": 0.003
+    },
+    {
+      "file": "node_modules/semver/functions/lt.js",
+      "line": 10,
+      "name": "lt",
+      "cost": 0,
+      "placeCount": 3,
+      "places": [
+        {
+          "line": 10,
+          "work": "compares values of unknown type",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "calls a function that is not known",
+          "reason": "the type of `compare` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 1
+        }
+      ],
+      "time": 0.0028
     },
     {
       "file": "node_modules/semver/internal/identifiers.js",
       "line": 9,
       "name": "compareIdentifiers",
       "cost": 0.0001,
-      "placeCount": 30,
+      "placeCount": 26,
       "places": [
         {
           "line": 11,
           "work": "compares values of unknown type",
           "reason": "the type of `a` is not proven",
-          "count": 2
-        },
-        {
-          "line": 14,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `a` is not proven",
-          "count": 2
-        },
-        {
-          "line": 15,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `b` is not proven",
           "count": 2
         },
         {
@@ -1834,184 +1897,29 @@
           "work": "tests whether a value is a number",
           "reason": "the type of the property `lastIndex` is not proven",
           "count": 1
-        }
-      ],
-      "time": 0.0038
-    },
-    {
-      "file": "node_modules/semver/classes/semver.js",
-      "line": 20,
-      "name": "isPrereleaseIdentifier",
-      "cost": 0.001,
-      "placeCount": 46,
-      "places": [
-        { "line": 26, "work": "looks up a property by name", "count": 4 },
-        {
-          "line": 26,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it compares values of unknown type",
-          "count": 2
         },
         {
-          "line": 27,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of the parameter `prerelease` is not proven",
+          "line": 15,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `lastIndex` is not proven",
           "count": 1
         },
         {
-          "line": 27,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 26,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 26,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `length` is not proven",
-          "count": 1
-        },
-        {
-          "line": 27,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of the parameter `prerelease` is not proven",
-          "count": 1
-        },
-        {
-          "line": 27,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 27,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it looks up a key of unknown type",
-          "count": 1
-        },
-        {
-          "line": 27,
-          "work": "calls a function that is not known",
-          "reason": "the type of `compareIdentifiers` is not proven",
-          "count": 1
-        },
-        { "line": 22, "work": "looks up a property by name", "count": 8 },
-        {
-          "line": 20,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `exports` is not proven",
-          "count": 5
-        },
-        {
-          "line": 21,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `identifier` is not proven",
-          "count": 2
-        },
-        {
-          "line": 22,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it compares values of unknown type",
-          "count": 2
-        },
-        {
-          "line": 20,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 3
-        },
-        {
-          "line": 21,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `split` is not proven",
-          "count": 1
-        },
-        {
-          "line": 22,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 22,
-          "work": "looks up a property by name",
-          "reason": "the type of the parameter `prerelease` is not proven",
-          "count": 2
-        },
-        {
-          "line": 22,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `length` is not proven",
-          "count": 1
-        },
-        {
-          "line": 21,
-          "work": "calls a function that is not known",
-          "reason": "the type of an element is not proven",
+          "line": 18,
+          "work": "tests whether a value is a number",
+          "reason": "the type of `a` is not proven",
           "count": 1
         }
       ],
-      "time": 0.0036
-    },
-    {
-      "file": "node_modules/semver/classes/comparator.js",
-      "line": 10,
-      "name": "the module's own code",
-      "cost": 0,
-      "placeCount": 7,
-      "places": [
-        {
-          "line": 146,
-          "work": "stores a property by name",
-          "reason": "the type of the parameter `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 149,
-          "work": "looks up a property by name",
-          "reason": "the type of the property `exports` is not proven",
-          "count": 2
-        },
-        { "line": 15, "work": "looks up a property by name", "count": 1 },
-        {
-          "line": 148,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 149,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        },
-        {
-          "line": 151,
-          "work": "looks up a property by name",
-          "reason": "the type of `module` is not proven",
-          "count": 1
-        }
-      ],
-      "time": 0.0032
+      "time": 0.0024
     },
     {
       "file": "node_modules/semver/classes/semver.js",
       "line": 92,
       "name": "a function without a name",
       "cost": 0.0001,
-      "placeCount": 14,
+      "placeCount": 12,
       "places": [
-        {
-          "line": 93,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `id` is not proven",
-          "count": 2
-        },
         { "line": 93, "work": "looks up a property by name", "count": 3 },
         {
           "line": 93,
@@ -2063,95 +1971,15 @@
           "count": 1
         }
       ],
-      "time": 0.003
-    },
-    {
-      "file": "node_modules/semver/classes/range.js",
-      "line": 66,
-      "name": "a function without a name",
-      "cost": 0,
-      "placeCount": 8,
-      "places": [
-        { "line": 66, "work": "looks up a property by name", "count": 5 },
-        {
-          "line": 66,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of the parameter `c` is not proven",
-          "count": 2
-        },
-        { "line": 66, "work": "calls a function that is not known", "count": 1 }
-      ],
-      "time": 0.0026
-    },
-    {
-      "file": "node_modules/semver/functions/lt.js",
-      "line": 10,
-      "name": "lt",
-      "cost": 0,
-      "placeCount": 3,
-      "places": [
-        {
-          "line": 10,
-          "work": "compares values of unknown type",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 10,
-          "work": "calls a function that is not known",
-          "reason": "the type of `compare` is not proven",
-          "count": 1
-        },
-        {
-          "line": 10,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it compares values of unknown type",
-          "count": 1
-        }
-      ],
-      "time": 0.0025
-    },
-    {
-      "file": "node_modules/semver/functions/gte.js",
-      "line": 10,
-      "name": "gte",
-      "cost": 0,
-      "placeCount": 3,
-      "places": [
-        {
-          "line": 10,
-          "work": "compares values of unknown type",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        {
-          "line": 10,
-          "work": "calls a function that is not known",
-          "reason": "the type of `compare` is not proven",
-          "count": 1
-        },
-        {
-          "line": 10,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it compares values of unknown type",
-          "count": 1
-        }
-      ],
-      "time": 0.0025
+      "time": 0.0022
     },
     {
       "file": "node_modules/semver/classes/range.js",
       "line": 52,
       "name": "a function without a name",
       "cost": 0,
-      "placeCount": 7,
+      "placeCount": 5,
       "places": [
-        {
-          "line": 52,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `r` is not proven",
-          "count": 2
-        },
         {
           "line": 52,
           "work": "compares values of unknown type",
@@ -2178,7 +2006,54 @@
           "count": 1
         }
       ],
-      "time": 0.0018
+      "time": 0.002
+    },
+    {
+      "file": "node_modules/semver/functions/satisfies.js",
+      "line": 7,
+      "name": "satisfies",
+      "cost": 0.0005,
+      "placeCount": 9,
+      "places": [
+        { "line": 9, "work": "constructs with a function that is not known", "count": 1 },
+        {
+          "line": 13,
+          "work": "looks up a property by name",
+          "reason": "the type of `range` is not proven",
+          "count": 3
+        },
+        {
+          "line": 13,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `test` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `test` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `lastIndex` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0012
     },
     {
       "file": "node_modules/semver/classes/range.js",
@@ -2202,7 +2077,25 @@
           "count": 1
         }
       ],
-      "time": 0.0011
+      "time": 0.001
+    },
+    {
+      "file": "node_modules/semver/classes/range.js",
+      "line": 66,
+      "name": "a function without a name",
+      "cost": 0,
+      "placeCount": 8,
+      "places": [
+        { "line": 66, "work": "looks up a property by name", "count": 5 },
+        {
+          "line": 66,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `c` is not proven",
+          "count": 2
+        },
+        { "line": 66, "work": "calls a function that is not known", "count": 1 }
+      ],
+      "time": 0.001
     },
     {
       "file": "node_modules/semver/classes/range.js",
@@ -2277,8 +2170,8 @@
       "file": "node_modules/semver/internal/lrucache.js",
       "line": 30,
       "name": "LRUCache.set",
-      "cost": 0.1166,
-      "placeCount": 188,
+      "cost": 0.113,
+      "placeCount": 182,
       "places": [
         {
           "line": 40,
@@ -2353,7 +2246,6 @@
           "reason": "the type of the parameter `value` is not proven",
           "count": 4
         },
-        { "line": 40, "work": "looks up an element of an unknown object", "count": 3 },
         {
           "line": 40,
           "work": "looks up an element of an unknown object",
@@ -2374,17 +2266,18 @@
         },
         { "line": 36, "work": "calls a function that is not known", "count": 2 },
         {
-          "line": 36,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
-          "count": 2
-        },
-        {
           "line": 40,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
           "count": 2
-        }
+        },
+        {
+          "line": 36,
+          "work": "looks up a property by name",
+          "reason": "the type of an element is not proven",
+          "count": 3
+        },
+        { "line": 35, "work": "looks up a property by name", "count": 2 }
       ],
       "time": 0
     },
@@ -2392,8 +2285,8 @@
       "file": "node_modules/semver/classes/comparator.js",
       "line": 89,
       "name": "Comparator.intersects",
-      "cost": 0.0758,
-      "placeCount": 160,
+      "cost": 0.0561,
+      "placeCount": 120,
       "places": [
         {
           "line": 129,
@@ -2413,42 +2306,6 @@
           "reason": "the type of an element of the property `operator` is not proven",
           "count": 4
         },
-        {
-          "line": 114,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `value` is not proven",
-          "count": 4
-        },
-        {
-          "line": 119,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `operator` is not proven",
-          "count": 4
-        },
-        {
-          "line": 123,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `operator` is not proven",
-          "count": 4
-        },
-        {
-          "line": 129,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `operator` is not proven",
-          "count": 4
-        },
-        {
-          "line": 134,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `operator` is not proven",
-          "count": 4
-        },
-        {
-          "line": 139,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `operator` is not proven",
-          "count": 4
-        },
         { "line": 90, "work": "looks up a property by name", "count": 4 },
         {
           "line": 90,
@@ -2462,33 +2319,79 @@
           "reason": "the type of the property `value` is not proven",
           "count": 2
         },
-        { "line": 114, "work": "looks up a property by name", "count": 4 },
         {
           "line": 114,
           "work": "compares values of unknown type",
           "reason": "the type of the property `startsWith` is not proven",
           "count": 2
         },
-        { "line": 119, "work": "looks up a property by name", "count": 4 },
         {
           "line": 119,
           "work": "compares values of unknown type",
           "reason": "the type of the property `startsWith` is not proven",
           "count": 2
         },
-        { "line": 123, "work": "looks up a property by name", "count": 4 },
         {
           "line": 123,
           "work": "compares values of unknown type",
           "reason": "the type of the property `startsWith` is not proven",
           "count": 2
         },
-        { "line": 129, "work": "looks up a property by name", "count": 4 },
         {
           "line": 129,
           "work": "looks up a property by name",
           "reason": "the type of the property `operator` is not proven",
           "count": 4
+        },
+        {
+          "line": 134,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `startsWith` is not proven",
+          "count": 2
+        },
+        {
+          "line": 139,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `startsWith` is not proven",
+          "count": 2
+        },
+        {
+          "line": 90,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element is not proven",
+          "count": 2
+        },
+        { "line": 98, "work": "constructs with a function that is not known", "count": 1 },
+        { "line": 103, "work": "constructs with a function that is not known", "count": 1 },
+        {
+          "line": 114,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `startsWith` is not proven",
+          "count": 2
+        },
+        {
+          "line": 119,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `startsWith` is not proven",
+          "count": 2
+        },
+        {
+          "line": 123,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `startsWith` is not proven",
+          "count": 2
+        },
+        {
+          "line": 129,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `includes` is not proven",
+          "count": 2
+        },
+        {
+          "line": 134,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `startsWith` is not proven",
+          "count": 2
         }
       ],
       "time": 0
@@ -2497,8 +2400,8 @@
       "file": "node_modules/semver/classes/range.js",
       "line": 83,
       "name": "Range.range",
-      "cost": 0.0394,
-      "placeCount": 81,
+      "cost": 0.0499,
+      "placeCount": 97,
       "places": [
         {
           "line": 95,
@@ -2506,24 +2409,16 @@
           "reason": "the type of the property `toString` is not proven",
           "count": 7
         },
+        { "line": 85, "work": "stores a property by name", "count": 6 },
+        { "line": 88, "work": "stores a property by name", "count": 6 },
+        { "line": 93, "work": "stores a property by name", "count": 6 },
+        { "line": 95, "work": "stores a property by name", "count": 6 },
         { "line": 95, "work": "looks up a property by name", "count": 11 },
         {
           "line": 95,
           "work": "looks up a property by name",
           "reason": "the type of an element of an element of the property `set` is not proven",
           "count": 8
-        },
-        {
-          "line": 95,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `name` is not proven",
-          "count": 4
-        },
-        {
-          "line": 95,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `message` is not proven",
-          "count": 4
         },
         { "line": 86, "work": "looks up a property by name", "count": 5 },
         { "line": 91, "work": "looks up a property by name", "count": 4 },
@@ -2537,6 +2432,12 @@
           "line": 88,
           "work": "turns an unknown value into a number or text",
           "reason": "the type of the property `formatted` is not proven",
+          "count": 2
+        },
+        {
+          "line": 90,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
           "count": 2
         },
         {
@@ -2566,7 +2467,13 @@
         {
           "line": 95,
           "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
+          "reason": "the type of the property `name` is not proven",
+          "count": 2
+        },
+        {
+          "line": 95,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the property `message` is not proven",
           "count": 2
         },
         {
@@ -2575,24 +2482,85 @@
           "reason": "the type of the property `formatted` is not proven",
           "count": 1
         },
-        { "line": 85, "work": "stores a property by name", "count": 1 },
         {
           "line": 86,
           "work": "looks up a property by name",
           "reason": "the type of the property `set` is not proven",
           "count": 2
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/semver/classes/comparator.js",
+      "line": 46,
+      "name": "Comparator.parse",
+      "cost": 0.0377,
+      "placeCount": 72,
+      "places": [
+        { "line": 54, "work": "stores a property by name", "count": 6 },
+        { "line": 56, "work": "stores a property by name", "count": 6 },
+        { "line": 61, "work": "stores a property by name", "count": 6 },
+        { "line": 63, "work": "stores a property by name", "count": 6 },
+        { "line": 54, "work": "looks up a property by name", "count": 10 },
+        {
+          "line": 54,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 4
+        },
+        { "line": 63, "work": "looks up a property by name", "count": 6 },
+        { "line": 60, "work": "looks up a property by name", "count": 5 },
+        {
+          "line": 60,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
         },
         {
-          "line": 86,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `length` is not proven",
+          "line": 63,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        { "line": 47, "work": "puts a number in a box", "count": 2 },
+        {
+          "line": 47,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the property `COMPARATORLOOSE` is not proven",
           "count": 1
         },
-        { "line": 88, "work": "stores a property by name", "count": 1 },
         {
-          "line": 90,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of the property `set` is not proven",
+          "line": 47,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the property `COMPARATOR` is not proven",
+          "count": 1
+        },
+        { "line": 63, "work": "constructs with a function that is not known", "count": 1 },
+        { "line": 47, "work": "looks up a property by name", "count": 3 },
+        { "line": 48, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 48,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `match` is not proven",
+          "count": 1
+        },
+        {
+          "line": 55,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `operator` is not proven",
+          "count": 1
+        },
+        {
+          "line": 48,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element is not proven",
+          "count": 1
+        },
+        {
+          "line": 48,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element of an element is not proven",
           "count": 1
         }
       ],
@@ -2602,8 +2570,8 @@
       "file": "node_modules/semver/classes/range.js",
       "line": 183,
       "name": "Range.intersects",
-      "cost": 0.0286,
-      "placeCount": 56,
+      "cost": 0.0273,
+      "placeCount": 54,
       "places": [
         {
           "line": 188,
@@ -2656,12 +2624,6 @@
           "reason": "a helper of the compiler takes any value",
           "count": 2
         },
-        {
-          "line": 188,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
-          "count": 2
-        },
         { "line": 188, "work": "looks up a property by name", "count": 3 },
         {
           "line": 188,
@@ -2704,77 +2666,13 @@
           "work": "puts a number in a box",
           "reason": "the code that takes it stores a property by name",
           "count": 1
+        },
+        {
+          "line": 188,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `next` is not proven",
+          "count": 1
         }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/semver/classes/comparator.js",
-      "line": 46,
-      "name": "Comparator.parse",
-      "cost": 0.0272,
-      "placeCount": 56,
-      "places": [
-        { "line": 54, "work": "looks up a property by name", "count": 10 },
-        {
-          "line": 54,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 4
-        },
-        { "line": 63, "work": "looks up a property by name", "count": 6 },
-        { "line": 60, "work": "looks up a property by name", "count": 5 },
-        {
-          "line": 60,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 63,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 47,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of the property `COMPARATORLOOSE` is not proven",
-          "count": 1
-        },
-        {
-          "line": 47,
-          "work": "looks up a key of unknown type",
-          "reason": "the type of the property `COMPARATOR` is not proven",
-          "count": 1
-        },
-        { "line": 48, "work": "turns an unknown value into a number or text", "count": 2 },
-        {
-          "line": 48,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 2
-        },
-        { "line": 51, "work": "turns an unknown value into a number or text", "count": 2 },
-        { "line": 63, "work": "constructs with a function that is not known", "count": 1 },
-        { "line": 47, "work": "looks up a property by name", "count": 3 },
-        { "line": 48, "work": "looks up a property by name", "count": 2 },
-        {
-          "line": 48,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `match` is not proven",
-          "count": 1
-        },
-        { "line": 54, "work": "stores a property by name", "count": 1 },
-        {
-          "line": 55,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `operator` is not proven",
-          "count": 1
-        },
-        { "line": 56, "work": "stores a property by name", "count": 1 },
-        { "line": 61, "work": "stores a property by name", "count": 1 },
-        { "line": 63, "work": "stores a property by name", "count": 1 }
       ],
       "time": 0
     },
@@ -2782,8 +2680,8 @@
       "file": "node_modules/semver/classes/range.js",
       "line": 188,
       "name": "a function without a name",
-      "cost": 0.0254,
-      "placeCount": 49,
+      "cost": 0.0241,
+      "placeCount": 47,
       "places": [
         {
           "line": 191,
@@ -2821,12 +2719,6 @@
           "line": 191,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 191,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
           "count": 2
         },
         { "line": 191, "work": "looks up a property by name", "count": 3 },
@@ -2884,6 +2776,12 @@
           "work": "calls a function that is not known",
           "reason": "the type of the property `some` is not proven",
           "count": 1
+        },
+        {
+          "line": 191,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
         }
       ],
       "time": 0
@@ -2892,8 +2790,8 @@
       "file": "node_modules/semver/classes/range.js",
       "line": 191,
       "name": "a function without a name",
-      "cost": 0.0251,
-      "placeCount": 48,
+      "cost": 0.0238,
+      "placeCount": 46,
       "places": [
         { "line": 194, "work": "looks up an element of an unknown object", "count": 7 },
         {
@@ -2921,12 +2819,6 @@
           "line": 194,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 194,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -2989,6 +2881,12 @@
           "work": "tests whether a value is a number",
           "reason": "the type of the property `length` is not proven",
           "count": 2
+        },
+        {
+          "line": 194,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `lastIndex` is not proven",
+          "count": 2
         }
       ],
       "time": 0
@@ -2997,8 +2895,8 @@
       "file": "node_modules/semver/classes/range.js",
       "line": 194,
       "name": "a function without a name",
-      "cost": 0.0245,
-      "placeCount": 47,
+      "cost": 0.0233,
+      "placeCount": 45,
       "places": [
         { "line": 195, "work": "looks up an element of an unknown object", "count": 7 },
         {
@@ -3026,12 +2924,6 @@
           "line": 195,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 195,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -3107,8 +2999,8 @@
       "file": "node_modules/semver/ranges/outside.js",
       "line": 23,
       "name": "outside",
-      "cost": 0.0238,
-      "placeCount": 83,
+      "cost": 0.0226,
+      "placeCount": 82,
       "places": [
         {
           "line": 61,
@@ -3140,12 +3032,6 @@
           "line": 61,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 61,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -3209,7 +3095,13 @@
           "reason": "the type of the property `lastIndex` is not proven",
           "count": 2
         },
-        { "line": 55, "work": "looks up a property by name", "count": 4 }
+        { "line": 55, "work": "looks up a property by name", "count": 4 },
+        {
+          "line": 76,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `operator` is not proven",
+          "count": 2
+        }
       ],
       "time": 0
     },
@@ -3217,8 +3109,8 @@
       "file": "node_modules/semver/ranges/min-version.js",
       "line": 12,
       "name": "minVersion",
-      "cost": 0.0234,
-      "placeCount": 99,
+      "cost": 0.0222,
+      "placeCount": 92,
       "places": [
         {
           "line": 30,
@@ -3250,12 +3142,6 @@
           "line": 30,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 30,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -3319,7 +3205,13 @@
           "reason": "the type of the property `lastIndex` is not proven",
           "count": 2
         },
-        { "line": 26, "work": "looks up a property by name", "count": 4 }
+        { "line": 26, "work": "looks up a property by name", "count": 4 },
+        {
+          "line": 30,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 2
+        }
       ],
       "time": 0
     },
@@ -3327,8 +3219,8 @@
       "file": "node_modules/semver/classes/range.js",
       "line": 255,
       "name": "isSatisfiable",
-      "cost": 0.0231,
-      "placeCount": 152,
+      "cost": 0.0218,
+      "placeCount": 150,
       "places": [
         {
           "line": 261,
@@ -3360,12 +3252,6 @@
           "line": 261,
           "work": "puts a number in a box",
           "reason": "a helper of the compiler takes any value",
-          "count": 2
-        },
-        {
-          "line": 261,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
           "count": 2
         },
         {
@@ -3428,7 +3314,13 @@
           "line": 257,
           "work": "compares values of unknown type",
           "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 21
+          "count": 22
+        },
+        {
+          "line": 257,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `comparators` is not proven",
+          "count": 2
         }
       ],
       "time": 0
@@ -3437,15 +3329,15 @@
       "file": "node_modules/semver/internal/trim-comparator-whitespace.js",
       "line": 404,
       "name": "trimComparatorWhitespace",
-      "cost": 0.0202,
-      "placeCount": 219,
+      "cost": 0.0208,
+      "placeCount": 224,
       "places": [
         { "line": 429, "work": "compares values of unknown type", "count": 4 },
         {
           "line": 429,
           "work": "compares values of unknown type",
           "reason": "the type of an element of the property `constructor` is not proven",
-          "count": 21
+          "count": 22
         },
         { "line": 420, "work": "looks up a property by name", "count": 4 },
         {
@@ -3479,6 +3371,12 @@
           "count": 1
         },
         {
+          "line": 429,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 11
+        },
+        {
           "line": 420,
           "work": "looks up a property by name",
           "reason": "the type of the parameter `range` is not proven",
@@ -3492,17 +3390,12 @@
           "count": 1
         },
         {
-          "line": 429,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `constructor` is not proven",
-          "count": 10
-        },
-        {
           "line": 420,
           "work": "puts a number in a box",
           "reason": "the code that takes it compares values of unknown type",
           "count": 1
         },
+        { "line": 420, "work": "puts a number in a box", "count": 1 },
         { "line": 420, "work": "calls a function that is not known", "count": 1 },
         {
           "line": 421,
@@ -3535,12 +3428,6 @@
           "work": "looks up a key of unknown type",
           "reason": "the type of the parameter `range` is not proven",
           "count": 2
-        },
-        {
-          "line": 429,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it calls a function that is not known",
-          "count": 4
         }
       ],
       "time": 0
@@ -3549,26 +3436,19 @@
       "file": "node_modules/semver/ranges/simplify.js",
       "line": 12,
       "name": "module.exports",
-      "cost": 0.0134,
-      "placeCount": 272,
+      "cost": 0.0126,
+      "placeCount": 252,
       "places": [
         { "line": 16, "work": "looks up an element of an unknown object", "count": 10 },
         { "line": 16, "work": "calls a function that is not known", "count": 2 },
         { "line": 37, "work": "searches a property by name", "count": 8 },
         { "line": 37, "work": "looks up an element of an unknown object", "count": 6 },
-        { "line": 37, "work": "looks up a property by name", "count": 32 },
+        { "line": 37, "work": "looks up a property by name", "count": 33 },
         {
           "line": 16,
           "work": "tests whether a value is a number",
           "reason": "the type of an intermediate result is not proven",
           "count": 2
-        },
-        { "line": 47, "work": "turns an unknown value into a number or text", "count": 4 },
-        {
-          "line": 50,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 4
         },
         { "line": 40, "work": "looks up a property by name", "count": 5 },
         { "line": 44, "work": "looks up a property by name", "count": 5 },
@@ -3616,97 +3496,14 @@
           "reason": "the type of the parameter `versions` is not proven",
           "count": 1
         },
-        { "line": 43, "work": "turns an unknown value into a number or text", "count": 2 }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/semver/internal/re.js",
-      "line": 40,
-      "name": "makeSafeRegex",
-      "cost": 0.0107,
-      "placeCount": 97,
-      "places": [
         {
-          "line": 42,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
-          "count": 8
-        },
-        {
-          "line": 42,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 4
-        },
-        { "line": 42, "work": "turns an unknown value into a number or text", "count": 12 },
-        { "line": 41, "work": "searches a property by name", "count": 8 },
-        { "line": 41, "work": "looks up an element of an unknown object", "count": 6 },
-        { "line": 43, "work": "turns an unknown value into a number or text", "count": 6 },
-        { "line": 44, "work": "turns an unknown value into a number or text", "count": 6 },
-        {
-          "line": 42,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `join` is not proven",
-          "count": 4
-        },
-        { "line": 41, "work": "looks up a property by name", "count": 6 },
-        {
-          "line": 42,
-          "work": "looks up a property by name",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 5
-        },
-        {
-          "line": 42,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `split` is not proven",
-          "count": 2
-        },
-        {
-          "line": 42,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `value` is not proven",
-          "count": 2
-        },
-        {
-          "line": 42,
+          "line": 37,
           "work": "calls a function that is not known",
           "reason": "the type of an element is not proven",
-          "count": 2
+          "count": 18
         },
-        {
-          "line": 42,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `split` is not proven",
-          "count": 2
-        },
-        {
-          "line": 42,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `join` is not proven",
-          "count": 2
-        },
-        {
-          "line": 42,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 2
-        },
-        { "line": 42, "work": "looks up a property by name", "count": 2 },
-        {
-          "line": 41,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `length` is not proven",
-          "count": 3
-        },
-        {
-          "line": 42,
-          "work": "looks up a property by name",
-          "reason": "the type of `value` is not proven",
-          "count": 1
-        },
-        { "line": 40, "work": "stores a property by name", "reason": "the type of `exports` is not proven", "count": 4 }
+        { "line": 17, "work": "looks up a property by name", "count": 2 },
+        { "line": 26, "work": "looks up a property by name", "count": 2 }
       ],
       "time": 0
     },
@@ -3714,14 +3511,20 @@
       "file": "node_modules/semver/ranges/subset.js",
       "line": 82,
       "name": "simpleSubset",
-      "cost": 0.0106,
-      "placeCount": 256,
+      "cost": 0.0098,
+      "placeCount": 251,
       "places": [
         { "line": 141, "work": "looks up an element of an unknown object", "count": 2 },
-        { "line": 142, "work": "turns an unknown value into a number or text", "count": 2 },
         { "line": 141, "work": "looks up a property by name", "count": 2 },
+        { "line": 142, "work": "turns an unknown value into a number or text", "count": 1 },
         { "line": 142, "work": "calls a function that is not known", "count": 1 },
         { "line": 141, "work": "searches a property by name", "count": 4 },
+        {
+          "line": 113,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `add` is not proven",
+          "count": 3
+        },
         { "line": 171, "work": "looks up a property by name", "count": 6 },
         { "line": 189, "work": "looks up a property by name", "count": 6 },
         { "line": 107, "work": "looks up an element of an unknown object", "count": 2 },
@@ -3735,12 +3538,6 @@
           "line": 110,
           "work": "compares values of unknown type",
           "reason": "the type of the property `operator` is not proven",
-          "count": 2
-        },
-        {
-          "line": 113,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `add` is not proven",
           "count": 2
         },
         { "line": 132, "work": "looks up an element of an unknown object", "count": 2 },
@@ -3794,8 +3591,8 @@
       "file": "node_modules/semver/classes/semver.js",
       "line": 194,
       "name": "SemVer.compareBuild",
-      "cost": 0.0086,
-      "placeCount": 23,
+      "cost": 0.0096,
+      "placeCount": 25,
       "places": [
         {
           "line": 201,
@@ -3833,6 +3630,8 @@
           "reason": "the code that takes it looks up a key of unknown type",
           "count": 1
         },
+        { "line": 201, "work": "puts a number in a box", "count": 1 },
+        { "line": 202, "work": "puts a number in a box", "count": 1 },
         {
           "line": 203,
           "work": "calls a function that is not known",
@@ -3879,18 +3678,6 @@
           "work": "compares values of unknown type",
           "reason": "the type of an element is not proven",
           "count": 1
-        },
-        {
-          "line": 195,
-          "work": "calls a function that is not known",
-          "reason": "the type of an element is not proven",
-          "count": 1
-        },
-        {
-          "line": 195,
-          "work": "calls a function that is not known",
-          "reason": "the type of an element of `SemVer` is not proven",
-          "count": 1
         }
       ],
       "time": 0
@@ -3899,7 +3686,7 @@
       "file": "node_modules/semver/functions/rsort.js",
       "line": 10,
       "name": "rsort",
-      "cost": 0.0072,
+      "cost": 0.0071,
       "placeCount": 26,
       "places": [
         { "line": 10, "work": "looks up an element of an unknown object", "count": 10 },
@@ -3965,7 +3752,7 @@
       "file": "node_modules/semver/internal/lrucache.js",
       "line": 26,
       "name": "LRUCache.delete",
-      "cost": 0.006,
+      "cost": 0.0059,
       "placeCount": 11,
       "places": [
         {
@@ -4000,12 +3787,13 @@
       "file": "node_modules/semver/functions/coerce.js",
       "line": 15,
       "name": "coerce",
-      "cost": 0.0049,
-      "placeCount": 197,
+      "cost": 0.005,
+      "placeCount": 194,
       "places": [
         { "line": 49, "work": "looks up a property by name", "count": 18 },
         { "line": 52, "work": "looks up a property by name", "count": 18 },
         { "line": 46, "work": "looks up a property by name", "count": 13 },
+        { "line": 52, "work": "stores a property by name", "count": 5 },
         {
           "line": 52,
           "work": "looks up an element of an unknown object",
@@ -4046,12 +3834,6 @@
           "line": 49,
           "work": "looks up an element of an unknown object",
           "reason": "the type of `match` is not proven",
-          "count": 2
-        },
-        {
-          "line": 45,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of `version` is not proven",
           "count": 2
         },
         { "line": 46, "work": "puts a number in a box", "count": 2 },
@@ -4097,6 +3879,100 @@
           "work": "looks up a property by name",
           "reason": "the type of the property `0` is not proven",
           "count": 2
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/semver/internal/re.js",
+      "line": 40,
+      "name": "makeSafeRegex",
+      "cost": 0.0048,
+      "placeCount": 87,
+      "places": [
+        {
+          "line": 42,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 4
+        },
+        { "line": 41, "work": "searches a property by name", "count": 8 },
+        { "line": 41, "work": "looks up an element of an unknown object", "count": 6 },
+        {
+          "line": 42,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `join` is not proven",
+          "count": 4
+        },
+        { "line": 40, "work": "stores a property by name", "count": 31 },
+        { "line": 41, "work": "looks up a property by name", "count": 6 },
+        {
+          "line": 42,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 5
+        },
+        {
+          "line": 42,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `split` is not proven",
+          "count": 2
+        },
+        {
+          "line": 42,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `split` is not proven",
+          "count": 2
+        },
+        {
+          "line": 42,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `join` is not proven",
+          "count": 2
+        },
+        {
+          "line": 41,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 3
+        },
+        {
+          "line": 42,
+          "work": "looks up a property by name",
+          "reason": "the type of `value` is not proven",
+          "count": 1
+        },
+        {
+          "line": 40,
+          "work": "stores a property by name",
+          "reason": "the type of `exports` is not proven",
+          "count": 4
+        },
+        {
+          "line": 42,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 2
+        },
+        {
+          "line": 40,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `exports` is not proven",
+          "count": 3
+        },
+        { "line": 40, "work": "stores a property by name", "reason": "the type of `module` is not proven", "count": 1 },
+        {
+          "line": 40,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        { "line": 40, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 40,
+          "work": "looks up a property by name",
+          "reason": "the type of `module` is not proven",
+          "count": 1
         }
       ],
       "time": 0
@@ -4182,7 +4058,7 @@
       "file": "node_modules/semver/ranges/subset.js",
       "line": 51,
       "name": "subset",
-      "cost": 0.0034,
+      "cost": 0.0033,
       "placeCount": 24,
       "places": [
         { "line": 61, "work": "looks up an element of an unknown object", "count": 2 },
@@ -4218,240 +4094,10 @@
       "time": 0
     },
     {
-      "file": "node_modules/semver/classes/range.js",
-      "line": 358,
-      "name": "replaceCaret",
-      "cost": 0.0031,
-      "placeCount": 82,
-      "places": [
-        {
-          "line": 362,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an element is not proven",
-          "count": 2
-        },
-        {
-          "line": 362,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an element is not proven",
-          "count": 1
-        },
-        {
-          "line": 362,
-          "work": "looks up a property by name",
-          "reason": "the type of an element is not proven",
-          "count": 13
-        },
-        {
-          "line": 362,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 362,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `0` is not proven",
-          "count": 2
-        },
-        { "line": 362, "work": "turns an unknown value into a number or text", "count": 2 },
-        {
-          "line": 362,
-          "work": "stores a property by name",
-          "reason": "the type of an element is not proven",
-          "count": 2
-        },
-        {
-          "line": 362,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 2
-        },
-        {
-          "line": 362,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        { "line": 362, "work": "looks up an element of an unknown object", "count": 1 },
-        {
-          "line": 362,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it stores a property by name",
-          "count": 2
-        },
-        {
-          "line": 362,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 2
-        },
-        {
-          "line": 362,
-          "work": "puts a number in a box",
-          "reason": "a helper of the compiler takes any value",
-          "count": 1
-        },
-        {
-          "line": 362,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the parameter `comp` is not proven",
-          "count": 8
-        },
-        {
-          "line": 362,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 6
-        },
-        {
-          "line": 362,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 6
-        },
-        {
-          "line": 362,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `lastIndex` is not proven",
-          "count": 3
-        },
-        {
-          "line": 362,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it calls a function that is not known",
-          "count": 3
-        },
-        { "line": 362, "work": "calls a function that is not known", "count": 3 },
-        {
-          "line": 362,
-          "work": "calls a function that is not known",
-          "reason": "the type of an element of an element is not proven",
-          "count": 3
-        }
-      ],
-      "time": 0
-    },
-    {
-      "file": "node_modules/semver/classes/range.js",
-      "line": 419,
-      "name": "replaceXRange",
-      "cost": 0.0031,
-      "placeCount": 85,
-      "places": [
-        {
-          "line": 422,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an element is not proven",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an element is not proven",
-          "count": 1
-        },
-        {
-          "line": 422,
-          "work": "looks up a property by name",
-          "reason": "the type of an element is not proven",
-          "count": 13
-        },
-        { "line": 422, "work": "turns an unknown value into a number or text", "count": 10 },
-        {
-          "line": 422,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element of an intermediate result is not proven",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of the property `0` is not proven",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "stores a property by name",
-          "reason": "the type of an element is not proven",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "compares values of unknown type",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "looks up an element of an unknown object",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 1
-        },
-        { "line": 422, "work": "looks up an element of an unknown object", "count": 1 },
-        {
-          "line": 422,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it stores a property by name",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "calls a function that is not known",
-          "reason": "the type of the property `exec` is not proven",
-          "count": 2
-        },
-        {
-          "line": 422,
-          "work": "puts a number in a box",
-          "reason": "a helper of the compiler takes any value",
-          "count": 1
-        },
-        {
-          "line": 422,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an element is not proven",
-          "count": 6
-        },
-        {
-          "line": 422,
-          "work": "turns an unknown value into a number or text",
-          "reason": "the type of an intermediate result is not proven",
-          "count": 6
-        },
-        {
-          "line": 422,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `lastIndex` is not proven",
-          "count": 3
-        },
-        {
-          "line": 422,
-          "work": "puts a number in a box",
-          "reason": "the code that takes it calls a function that is not known",
-          "count": 3
-        },
-        { "line": 422, "work": "calls a function that is not known", "count": 3 },
-        {
-          "line": 422,
-          "work": "calls a function that is not known",
-          "reason": "the type of an element of an element is not proven",
-          "count": 3
-        },
-        {
-          "line": 422,
-          "work": "tests whether a value is a number",
-          "reason": "the type of the property `length` is not proven",
-          "count": 2
-        }
-      ],
-      "time": 0
-    },
-    {
       "file": "node_modules/semver/ranges/intersects.js",
       "line": 7,
       "name": "intersects",
-      "cost": 0.0031,
+      "cost": 0.003,
       "placeCount": 4,
       "places": [
         { "line": 8, "work": "constructs with a function that is not known", "count": 1 },
@@ -4465,68 +4111,103 @@
         { "line": 10, "work": "looks up a property by name", "reason": "the type of `r1` is not proven", "count": 1 }
       ],
       "time": 0
+    },
+    {
+      "file": "node_modules/semver/internal/constants.js",
+      "line": 1,
+      "name": "the module's own code",
+      "cost": 0.0029,
+      "placeCount": 20,
+      "places": [
+        { "line": 62, "work": "calls a function that is not known", "count": 4 },
+        {
+          "line": 62,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 3
+        },
+        { "line": 62, "work": "puts a number in a box", "count": 6 },
+        { "line": 62, "work": "stores a property by name", "count": 5 },
+        { "line": 62, "work": "stores a property by name", "reason": "the type of `module` is not proven", "count": 1 },
+        { "line": 2, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/semver/internal/identifiers.js",
+      "line": 1,
+      "name": "the module's own code",
+      "cost": 0.0029,
+      "placeCount": 14,
+      "places": [
+        { "line": 31, "work": "calls a function that is not known", "count": 4 },
+        {
+          "line": 31,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 3
+        },
+        { "line": 31, "work": "stores a property by name", "count": 5 },
+        { "line": 31, "work": "stores a property by name", "reason": "the type of `module` is not proven", "count": 1 },
+        { "line": 2, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0
     }
   ],
   "work": [
-    { "name": "compares values of unknown type", "count": 1286, "cost": 0.1992 },
-    { "name": "calls a function that is not known", "count": 840, "cost": 0.1913 },
-    { "name": "looks up a property by name", "count": 1895, "cost": 0.1451 },
-    { "name": "looks up an element of an unknown object", "count": 354, "cost": 0.1226 },
-    { "name": "turns an unknown value into a number or text", "count": 777, "cost": 0.078 },
-    { "name": "puts a number in a box", "count": 450, "cost": 0.0755 },
-    { "name": "stores a property by name", "count": 287, "cost": 0.0551 },
-    { "name": "searches a property by name", "count": 141, "cost": 0.0526 },
-    { "name": "constructs with a function that is not known", "count": 41, "cost": 0.0186 },
-    { "name": "looks up a key of unknown type", "count": 73, "cost": 0.0173 },
-    { "name": "searches an element of an unknown object", "count": 29, "cost": 0.014 },
-    { "name": "tests whether a value is a number", "count": 301, "cost": 0.0092 },
-    { "name": "calculates with values of unknown type", "count": 34, "cost": 0.0089 },
-    { "name": "stores an element of an unknown object", "count": 33, "cost": 0.0062 },
-    { "name": "finds out whether + adds or joins text", "count": 30, "cost": 0.0027 },
+    { "name": "compares values of unknown type", "count": 1278, "cost": 0.1984 },
+    { "name": "calls a function that is not known", "count": 831, "cost": 0.19 },
+    { "name": "looks up a property by name", "count": 1869, "cost": 0.1401 },
+    { "name": "looks up an element of an unknown object", "count": 346, "cost": 0.1176 },
+    { "name": "puts a number in a box", "count": 679, "cost": 0.1171 },
+    { "name": "stores a property by name", "count": 879, "cost": 0.0918 },
+    { "name": "searches a property by name", "count": 120, "cost": 0.0519 },
+    { "name": "constructs with a function that is not known", "count": 41, "cost": 0.0185 },
+    { "name": "looks up a key of unknown type", "count": 73, "cost": 0.0171 },
+    { "name": "searches an element of an unknown object", "count": 29, "cost": 0.0138 },
+    { "name": "turns an unknown value into a number or text", "count": 56, "cost": 0.0128 },
+    { "name": "calculates with values of unknown type", "count": 34, "cost": 0.0088 },
+    { "name": "tests whether a value is a number", "count": 287, "cost": 0.0085 },
+    { "name": "stores an element of an unknown object", "count": 31, "cost": 0.0062 },
+    { "name": "finds out whether + adds or joins text", "count": 28, "cost": 0.0036 },
     { "name": "deletes an element of an unknown object", "count": 6, "cost": 0.0025 },
     { "name": "stores under a key of unknown type", "count": 3, "cost": 0.0012 }
   ],
   "unproven": [
-    { "name": "the parameter `key` in LRUCache.get", "count": 78, "cost": 0.0585 },
-    { "name": "the parameter `key` in LRUCache.set", "count": 76, "cost": 0.0578 },
-    { "name": "the property `next`", "count": 80, "cost": 0.0414 },
-    { "name": "the property `operator`", "count": 67, "cost": 0.0208 },
-    { "name": "the property `set`", "count": 72, "cost": 0.0193 },
-    { "name": "the property `undefined`", "count": 26, "cost": 0.016 },
-    { "name": "the parameter `value` in LRUCache.set", "count": 26, "cost": 0.016 },
-    { "name": "the property `prerelease`", "count": 80, "cost": 0.0157 },
-    { "name": "the property `exec`", "count": 76, "cost": 0.0149 },
-    { "name": "the property `value`", "count": 90, "cost": 0.0141 },
-    { "name": "the property `delete`", "count": 25, "cost": 0.0127 },
-    { "name": "the property `startsWith`", "count": 24, "cost": 0.0121 },
-    { "name": "an element of the property `set`", "count": 16, "cost": 0.0074 },
-    { "name": "an element of the property `prerelease`", "count": 11, "cost": 0.0061 },
-    { "name": "the property `length`", "count": 117, "cost": 0.0054 },
-    { "name": "the parameter `range` in trimComparatorWhitespace", "count": 32, "cost": 0.0053 },
-    { "name": "the property `every`", "count": 12, "cost": 0.0053 },
+    { "name": "the parameter `key` in LRUCache.get", "count": 78, "cost": 0.058 },
+    { "name": "the parameter `key` in LRUCache.set", "count": 76, "cost": 0.0573 },
+    { "name": "the property `next`", "count": 80, "cost": 0.0411 },
+    { "name": "the property `set`", "count": 72, "cost": 0.0191 },
+    { "name": "the property `undefined`", "count": 26, "cost": 0.0159 },
+    { "name": "the parameter `value` in LRUCache.set", "count": 26, "cost": 0.0159 },
+    { "name": "the property `prerelease`", "count": 80, "cost": 0.0156 },
+    { "name": "the property `exec`", "count": 76, "cost": 0.0148 },
+    { "name": "the property `delete`", "count": 25, "cost": 0.0126 },
+    { "name": "the property `startsWith`", "count": 24, "cost": 0.012 },
+    { "name": "the property `value`", "count": 84, "cost": 0.0107 },
+    { "name": "the property `operator`", "count": 45, "cost": 0.0097 },
+    { "name": "an element of the property `set`", "count": 16, "cost": 0.0073 },
+    { "name": "the property `length`", "count": 116, "cost": 0.0054 },
+    { "name": "the property `every`", "count": 12, "cost": 0.0052 },
     { "name": "an intermediate result in Comparator.parse", "count": 8, "cost": 0.0052 },
+    { "name": "the parameter `range` in trimComparatorWhitespace", "count": 28, "cost": 0.0052 },
     { "name": "the property `toString`", "count": 8, "cost": 0.0051 },
     { "name": "the property `includes`", "count": 12, "cost": 0.005 },
     { "name": "the property `some`", "count": 8, "cost": 0.005 },
-    { "name": "an element in a function without a name", "count": 17, "cost": 0.0049 },
     { "name": "the property `build`", "count": 10, "cost": 0.0049 },
-    { "name": "the parameter `list` in sort", "count": 8, "cost": 0.0049 },
-    { "name": "an element of an intermediate result in makeSafeRegex", "count": 8, "cost": 0.0044 },
+    { "name": "an element in a function without a name", "count": 14, "cost": 0.0049 },
+    { "name": "the parameter `list` in sort", "count": 8, "cost": 0.0048 },
     { "name": "an element in Range.intersects", "count": 8, "cost": 0.004 },
-    { "name": "an intermediate result in isSatisfiable", "count": 23, "cost": 0.004 },
+    { "name": "an intermediate result in isSatisfiable", "count": 23, "cost": 0.0039 },
     { "name": "the property `keys`", "count": 6, "cost": 0.0038 },
-    { "name": "an intermediate result in a function without a name", "count": 26, "cost": 0.0036 },
-    { "name": "an element of the property `constructor`", "count": 334, "cost": 0.0036 },
-    { "name": "an element of an intermediate result in a function without a name", "count": 10, "cost": 0.0035 },
-    { "name": "an element in Range.parseRange", "count": 84, "cost": 0.0035 },
-    { "name": "an element of an element in Range.parseRange", "count": 15, "cost": 0.0033 },
-    { "name": "the property `semver`", "count": 33, "cost": 0.0033 },
-    { "name": "an element of an element of the property `set`", "count": 9, "cost": 0.0033 },
-    { "name": "the property `formatted`", "count": 5, "cost": 0.0033 },
+    { "name": "an element of the property `constructor`", "count": 350, "cost": 0.0037 },
+    { "name": "an intermediate result in a function without a name", "count": 22, "cost": 0.0036 },
+    { "name": "an element of an element of the property `set`", "count": 9, "cost": 0.0032 },
+    { "name": "the property `formatted`", "count": 5, "cost": 0.0032 },
+    { "name": "an element in Range.parseRange", "count": 60, "cost": 0.0031 },
     { "name": "the property `test`", "count": 30, "cost": 0.0031 },
-    { "name": "an intermediate result in SemVer.inc", "count": 13, "cost": 0.003 },
-    { "name": "an intermediate result in makeSafeRegex", "count": 11, "cost": 0.0029 },
-    { "name": "an element of the property `build`", "count": 5, "cost": 0.0028 },
+    { "name": "an intermediate result in SemVer.inc", "count": 11, "cost": 0.0029 },
+    { "name": "an intermediate result in makeSafeRegex", "count": 9, "cost": 0.0028 },
     { "name": "an element of the property `operator`", "count": 4, "cost": 0.0026 },
     { "name": "the property `get`", "count": 8, "cost": 0.0025 },
     { "name": "the parameter `versions` in maxSatisfying", "count": 6, "cost": 0.0025 },
@@ -4536,6 +4217,15 @@
     { "name": "an element in answer", "count": 4, "cost": 0.0024 },
     { "name": "`i` in SemVer.inc", "count": 3, "cost": 0.0022 },
     { "name": "`SemVer` in compare", "count": 2, "cost": 0.0022 },
-    { "name": "the property `name`", "count": 4, "cost": 0.0022 }
-  ]
+    { "name": "the property `constructor`", "count": 214, "cost": 0.002 },
+    { "name": "the property `semver`", "count": 28, "cost": 0.002 },
+    { "name": "`cursor` in trimComparatorWhitespace", "count": 5, "cost": 0.002 },
+    { "name": "`other` in SemVer.compareMain", "count": 6, "cost": 0.0019 },
+    { "name": "an intermediate result in Comparator.intersects", "count": 6, "cost": 0.0019 },
+    { "name": "the property `parse`", "count": 6, "cost": 0.0019 },
+    { "name": "an element of the property `prerelease`", "count": 3, "cost": 0.0017 }
+  ],
+  "runs": { "proven": 238, "guessed": 1395, "dynamic": 4304 },
+  "repeated": 466,
+  "guessable": 451
 }

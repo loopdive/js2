@@ -91,6 +91,7 @@ import {
 } from "./dynamic-member-access.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
+import { atPlaceOf } from "./expansion-places.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
@@ -784,7 +785,7 @@ export function legalizeDynamicValues(
     strings.expand,
   );
   const lower = (instr: IrInstr): IrInstr[] =>
-    [...numbers.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
+    atPlaceOf(instr, [...numbers.expand(mapNestedBuffers(instr, mapBuffer))]).map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
