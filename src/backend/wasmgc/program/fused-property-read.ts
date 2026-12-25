@@ -349,7 +349,7 @@ export function fusePropertyReads<
   const recorded =
     result.module === fused && layout?.records && !layout.recordsOnly
       ? wideRecords(fused, layout, { get: slots.get, fused: helper }, fast)
-      : { ...result, readKeys: undefined };
+      : { ...result, placeKeys: undefined };
   const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
@@ -507,8 +507,8 @@ export function fusePropertyReads<
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
     const complete = specializeArrayMethodReads(outlineBuiltinArms(inlined, builtinIdentity), layout, helper);
-    // Last, because the passes above find their reads by the call of the fused read.
-    return recorded.readKeys?.(complete) ?? complete;
+    // Last, because the passes above find their sites by the calls of the general operations.
+    return recorded.placeKeys?.(complete) ?? complete;
   };
   const projectKeys = (m: M) =>
     layout && inlineHeat?.size ? liveDataKeys(inlineSites(m), layout.propEntry, layout.hashedString) : inlineSites(m);

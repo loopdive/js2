@@ -14,8 +14,10 @@ import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
-import { readKeysBySlot, wideKeyReader } from "./wide-record-key-reads.js";
+import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
+import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
 import { allocateWideRecord, wideAppend, wideMaterializer, type WideLayout, wideTypes } from "./wide-record-layout.js";
+import { usePlaces } from "./wide-record-places.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 
 type Fn = WasmFunction<NeutralInstr>;
@@ -56,7 +58,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): {
   readonly module: M;
   readonly fast: Block;
-  readonly readKeys?: (complete: M) => M;
+  readonly placeKeys?: (complete: M) => M;
 } {
   const old = { module: mod, fast };
   const source = slots.records;
@@ -105,12 +107,29 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   };
   const root = add((type) => wideRoot(d, type, shapeGlobals), [owner], shape);
 
-  const keyReads = [{ kind: "fused", index: reads.fused } as const, { kind: "get", index: reads.get } as const].map(
-    (read) => {
-      const general = { ...read, ordinary: functions.push({ ...functions[read.index]!, exported: false }) - 1 };
-      const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, general);
-      return { ...general, reader: add(reader, [any, any, nullableRef(d.place)], any) };
-    },
+  const general = (index: number) => {
+    const ordinary = functions.push({ ...functions[index]!, exported: false }) - 1;
+    // The copy reads the tables of prototypes too.
+    if (readers.has(index)) readers.add(ordinary);
+    return { index, ordinary };
+  };
+  const place = nullableRef(d.place);
+  const placed = (
+    [
+      ["fused", reads.fused],
+      ["get", reads.get],
+    ] as const
+  ).map(([kind, index]) => {
+    const read = { kind, ...general(index) };
+    const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, read);
+    return placedRead(read, add(reader, [any, any, place], any));
+  });
+  const set = general(source.set);
+  placed.push(
+    placedWrite(
+      set,
+      add((type) => wideKeyWriter(d, type, calls, set), [any, any, any, place], i32),
+    ),
   );
 
   const signatures = indexPhysicalTypes(types).entries;
@@ -126,7 +145,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     [reads.get, { kind: "get", get: reads.get, receiver: 2 }],
     [reads.fused, { kind: "get", get: reads.get, receiver: 0 }],
     [source.fieldRead, { kind: "probe" }],
-    [source.set, { kind: "set", set: source.set }],
+    [source.set, { kind: "set", set: source.set, receiver: 3 }],
     [source.define, { kind: "define" }],
   ];
   for (const [index, access] of accesses)
@@ -137,6 +156,6 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    readKeys: (complete) => readKeysBySlot(complete, d, keyReads),
+    placeKeys: (complete) => usePlaces(complete, d, placed),
   };
 }
