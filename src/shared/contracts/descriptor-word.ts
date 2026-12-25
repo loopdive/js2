@@ -33,3 +33,6 @@ export const FULL_DATA_DESCRIPTOR =
  * (#8096) {@link FULL_DATA_DESCRIPTOR} without `enumerable`: CreateNonEnumerableDataPropertyOrThrow's word (§7.3.8).
  */
 export const NON_ENUMERABLE_DATA_DESCRIPTOR = FULL_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.enumerable;
+
+/** The names ToPropertyDescriptor queries on its input, including inherited properties, in its order (§6.2.6.5). */
+export const PROPERTY_DESCRIPTOR_FIELDS = ["enumerable", "configurable", "value", "writable", "get", "set"] as const;
