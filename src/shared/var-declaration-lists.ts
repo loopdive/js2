@@ -186,8 +186,12 @@ export function isTopLevelVarList(list: ts.VariableDeclarationList | undefined):
  * file (a labelled `var` statement is registered by the hoisting walk).
  */
 export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
-  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : undefined;
-  return statement !== undefined && ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
+  return ts.isVariableDeclaration(declaration) && isTopLevelStatementList(declaration.parent);
+}
+
+/** Whether `list` is a top-level `VariableStatement`'s. It has no declaration after a syntax error (`var const = 1`). */
+export function isTopLevelStatementList({ parent }: ts.VariableDeclaration["parent"]): boolean {
+  return ts.isVariableStatement(parent) && ts.isSourceFile(parent.parent);
 }
 
 /**

@@ -157,6 +157,10 @@ describe("what is proven in a script", () => {
   });
 });
 
+it("asks about a script with a syntax error, whose `var` has no declaration", () => {
+  expect(proven({ "main.js": "function one() { return 1; } one(); var const = 123;" })).toEqual(["one() number"]);
+});
+
 it.each(Object.entries(IN_A_MODULE))("only a result is proven in a module beside %s", (_name, module) => {
   expect(proven({ "main.js": `${module} export {};` })).toEqual(["kind(n) string"]);
 });
