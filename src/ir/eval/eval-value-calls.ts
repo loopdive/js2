@@ -3,7 +3,7 @@
 import { assignedValue, isAssignmentOperator, isCommaExpression, stripParens } from "../../shared/binding-writes.js";
 import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantTexts, primitiveToStringValue } from "../../shared/literal-string-value.js";
-import { isUnderWithObject } from "../../shared/var-declaration-lists.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 
 const isEvalName = (expression: ts.Expression): boolean => {
@@ -47,7 +47,7 @@ export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<st
   if (call.questionDotToken) return false;
   const callee = stripParens(call.expression);
   // A `with` may give the callee a receiver.
-  if (ts.isIdentifier(callee)) return holders.has(callee.text) && !isUnderWithObject(call);
+  if (ts.isIdentifier(callee)) return holders.has(callee.text) && !isInWithBody(call, true);
   return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
 }
 

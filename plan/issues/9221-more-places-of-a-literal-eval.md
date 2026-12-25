@@ -50,10 +50,15 @@ Quality criterion: no second way to run a text or to place its names; one predic
 
 ## Result
 
+- Review with 250 programs against Node found four kinds of wrong answers in parameter defaults (a text from outside the
+  function, the names a function shows, an element on a prototype). Those programs abort now, and the same mistake for an
+  eval in a function's body (`eval("var x = 1"); eval(s)`), which was there before, too.
 RESULT
 
 ## Left out
 
-- A default's eval whose `var` other code stores into, reads with `typeof` or deletes, one that declares a function, and
-  a list of parameters with a plain `...rest`, a type or a hole: the function aborts when it is called, as before.
+- A default's eval whose `var` other code stores into, reads with `typeof` or deletes, one whose text
+  has a function or a class (its `toString` or `name` would show the binding's name), a list of parameters with a plain
+  `...rest`, a type or a hole, a function that also runs a text the source does not spell there, and a file that may
+  give `Array.prototype` an element: the function aborts when it is called, as before.
 - `eval(...texts)` where no text is spelled in the call.

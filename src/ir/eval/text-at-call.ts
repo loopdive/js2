@@ -31,6 +31,8 @@ export const suspendsCaller = (node: ts.Node): boolean =>
 
 /** The function or static block whose variable environment holds the call; undefined at script level. */
 export const callerScope = (call: ts.Node): VarScope | undefined => ts.findAncestor(call, opensVarScope);
+
+/** The body of {@link callerScope}. */
 export const callerBody = (call: ts.Node): ts.Node | undefined => callerScope(call)?.body;
 
 /** A default value reads its own parameter, and those after it, in their TDZ: no such read has a lowering. */

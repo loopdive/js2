@@ -54,10 +54,27 @@ describe("#9221 a var that an eval in a parameter's default declares", () => {
       function f(a, b = eval("var a = 1")) {} try { f(); print("no"); } catch (e) { print(e.name); }`,
   });
 
-  it("aborts where code stores into the name", async () => {
-    await expect(
-      printsAsNode(`var x = 0; function f(a = eval("var x = 1")) { x = 2; return x; } print(f()); print(x);`),
-    ).rejects.toThrow("unreachable");
+  const aborts = (rows: Record<string, string>) => {
+    for (const [title, source] of Object.entries(rows))
+      it(
+        `aborts where ${title}`,
+        () => expect(printsAsNode(`print("start"); ${source}`)).rejects.toThrow("unreachable"),
+        120_000,
+      );
+  };
+  aborts({
+    "code stores into the name": `
+      var x = 0; function f(a = eval("var x = 1")) { x = 2; return x; } print(f()); print(x);`,
+    "a text from outside the function may name it": `
+      var x = "out", s = "x"; function f(a = eval("var x = 1; 2"), b = eval(s)) { return b + "" + x; } print(f());`,
+    "a function would show the name it was given": `
+      var x = "out"; function f(a = eval("var x = function () {}")) { return x.name; } print(f());`,
+    "a missing argument may be found on a prototype": `
+      Array.prototype[1] = 8; var x = "out"; function f(a = eval("var x = 1; x"), b) { return a + x + b; } print(f() + "");`,
+  });
+  agree({
+    "leaves a method's computed key alone": `
+      var x = "k", o = { [x](a = eval("var x = 1; x")) { return a + x; } }; print(o.k() + x);`,
   });
 });
 

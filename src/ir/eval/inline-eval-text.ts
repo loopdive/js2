@@ -82,15 +82,13 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
       ? runInParameters(call, textWithOwnNames(site!, vars), vars, rewrite)
       : site && inlinedText(call, site, rewrite, kind);
   };
-  const isAlone = !ts.isSpreadElement(source) && constantTexts(ignored) !== undefined;
-  const held = isAlone ? constantStringValue(source, (name) => heldText(name, call)) : undefined;
+  if (ts.isSpreadElement(source) || !constantTexts(ignored)) {
+    const guess = call.arguments.map((argument) => constantStringValue(argument)).find((text) => text !== undefined);
+    return checkedArgument(`[${call.arguments.map((argument) => argument.getText()).join(", ")}][0]`, guess, run);
+  }
+  const held = constantStringValue(source, (name) => heldText(name, call));
   if (held !== undefined) return run(held, "eval");
-  const guess = isAlone
-    ? guessedTexts([source], call)?.[0]
-    : call.arguments.map((argument) => constantStringValue(argument)).find((text) => text !== undefined);
-  const expected = guess === undefined ? undefined : run(guess, "guess");
-  const value = isAlone ? source.getText() : `[${call.arguments.map((argument) => argument.getText()).join(", ")}][0]`;
-  return checkedArgument(value, expected === undefined ? undefined : { text: guess!, run: expected });
+  return checkedArgument(source.getText(), guessedTexts([source], call)?.[0], run);
 }
 
 /** `text`, whose `var`s have the names that `vars` gives the parameters around the call. */
@@ -109,7 +107,15 @@ function runInParameters(
 
 const VALUE = `${WRITTEN_NAME_PREFIX}value`;
 
-/** The value of `source` where it is no string (§19.2.1.1 step 2); a string runs as `expected` or goes to `eval` as a value. */
-const checkedArgument = (source: string, expected: { text: string; run: string } | undefined): string =>
-  `((${VALUE}) => ${expected ? `${VALUE} === ${JSON.stringify(expected.text)} ? ${expected.run} : ` : ""}` +
-  `typeof ${VALUE} === "string" ? ((${VALUE}_eval) => ${VALUE}_eval(${VALUE}))(eval) : ${VALUE})(${source})`;
+/** The value of `source` where it is no string (§19.2.1.1 step 2); `guess` runs, any other goes to `eval` as a value. */
+function checkedArgument(
+  source: string,
+  guess: string | undefined,
+  run: (text: string, kind: TextKind) => string | undefined,
+): string {
+  const expected = guess === undefined ? undefined : run(guess, "guess");
+  return (
+    `((${VALUE}) => ${expected === undefined ? "" : `${VALUE} === ${JSON.stringify(guess)} ? ${expected} : `}` +
+    `typeof ${VALUE} === "string" ? ((${VALUE}_eval) => ${VALUE}_eval(${VALUE}))(eval) : ${VALUE})(${source})`
+  );
+}

@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Where the names live that a literal eval text declares in its caller's variable environment (§19.2.1.3). */
+import { globalEvalCallee } from "../../eval-call-shape.js";
 import { ts } from "../../ts-api.js";
 import { bindsBelow, functionBodyBinds, nameBoundBelow } from "../analysis/ast-scope.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { isDeclaredLocalName, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { DYNAMIC_CODE_NAMES, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
-import { constantStringValue } from "../../shared/literal-string-value.js";
+import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
@@ -67,7 +68,10 @@ export function placeNames(
 }
 
 /** The names that a sloppy text declares in its caller's variable environment, and those of them that are functions. */
-export function declaredNames({ script: { sourceFile }, names }: EvalTextSite) {
+export function declaredNames({ script: { sourceFile }, names }: EvalTextSite): {
+  readonly declared: ReadonlySet<string>;
+  readonly functions: ReadonlySet<string>;
+} {
   const blockNames = annexBBlockFunctions(sourceFile)
     .filter(({ writesVar }) => writesVar)
     .map(({ declaration }) => declaration.name.text);
@@ -152,22 +156,32 @@ const deletesName = (node: ts.Node): boolean =>
   (ts.isDeleteExpression(node) && ts.isIdentifier(skipOuterExpressions(node.expression))) ||
   ts.forEachChild(node, deletesName) === true;
 
-/**
- * Whether code of the variable scope `owner` outside `call` may mean a binding `name` of that scope: a reference or a
- * declaration no scope inside it binds, a member of the receiver, or a text it runs.
- */
+/** Whether code of the variable scope `owner` outside `call` may mean a binding `name` of that scope. */
 function namesOutside(owner: ts.Node, call: ts.Node, name: string): boolean {
-  const visit = (node: ts.Node): boolean => {
-    if (node === call || (ts.isCallExpression(node) && onlyDeclares(node, name))) return false;
+  const skips = (node: ts.Node) => node === call || (ts.isCallExpression(node) && onlyDeclares(node, name));
+  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips)) !== undefined;
+}
+
+/**
+ * The first node under `node` that may mean a binding `name` of the variable scope `owner` and that `skips` does not
+ * pass over: a reference or a declaration no scope inside `owner` binds, a member of the receiver, or a text it runs.
+ */
+export function findUse(
+  node: ts.Node,
+  owner: ts.Node,
+  name: string,
+  skips: (node: ts.Node) => boolean,
+): ts.Node | undefined {
+  const isUse = (): boolean => {
     if (ts.isIdentifier(node) && node.text === name) {
       if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !bindsBelow(node, owner);
       return ts.isPropertyAccessExpression(node.parent) && readsReceiver(node.parent.expression);
     }
     if (codeMayName(node, name)) return true;
-    if (ts.isStringLiteralLike(node) && readsReceiver(node.parent)) return textMayName(node.text, name);
-    return ts.forEachChild(node, visit) === true;
+    return ts.isStringLiteralLike(node) && readsReceiver(node.parent) && textMayName(node.text, name);
   };
-  return visit(owner);
+  if (skips(node)) return undefined;
+  return isUse() ? node : ts.forEachChild(node, (child) => findUse(child, owner, name, skips));
 }
 
 /** Whether code of `text` may name `name`: it spells the word, or has an escape that may. */
@@ -192,10 +206,14 @@ function onlyDeclares(call: ts.CallExpression, name: string): boolean {
 const isBareDeclaration = (node: ts.Node): boolean =>
   ts.isVariableDeclaration(node) && !node.initializer && ts.isVariableStatement(node.parent.parent);
 
-/** Whether `node` is a string that names `name` and may run as code. */
-export function codeMayName(node: ts.Node, name: string): boolean {
+/**
+ * Whether `node` is a string that names `name` and may run as code, or a direct eval of a text that is not spelled in
+ * the call or in such a string.
+ */
+function codeMayName(node: ts.Node, name: string): boolean {
+  if (ts.isCallExpression(node) && globalEvalCallee(node)?.direct) return constantTexts(node.arguments) === undefined;
   const text = heldString(node);
-  return text !== undefined && textMayName(text, name) && runsAsCode(node);
+  return text !== undefined && [name, "eval"].some((spelled) => textMayName(text, spelled)) && runsAsCode(node);
 }
 
 /** The string may be the text, or a part of it, of an `eval` or `Function` call: in one, or held by a variable. */

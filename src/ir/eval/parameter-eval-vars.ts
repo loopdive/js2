@@ -8,14 +8,13 @@
  * default on: `(a, b = D)` becomes `(a, ...{ ran, own, 0: b = D })`. A read of the name outside the text chooses.
  */
 import { isDeclaredLocalName, isNonReferenceName, isStoredInto } from "../../shared/binding-writes.js";
-import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
-import type { VarScope } from "../../shared/var-scopes.js";
+import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { bindsBelow, functionBodyBinds } from "../analysis/ast-scope.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
 import { mayCallHeldEval } from "./eval-value-calls.js";
-import { codeMayName, declaredNames, namesDynamicCode } from "./eval-name-places.js";
+import { declaredNames, findUse, namesDynamicCode } from "./eval-name-places.js";
 import { inPlaceOfName } from "./guarded-eval-call.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
 import { callerScope } from "./text-at-call.js";
@@ -45,10 +44,14 @@ export function parameterVars(
   if (functions.size > 0) return undefined;
   const names = [...declared];
   const reads = names.map((name) => readsOutside(owner, call, name, holders));
-  const isSeen = reads.some((found) => found?.length !== 0);
-  if (!isSeen || !reads.every((found) => found !== undefined) || !listElements(owner, parameter)) return undefined;
+  if (!reads.every((found) => found !== undefined) || reads.every(({ length }) => length === 0)) return undefined;
+  if (showsNames(site.script.sourceFile) || !mayBeOnePattern(owner, parameter)) return undefined;
   return { owner, names, reads: reads.flat() };
 }
+
+/** Whether a function of the text could tell the names it was written with: its `toString`, or the `name` one gives it. */
+const showsNames = (node: ts.Node): boolean =>
+  ts.isFunctionLike(node) || ts.isClassLike(node) || ts.forEachChild(node, showsNames) === true;
 
 /** The text with the names of its `var`s that `vars` has replaced by those of their bindings. */
 export function textWithOwnNames({ script: { sourceFile } }: EvalTextSite, { names }: ParameterVars): string {
@@ -87,7 +90,7 @@ export const parameterVarEdits = (all: readonly ParameterVars[]): readonly TextE
 /** The edits that give the parameters of `owner` the bindings. */
 function listEdits(owner: ts.FunctionLikeDeclaration, names: readonly string[]): readonly TextEdit[] {
   const { parameters } = owner;
-  const elements = listElements(owner)!;
+  const elements = listElements(owner);
   const rest = restPattern(parameters.at(-1)!);
   return [
     insertion(
@@ -112,53 +115,51 @@ const restPattern = ({ dotDotDotToken, name }: ts.ParameterDeclaration): ts.Arra
 const firstDefault = ({ parameters }: ts.FunctionLikeDeclaration): number =>
   parameters.findIndex(({ initializer, dotDotDotToken }) => initializer || dotDotDotToken);
 
-/**
- * What takes the arguments from the first default on, one each: the parameters and the elements of a rest pattern.
- * Undefined where they are no such list, an element could be read from a prototype, or `parameter` stands before them.
- */
+/** What takes the arguments from the first default on: the parameters and the elements of a rest pattern. */
 function listElements(
   owner: ts.FunctionLikeDeclaration,
-  parameter?: ts.ParameterDeclaration,
-): readonly (ts.ParameterDeclaration | ts.BindingElement)[] | undefined {
-  const first = firstDefault(owner);
-  if (ts.isAccessor(owner) || first < 0 || (parameter && owner.parameters.indexOf(parameter) < first)) return undefined;
-  const listed = owner.parameters.slice(first);
-  if (listed.some(({ type, questionToken, modifiers }) => type || questionToken || modifiers)) return undefined;
-  const file = owner.getSourceFile();
+): readonly (ts.ParameterDeclaration | ts.ArrayBindingElement)[] {
+  const listed = owner.parameters.slice(firstDefault(owner));
   const rest = restPattern(listed.at(-1)!);
-  // A pattern in the list takes the array's elements through its iterator.
-  if (rest && (rest.elements.length === 0 || file.text.includes("Symbol.iterator"))) return undefined;
-  const elements = rest ? [...listed.slice(0, -1), ...rest.elements] : listed;
+  return rest ? [...listed.slice(0, -1), ...rest.elements] : listed;
+}
+
+/** Whether the parameters from `parameter` on may stand in one pattern, which reads an object where they read a list. */
+function mayBeOnePattern(owner: ts.FunctionLikeDeclaration, parameter: ts.ParameterDeclaration): boolean {
+  if (ts.isAccessor(owner) || owner.parameters.indexOf(parameter) < firstDefault(owner)) return false;
+  if (owner.parameters.some(({ type, questionToken, modifiers }) => type || questionToken || modifiers)) return false;
   const takesOne = (element: ts.ParameterDeclaration | ts.ArrayBindingElement) =>
     !ts.isOmittedExpression(element) && !element.dotDotDotToken;
-  if (!elements.every(takesOne) || elements.some((_, index) => sourceWritesMemberNamed(file, String(index))))
-    return undefined;
-  return elements as (ts.ParameterDeclaration | ts.BindingElement)[];
+  const elements = listElements(owner);
+  return elements.length > 0 && elements.every(takesOne) && !mayPatchArrays(owner.getSourceFile());
 }
+
+/** Whether a missing element, or the iterator of a list, may be the program's own. */
+const mayPatchArrays = (file: ts.SourceFile): boolean =>
+  sourceNamesReflectiveRoute(file) || sourceMayPatchPrototype(file, "Array") || sourceMayPatchPrototype(file, "Object");
 
 /** Every read of `name` in `owner` that means the eval's `var` once it is there; undefined where a use is no such read. */
 function readsOutside(
-  owner: VarScope,
+  owner: ts.FunctionLikeDeclaration,
   call: ts.Node,
   name: string,
   holders: ReadonlySet<string>,
 ): readonly TextEdit[] | undefined {
   if (isStoredInto(owner, name)) return undefined;
+  const bodyBinds = functionBodyBinds(owner, owner.body!, name);
   const reads: TextEdit[] = [];
-  const isBound = (node: ts.Identifier, inBody: boolean): boolean =>
-    bindsBelow(node, owner) || (inBody && functionBodyBinds(owner, owner.body!, name));
-  const visit = (node: ts.Node, inBody: boolean): boolean => {
-    if (node === call) return true;
-    if (codeMayName(node, name)) return false;
-    if (!ts.isIdentifier(node) || node.text !== name)
-      return ts.forEachChild(node, (child) => !visit(child, inBody || node === owner.body)) !== true;
-    if (isNonReferenceName(node) || isBound(node, inBody)) return true;
+  const skips = (node: ts.Node): boolean => {
+    if (node === call || (bodyBinds && node === owner.body)) return true;
+    if (!ts.isIdentifier(node) || node.text !== name || isNonReferenceName(node) || bindsBelow(node, owner))
+      return false;
     if (!isRead(node) || standsInOtherCode(node, owner, holders)) return false;
     const chosen = `(${ranName(name)} ? ${ownName(name)} : ${name})`;
     reads.push({ pos: node.getStart(), end: node.end, text: inPlaceOfName(node, chosen) });
     return true;
   };
-  return ts.forEachChild(owner, (child) => !visit(child, child === owner.body)) === true ? undefined : reads;
+  // A method's computed key stands around the function.
+  const inside = [...owner.parameters, owner.body!];
+  return inside.some((part) => findUse(part, owner, name, skips)) ? undefined : reads;
 }
 
 /** Whether an expression in place of `name` reads the same: not of `typeof`, which reads a name that nothing binds. */
