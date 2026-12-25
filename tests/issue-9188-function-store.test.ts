@@ -33,6 +33,9 @@ function memoryStore() {
   return { store, texts, asked };
 }
 
+/** A function is asked for once before inlining, once after unrolling and once at the end. */
+const MOST_STAGES = 3;
+
 const HELPERS = `
 class Point { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } }
 function points(n) { const list = []; for (let i = 0; i < n; i++) list[i] = new Point(i, 0 / 0); return list; }
@@ -74,6 +77,35 @@ describe("#9188 the text of a function", () => {
     expect(roundTrip(fn("b", 900)).back).toStrictEqual(fn("b", 900));
   });
 
+  it("is the same after an edit that moves it in its file or adds a function before it (#9376)", () => {
+    const fn = (closure: number, place: number) => ({
+      unitId: `ir-unit:v1:${closure}`,
+      name: `init__closure_${closure}`,
+      ordinal: closure,
+      body: [
+        {
+          kind: "call",
+          target: {
+            kind: "func",
+            name: `init__closure_${closure + 1}`,
+            binding: { kind: "unit", unitId: `ir-unit:v1:${closure + 1}` },
+          },
+          prototypeMethod: `m.js:${place}`,
+        },
+      ],
+    });
+    expect(roundTrip(fn(3, 70)).text).toBe(roundTrip(fn(4, 95)).text);
+    expect(roundTrip(fn(4, 95)).back).toStrictEqual(fn(4, 95));
+  });
+
+  it("keeps the names and ordinals that mean something (#9376)", () => {
+    const text = (part: object) => roundTrip({ name: "f", ordinal: 0, body: [part] }).text;
+    const runtime = (name: string) => ({ kind: "func", name, binding: { kind: "intrinsic", symbol: "js.get" } });
+    expect(text(runtime("a"))).not.toBe(text(runtime("b")));
+    expect(text({ kind: "object.get", name: "x" })).not.toBe(text({ kind: "object.get", name: "y" }));
+    expect(text({ name: "field", ordinal: 1 })).not.toBe(text({ name: "field", ordinal: 2 }));
+  });
+
   it("is refused for what it cannot say", () => {
     expect(roundTrip({ a: new Map() }).text).toBeUndefined();
     expect(roundTrip({ a: { [Symbol("s")]: 1 } }).text).toBeUndefined();
@@ -93,6 +125,25 @@ describe("#9188 a program built from stored functions", () => {
     const { hits } = asked;
     expect(await build(SECOND, target)).toStrictEqual(plain[1]);
     expect(asked.hits, "the second program uses functions of the first").toBeGreaterThan(hits);
+  });
+
+  it("asks again for little more than what was edited or added (#9376)", async () => {
+    const program = (first: string) => `${first}
+      function Reader(n) { this.at = n; }
+      Reader.prototype.next = function () { this.at = this.at + 1; return this.at; };
+      Reader.prototype.twice = function () { this.next(); return this.next(); };
+      Reader.prototype.far = function () { return this.twice() + this.twice(); };
+      export function run(a) { return new Reader(a).far(); }`;
+    const added = "function Before() {} Before.prototype.one = function () { return 1; };";
+    const plain = await build(program(added));
+    const { store, asked } = memoryStore();
+    useFunctionStore(store);
+    setPreparedValidation(false);
+    await build(program(""));
+    const { misses } = asked;
+    expect(await build(program(added))).toStrictEqual(plain);
+    // The added method, and the start-up code that stores it.
+    expect(asked.misses - misses).toBeLessThanOrEqual(MOST_STAGES * 2);
   });
 
   it("tells apart two functions that differ in a string that looks like an identity", async () => {
