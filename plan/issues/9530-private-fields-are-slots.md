@@ -41,8 +41,8 @@ loop of another module: 35 ns standalone, 42 ns on linear memory.
   without a constructor; `SealedCall.after` runs it after `super(…)`.
 - **Sites.** A fixed name is read and written by the lowering of ordinary fields. `private-elements.ts` steps aside for
   it, so compound assignment, patterns, chains and calls need no second version.
-- **Reuse.** `storesPlainField` and the box around it, written out at two stores, become `sealedStoreOperand`, which the
-  fields' stores use too. `receivesObject`, handed through six functions, becomes `CodeFacts`.
+- **Reuse.** `storesPlainField` and the box around it, written out at two stores, become `storeMember` and
+  `sealedStoreOperand`, which the fields' stores use too. `receivesObject`, handed through six functions, becomes `CodeFacts`.
 
 Acceptance: same answers as the JS engine on both backends; no lookup left in the loop above; no duplicate of the
 private-element lowering; Octane and Acorn compile to the same code.
@@ -61,6 +61,8 @@ private-element lowering; Octane and Acorn compile to the same code.
 - A class with setters, private or not, stays general, as does one with a field that holds a function made for each
   instance (`next = () => …`), a static private element that its instances' code uses, or two private names with one
   text in a chain of classes.
+- So does a class with `#x in o`, a private method called with a spread argument or made with default or rest parameters,
+  a private generator or async method, or `super.method()`.
 - A getter that a field's initializer reads makes the analysis take the object for seen, so a private field after it
   keeps the class general.
 - A derived class without a constructor and without fields stays general, as before.

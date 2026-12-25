@@ -113,6 +113,16 @@ describe("#9530 private fields", { timeout: 120_000 }, () => {
       [],
     ));
 
+  it("are not made by a store that comes too early", () =>
+    check(
+      `class A { constructor(v) { this.early = this.init(v); } init() { return 0; } }
+       class B extends A { #y = 1; init() { try { this.#y = 5; return 0; } catch (e) { return e instanceof TypeError; } } get() { return this.#y; } }
+       class C extends A { #y = 2; init(v) { try { if (v > 5) this.#y = v; return 0; } catch (e) { return e instanceof TypeError; } } get() { return this.#y; } }
+       class D { a = this.set(); #b = 1; set() { try { this.#b = 2; return 0; } catch (e) { return e instanceof TypeError; } } get() { return this.#b; } }
+       var b = new B(), c = new C(9), d = new D(); ${report("b.early", "b.get()", "c.early", "c.get()", "d.a", "d.get()")}`,
+      [],
+    ));
+
   it("can be asked for with in", () =>
     check(
       `class A { #x = 1; static has(o) { return #x in o; } y() { return this.#x; } } var a = new A(); ${report("A.has(a)", "A.has({})", "A.has(1)", "a.y()")}`,

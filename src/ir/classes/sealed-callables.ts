@@ -236,10 +236,10 @@ function isTypableClass(
   return isTopLevelClass(node) && own.length > 0 && own.every(isPlainField);
 }
 
-/** The key of the slot for a field of a class; none for a computed name, an index or a text that reads as a private name. */
+/** The key of the slot for a field of a class; none for one that is computed or {@link isPlainKey} excludes. */
 export function fieldKey(name: ts.PropertyName): string | undefined {
-  if (api.isIdentifier(name) || api.isPrivateIdentifier(name)) return name.text;
-  return api.isStringLiteral(name) && isPlainKey(name.text) ? name.text : undefined;
+  if (api.isPrivateIdentifier(name)) return name.text;
+  return (api.isIdentifier(name) || api.isStringLiteral(name)) && isPlainKey(name.text) ? name.text : undefined;
 }
 
 const closesOverNothing = (code: ts.Node, fn: ts.Node, known: KnownTypes): boolean =>

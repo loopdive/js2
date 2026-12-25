@@ -10,18 +10,18 @@
 import type { ts } from "../../ts-api.js";
 import { isStoreTarget } from "../../shared/binding-writes.js";
 import { isPrivateMethod, placementOf, type PrivateElementDeclaration } from "../../shared/class-syntax.js";
-import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
+import {
+  isPrivateAccess,
+  isPrivateNameReference,
+  type PrivateAccess,
+  privateNameDeclaration,
+} from "../../shared/private-names.js";
 import { ts as api } from "../../ts-api.js";
 import { privateMethodMark } from "../analysis/object-flow/constructor-fields.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedView } from "./sealed-facts.js";
-
-type PrivateAccess = ts.PropertyAccessExpression & { readonly name: ts.PrivateIdentifier };
-
-export const isPrivateAccess = (node: ts.Node): node is PrivateAccess =>
-  api.isPropertyAccessExpression(node) && api.isPrivateIdentifier(node.name);
 
 /** The one instance element that `name` refers to: none for a static one, or for a getter with a setter. */
 function elementOf(name: ts.PrivateIdentifier): ts.ClassElement | undefined {

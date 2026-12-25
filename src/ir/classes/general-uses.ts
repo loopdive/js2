@@ -12,7 +12,8 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, isIndexName, SYMBOL } from "../analysis/object-flow/objects.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
-import { isPrivateAccess, type PrivateNames } from "./sealed-private-names.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
+import type { PrivateNames } from "./sealed-private-names.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 

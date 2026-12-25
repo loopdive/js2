@@ -32,7 +32,7 @@ import { classRecordName, privateElementsKey } from "./class-record.js";
 import type { FrameScope } from "./derived-constructors.js";
 import type { IrFromAstResolver } from "../ast-lowering-plans.js";
 import { findPrivateField, type FoundPrivateElement } from "./private-fields.js";
-import { isPrivateAccess } from "./sealed-private-names.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 
 /** The record slot of a private method's or accessor's function object: a getter and a setter may share their name. */
 export const privateMethodSlot = (member: PrivateMethodDeclaration): string =>

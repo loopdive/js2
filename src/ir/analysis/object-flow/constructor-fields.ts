@@ -131,7 +131,10 @@ class Walk {
   #assign({ left, right }: ts.BinaryExpression): void {
     if (!isFieldOfThis(left)) this.#read(left);
     this.#read(right);
-    if (isFieldOfThis(left)) this.#store(left.name.text);
+    if (!isFieldOfThis(left)) return;
+    // A private field that is not there yet is not made by a store, which throws.
+    if (api.isPrivateIdentifier(left.name)) this.#load(left.name.text);
+    this.#store(left.name.text);
   }
 
   #branch(condition: ts.Node, ...ways: readonly (ts.Node | undefined)[]): void {

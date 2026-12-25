@@ -10,7 +10,7 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { storesPlainField } from "../dynamic/dynamic-member-keys.js";
+import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { type ArraySource, lowerArrayCall, makeProvenArray, ProvenArrayMember } from "./proven-array-sites.js";
@@ -27,7 +27,7 @@ import {
   type SealedHomes,
   SealedMember,
 } from "./sealed-members.js";
-import { isPrivateAccess } from "./sealed-private-names.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
@@ -115,9 +115,9 @@ export function storeFields(
 ): void {
   for (const field of fields) {
     const { initializer } = field;
-    let value = initializer ? source.lower(initializer) : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-    if (initializer && !storesPlainField(builder.typeOf(value))) value = source.box(value, initializer);
-    sites.member(field)!.write(builder, readThis(), value, false);
+    const value = initializer ? source.lower(initializer) : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    const operand = sealedStoreOperand(builder, value, () => (initializer ? source.box(value, initializer) : value));
+    sites.member(field)!.write(builder, readThis(), operand, false);
   }
 }
 

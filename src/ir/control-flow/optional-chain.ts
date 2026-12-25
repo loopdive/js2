@@ -6,7 +6,7 @@
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { FrameScope } from "../classes/derived-constructors.js";
-import { isPrivateAccess } from "../classes/sealed-private-names.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 import { privateMember } from "../classes/private-elements.js";
 import {
   dynamicMemberRead,

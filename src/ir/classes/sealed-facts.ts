@@ -11,8 +11,8 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
-import { type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
-import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { type ElementKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
@@ -105,18 +105,29 @@ export interface SealedFacts extends SealedView {
 const MOST_GENERAL = 4;
 
 export function sealedFacts(known: KnownTypes): SealedFacts {
-  const privateNames = new PrivateNames(known);
-  let facts = factsWith(known, privateNames);
-  while (privateNames.release(facts)) facts = factsWith(known, privateNames);
-  return facts;
-}
-
-function factsWith(known: KnownTypes, privateNames: PrivateNames): SealedFacts {
-  const { flow } = known;
-  const { contexts, functions } = flow;
   const arrays = provenArrays(known);
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);
+  const analysis = { known, arrays, layouts, places, temporary: temporaries(known, layouts.sealed) };
+  const privateNames = new PrivateNames(known);
+  let facts = factsWith(analysis, privateNames);
+  while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
+  return facts;
+}
+
+/** What the facts are read from, whichever private names are fixed. */
+interface Analysis {
+  readonly known: KnownTypes;
+  readonly arrays: ProvenArrays;
+  readonly layouts: SealedLayouts;
+  readonly places: Places;
+  /** The instances that nothing reaches any more when the function around their `new` ends. */
+  readonly temporary: ReadonlySet<AbstractObject>;
+}
+
+function factsWith({ known, arrays, layouts, places, temporary }: Analysis, privateNames: PrivateNames): SealedFacts {
+  const { flow } = known;
+  const { contexts, functions } = flow;
 
   /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
   const runsDirectly = (node: ts.NewExpression): boolean =>
@@ -152,8 +163,6 @@ function factsWith(known: KnownTypes, privateNames: PrivateNames): SealedFacts {
       !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, code)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
-
-  const temporary = temporaries(known, layouts.sealed);
 
   const accessAt = (node: Access): SealedAccess | undefined => {
     const { types, open } = known.expression(node.expression);
