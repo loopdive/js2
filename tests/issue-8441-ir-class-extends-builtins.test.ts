@@ -4,8 +4,8 @@
 // built-in's object, whose [[Prototype]] is new.target's `prototype` (the class's, or a further subclass's): its
 // internal slots, its own properties, the built-in's argument count rules and its species agree with node. `extends
 // Function` (dynamic code) stays refused at select. Each compile takes seconds, so the sub-checks are batched.
-import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -198,11 +198,13 @@ var out = r.join();`,
 );
 
 it(
-  "extends Function stays refused at select",
-  async () => {
-    const errors = await refusal("class F extends Function {}\nnew F();", runnerOptions());
-    expect(errors).toContain("extends the realm global `Function`");
-  },
+  "extends Function makes a function (#9317)",
+  () =>
+    agreesWithNode(
+      "class F extends Function {}\nvar out = typeof new F() + (new F() instanceof F);",
+      true,
+      runnerOptions(),
+    ),
   SLOW,
 );
 
