@@ -241,8 +241,8 @@ describe("complete prepared formatter demand joins", () => {
       expect(formatter.scratch.declaration).toBe(layout.declarations[0]);
       expect(formatter.input.stringKey).toBe(layout.key);
       expect(formatter.input.integerBeforeScratch).toBe(utf8);
-      expect(formatter.declarations).toHaveLength(16);
-      expect(formatter.declarations.filter((row) => row.space === "function")).toHaveLength(13);
+      expect(formatter.declarations).toHaveLength(15);
+      expect(formatter.declarations.filter((row) => row.space === "function")).toHaveLength(12);
       expect(formatter.declarations.filter((row) => row.space === "global")).toHaveLength(2);
       expect(formatter.declarations.filter((row) => row.space === "type")).toHaveLength(1);
       expect(formatter.declarations).toEqual(declareNativeNumberFormatResources(formatter.input).declarations);
@@ -341,7 +341,7 @@ describe("complete prepared formatter demand joins", () => {
         [1, 0, "NaN"],
         [3, 0, "Infinity"],
         [5, 0, "-Infinity"],
-        [9, 0, "0"],
+        [7, 0, "0"],
       ]);
       for (const row of requirements.supportBuffers) {
         expect(row.ownerUnitId).toBe(requirements.batch.implementation.body.unitId);
