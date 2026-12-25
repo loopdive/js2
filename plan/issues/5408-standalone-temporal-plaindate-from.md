@@ -1,7 +1,8 @@
 ---
 id: 5408
 title: "standalone: through the linked Temporal provider `Temporal.PlainDate.from(\"1976-11-18\")` throws and `PlainDate.from(date, options).year` is not a number, while `new Temporal.PlainDate(…)`, `.calendarId` and `PlainDate.compare` are all correct (124 `assert.sameValue` rows sit behind this class)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -251,3 +252,7 @@ Stays `in-progress`. Attributed **~40 of the 360 sampled rows** (PlainDate
 + `reading 'equals'` 6) — the largest single residual in the #5383 stack, and
 explicitly NOT started in S12 (which fixed the self-contained spread-arity cause,
 #6460) rather than half-started.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-17. The open points above are unchanged.

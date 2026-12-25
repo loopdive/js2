@@ -1,10 +1,11 @@
 ---
 id: 4596
 title: "STANDALONE: gOPD on a builtin prototype returns a SYNTHESIZED descriptor for a member deleted at runtime — has/delete/read agree, gOPD does not (#2885 Site-2 compile-time synthesis)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-21
-updated: 2026-08-21
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -59,3 +60,7 @@ the compile-time fold byte-identical; one that does gets the runtime path.
 - A module with no proto deletes stays byte-identical (the fold is a measured
   win; do not remove it wholesale).
 - Guard 551 clean; protowrite corpus isolated; GC-lane suites vs merge base.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4596.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

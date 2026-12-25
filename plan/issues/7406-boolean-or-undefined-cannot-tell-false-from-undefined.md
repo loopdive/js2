@@ -1,10 +1,11 @@
 ---
 id: 7406
 title: "A `boolean | undefined` value cannot tell `false` from `undefined` (`===`, `??`, `typeof`, `String`)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -55,3 +56,7 @@ This is the boolean counterpart of the f64 `undefined` sentinel (#7360, #7366).
    largest change.
 
 No implementation until the representation is decided (lead decision, 2026-11-19).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7406.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

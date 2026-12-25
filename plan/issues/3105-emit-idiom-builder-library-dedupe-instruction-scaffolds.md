@@ -1,11 +1,11 @@
 ---
 id: 3105
 title: "Emit-idiom builder library: dedupe repeated Wasm instruction scaffolds (throw-guard x17, counter-loop x21, proxy-guard x12, hash-probe x10)"
-status: in-progress
+status: ready
 assignee: ttraenkler/dev-opus-1
 sprint: current
 created: 2026-07-09
-updated: 2026-07-24
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -241,3 +241,7 @@ hot file — later slice) and the `param-object×24` array-method signature
 (a type refactor, not an instruction scaffold). The audit's proxy-guard/
 throw-guard idioms are already consolidated (no longer ×12/×17). Issue stays
 `in-progress`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-24. The open points above are unchanged.

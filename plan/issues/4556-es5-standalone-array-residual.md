@@ -1,10 +1,11 @@
 ---
 id: 4556
 title: "ES5 standalone: Array builtins + annexB built-ins residual (62 rows, 2026-08-19 census)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-19
-updated: 2026-08-19
+updated: 2026-12-25
 assignee: ttraenkler/es5-standalone-push
 priority: high
 horizon: m
@@ -340,3 +341,7 @@ The write-scan matched only the bare `Array.prototype.x = …` and silently
 declined for `(Array.prototype as any).x = …` — the ordinary **TypeScript**
 spelling. Both halves now unwrap the type-only wrappers. Without the test the arm
 would have shipped working on test262's JS spelling and dead on TypeScript's.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5d5b753cbe` (2026-08-25); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.
