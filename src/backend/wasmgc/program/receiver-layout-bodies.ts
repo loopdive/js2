@@ -55,6 +55,8 @@ export interface NativeReceiverSlots {
     readonly replace?: number;
     readonly fieldRead?: number;
     readonly set: number;
+    /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
+    readonly define?: number;
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;
