@@ -12,6 +12,7 @@ import {
 import { ts } from "../../ts-api.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import type { MemberAccess } from "../objects/inherited-member-reads.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 
 const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
@@ -73,13 +74,16 @@ const PRIMITIVE_FLAGS: Readonly<Record<NativeWrapperConstructor, ts.TypeFlags>> 
 const ANY_VALUE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable | ts.TypeFlags.Intersection;
 
 /**
- * (#9147) The wrapper constructors whose prototype a read of the member `name` names may reach from a primitive:
- * `programObjects`' `primitiveOwners`. All where the receiver's value may not have its checked type.
+ * (#9147) The wrapper constructors whose prototype a member read may reach from a primitive: `programObjects`'
+ * `primitiveOwners`. All where the receiver's value may not have its checked type; (#9149) none for a number as the key,
+ * which names no member of theirs.
  */
 export const primitiveOwnersOf =
   (checker: ts.TypeChecker) =>
-  (name: ts.MemberName | ts.StringLiteralLike): readonly NativeWrapperConstructor[] => {
-    const { expression } = name.parent as ts.PropertyAccessExpression | ts.ElementAccessExpression;
+  (access: MemberAccess): readonly NativeWrapperConstructor[] => {
+    const { expression } = access;
+    const key = ts.isElementAccessExpression(access) && checker.getTypeAtLocation(access.argumentExpression);
+    if (key && (key.flags & ts.TypeFlags.NumberLike) !== 0) return [];
     if (!holdsItsType(checker, expression)) return NATIVE_WRAPPER_CONSTRUCTORS;
     const type = checker.getTypeAtLocation(expression);
     const parts = type.isUnion() ? type.types : [type];

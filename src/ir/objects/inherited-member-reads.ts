@@ -33,17 +33,18 @@ export function readsRootMember(access: MemberAccess, name: MemberKey, mayReadRo
 }
 
 /**
- * (#9147) The wrapper constructors from whose prototype `access` may read the member `name`, where its receiver is a
- * primitive; `ownersOf` narrows them by the receiver's type. A read off a primitive `this` stays the
- * run-time abort, and so does `toLocaleString`, which the realm answers without a number's digit grouping.
+ * (#9147) The wrapper constructors from whose prototype `access` may read a member that all values inherit, or (#9149)
+ * one that no `name` spells, where its receiver is a primitive; `ownersOf` narrows them by the types of the access. A
+ * read off a primitive `this` stays the run-time abort, and so does `toLocaleString`, which the realm answers without a
+ * number's digit grouping.
  */
 export function wrappersReadFrom(
   access: MemberAccess,
-  name: MemberKey,
-  ownersOf: (name: MemberKey) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
+  name: MemberKey | undefined,
+  ownersOf: (access: MemberAccess) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
 ): readonly NativeWrapperConstructor[] {
-  if (!isInheritedByAll(name.text) || name.text === "toLocaleString" || isOffThisOrPrototype(access)) return [];
-  return isSuperProperty(access) || isStoreOnlyTarget(access) ? [] : ownersOf(name);
+  if (name && (!isInheritedByAll(name.text) || name.text === "toLocaleString")) return [];
+  return isOffThisOrPrototype(access) || isSuperProperty(access) || isStoreOnlyTarget(access) ? [] : ownersOf(access);
 }
 
 /** (#9147) Whether `access` reads a `constructor` to call, construct or hand on, not to compare it or read its member. */

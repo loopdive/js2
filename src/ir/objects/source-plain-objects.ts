@@ -462,7 +462,7 @@ export interface ProgramLane {
   readonly declaresMember?: (name: ts.Node) => boolean;
   readonly globalNames?: "all" | ReadonlySet<string>;
   readonly mayReadRoot?: (name: MemberKey) => boolean;
-  readonly primitiveOwners?: (name: MemberKey) => readonly NativeWrapperConstructor[];
+  readonly primitiveOwners?: (access: MemberAccess) => readonly NativeWrapperConstructor[];
   readonly moduleNamespaces?: boolean;
   /** (#9021) Code that is not supported throws an Error. */
   readonly throwsErrors?: boolean;
@@ -778,7 +778,6 @@ export function programObjects(
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = spreadsArguments(node);
-    iteratorKey ||= spreadCall;
     argumentLists ||= spreadCall || mayReadReflect(read, takesArgumentList);
     // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.
     listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
@@ -826,7 +825,7 @@ export function programObjects(
     if (makesFunction(node)) madeFunctions.push(node);
     const symbolKey = wellKnownSymbolRead(node);
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
-    iteratorKey ||= symbolKey === "iterator";
+    iteratorKey ||= spreadCall || symbolKey === "iterator";
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||=
       topLevelThis(node) === "script" ||
@@ -842,6 +841,8 @@ export function programObjects(
     const memberKey = memberRead && memberKeyOf(memberRead);
     if (isSuperProperty(node))
       retainSuperMethods(memberKey?.text, realmFamilies, methodNames.ofPrototypes, methodValues);
+    if (memberRead)
+      holdWrappers(wrappers, realmFamilies, ...wrappersReadFrom(memberRead, memberKey, lane.primitiveOwners));
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
@@ -852,7 +853,6 @@ export function programObjects(
       if (!isFoldedTagName(memberKey) && readsRootMember(memberRead, memberKey, lane.mayReadRoot))
         realmFamilies.add("object");
       handsOnConstructor ||= takesConstructorValue(memberRead, memberKey);
-      holdWrappers(wrappers, realmFamilies, ...wrappersReadFrom(memberRead, memberKey, lane.primitiveOwners));
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
