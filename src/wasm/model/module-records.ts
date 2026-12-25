@@ -2,6 +2,7 @@
 
 import type { RecordRole } from "./record-roles.js";
 import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
+import type { NeutralInstr } from "./neutral-instructions.js";
 
 export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
 
@@ -119,6 +120,53 @@ export interface InvocationContextSlots {
       unitId?: string;
     }[];
   };
+}
+
+/**
+ * (#8781) What the realm-copy pass (`backend/wasmgc/program/realm-copies.ts`) copies a native realm by, on a module
+ * whose program makes `count` realms: physical global indices, function handles and type indices.
+ */
+export interface RealmCopySlots {
+  readonly count: number;
+  /** The globals each realm has its own of: its identity, state, built-in functions and held objects. */
+  readonly globals: readonly number[];
+  /** The realm's identity, every built-in function's [[Realm]], and its state (above zero once initialized). */
+  readonly realm: number;
+  readonly state: number;
+  /** The built-in function types, whose [[Realm]] field names the realm a routed function runs in. */
+  readonly builtins: readonly TypeHandle[];
+  /** `(selector) -> global object`: initializes its realm. Each of its calls answers the next copy's. */
+  readonly entry: FuncHandle;
+  /** `(value) -> i32`, the type of the pass's `realm-of`. */
+  readonly realmOfType: TypeHandle;
+  /** The built-in `match`, which answers for a value of any realm: the first realm's nonzero answer. */
+  readonly match: FuncHandle;
+  /**
+   * The dispatch of the unmodelled rows, which stops for a value of any realm: the first realm's stop. Each realm has
+   * its own of the rows' stops, so a trap's innermost frame names the realm.
+   */
+  readonly unmodelled?: { readonly dispatch: FuncHandle; readonly stops: readonly FuncHandle[] };
+  /**
+   * Functions that run in the realm of their parameter `callee`: a built-in function's [[Realm]]; their caller's, where
+   * it is a proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own, a source function's.
+   */
+  readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+  /** The proxy carrier, where the realm holds proxies. */
+  readonly proxies?: TypeHandle;
+  /**
+   * Functions that refuse some of the realm's held objects in their parameter 0 (SameValue `sameValue`), each with
+   * the receivers it must refuse where they are another realm's: a held object is one realm's, so each realm's
+   * function refuses every other realm's too. `abort`: the receiver's named stop, where the realm has one.
+   */
+  readonly refusals: {
+    readonly sameValue: FuncHandle;
+    readonly rows: readonly {
+      readonly handle: FuncHandle;
+      readonly receivers: readonly { readonly receiver: readonly NeutralInstr[]; readonly abort?: FuncHandle }[];
+    }[];
+  };
+  /** The global object's key table, and a copy's: the realm's keys, none that the program's Scripts declare. */
+  readonly globalKeys?: { readonly global: number; readonly init: readonly NeutralInstr[] };
 }
 
 /** `I`: what the bodies are written in, `NeutralInstr` before the backend lowers a Prepared program. */
