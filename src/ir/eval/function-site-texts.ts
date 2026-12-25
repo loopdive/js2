@@ -15,7 +15,6 @@ import {
 import { fitsFunctionSourceText, functionSourceText } from "../../shared/contracts/function-source-text.js";
 import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { needsArgumentsObject } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
 import { knownFunctionPieces } from "./known-function-texts.js";
@@ -33,6 +32,12 @@ export interface FunctionSiteText {
 
 /** The prefix of a dynamic function's synthesized name; no other identifier of a program may use it. */
 export const DYNAMIC_FUNCTION_PREFIX = "__js2wasm_dynamic_function_";
+
+/** Whether `node` is the declaration a `Function` site's text became, which only that site makes a value of. */
+export const isDynamicFunction = (node: ts.Node): node is ts.FunctionDeclaration =>
+  ts.isFunctionDeclaration(node) &&
+  node.name?.text.startsWith(DYNAMIC_FUNCTION_PREFIX) === true &&
+  /^\d+$/.test(node.name.text.slice(DYNAMIC_FUNCTION_PREFIX.length));
 
 /** The one declaration a `function` source holds: the receipt matched its text with a qualifying site's. */
 export function literalFunctionDeclaration(source: ts.SourceFile): ts.FunctionDeclaration {
@@ -76,7 +81,7 @@ function functionTextIsValid(text: string, name: string, parameters: string, sto
 
 /**
  * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
- * it reads `eval` or stores into a global, or where it needs an arguments object, which no such script's function gets.
+ * it reads `eval` or stores into a global.
  */
 export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
   const pieces = functionPieces(texts);
@@ -86,7 +91,7 @@ export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDe
   if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters) || hasScriptOnlyEarlyError(sourceFile))
     return undefined;
   const declaration = literalFunctionDeclaration(sourceFile);
-  return leavesOwnScope(declaration, storesNone) || needsArgumentsObject(declaration) ? declaration : undefined;
+  return leavesOwnScope(declaration, storesNone) ? declaration : undefined;
 }
 
 /** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */

@@ -18,6 +18,8 @@ export interface InlineEvalFacts {
 }
 
 export interface EvalRewrite {
+  /** The program's file, which the calls stand in. */
+  readonly file: ts.SourceFile;
   readonly facts: InlineEvalFacts;
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
@@ -29,7 +31,8 @@ export interface EvalRewrite {
   readonly atScript: string[];
 }
 
-export const newRewrite = (facts: InlineEvalFacts): EvalRewrite => ({
+export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts): EvalRewrite => ({
+  file,
   facts,
   fresh: new Map(),
   late: new Map(),

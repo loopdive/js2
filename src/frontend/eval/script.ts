@@ -88,7 +88,11 @@ export function htmlCommentsAsLineComments(text: string, startsLine: boolean): s
  * SyntaxError: a parse failure or an early error of the shared check.
  */
 export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boolean {
-  return hasParseDiagnostics(sourceFile) || staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined;
+  return (
+    hasParseDiagnostics(sourceFile) ||
+    hasUnfinishedVarList(sourceFile) ||
+    staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined
+  );
 }
 
 /**
@@ -224,8 +228,13 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
   const diagnostics = parseDiagnostics(sourceFile);
   if (diagnostics.length > 0)
     return diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict));
-  return staticEarlyError(sourceFile, goal) !== undefined;
+  return hasUnfinishedVarList(sourceFile) || staticEarlyError(sourceFile, goal) !== undefined;
 }
+
+/** `var` or `var a,`: TypeScript recovers a missing declarator without a parse diagnostic. */
+const hasUnfinishedVarList = (node: ts.Node): boolean =>
+  (ts.isVariableDeclarationList(node) && (node.declarations.length === 0 || !!node.declarations.hasTrailingComma)) ||
+  ts.forEachChild(node, hasUnfinishedVarList) === true;
 
 /**
  * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text naming

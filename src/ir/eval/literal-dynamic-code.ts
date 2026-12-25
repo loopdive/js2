@@ -349,8 +349,9 @@ export function verifyLiteralDynamicCodeSources(
   allowPublication = false,
 ): LiteralDynamicCodeReceipt {
   const standaloneGlobalEval = allowPublication && needsStandaloneGlobalEval(rows ?? [], entry);
+  // The realm library's sources, which came with the analysis, are no part of the program the texts were found in.
   const allowStringBindings =
-    allowPublication && sourceFiles.length === (rows?.length ?? 0) + 1 && sourceFiles.includes(entry);
+    allowPublication && ownSources(sourceFiles).length === (rows?.length ?? 0) + 1 && sourceFiles.includes(entry);
   const entrySites = qualifyingSites(entry, allowPublication, standaloneGlobalEval, allowStringBindings);
   const texts = new Set(rows?.map(({ source }) => source));
   const others = sourcesBesideEntry(sourceFiles, entry, (source) => texts.has(source));

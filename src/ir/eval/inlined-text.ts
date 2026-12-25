@@ -17,7 +17,7 @@ import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
-import { declarationEdits } from "./eval-declaration-edits.js";
+import { type DeclarationEdits, declarationEdits } from "./eval-declaration-edits.js";
 import { type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
@@ -41,11 +41,7 @@ export function inlinedText(
   const { facts, fresh, late, declaring } = rewrite;
   const isEval = kind !== "script";
   if (!isValidEvalSite(site) || hasOtherMeaningInCaller(script.sourceFile)) return undefined;
-  const isSloppy =
-    !direct &&
-    !script.bodyIsStrict &&
-    isStrictContext(call) &&
-    !meansTheSameStrict(call, site, facts.observesGlobalObject);
+  const isSloppy = !direct && !script.bodyIsStrict && isStrictContext(call) && !meansTheSameStrict(call, site, rewrite);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
   if (!argumentsStores || (isSloppy && !isEval)) return undefined;
   const atScript = isSloppy || (!direct && !(isEval && bindsTheSameAtCall(call, site, fresh)));
@@ -74,10 +70,22 @@ export function inlinedText(
     const body = completionEdits(script, !discardsValue(call), { ...declarations, edits });
     return sloppyFunctionCall(call.getSourceFile(), rewrite, body);
   }
-  const expressions = holdsOnlyExpressions(script) && !script.bodyIsStrict ? expressionsOf(script) : undefined;
-  const run = expressions ?? `{${completionEdits(script, !discardsValue(call), declarations)}\n}`;
-  if (!atScript) return expressions ?? `(() => ${run})()`;
-  return runAtScriptStart(rewrite, run);
+  const used = !discardsValue(call);
+  return atScript
+    ? runAtScriptStart(rewrite, arrowBodyOf(script, used, declarations))
+    : runInPlace(script, used, declarations);
+}
+
+/** The text as an expression in the scopes of its call. */
+export function runInPlace(script: ParsedEvalScript, used: boolean, declarations: DeclarationEdits): string {
+  const body = arrowBodyOf(script, used, declarations);
+  return body.startsWith("{") ? `(() => ${body})()` : body;
+}
+
+/** The text as the body of an arrow function: an expression in parentheses, or a block. */
+export function arrowBodyOf(script: ParsedEvalScript, used: boolean, declarations: DeclarationEdits): string {
+  if (holdsOnlyExpressions(script) && !script.bodyIsStrict) return expressionsOf(script);
+  return `{${completionEdits(script, used, declarations)}\n}`;
 }
 
 /** `(0, a, b)` for the text `a; b`. */

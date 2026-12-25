@@ -35,7 +35,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   // The names the rewrite makes are no names of the program.
   if (!/eval|Function/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
-  const rewrite = newRewrite(facts);
+  const rewrite = newRewrite(file, facts);
   const visit = (node: ts.Node): void => {
     const text = ts.isCallExpression(node) || ts.isNewExpression(node) ? writtenCall(node) : undefined;
     if (text === undefined) ts.forEachChild(node, visit);
@@ -51,7 +51,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
       return guardedEvalCall(call, inlined, rewrite.declaring.has(call));
     return inlined ?? functionThroughCall(call, facts.isBuiltin, make) ?? madeFunction(call);
   };
-  const make = (texts: readonly string[]) => functionOfTexts(texts, file, rewrite);
+  const make = (texts: readonly string[]) => functionOfTexts(texts, rewrite);
   const madeFunction = (call: ts.CallExpression | ts.NewExpression) =>
     facts.isOnlyScript ? convertedFunctionCall(call, facts.isBuiltin, make) : undefined;
   visit(file);
@@ -77,7 +77,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   if (!constantTexts(ignored)) return undefined;
   if (!source) return "void 0";
   const run = (constant: string, kind: TextKind): string | undefined => {
-    const text = withOwnEvals(constant, facts.mayReplaceEval, false);
+    const text = withOwnEvals(constant, rewrite, false);
     const site = evalTextSite(call, callee?.direct === true, text);
     if (site && isHeld && rejectsEvalSite(call, site)) return INVALID_TEXT;
     return site && inlinedText(call, site, rewrite, kind);

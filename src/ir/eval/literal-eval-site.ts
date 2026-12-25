@@ -124,20 +124,8 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
 /** A call that throws the realm's SyntaxError. */
 export const INVALID_TEXT = `(0, eval)("(")`;
 
-export function rejectsEvalSite(call: ts.CallExpression, site: EvalTextSite): boolean {
-  // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
-  // This is a Script syntax error even when declaration instantiation would fail.
-  return (
-    site.callerRejects ||
-    evalTextCertainlyThrows(call, site.direct, site.script) ||
-    site.script.sourceFile.statements.some(
-      (statement) =>
-        ts.isVariableStatement(statement) &&
-        (statement.declarationList.declarations.length === 0 ||
-          !!statement.declarationList.declarations.hasTrailingComma),
-    )
-  );
-}
+export const rejectsEvalSite = (call: ts.CallExpression, site: EvalTextSite): boolean =>
+  site.callerRejects || evalTextCertainlyThrows(call, site.direct, site.script);
 
 /**
  * The expression's value is discarded: through parentheses, it is the expression of an expression statement, the
