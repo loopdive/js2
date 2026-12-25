@@ -299,6 +299,7 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
     case "slice.f64":
       return vectorSliceBody(types);
     case "fill.f64":
+    case "fill.externref":
       return vectorFillBody(types);
     case "new-typed.i8":
     case "new-typed.i16":

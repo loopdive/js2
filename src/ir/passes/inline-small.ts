@@ -88,7 +88,7 @@ import {
   mapArray,
   mapDirectUses,
   mapNestedBuffers,
-  type IrBranch,
+  mapTerminatorUses,
   type IrFunction,
   type IrInstr,
   type IrInstrCall,
@@ -644,30 +644,5 @@ export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueI
 }
 
 export function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {
-  if (rename.size === 0) return t;
-  switch (t.kind) {
-    case "return": {
-      const values = mapArray(t.values, (value) => mapId(rename, value));
-      return values === t.values ? t : { ...t, values };
-    }
-    case "br": {
-      const b = renameBranchOperands(t.branch, rename);
-      if (b === t.branch) return t;
-      return { ...t, branch: b };
-    }
-    case "br_if": {
-      const c = mapId(rename, t.condition);
-      const tt = renameBranchOperands(t.ifTrue, rename);
-      const ff = renameBranchOperands(t.ifFalse, rename);
-      if (c === t.condition && tt === t.ifTrue && ff === t.ifFalse) return t;
-      return { ...t, condition: c, ifTrue: tt, ifFalse: ff };
-    }
-    case "unreachable":
-      return t;
-  }
-}
-
-function renameBranchOperands(br: IrBranch, rename: ReadonlyMap<IrValueId, IrValueId>): IrBranch {
-  const args = mapArray(br.args, (arg) => mapId(rename, arg));
-  return args === br.args ? br : { ...br, args };
+  return rename.size === 0 ? t : mapTerminatorUses(t, (use) => mapId(rename, use));
 }
