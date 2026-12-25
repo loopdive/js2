@@ -6,7 +6,7 @@
  */
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrInstrCall } from "../core/nodes.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { countInstrs, inlineBody, inlineIntoFunction } from "./inline-small.js";
 
@@ -15,18 +15,28 @@ const MAX_OPERATIONS = 16;
 /** The instructions, constants included, that no copy may push the function past. */
 const MAX_UNFOLDED_INSTRS = 160;
 
-/** `fn` with up to `levels` levels of its calls of itself unfolded. */
-export function unfoldRecursion(fn: IrFunction, levels: number, registry: AllocSiteRegistry): IrFunction {
+/**
+ * `fn` with up to `levels` levels of its calls of itself unfolded. `startsAgain` tells whether an instruction can lead
+ * back to `fn`: if one does so by way of another function, a copy saves no frame there and only makes each larger.
+ */
+export function unfoldRecursion(
+  fn: IrFunction,
+  levels: number,
+  startsAgain: (instr: IrInstr) => boolean,
+  registry: AllocSiteRegistry,
+): IrFunction {
   const callsItself = (instr: IrInstr): boolean =>
     instr.kind === "call" && instr.target.binding.kind === "unit" && instr.target.binding.unitId === fn.unitId;
-  const calls = countInstrs(fn, callsItself);
-  if (levels === 0 || calls === 0 || hasCountedStringAppend(fn)) return fn;
+  const leadsBackThroughOthers = (instr: IrInstr): boolean =>
+    !callsItself(instr) && !hasNestedBuffer(instr) && startsAgain(instr);
+  if (countInstrs(fn, callsItself) === 0 || hasCountedStringAppend(fn)) return fn;
   const body = inlineBody(fn, MAX_OPERATIONS, true);
-  if (!body) return fn;
+  if (!body || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
   const itself = new Map([[fn.unitId, fn]]);
-  const sites = { isHot: () => false, bodyOf: () => body, foldOf: () => undefined };
+  const sites = { budget: MAX_UNFOLDED_INSTRS, isHot: () => false, bodyOf: () => body, foldOf: () => undefined };
   let unfolded = fn;
   for (let level = 0; level < levels; level++) {
+    // Part of a level would leave some paths with deeper copies than others.
     if (countInstrs(unfolded) + countInstrs(unfolded, callsItself) * body.size > MAX_UNFOLDED_INSTRS) break;
     const replacedCalls: IrInstrCall[] = [];
     const next = inlineIntoFunction(unfolded, false, itself, sites, replacedCalls, registry);
@@ -35,4 +45,10 @@ export function unfoldRecursion(fn: IrFunction, levels: number, registry: AllocS
     unfolded = next;
   }
   return unfolded;
+}
+
+function hasNestedBuffer(instr: IrInstr): boolean {
+  let found = false;
+  forEachNestedBuffer(instr, () => (found = true));
+  return found;
 }

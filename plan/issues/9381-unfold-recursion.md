@@ -27,7 +27,8 @@ A trial by hand (V8, `fib(35)`, 2026-12-25): 64.8 ms as it is, 34.7 with one lev
 
 - `src/ir/passes/unfold-recursion.ts` (new): `unfoldRecursion(fn, levels, registry)` puts the function's original body in
   the place of its calls of itself, once per level. It stops before a level that would make the function larger than 160
-  instructions, and takes only bodies of at most 16 operations.
+  instructions, and takes only bodies of at most 16 operations. A function that also comes back to itself by way of
+  another one stays as it is (`analysis/reentry.ts` tells): the copies save no frame on that way and make each larger.
 - `src/ir/passes/inline-small.ts`: the copy itself is `inlineIntoFunction`, as for every other function. What the module
   says about a callee (recursive, shared boundary) moves out of `inlineBody`, which now takes the callee and a limit
   instead of seven parameters, so that both passes ask it.
@@ -50,8 +51,18 @@ WasmGC, wasm-opt O3, best of 7 (`fib(35)`) or 9 runs, 4-core cloud machine, 2026
 | `tak(21, 12, 6)` | 0.34 ms | 0.24 ms | 0.72 ms |
 | `ack(3, 8)` | 4.0 ms | 4.0 ms | 10.8 ms |
 
-- A module grows by 120 to 640 bytes for each such function.
+- A module grows by 120 to 640 bytes for each such function after wasm-opt O3, and by up to 1.6 kB without it.
+- A function that is mostly called with a value it answers at once gets slower: `m(n) = n < 1 ? n : m(n - 1) + 1` with
+  `n = 1` is as fast after wasm-opt, but takes 22 ms instead of 6 for 9 million calls without it, since its frame is
+  larger; one with two calls takes 1.2 to 1.5 times as long.
 - The recursion gets deeper: `sum(n)` as `n === 0 ? 0 : n + sum(n - 1)` reaches 62,675 calls instead of 53,723.
 
 Not covered: functions with a loop in them, a function that is a closure or a `const` arrow function (its call is not a
 direct one), and bodies that read objects of unknown shape, which are larger than 16 operations.
+
+## Review
+
+An independent review ran 366 programs on each backend against the JS engine and main, of which the pass changed 110. No
+answer differed. It found that a function which also recurses through another one overflowed the stack earlier (4,395
+calls instead of 6,152) and got up to 2.5 times slower; such a function is left alone now. It also found that a level was
+copied in part where a function calls itself four times, and that no test looked at a build. Both are fixed.

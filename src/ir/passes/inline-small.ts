@@ -18,6 +18,8 @@
 //       return x;
 //     become structured branches first (`analysis/inline-cfg.ts`).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
+//     `unfold-recursion.ts` copies a function into itself, with the copier of
+//     this file but not its rules for callees and places.
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant becomes an operand (N = 10 by default).
 //     The size budget below does count them.
@@ -283,6 +285,8 @@ function canCopy(callee: IrFunction, repeats: boolean): boolean {
 
 /** What the module knows about a call, by the instruction the caller had before the pass. */
 interface InlineSites {
+  /** The size the caller may reach, if not the usual budget. */
+  readonly budget?: number;
   readonly isHot: (call: IrInstr) => boolean;
   readonly bodyOf: (call: IrInstr, callee: IrFunction) => InlineBody | undefined;
   readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
@@ -297,7 +301,8 @@ export function inlineIntoFunction(
   registry?: AllocSiteRegistry,
 ): IrFunction {
   const originalSize = countInstrs(caller);
-  const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
+  const budget =
+    sites.budget ?? Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
   let currentSize = originalSize;
   let nextValueId = caller.valueCount;
   // #6921 — the caller's slot table grows by one fresh copy of the callee's

@@ -179,7 +179,7 @@ export function optimizePreparedIrProgramIr(
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
       const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(batched))));
-      const unfolded = hygiene(unfoldRecursion(hoisted, recursionLevels, allocations));
+      const unfolded = hygiene(unfoldRecursion(hoisted, recursionLevels, reentryOf(fn), allocations));
       return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(unfolded) : unfolded));
     }),
   };

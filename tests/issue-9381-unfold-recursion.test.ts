@@ -8,29 +8,36 @@ import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { reentryIn } from "../src/ir/analysis/reentry.js";
 import { countInstrs } from "../src/ir/passes/inline-small.js";
 import { unfoldRecursion } from "../src/ir/passes/unfold-recursion.js";
 import { verifyIrFunction } from "../src/ir/runtime/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { runProgram } from "./helpers/prepared-program-answers.js";
 import { expected, runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
 
 const identities = createTestIrFunctionIdentityFactory("9381-unfold-recursion");
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 
-/** `f(n) = n < 2 ? n : f(n - 1) + f(n - 2)`, the sum followed by `more` additions; `other` is called in place of `f`. */
-function fib(more = 0, other?: IrFunction): IrFunction {
+/**
+ * `f(n) = n < 2 ? n : f(n - 1) + f(n - 2)`, with as many `calls` and followed by `more` additions; `callee` is called in
+ * place of `f`.
+ */
+function fib({ calls = 2, more = 0, callee }: { calls?: number; more?: number; callee?: IrFunction } = {}): IrFunction {
   const identity = identities.next("fib");
   const b = new IrFunctionBuilder(identity, [F64]);
   const n = b.addParam("n", F64);
   const constant = (value: number) => b.emitConst({ kind: "f64", value }, F64);
   const callOf = (by: number): IrValueId =>
-    b.emitCall(irUnitFuncRef(other ?? identity), [b.emitBinary("f64.sub", n, constant(by), F64)], F64)!;
+    b.emitCall(irUnitFuncRef(callee ?? identity), [b.emitBinary("f64.sub", n, constant(by), F64)], F64)!;
   b.openBlock();
   const isLeaf = b.emitBinary("f64.lt", n, constant(2), I32);
   let sum!: IrValueId;
   const otherwise = b.collectBodyInstrs(() => {
-    sum = b.emitBinary("f64.add", callOf(1), callOf(2), F64);
+    sum = callOf(1);
+    for (let by = 2; by <= calls; by++) sum = b.emitBinary("f64.add", sum, callOf(by), F64);
     for (let i = 0; i < more; i++) sum = b.emitBinary("f64.add", sum, n, F64);
   });
   const value = b.emitIfElse({
@@ -46,8 +53,8 @@ function fib(more = 0, other?: IrFunction): IrFunction {
 }
 
 /** The calls that are left in `fn`, which must be valid. */
-function callsAfter(fn: IrFunction, levels: number): number {
-  const unfolded = unfoldRecursion(fn, levels, new AllocSiteRegistry());
+function callsAfter(fn: IrFunction, levels: number, ...others: readonly IrFunction[]): number {
+  const unfolded = unfoldRecursion(fn, levels, reentryIn([fn, ...others])(fn), new AllocSiteRegistry());
   expect(verifyIrFunction(unfolded)).toEqual([]);
   return countInstrs(unfolded, ({ kind }) => kind === "call");
 }
@@ -59,13 +66,17 @@ describe("#9381 the calls left in a function", () => {
 
   it("stops where the copies would get too large", () => {
     expect(callsAfter(fib(), 9)).toBe(16);
-    expect(callsAfter(fib(9), 3)).toBe(8);
-    expect(callsAfter(fib(10), 3)).toBe(2);
+    expect(callsAfter(fib({ more: 9 }), 3)).toBe(8);
+    expect(callsAfter(fib({ more: 10 }), 3)).toBe(2);
   });
 
-  it("leaves a function alone that calls another one", () => {
-    const fn = fib(0, fib());
-    expect(unfoldRecursion(fn, 3, new AllocSiteRegistry())).toBe(fn);
+  it("copies all calls of a level", () => {
+    expect(callsAfter(fib({ calls: 4 }), 1)).toBe(16);
+  });
+
+  it("leaves a function alone that calls only another one", () => {
+    const other = fib();
+    expect(callsAfter(fib({ callee: other }), 3, other)).toBe(2);
   });
 });
 
@@ -142,6 +153,27 @@ const PROGRAMS: Readonly<Record<string, readonly [functions: string, answer: str
   ],
   "a depth the engine reaches too": [`function sum(n) { return n === 0 ? 0 : n + sum(n - 1); }`, `sum(5000)`],
 };
+
+describe("#9381 in a build", () => {
+  const size = async (source: string, prefer?: "compact") => {
+    const program = typedEntryProgram(`${source}\nexport function run() { return f(9); }`, [{ name: "run", arity: 0 }]);
+    const { values, binary } = await runProgram(program, ["run"], { target: "standalone", prefer });
+    expect(values).toEqual([expected(`${source}\nfunction run() { return f(9); }`)]);
+    return binary.length;
+  };
+
+  it("unfolds a function, but not for a compact module", async () => {
+    const fib = "function f(n) { return n < 2 ? n : f(n - 1) + f(n - 2); }";
+    expect((await size(fib)) - (await size(fib, "compact"))).toBeGreaterThan(500);
+  });
+
+  it("keeps a function as it is that also comes back by way of another one", async () => {
+    // A copy would save no frame on the way through `g`, and make each one of `f` larger.
+    const both = `function f(n) { return n <= 0 ? 1 : n === 5 ? f(n - 1) * f(n - 2) : g(n) + 1; }
+      function g(n) { return n <= 0 ? 2 : n === 6 ? g(n - 1) * g(n - 2) : f(n - 1) - 1; }`;
+    expect(await size(both)).toBe(await size(both, "compact"));
+  });
+});
 
 describe.each<VectorProgramTarget>(["standalone", "linear"])("#9381 on %s", (target) => {
   it("answers as the engine does", async () => {
