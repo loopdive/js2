@@ -500,14 +500,19 @@ export function mayWriteGlobalKey(
  * no script binds the name in the global scope and (#9345) no source writes the key beside that object. A write no source
  * spells there (`o[k] = v`) cannot change the answer: the object does not store the key, so replacing it aborts.
  * The global object is a Script's top-level `this` (`isScriptThis`) or `globalThis`.
+ *
+ * (#9419) A table of built-ins (`{ Map: globalThis.Map, … }`, as the test262 runner's `createRealm` returns) would hold
+ * each of them with its methods in every program that may never read the table: 400 KB and twice the compile time. There
+ * a write no source spells still leaves the read without an answer.
  */
 export function unchangedGlobalMember(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  closedSites: ReadonlySet<ts.Node>,
   isScriptThis: (node: ts.Node) => boolean,
   isPristineGlobal: (id: ts.Identifier) => boolean,
 ): (expr: ts.Expression) => string | undefined {
-  const { rebinds, globalNames } = builtinGlobalFacts(checker, sourceFiles);
+  const { rebinds, globalNames, mayWriteKey } = builtinGlobalFacts(checker, sourceFiles);
   return (expr) => {
     if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return undefined;
     const name = literalFieldName(expr);
@@ -515,9 +520,12 @@ export function unchangedGlobalMember(
     const object = skipOuterExpressions(expr.expression);
     if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
     const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
-    return id === undefined || rebinds(name) || globalNames.live.has(name) ? undefined : id;
+    if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
+    return isTableEntry(expr) && mayWriteKey(name, closedSites) ? undefined : id;
   };
 }
+
+const isTableEntry = (value: ts.Expression): boolean => ts.isPropertyAssignment(outermostParenthesized(value).parent);
 
 /** (#9345) The built-ins, by name, whose value `sourceFiles` read as a member that `unchangedMember` answers for. */
 export function globalMemberValues(

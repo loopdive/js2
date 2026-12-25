@@ -853,11 +853,13 @@ export function programDynamicContracts(
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
+  const { isPristineGlobal } = globals;
   const globalNames = programGlobalNames(checker, sourceFiles, repeatedGlobals);
-  const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
+  const conversions = programConversions(checker, sourceFiles, isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal, undefinedReceiver);
   const isScriptThis = (node: ts.Node) => topLevelThis(node) === "script";
-  const unchangedMember = unchangedGlobalMember(checker, sourceFiles, isScriptThis, globals.isPristineGlobal);
+  const literalCallees = literalDynamicCodeCallees(literalCode);
+  const unchangedMember = unchangedGlobalMember(checker, sourceFiles, literalCallees, isScriptThis, isPristineGlobal);
   const heldNames = new Set([...globalNames.stored, ...globalMemberValues(sourceFiles, unchangedMember)]);
   const evalGlobalNames = publishedNames(literalCode);
   const propertyVars = ownsGlobalObject
@@ -936,7 +938,6 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
-  const literalCallees = literalDynamicCodeCallees(literalCode);
   const codeStrictness = boundCodeStrictness(input.codeStrictness, functionObjects && objects.functions, receiverFree);
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   const sharedFunctionOwner =
