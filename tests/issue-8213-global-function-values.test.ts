@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 afterEach(() => vi.restoreAllMocks());
 
 it(
@@ -120,8 +114,15 @@ var out = typeof g.parseInt + isNaN + isFinite(3) + typeof g.isFinite + (g.parse
   120000,
 );
 
-it("refuses a direct eval call beside a write of eval", async () => {
-  expect(
-    await refusal(`var g = globalThis; g.eval = function () { return "mine"; }; var out = eval("1+1");`),
-  ).toContain("eval");
-}, 120000);
+// (#9071) The call finds the function the property holds where it runs.
+it(
+  "calls what a write of eval stored",
+  () =>
+    agreesWithNode(
+      `var g = globalThis; g.eval = function (text) { return "mine" + text; }; var out = eval("1+1");`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  120000,
+);
