@@ -10,9 +10,9 @@
 - **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
   you ask for it.
 - **What the IR path does not support yet is an error** that names it, its place in the
-  source and `--no-ir`: `--target wasi`, source maps, WIT, `--link`, `--utf8-storage`, and
-  programs that use the web page, timers, Node's modules except `node:path` or functions
-  of the host. A build that uses one of these needs
+  source and `--no-ir`: WIT, `--link`, `--utf8-storage`, and programs that use functions of
+  the host or Node's modules other than `node:path`, and `node:fs` under WASI. A build that
+  uses one of these needs
   `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
 - **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
   - about 670 run a text through `eval` or `new Function`, which throws on the IR
@@ -30,6 +30,14 @@
 
 ### Added
 
+- `--target wasi` on the IR path. The command starts with the exported `main`, writes
+  `console.error` to the error stream, waits for timers, and ends with status 1 after an
+  error or a rejected promise that nothing handles.
+- `process` and `node:fs` for `--target wasi` on the IR path: arguments, environment, exit
+  status, `stdin` as a stream, `stdout.write`, and reading and writing files.
+- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
+  path without `--target wasi`: the program returns to its host, which calls it again when
+  the next timer is due.
 - `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
   compiled program contains that part of Node's own library. Such a program takes about 80
   seconds to compile and is about 150 KB larger.
@@ -57,7 +65,8 @@
 
 ### Fixed: wrong results
 
-- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
+- On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
+  time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).

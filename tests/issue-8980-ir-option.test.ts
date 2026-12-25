@@ -238,7 +238,6 @@ export function caught(): string {
   });
 
   it.each<[string, Record<string, string>, CompileOptions]>([
-    ["target 'wasi'", { "a.ts": "export function f() {}" }, { target: "wasi" }],
     ["option 'wit'", { "a.ts": "export function f() {}" }, { wit: true }],
     [".cts files", { "a.ts": "export function f() {}", "b.cts": "export const q = 1;" }, {}],
     ["names with '__js2b_'", { "a.ts": "export function f(__js2b_values: number) {}" }, {}],
