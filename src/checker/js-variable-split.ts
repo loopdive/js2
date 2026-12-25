@@ -91,6 +91,17 @@ export interface Split {
   readonly variables: ReadonlyMap<number, ReadonlyMap<string, AddedVariable>>;
 }
 
+/** The names of all identifiers of `file`: a new variable must have none of them. */
+export function namesIn(file: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, collect);
+  };
+  collect(file);
+  return names;
+}
+
 /**
  * Split the variables of the unchecked `file`. Its text stays, for the source of a function and for positions.
  * `declaresUnproven` tells whether an added variable whose type is not proven is declared with it, or without a type.
