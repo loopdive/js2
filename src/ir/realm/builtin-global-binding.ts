@@ -26,6 +26,7 @@ import {
   sourceNamesGlobalObject,
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -274,11 +275,13 @@ function builtinGlobalFacts(
   );
   // (#8762) A built-in the program replaces by a write is an ordinary property too. (#8897) The property of a name the
   // Script declares is the declaration's.
-  const declaredByScript = (name: string): boolean =>
-    [...declarations].some(([file, names]) => !isModuleSourceFile(file) && names.has(name));
+  const scripts = sourceFiles.filter((file) => !isModuleSourceFile(file));
+  const declaredByScript = (name: string): boolean => scripts.some((file) => declarations.get(file)?.has(name));
+  // A `let`, `const` or `class` makes no property (§16.1.7 step 16): the built-in's stays beside it.
+  const lexical = new Set(scripts.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
   const spelled = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, argumentKeys, aliasMemberKey);
-  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name));
-  const stored = new Set([...spelled, ...replaced].filter((name) => !declaredByScript(name)));
+  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
+  const stored = new Set([...spelled, ...replaced].filter((name) => lexical.has(name) || !declaredByScript(name)));
   const live = new Set<string>();
   const escaped = new Set([...found.escaped, ...stored]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,

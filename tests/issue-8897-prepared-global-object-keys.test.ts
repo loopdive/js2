@@ -89,6 +89,8 @@ describe("#8897 a built-in's name the Script declares", () => {
     "a local of an alias's name": `var o = this; function rec(o, s) { return s; } function t() { var o = {}; return rec(o, "Promise"); }
 var Promise = 7; out += t() + Promise;`,
     "a `var` the program writes as a member too (#8762)": `var g = this; function f() { let Map = 1; return Map; } var Set = 7; Set = 8; g.Map = 5; out += Set + typeof Map + f();`,
+    "a `let`, which leaves the built-in's property beside it": `let Array;
+out += typeof Object.getOwnPropertyDescriptor(this, "Array").value + Array;`,
     "a `var` without a value, which leaves the built-in": `var Map; out += Object.getOwnPropertyDescriptor(this, "Map").value === Map;`,
     "a function's own function, which leaves the built-in": `function t() { function Map() { return "m"; } return Map(); }
 out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,
