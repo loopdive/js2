@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import type { BuildPreference } from "./shared/contracts/build-preference.js";
@@ -92,6 +92,12 @@ Options:
                     with the engine's own wasm:js-string functions (#9314).
                     Faster for long strings, but the module then runs only in
                     an engine that has them. Off by default.
+  --native          Write a program for this machine in place of the .wasm file:
+                    the IR path, linear memory, LLVM. Building needs clang 15 or
+                    newer (CC names another one); running needs nothing. Linux
+                    and macOS.
+  --native-cpu <c>  The processor a native program is for, by clang's name, such
+                    as x86-64-v2. The default is the one it is built on.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -223,6 +229,9 @@ let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
 let jsStringBuiltins = false;
+// (#9357) Build an executable instead of a module.
+let native = false;
+let nativeCpu: string | undefined;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -314,6 +323,15 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--utf8-storage") {
     utf8Storage = true;
+  } else if (arg === "--native") {
+    native = true;
+  } else if (arg === "--native-cpu" || arg.startsWith("--native-cpu=")) {
+    nativeCpu = arg === "--native-cpu" ? args[++i] : arg.slice("--native-cpu=".length);
+    if (!nativeCpu || nativeCpu.startsWith("-")) {
+      console.error("error: --native-cpu requires the name of a processor, such as x86-64-v2");
+      process.exit(1);
+    }
+    native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
   } else if (arg === "--js-string-builtins") {
@@ -443,9 +461,17 @@ if (!inputPath) {
 // #1856 — the bump/arena allocator only exists on the linear backend. The
 // WasmGC targets delegate object lifetime to the host GC, so `--allocator`
 // has nothing to act on there; reject it rather than silently ignore.
-if (allocator !== undefined && target !== "linear") {
+if (allocator !== undefined && target !== "linear" && !native) {
   console.error("error: --allocator requires --target linear");
   process.exit(1);
+}
+
+if (native) {
+  const other = args.find((arg) => /^--(target|standalone|no-ir|wat|wit|link|host-bridge|package-linking)\b/.test(arg));
+  if (other || explainMode !== undefined) {
+    console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
 }
 
 const absInput = resolve(inputPath);
@@ -479,6 +505,11 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // used to dump artifacts into `node_modules` (loopdive/js2wasm#389). Writing to the
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
+const programPath = resolve(dir, name);
+if (native && programPath === absInput) {
+  console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
+  process.exit(1);
+}
 
 if (jsStringBuiltins && ir === false) {
   console.error("--js-string-builtins works on the IR path only, without --no-ir");
@@ -489,6 +520,7 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
+  ...(native ? { target: "linear" as const, environment: "wasi" as const } : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
@@ -635,6 +667,22 @@ if (watOnly) {
 }
 
 mkdirSync(dir, { recursive: true });
+if (native) {
+  const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
+  const { NativeUnsupportedError } = await import("./native/decode-module.js");
+  try {
+    const { compiler } = buildExecutable(result.binary, programPath, { cpu: nativeCpu });
+    console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
+  } catch (error) {
+    if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
+    const reason =
+      error instanceof NativeUnsupportedError ? `native programs do not support ${error.message}` : error.message;
+    console.error(`${absInput}: error: ${reason}`);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
 let emittedWasmPath: string | undefined;
 if (emitWasm) {
   const wasmPath = resolve(dir, `${name}.wasm`);

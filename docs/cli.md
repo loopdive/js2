@@ -273,6 +273,34 @@ Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings sta
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
 
+### `--native`
+
+Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+
+```bash
+js2wasm app.js --native
+./app
+```
+
+It compiles on the IR path for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
+or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+nothing: arguments, environment, standard input, files and timers work as in a WASI command
+([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
+directories.
+
+- Linux and macOS. It is tested on Linux x86-64.
+- The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
+  uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
+  `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
+  stops with an error that says so.
+- Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
+  bundler.
+- An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
+  `catch` sees. Output that was not written yet is lost.
+- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
+  `--package-linking`.
+- A program that prints objects has about 1.7 MB and takes about a minute to build.
+
 ### `--utf8-storage`
 
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,
