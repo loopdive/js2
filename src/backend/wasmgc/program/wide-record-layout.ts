@@ -36,6 +36,10 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly shapes: number;
   readonly values: number;
   readonly record: number;
+  /** The keys of one shape by their slots. */
+  readonly keys: number;
+  /** The slot where a key was found last. */
+  readonly place: number;
   /** The record's own two fields follow those of the ordinary object. */
   readonly shapeField: number;
   readonly valuesField: number;
@@ -59,6 +63,8 @@ export const SHAPE = {
   top: 9,
   protoSeq: 10,
   topSeq: 11,
+  /** All keys in the order of their slots. */
+  keys: 12,
 } as const;
 
 const FIRST_ROOM = 4;
@@ -73,7 +79,7 @@ export const shapeOf = (d: WideLayout, owner: number): NeutralInstr[] => [
 ];
 const valuesOf = (d: WideLayout, owner: number): NeutralInstr[] => [get(owner), recordGet(d.record, d.valuesField)];
 
-/** The shape, its array, the values and the record, whose indices the pass gives in this order. */
+/** The shape, its array, the values, the record, the keys and the place of a key, whose indices the pass gives in this order. */
 export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
   const field = (name: string, type: StructTypeDef["fields"][number]["type"], mutable = false) => ({
     name,
@@ -100,6 +106,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("top", nullableRef(d.object), true),
         field("protoSeq", i32, true),
         field("topSeq", i32, true),
+        field("keys", nullableRef(d.keys)),
       ],
     },
     { kind: "array", name: "$WideShapes", element: shape, mutable: true },
@@ -110,6 +117,14 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       final: true,
       superTypeIdx: d.object,
       fields: [...object.fields, field("shape", shape, true), field("values", nullableRef(d.values), true)],
+    },
+    { kind: "array", name: "$WideKeys", element: nullableRef(d.hashedString), mutable: true },
+    {
+      kind: "struct",
+      name: "$WidePlace",
+      final: true,
+      superTypeIdx: -1,
+      fields: [field("slot", i32, true)],
     },
   ];
 }
@@ -122,21 +137,43 @@ export const rootShape = (d: WideLayout, sibling: NeutralInstr, proto: NeutralIn
     count: [n(0)],
     sibling: [sibling],
     proto: [proto],
+    keys: [n(0), { op: "sequence.new_default", type: d.keys }],
   });
 
-/** The shape of `parent` with one key more. */
-export const childShape = (d: WideLayout, parent: number, key: number): NeutralInstr[] =>
-  newShape(d, {
-    parent: get(parent),
-    key: get(key),
-    count: [get(parent), recordGet(d.shape, SHAPE.count), n(1), { op: "i32.add" }],
-    sibling: [get(parent), recordGet(d.shape, SHAPE.first)],
-    proto: [get(parent), recordGet(d.shape, SHAPE.proto)],
-  });
+/** The shape of `parent` with one key more. The local `keys` is free to use. */
+export function childShape(d: WideLayout, parent: number, key: number, keys: number): NeutralInstr[] {
+  const ofParent = (field: keyof typeof SHAPE): NeutralInstr[] => [get(parent), recordGet(d.shape, SHAPE[field])];
+  const count: NeutralInstr[] = [...ofParent("count"), n(1), { op: "i32.add" }];
+  return [
+    ...count,
+    { op: "sequence.new_default", type: d.keys },
+    tee(keys),
+    n(0),
+    ...ofParent("keys"),
+    n(0),
+    ...ofParent("count"),
+    { op: "sequence.copy", to: d.keys, from: d.keys },
+    get(keys),
+    ...ofParent("count"),
+    get(key),
+    { op: "sequence.set", type: d.keys },
+    ...newShape(d, {
+      parent: get(parent),
+      key: get(key),
+      count,
+      sibling: ofParent("first"),
+      proto: ofParent("proto"),
+      keys: [get(keys)],
+    }),
+  ];
+}
 
 function newShape(
   d: WideLayout,
-  own: { parent: NeutralInstr; key: NeutralInstr } & Record<"count" | "sibling" | "proto", readonly NeutralInstr[]>,
+  own: { parent: NeutralInstr; key: NeutralInstr } & Record<
+    "count" | "sibling" | "proto" | "keys",
+    readonly NeutralInstr[]
+  >,
 ): NeutralInstr[] {
   return [
     own.parent,
@@ -151,6 +188,7 @@ function newShape(
     objectNull(d.object),
     n(NOT_ASKED),
     n(NOT_ASKED),
+    ...own.keys,
     { op: "record.new", type: d.shape },
   ];
 }

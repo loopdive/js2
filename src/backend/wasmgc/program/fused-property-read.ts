@@ -481,7 +481,7 @@ export function fusePropertyReads<
   const wordDispatch = layout?.cursor?.wordDispatch;
   const projectedDispatch = wordDispatch === undefined ? undefined : moved?.cursors.get(wordDispatch);
   const inlineSites = (module: M) => {
-    const source = result.inlineSites?.(module) ?? module;
+    const source = recorded.inlineSites?.(module) ?? module;
     const outlined = outlineBackwardArrayScans(
       outlineCursorSliceMisses(
         specializeScopeScanGuards(
