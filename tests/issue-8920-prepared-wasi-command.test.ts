@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { WASI } from "node:wasi";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { compile as compileOrdinary } from "../src/index.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
@@ -18,6 +18,8 @@ const BACKENDS = {
 
 const folder = mkdtempSync(join(tmpdir(), "js2-wasi-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
+// A test may end right after a compile: let the worker report it before the file ends.
+afterEach(() => setImmediate());
 
 const compiled = (source: string, backend: keyof typeof BACKENDS, fileName = "program.ts") =>
   compile(source, {
