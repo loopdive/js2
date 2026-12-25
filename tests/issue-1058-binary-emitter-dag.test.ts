@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { emitBinary, emitBinaryWithSourceMap } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr, type ValType, type WasmModule } from "../src/ir/types.js";
+import { SOURCE_POS } from "../src/wasm/model/instructions.js";
 
 const EMPTY_BLOCK = { kind: "empty" } as const;
 
@@ -36,13 +37,13 @@ describe("#1058 binary emission of shared instruction-array DAGs", () => {
         op: "block",
         blockType: EMPTY_BLOCK,
         body: sharedMiddle,
-        sourcePos: { file: "dag.ts", line: 1, column: 1 },
+        [SOURCE_POS]: { file: "dag.ts", line: 1, column: 1 },
       },
       {
         op: "block",
         blockType: EMPTY_BLOCK,
         body: sharedMiddle,
-        sourcePos: { file: "dag.ts", line: 2, column: 1 },
+        [SOURCE_POS]: { file: "dag.ts", line: 2, column: 1 },
       },
     ];
     const expandedBody: Instr[] = [
@@ -50,13 +51,13 @@ describe("#1058 binary emission of shared instruction-array DAGs", () => {
         op: "block",
         blockType: EMPTY_BLOCK,
         body: expandedMiddle(),
-        sourcePos: { file: "dag.ts", line: 1, column: 1 },
+        [SOURCE_POS]: { file: "dag.ts", line: 1, column: 1 },
       },
       {
         op: "block",
         blockType: EMPTY_BLOCK,
         body: expandedMiddle(),
-        sourcePos: { file: "dag.ts", line: 2, column: 1 },
+        [SOURCE_POS]: { file: "dag.ts", line: 2, column: 1 },
       },
     ];
 
@@ -69,7 +70,7 @@ describe("#1058 binary emission of shared instruction-array DAGs", () => {
     const expandedMapped = emitBinaryWithSourceMap(moduleWithBody(expandedBody));
     expect(sharedMapped.binary).toEqual(sharedBinary);
     expect(sharedMapped).toEqual(expandedMapped);
-    expect(sharedMapped.sourceMapEntries.map((entry) => entry.sourcePos.line)).toEqual([1, 2]);
+    expect(sharedMapped.sourceMapEntries.map((entry) => entry.sourcePos?.line)).toEqual([1, 2]);
   });
 
   it("validates a shared array independently in every function frame and clears state after failure", () => {

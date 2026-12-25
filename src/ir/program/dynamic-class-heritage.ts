@@ -127,7 +127,8 @@ interface SuperArguments {
  * (#8470) A bound parent's construction is its target's, which also takes the place of a newTarget that is the bound
  * parent (§10.4.1.2). A source parent's is `new`'s (`constructOn`); a built-in the program names as a heritage makes its
  * object (`dynamic-builtin-construction.ts`) with the [[Prototype]] of `object`, and any other built-in parent is the
- * run-time abort. A parent that is no function (a class that `extends null`) is a TypeError.
+ * run-time abort. A parent that is no function (a class that `extends null`) is a TypeError; (#9189) so is one without a
+ * [[Construct]], which only a change of the class's [[Prototype]] can make its parent.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const args = instr.args.slice(SUPER_FRAME);
@@ -183,8 +184,9 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
       ...construct(walk.target, args.newTarget, made, unbound)(r),
     ];
   };
+  const whereParent = b.program.objects.setsPrototypeOf ? whereConstructor : whereFunction;
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
-  return whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!);
+  return whereParent(f, instr, parent, constructed, notConstructor)(instr.result!);
 }
 
 /**
