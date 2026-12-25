@@ -32,8 +32,9 @@ import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from ".
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
-import { dateFieldMethod, dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
+import { dateFieldMethod, dateNow, dateParse, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
@@ -193,7 +194,7 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
-import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
   GLOBAL_NUMBER_PREDICATES,
@@ -465,6 +466,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [
           identityRung(DATE_NOW_ID, dateNow, { name: BUILTIN_RUNG_NAMES.dateNow, thisless: true }),
           identityRung(DATE_UTC_ID, dateUTC, { name: BUILTIN_RUNG_NAMES.dateUTC, thisless: true }),
+          identityRung(realmMethodId("Date", DATE_PARSE_METHOD), dateParse, {
+            name: DATE_PARSE_METHOD,
+            thisless: true,
+          }),
           ...BUILTIN_RUNG_NAMES.dateTime.map((name) =>
             identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
               name,
@@ -547,7 +552,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
     ...(holdsFamily(program, "globalFunction")
       ? [
-          ...HELD_STRING_FUNCTION_NAMES.map((name) =>
+          ...REALM_STRING_FUNCTION_NAMES.map((name) =>
             identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
           ),
           ...GLOBAL_NUMBER_PREDICATES.map((name) =>

@@ -30,6 +30,10 @@
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import type { NamedFunction } from "../functions/calls-in-sight.js";
+import type { SourceNumberBuffers } from "./source-number-buffers.js";
+import type { TypedArrayPlace } from "../functions/typed-array-flow.js";
+import { typedArrayType } from "../arrays/number-memory-access.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
@@ -142,6 +146,7 @@ import {
   type SourceGoalPlan,
   type TopLevelThisPlan,
 } from "../functions/this-binding.js";
+import type { ProgramLane } from "../objects/source-plain-objects.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -228,11 +233,28 @@ const mayBeString = (type: ts.Type): boolean =>
   type.getSymbol()?.getName() === "String" ||
   (type.isUnion() && type.types.some(mayBeString));
 
-/** (#8129) Whether `checker` types an expression as a string ({@link mayBeString}): `programObjects`' `stringTyped`. */
-export const stringTypedOf =
-  (checker: ts.TypeChecker) =>
-  (node: ts.Expression): boolean =>
-    mayBeString(checker.getTypeAtLocation(node));
+/** What `programObjects` asks `checker` about strings (`ProgramLane`). */
+export const stringLane = (
+  checker: ts.TypeChecker,
+): Required<Pick<ProgramLane, "stringTyped" | "iteratesAsString">> => ({
+  stringTyped: (node) => mayBeString(checker.getTypeAtLocation(node)),
+  iteratesAsString(node) {
+    if (ts.isArrayBindingPattern(node) && ofUntypedParameter(checker, node)) return true;
+    const type = checker.getTypeAtLocation(node);
+    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || mayBeString(type);
+  },
+});
+
+/** Whether `pattern` takes apart a parameter that nothing types, whose type the checker makes up from the pattern. */
+function ofUntypedParameter(checker: ts.TypeChecker, pattern: ts.ArrayBindingPattern): boolean {
+  const { parent } = pattern;
+  const owner = ts.isBindingElement(parent) ? ts.walkUpBindingElementsAndPatterns(parent) : parent;
+  if (!ts.isParameter(owner) || owner.type !== undefined) return false;
+  const { parent: fn } = owner;
+  const contextual = ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) ? checker.getContextualType(fn) : undefined;
+  // An optional callback has a union with `undefined` as its type, which has no signatures of its own.
+  return !contextual || !checker.getNonNullableType(contextual).getCallSignatures().length;
+}
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -326,6 +348,27 @@ function sourceBooleanResult(
     ? IR_BOOLEAN_RESULT
     : undefined;
 }
+
+/** The type of a parameter or result that holds a typed array as a value. */
+const typedArrayTypes =
+  (buffers: SourceNumberBuffers) =>
+  (place: TypedArrayPlace): IrType | undefined => {
+    const memory = buffers.memoryOf(place);
+    return memory && typedArrayType(memory);
+  };
+
+/** What a resolver answers of function literals and their calls. */
+const closureContracts = (
+  policy: LanePolicy,
+  costs: { readonly closuresBindReceivers: boolean; readonly closuresReadArgumentsEntry: boolean },
+): Pick<
+  ProgramDynamicContracts["resolver"],
+  "closuresBindReceivers" | "closuresReadArgumentsEntry" | "dynamicClosureSignature"
+> => ({
+  closuresBindReceivers: () => costs.closuresBindReceivers,
+  closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
+  dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
+});
 
 /** Whether `expression` has the all-dynamic signature ({@link sourceDynamicClosureSignature}), which it may refuse. */
 function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclaration): boolean {
@@ -761,7 +804,7 @@ export function programDynamicContracts(
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "bodies">;
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -871,7 +914,7 @@ export function programDynamicContracts(
     lane: {
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
-      stringTyped: stringTypedOf(checker),
+      ...stringLane(checker),
       globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
@@ -917,6 +960,7 @@ export function programDynamicContracts(
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
+  const memoryType = typedArrayTypes(provenance.numberVectors.buffers);
   return {
     ...provenance,
     conversions,
@@ -933,7 +977,7 @@ export function programDynamicContracts(
     blockFunctions,
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
-    parameter: (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter),
+    parameter: (declaration, place) => memoryType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
     resolver: nativeDynamicLane(policy)
       ? {
           resolveDynamic: () => ({ kind: "externref" }),
@@ -955,13 +999,11 @@ export function programDynamicContracts(
             literalCallees,
             literalCode.lexicalBlockEvalSources,
           ),
-          dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
+          ...closureContracts(policy, costs),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&
             staticFunctionValue(checker, policy, partOf(startupSources, declaration), declaration),
-          closuresBindReceivers: () => costs.closuresBindReceivers,
-          closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           createsFunctionValues: () => objects.functions,
@@ -994,6 +1036,7 @@ export function programDynamicContracts(
         }
       : {},
     result: (declaration) =>
+      memoryType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
     propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
@@ -1025,7 +1068,7 @@ export function programDynamicContracts(
         },
         owners,
         converts,
-        sealedFacts,
+        provenance.numberVectors.isInPlace,
       );
     },
     legalizeDerived: (fn, owners) => {
@@ -1110,7 +1153,7 @@ function refuseImplicitDynamicFlows(
     ts.isBinaryExpression(parent) &&
     ts.isElementAccessExpression(parent.left) &&
     isPlainAssignmentTarget(parent.left) &&
-    numberVectors.buffers.bufferOf(parent.left.expression) !== undefined;
+    numberVectors.buffers.memoryOf(parent.left.expression) !== undefined;
   const visit = (node: ts.Node): void => {
     if (runsNever(node)) return;
     const { parent } = node;
@@ -1328,7 +1371,7 @@ function legalizeSourceDynamicValues(
   program: LegalizationProgram,
   owners: RefusalOwners,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
-  sealedFacts: Pick<SealedFacts, "bodies"> | undefined,
+  isInPlace: (fn: ts.Node) => boolean,
 ): readonly IrFunction[] {
   const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;
@@ -1340,19 +1383,18 @@ function legalizeSourceDynamicValues(
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
     const lowered = new Set<ts.Node>();
     const landingReturns = new Set<ts.Node>();
-    const directBodies = new Set<ts.Node>([...(sealedFacts?.bodies.keys() ?? [])].map(({ fn }) => fn));
     for (const fn of retargeted) {
       const owner = owners.declarationOf(fn.unitId);
       if (!owner || !ts.isFunctionLike(owner)) continue;
       lowered.add(owner);
-      if (returnLands(checker, policy, fn, owner, directBodies.has(owner))) landingReturns.add(owner);
+      if (returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
     // (#8477) No value flows in a declaration that only dead code would make.
     const runsNever = (node: ts.Node): boolean =>
       owners.aborted(node) ||
       (ts.isFunctionDeclaration(node) && isFunctionLocalDeclaration(node) && !lowered.has(node));
     // (#8537) The method that a callback in place answers takes a number, or converts the value to its truth.
-    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || provenance.numberVectors.isInPlace(fn);
+    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn);
     refuseImplicitDynamicFlows(checker, policy, roots, provenance, runsNever, globals, converts, landsReturn);
   }
   legalizeDynamicAllocations(legalized, allocations);
@@ -1361,8 +1403,7 @@ function legalizeSourceDynamicValues(
 
 /**
  * A value `fn` returns lands without a conversion the source wrote: its logical result (named before legalization
- * lowers the carrier to its physical representation) is the carrier, or (#9045) has the type that the facts of sealed
- * instances prove for a function that direct calls run, and no annotation other than `any` types it;
+ * lowers the carrier to its physical representation) is the carrier, and no annotation other than `any` types it;
  * or (#8049) `owner` is a host-called declaration whose primitive signature presents a number, which converts the
  * returned value with ToNumber at that boundary.
  */
@@ -1371,10 +1412,9 @@ function returnLands(
   policy: LanePolicy,
   fn: IrFunction,
   owner: ts.SignatureDeclaration,
-  hasDirectBody: boolean,
 ): boolean {
   if (fn.resultTypes.length !== 1) return false;
-  if (hasDirectBody || fn.resultTypes[0]?.kind === "dynamic") {
+  if (fn.resultTypes[0]?.kind === "dynamic") {
     const annotation = syntacticAnnotation(owner);
     return !annotation || annotatedAny(checker, annotation);
   }

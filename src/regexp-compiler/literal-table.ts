@@ -26,7 +26,7 @@ function captureNameTable({ groupNames, nameOfGroup, nGroups, flags }: CompiledR
   return table;
 }
 
-/** Compile each exact pair once and keep the first occurrence order. */
+/** Compile each pattern once per set of flags, whose order says nothing, and keep the first occurrence order. */
 export function compileRegExpLiteralTable(
   pairs: readonly RegExpLiteralPair[],
 ): CompiledRegExpLiteralTable | { readonly kind: "unsupported"; readonly occurrence: number; readonly detail: string } {
@@ -34,7 +34,7 @@ export function compileRegExpLiteralTable(
   const rows = [];
   const selectors: number[] = [];
   for (const [occurrence, { pattern, flags }] of pairs.entries()) {
-    const key = JSON.stringify([pattern, flags]);
+    const key = JSON.stringify([pattern, [...flags].sort()]);
     const existing = indexes.get(key);
     if (existing !== undefined) {
       selectors.push(existing);

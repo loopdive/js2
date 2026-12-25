@@ -21,6 +21,7 @@
  * Usage:
  *   npx tsx scripts/audit-ts5-checker-usage.mts [--json <out.json>] [--sites N]
  */
+import "./lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";

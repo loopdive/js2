@@ -163,12 +163,13 @@ export const ordinarySet =
         b.branch(valid, onOther, answers(true), r, BOOLEAN),
       ];
     };
+    const property = { key, known: undefined };
     return [
       b.intrinsic(instr, "js.value.strict_eq", [object, receiver], same),
       b.branch(
         same,
-        convertingSet(b.memberAccess, instr, object, { key }, value, onItself),
-        whereTypedArrayElement(b, object, { key, known: undefined }, () => ofElement, onOther, BOOLEAN),
+        convertingSet(b.memberAccess, instr, object, property, value, onItself),
+        whereTypedArrayElement(b, object, property, () => ofElement, onOther, BOOLEAN),
         result,
         BOOLEAN,
       ),

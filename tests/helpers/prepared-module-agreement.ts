@@ -138,6 +138,11 @@ export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENT
   printsAs(node, await instance({ ...others, [entry]: text }, entry), ends);
 }
 
+/** (#9323) The modules print `lines`, for what Node does not have. */
+export async function modulesPrint(files: ModuleFiles, lines: readonly string[]): Promise<void> {
+  printsAs({ stdout: `${lines.join("\n")}\n` }, await instance(files), true);
+}
+
 function printsAs(
   node: Pick<SpawnSyncReturns<string>, "stdout">,
   { exports, run }: ReturnType<typeof instanceOf>,

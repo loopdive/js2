@@ -18,6 +18,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
@@ -38,7 +39,7 @@ import {
 import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
-import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
+import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
@@ -62,6 +63,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** The run-time checks that miss, so that their slow paths run. */
+  readonly forcedMisses?: ForcedMisses;
   /**
    * (#9021) `"throw"`: code that cannot be compiled throws a catchable Error when it is reached, and
    * {@link requiredPreparedUnsupportedCode} lists it. Omitted, it ends the program, so that no test262 or benchmark
@@ -577,8 +580,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal || importable,
-        scriptGoal,
-        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -740,7 +742,7 @@ function presentAnalyzed(
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
   const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
-  const outcome = pipeline(
+  const outcome = withForcedMisses(options.forcedMisses, () => pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
@@ -765,7 +767,7 @@ function presentAnalyzed(
     onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
-  );
+  ));
   if (outcome.kind === "output-failed") {
     // Query immediately for this call's actual outcome. No duplicate early-error
     // detection, text/name inference, registration API or decoded certificate.
