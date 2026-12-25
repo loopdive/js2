@@ -1,0 +1,11 @@
+primes: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59]
+gcd: 21 1 9
+fib: 610 in 1973 calls
+sorted: [-7.75, -1.0, 0.125, 2.5, 1000.0] sum of ends: 992.25
+tleW ,eßürG||
+collatz: 871
+over: 1 -1
+[1, 2, 10, 20, 100] 200 5
+1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz 
+9;6;3;-12;-8;-4;
+2.8284271247461903 {braces} True
