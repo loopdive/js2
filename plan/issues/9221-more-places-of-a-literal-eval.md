@@ -53,7 +53,9 @@ Quality criterion: no second way to run a text or to place its names; one predic
 - Review with 250 programs against Node found four kinds of wrong answers in parameter defaults (a text from outside the
   function, the names a function shows, an element on a prototype). Those programs abort now, and the same mistake for an
   eval in a function's body (`eval("var x = 1"); eval(s)`), which was there before, too.
-RESULT
+- test262 on the IR path, 2026-12-25, `standalone`: 30 of the 80 remaining files of the run above that this can reach pass
+  now. 702 control files that name `eval` or `Function` and pass in CI all still pass.
+- After the corrections of the review, all 926 files that had passed passed again.
 
 ## Left out
 
