@@ -76,6 +76,7 @@ website/public/benchmarks/results/loadtime/binaryen.js
 output/
 examples/native-messaging/out/
 examples/edge-workloads/out/
+examples/http-server/out/
 scripts/compiler-bundle.mjs
 scripts/runtime-bundle.mjs
 scripts/main-compiler-bundle.mjs

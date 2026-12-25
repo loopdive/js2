@@ -152,6 +152,7 @@ function usage() {
   node scripts/benchmark-lifecycle.mjs package --root <checkout> --output <snapshot> --source-sha <sha>
   node scripts/benchmark-lifecycle.mjs validate --snapshot <snapshot> [--source-sha <sha>]
   node scripts/benchmark-lifecycle.mjs compare --baseline <snapshot> --candidate <snapshot>
+  node scripts/benchmark-lifecycle.mjs published-at --root <checkout>
 
 Exit codes:
   0 = success / no substantial regressions
@@ -1416,6 +1417,16 @@ export function compareSnapshots(baselineRoot, candidateRoot) {
   };
 }
 
+/**
+ * (#9455) When the set in a checkout was measured, from its own `benchmark-manifest.json`. Empty when the set lacks a
+ * file: a series that was added since then has never been published, however young the other files are.
+ */
+export function publishedAt(root) {
+  if (!BENCHMARK_ARTIFACT_FILES.every((path) => existsSync(resolve(root, path)))) return "";
+  const label = "benchmarks/results/benchmark-manifest.json";
+  return existsSync(resolve(root, label)) ? String(readJson(resolve(root, label), label).generatedAt ?? "") : "";
+}
+
 export function runCli(argv = process.argv.slice(2)) {
   const [command, ...args] = argv;
   if (command === "package") {
@@ -1452,6 +1463,12 @@ export function runCli(argv = process.argv.slice(2)) {
     for (const note of report.notes) console.log(`NOTE: ${note}`);
     for (const note of report.informational) console.log(`INFO: ${note}`);
     return report.regressions.length > 0 ? 1 : 0;
+  }
+  if (command === "published-at") {
+    const options = parseOptions(args, ["--root"]);
+    if (!options["--root"]) throw new Error("published-at requires --root");
+    process.stdout.write(publishedAt(options["--root"]));
+    return 0;
   }
   throw new Error(`Unknown benchmark lifecycle command: ${command ?? "<missing>"}`);
 }
