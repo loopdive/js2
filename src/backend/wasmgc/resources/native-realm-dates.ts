@@ -2,7 +2,7 @@
 /**
  * (#8297) The rows of the realm's Date contracts ({@link DATE_ROWS}): a Date object's creation and its time value
  * (`realm-date-bodies.ts`), and the algorithms over a time value. Date.UTC and the field getters
- * (`src/stdlib/date/calendar.ts`) and the texts of toString and toISOString (`src/stdlib/date/text.ts`) are library
+ * (`src/stdlib/date/calendar.ts`) and the texts of a time (`src/stdlib/date/text.ts`) are library
  * functions; the time value Date.parse reads from a string is a body (`date-parse-body.ts`).
  */
 import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -15,7 +15,8 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { DateContract } from "../../../shared/contracts/date-components.js";
 import { DATE_COMPONENT, DATE_UTC } from "../../../stdlib/date/calendar.js";
-import { DATE_ISO_TEXT, DATE_TEXT } from "../../../stdlib/date/text.js";
+import { DATE_ISO_TEXT, DATE_PART_TEXT, DATE_TEXT } from "../../../stdlib/date/text.js";
+import { I32, type LibraryFunction } from "../../../stdlib/library-function.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { stringLayout } from "./native-builtin-function-requests.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
@@ -43,6 +44,27 @@ const DAYS_FROM_CIVIL: NativeSourceObjectOwnHelper = {
   body: () => buildDateDaysFromCivil(),
 };
 
+/** The row of the text `fn` makes of a time value, its first operand; an invalid one's is "Invalid Date". */
+const textRow = (fn: LibraryFunction): NativeSourceObjectRow => ({
+  signature: { params: [F64, ...fn.params.slice(1).map(() => I32)], results: [EXT] },
+  literals: [INVALID_DATE],
+  own: [libraryHelper(fn)],
+  body: ({ kernel }, tx, _helpers, [text]) => ({
+    locals: [],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "local.get", index: 0 },
+      { op: "f64.ne" },
+      {
+        op: "if",
+        blockType: { kind: "val", type: EXT },
+        then: nativeBuiltinFunctionOperands(tx, kernel).text(INVALID_DATE),
+        else: [...fn.params.map((_, index) => ({ op: "local.get", index }) as const), { op: "call", funcIdx: text! }],
+      },
+    ],
+  }),
+});
+
 /** The row of each Date contract. */
 export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = {
   "js.object.create-date": {
@@ -63,28 +85,8 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
   },
   "js.object.date-utc": libraryRow(DATE_UTC),
   "js.object.date-component": libraryRow(DATE_COMPONENT),
-  "js.object.date-to-string": {
-    signature: { params: [F64], results: [EXT] },
-    literals: [INVALID_DATE],
-    own: [libraryHelper(DATE_TEXT)],
-    body: ({ kernel }, tx, _helpers, [text]) => {
-      const time = { op: "local.get", index: 0 } as const;
-      return {
-        locals: [],
-        body: [
-          time,
-          time,
-          { op: "f64.ne" },
-          {
-            op: "if",
-            blockType: { kind: "val", type: EXT },
-            then: nativeBuiltinFunctionOperands(tx, kernel).text(INVALID_DATE),
-            else: [time, { op: "call", funcIdx: text! }],
-          },
-        ],
-      };
-    },
-  },
+  "js.object.date-to-string": textRow(DATE_TEXT),
+  "js.object.date-part-text": textRow(DATE_PART_TEXT),
   "js.object.date-iso-string": libraryRow(DATE_ISO_TEXT),
   "js.object.date-parse": {
     signature: { params: [EXT], results: [F64] },
