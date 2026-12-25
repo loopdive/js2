@@ -17,7 +17,12 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
-import { ownRegExpProtocol, regExpStart } from "./native-regexp-own-protocol.js";
+import {
+  ownRegExpMethodBody,
+  ownRegExpProtocol,
+  regExpStartBody,
+  regExpTestBody,
+} from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
@@ -216,11 +221,6 @@ import {
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
-import {
-  buildOwnRegExpMethod,
-  buildRegExpStart,
-  buildRegExpTestProbe,
-} from "../../../runtime/wasmgc/values/regexp-test-probe.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
@@ -697,32 +697,16 @@ const ROWS = {
   "js.object.try-regexp-test": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => {
-      const start = regExpStart(deps, tx, literalKey(tx, deps));
-      const { regexpMatch } = deps;
-      if (!start || !regexpMatch?.match) return { locals: [], body: [{ op: "i32.const", value: -1 }] };
-      return buildRegExpTestProbe({ ...start, match: regexpMatch.match.handle, indexed: regexpMatch.indexed });
-    },
+    body: (deps, tx) => regExpTestBody(deps, tx, literalKey(tx, deps)),
   },
   "js.object.regexp-start": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => {
-      const start = regExpStart(deps, tx, literalKey(tx, deps));
-      return start ? buildRegExpStart(start) : { locals: [], body: [{ op: "i32.const", value: -1 }] };
-    },
+    body: (deps, tx) => regExpStartBody(deps, tx, literalKey(tx, deps)),
   },
   "js.object.own-regexp-method": {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: (deps, tx) => {
-      const protocol = ownRegExpProtocol(deps, tx);
-      if (!protocol) return { locals: [], body: [{ op: "value.null" }] };
-      const singleton = nativeBuiltinFunctionSingletonBindings(tx, deps.kernel);
-      return buildOwnRegExpMethod(protocol, [
-        tx.physicalIndex(singleton(REGEXP_TEST_ID).singleton),
-        tx.physicalIndex(singleton(REGEXP_EXEC_ID).singleton),
-      ]);
-    },
+    body: ownRegExpMethodBody,
   },
   "js.object.regexp-adopt-matcher": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
