@@ -3,7 +3,7 @@
  *
  * Compares three strategies (#8054: every Wasm lane compiles on the Prepared whole-program path):
  *   1. Pure JS          — the def's JS baseline
- *   2. Wasm GC-native   — Prepared `standalone` (WasmGC, no host)
+ *   2. Wasm GC-native   — Prepared `standalone` (WasmGC, no host but the page of `dom/*`)
  *   3. Wasm linear      — Prepared `linear` (linear memory, no host)
  *
  * The `host-call` lane ended with the JS-host sunset (#8054); its history stays in `history.json`.

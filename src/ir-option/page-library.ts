@@ -3,7 +3,18 @@
  * (#9168) The page's objects as a program on the IR path sees them, in JavaScript that is compiled into the program.
  * `page-abi.ts` says what it sends to the page.
  */
-import { EXCHANGE_CALL, KEPT_TEXT, NEXT, OPERATIONS, SEND, TAG, TAGS, WINDOW } from "../shared/contracts/page-abi.js";
+import {
+  EXCHANGE_CALL,
+  KEPT_TEXT,
+  NEXT,
+  OPERATIONS,
+  REPLY,
+  SEND,
+  START,
+  TAG,
+  TAGS,
+  WINDOW,
+} from "../shared/contracts/page-abi.js";
 import {
   RUN_REALM_JOBS,
   TEXT_CALL_TYPES,
@@ -66,12 +77,9 @@ const BYTES = {
   send: `  else if (value instanceof ArrayBuffer) writeBytes(${TAG.buffer}, new Uint8Array(value));
   else if (value instanceof Uint8Array) writeBytes(${TAG.bytes}, value);
 `,
-  received: `    case ${TAG.bytes}: return readBytes(content);
-    case ${TAG.buffer}: return readBytes(content).buffer;
-`,
   fromPage: `  if (value instanceof ArrayBuffer || value instanceof Uint8Array) return value;
 `,
-  written: `  read().forEach((bytes, index) => {
+  written: `  read()?.forEach((bytes, index) => {
     if (bytes !== null) viewOf(args[index]).set(viewOf(bytes));
   });
 `,
@@ -83,13 +91,21 @@ function writeBytes(tag, bytes) {
   for (let index = 0; index < bytes.length; index++) ${EXCHANGE_CALL}(+bytes[index]);
 }
 
-function readBytes(length) {
+function readBytes(tag, length) {
   const bytes = new Uint8Array(length);
   for (let index = 0; index < length; index++) bytes[index] = ${EXCHANGE_CALL}(${NEXT});
-  return bytes;
+  return tag === ${TAG.buffer} ? bytes.buffer : bytes;
 }
 `,
 };
+
+/** A program that has no use for bytes may still meet some, as part of an event. `fromPage` refuses them. */
+const SKIPPED_BYTES = `
+function readBytes(tag, length) {
+  for (let index = 0; index < length; index++) ${EXCHANGE_CALL}(${NEXT});
+  return new Tagged(tag, null);
+}
+`;
 
 /** How the program's side of `page-abi.ts` sends values and reads them. Nothing here runs code of the program. */
 const LINE = (parts: ReadonlySet<LibraryPart>): string => `
@@ -101,7 +117,11 @@ class Tagged {
   constructor(tag, content) { this.tag = tag; this.content = content; }
 }
 
+/** The numbers of the texts that the page has read. */
 const sentTexts = new Map();
+/** The texts of the current request that get a number once the page has read them, each before its number. */
+let newTexts = [];
+let textCount = 0;
 const receivedTexts = [];
 
 function writeHead(tag, content) {
@@ -111,16 +131,20 @@ function writeHead(tag, content) {
 function writeText(text) {
   const known = sentTexts.get(text);
   if (known !== undefined) return writeHead(${TAG.knownText}, known);
-  const isKept = text.length <= ${KEPT_TEXT.longest} && sentTexts.size < ${KEPT_TEXT.most};
-  if (isKept) sentTexts.set(text, sentTexts.size);
-  writeHead(isKept ? ${TAG.keptText} : ${TAG.text}, text.length);
+  if (text.length <= ${KEPT_TEXT.longest} && textCount < ${KEPT_TEXT.most}) {
+    newTexts.push(text, textCount);
+    writeHead(${TAG.keptText}, textCount++);
+    ${EXCHANGE_CALL}(+text.length);
+  } else writeHead(${TAG.text}, text.length);
   for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
 }
 
 function writeNumber(number) {
   if (number !== number) return writeHead(${TAG.NaN}, 0);
-  writeHead(${TAG.number}, 0);
-  ${EXCHANGE_CALL}(+number);
+  const isNegative = number < 0 || 1 / number < 0;
+  writeHead(isNegative ? ${TAG.negative} : ${TAG.number}, 0);
+  const size = isNegative ? -number : number;
+  ${EXCHANGE_CALL}(+size);
 }
 
 function writeList(list) {
@@ -143,14 +167,14 @@ ${parts.has("bytes") ? BYTES.send : ""}  else if (value instanceof Tagged) {
 }
 
 function readText(length) {
-  const text = ${TEXT_CALLS.create}(length);
+  const text = ${TEXT_CALLS.create}(+length);
   for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));
   return text;
 }
 
-function readKeptText(length) {
-  const text = readText(length);
-  receivedTexts.push(text);
+function readKeptText(number) {
+  const text = readText(${EXCHANGE_CALL}(${NEXT}));
+  receivedTexts[number] = text;
   return text;
 }
 
@@ -181,10 +205,13 @@ function valueFrom(head) {
     case ${TAG.method}: return new Tagged(tag, [content, read()]);
     case ${TAG.promise}:
     case ${TAG.function}: return new Tagged(tag, content);
-${parts.has("bytes") ? BYTES.received : ""}    default: return new Tagged(tag, read());
+    case ${TAG.bytes}:
+    case ${TAG.buffer}: return readBytes(tag, content);
+    case ${TAG.error}:
+    case ${TAG.record}: return new Tagged(tag, read());
   }
 }
-${parts.has("bytes") ? BYTES.helpers : ""}`;
+${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
 
 export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
 class PageObject {
@@ -225,8 +252,8 @@ function numberOf(value) {
 
 /** \`value\` as \`write\` takes it. This may run code of the program, such as getters. */
 function toPage(value) {
-  if (typeof value === "bigint" || typeof value === "symbol")
-    throw new TypeError("The IR path does not hand this value to the page yet");
+  if (typeof value === "bigint") throw new TypeError("The IR path does not hand a BigInt to the page yet");
+  if (typeof value === "symbol") return null;
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
   if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
@@ -263,18 +290,29 @@ ${parts.has("promises") ? PROMISES : ""}    case ${TAG.record}: return recordOf(
 /** How many requests of the program are being answered. */
 let waiting = 0;
 
+/** What the next request says about the reply before it. */
+let lastReply = ${REPLY.none};
+
 const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
 
 /** Sends a request and reads the value of its reply, or throws it. */
 function exchange(operation, object, name, values) {
-  writeHead(operation, object);
+  if (newTexts.length > 0) newTexts = [];
+  ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
   writeText(name);
   for (let index = 0; index < values.length; index++) write(values[index]);
+  const texts = newTexts;
+  lastReply = ${REPLY.lost};
   waiting++;
   const head = ${EXCHANGE_CALL}(${SEND});
   waiting--;
-  if (head === ${TAG.thrown}) throw fromPage(read());
-  return valueFrom(head);
+  // The page may have called the program, whose requests are over.
+  lastReply = ${REPLY.lost};
+  for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+  const value = head === ${TAG.thrown} ? read() : valueFrom(head);
+  lastReply = ${REPLY.read};
+  if (head === ${TAG.thrown}) throw fromPage(value);
+  return value;
 }
 
 ${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}

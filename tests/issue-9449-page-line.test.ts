@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // (#9449) What crosses between a program and its page, number by number.
-import { beforeAll, describe, expect, it } from "vitest";
+import { JSDOM } from "jsdom";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { buildCompiledImports } from "../src/runtime.js";
 import { build, run, type Target } from "./helpers/web-page.js";
+
+// A compile keeps the worker busy for seconds; its reports need a turn.
+afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
 /** The names are of the page's interfaces, which is all that a program can call; the embedder's functions do their own. */
 const PROGRAM = `
@@ -51,6 +56,13 @@ const PROGRAM = `
     const back = page.echo(sent);
     return [back.join(), new Uint8Array(page.echo(sent.buffer)).join(), page.echo(sent.buffer).byteLength].join(" ");
   }
+  export function givenAway() {
+    try {
+      crypto.encrypt(new Uint8Array(3));
+    } catch (error) {
+      return error.name + ", " + page.echo("after");
+    }
+  }
   export function big() {
     try {
       page.echo([1, 2n]);
@@ -60,9 +72,27 @@ const PROGRAM = `
   }
 `;
 
+/** This one has no use for bytes, so its library cannot make any. */
+const PLAIN_PROGRAM = `
+  const paragraph = document.querySelector("p");
+  let seen = "";
+  paragraph.addEventListener("ping", (event) => {
+    try { seen = typeof event.detail; } catch (error) { seen = error.name; }
+  });
+  export const kind = () => seen;
+  export function texts(name) {
+    paragraph.setAttribute("a" + name, "one" + name);
+    return paragraph.getAttribute("a" + name) + paragraph.id;
+  }
+  export function deep(depth, name) {
+    return depth === 0 ? texts(name) : deep(depth - 1, name) + ".";
+  }
+`;
+
 const crypto = {
   getRandomValues: (value: unknown) => value,
   digest: (call: (value: unknown) => unknown, value: unknown) => call(value),
+  encrypt: (bytes: Uint8Array) => void structuredClone(bytes, { transfer: [bytes.buffer] }),
   decrypt: (number: number, text: string) => {
     throw new RangeError(`${number} ${text}`);
   },
@@ -98,4 +128,55 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
     expect(api.interrupted!()).toBe("RangeError: inside, after");
     expect(api.big!()).toBe("TypeError, after");
   });
+
+  it("throws in the program when the page gave the bytes away", () => {
+    expect(api.givenAway!()).toBe("TypeError, after");
+  });
+
+  describe("without bytes", () => {
+    let page: ReturnType<typeof run>;
+    beforeAll(async () => {
+      const result = await build(PLAIN_PROGRAM, target, { allowJs: true, fileName: "program.js" });
+      const dom = new JSDOM("<p id=x></p>");
+      page = run(result, {}, dom);
+    }, 120_000);
+
+    it("reads past bytes that it cannot take", () => {
+      const detail = { data: new Uint8Array([7, 1, 2]), name: "new" };
+      const { window } = page;
+      window.document.querySelector("p")!.dispatchEvent(new window.CustomEvent("ping", { detail }));
+      expect(page.api.kind!()).toBe("TypeError");
+      expect([page.api.texts!("n"), page.api.texts!("n")]).toEqual(["onenx", "onenx"]);
+    });
+
+    it("still agrees with its page after requests that ran out of stack", () => {
+      let failures = 0;
+      let [works, fails] = [1, 50_000];
+      while (fails - works > 1) {
+        const depth = (works + fails) >> 1;
+        try {
+          page.api.deep!(depth, depth);
+          works = depth;
+        } catch {
+          fails = depth;
+          failures++;
+        }
+        expect(page.api.texts!(depth)).toBe(`one${depth}x`);
+      }
+      expect(failures).toBeGreaterThan(3);
+    });
+  });
+
+  it("belongs to one instance", async () => {
+    const result = await build(PLAIN_PROGRAM, target, { allowJs: true, fileName: "program.js" });
+    const { document } = new JSDOM("<p></p>").window;
+    const imports = buildCompiledImports(result, {}, { domRoot: document });
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    const start = () => {
+      const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);
+      (instance.exports.__module_init as (() => void) | undefined)?.();
+    };
+    start();
+    expect(start).toThrow("Build imports for each instance");
+  }, 60_000);
 });

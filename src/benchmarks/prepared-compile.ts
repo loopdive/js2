@@ -6,7 +6,7 @@
  *
  * The Prepared path refuses `optimize` (no complete presentation contract for it yet) and `runtimeEvalProvider:
  * false`, so wasm-opt runs here on the emitted binary, and the eval provider stays at its default. The import check
- * runs on the final binary: a benchmark module needs no JS host.
+ * runs on the final binary: a benchmark module needs no JS host, except for its page (`usesPage`).
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { compileMulti as compileProject } from "../index.js";

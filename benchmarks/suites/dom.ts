@@ -8,8 +8,8 @@ import { mockDocument, type MockElement } from "../page.js";
  * through the one import of the IR path (#9449).
  *
  * Note: These benchmarks use mock DOM objects since Node.js has no real DOM.
- * The mock overhead is constant across strategies, so relative performance
- * is still meaningful for measuring boundary-crossing cost.
+ * All lanes use the same ones. The JavaScript lane calls them without any
+ * boundary, and only a Wasm lane keeps each element it has seen (`PageHost`).
  */
 
 // ---------------------------------------------------------------------------

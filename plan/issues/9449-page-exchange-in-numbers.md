@@ -27,7 +27,8 @@ program on the IR path reaches its page, on both backends, so the rows can run. 
 1. `page-abi.ts`: a request is a list of numbers. A value starts with one number that holds its tag and a count or the
    number of an object, a function or a known text. The first number of a request holds the operation and the object.
    `NaN` ends a request and answers the first number of the reply; `-1` asks for the next one. A short text crosses
-   once, and later only its number does (4,096 at most in each direction).
+   once, and later only its number does (4,096 at most in each direction). A lower number starts a request and drops
+   what a request that ran out of stack left behind.
 2. The page's side of the line gets a module of its own, `src/runtime/page-line.ts`. `PageHost` keeps what is done on
    the page and no longer knows how a request arrives.
 3. The program's side is `LINE` in `page-library.ts`. `toPage` reads the program's values first, which may run its
@@ -44,17 +45,23 @@ Quality criterion: one reader and one writer on each side, no JSON, no second bu
 ## Result
 
 2026-12-25, the programs of `benchmarks/suites/dom.ts`, fastest of the last samples after 60 runs, milliseconds per run,
-Node 25.7.0, x64 cloud box (head c4fc0c1479 of PR 9189 -> this change; the lower of two rounds):
+Node 25.7.0, x64 cloud box (head c4fc0c1479 of PR 9189 -> this change):
 
 | row | calls of the page | WasmGC | linear memory |
 | --- | --- | --- | --- |
-| `dom/create-elements` | 2,001 | 14.0 -> 3.2 | 21.3 -> 4.7 |
-| `dom/set-attributes` | 6,000 | 48.1 -> 7.5 | 62.6 -> 15.5 |
-| `dom/read-attributes` | 3,000 | 21.6 -> 6.1 | 31.1 -> 6.8 |
-| `dom/modify-text` | 2,000 | 12.8 -> 3.1 | 17.6 -> 4.0 |
+| `dom/create-elements` | 2,001 | 14.0 -> 3.6 | 21.3 -> 6.2 |
+| `dom/set-attributes` | 6,000 | 48.1 -> 8.1 | 62.6 -> 9.8 |
+| `dom/read-attributes` | 3,000 | 21.6 -> 5.6 | 31.1 -> 5.6 |
+| `dom/modify-text` | 2,000 | 12.8 -> 3.2 | 17.6 -> 4.2 |
 
-A call of the page costs 1.3 to 2.6 microseconds instead of 7 to 11. The JavaScript lane takes 0.05 to 0.13 ms, because
+A call of the page costs 1.4 to 3.1 microseconds instead of 6 to 11. The JavaScript lane takes 0.05 to 0.13 ms, because
 it calls the mock objects without any boundary, so these rows stay far behind V8. In a profile the rest is spread over
 the program's dynamic calls, the host's object tables and the garbage collector.
+
+A review with fresh context broke the first version in four ways: bytes in a program without a use for them, a request
+that ran out of stack, a second instance on the same imports, and bytes that the page gave away. In the first three, the
+two sides then counted their texts differently. Texts now cross with their number, and the sender uses it only once it
+knows that the other side read the text. A second instance on the same imports is refused with a message; callbacks
+never worked for it.
 
 `tests/dom-containment.test.ts` fails in four cases with and without this change.

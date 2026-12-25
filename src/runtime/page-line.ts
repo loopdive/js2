@@ -6,31 +6,50 @@ import {
   OPERATIONS,
   type PageReply,
   type PageRequest,
+  REPLY,
+  START,
   TAG,
   TAGS,
   type Wire,
 } from "../shared/contracts/page-abi.js";
 
+const disagree = (): never => {
+  throw new Error("The page and the program disagree about what crossed between them");
+};
+
 /** Collects the numbers of a request, has it answered, and hands out those of the reply. */
 export function pageExchange(answer: (request: PageRequest) => PageReply): (number: number) => number {
   const read = requestReader();
-  const write = replyWriter();
+  const writer = replyWriter();
   let request: number[] = [];
   let reply: readonly number[] = [];
   let position = 0;
-  return (number) => {
-    if (number === NEXT && request.length === 0) return reply[position++]!;
-    if (!Number.isNaN(number)) return request.push(number);
-    const complete = request;
+  let isStarted = false;
+  const send = (): number => {
+    const head = START - request[0]!;
+    const tag = head % TAGS;
+    const lastReply = Math.floor(tag / OPERATIONS.length);
+    if (lastReply === REPLY.none && isStarted)
+      throw new Error("Another instance uses these imports already. Build imports for each instance");
+    isStarted = true;
+    writer.settle(lastReply === REPLY.read);
+    const operation = OPERATIONS[tag % OPERATIONS.length]!;
     // The page may call the program, which sends requests of its own, before there is an answer.
-    request = [];
-    reply = write(answer(read(complete)));
+    reply = writer.write(answer([operation, Math.floor(head / TAGS), ...read(request)] as unknown as PageRequest));
     position = 1;
     return reply[0]!;
   };
+  return (number) => {
+    if (number >= 0) return request.push(number);
+    if (number === NEXT) return position < reply.length ? reply[position++]! : disagree();
+    if (Number.isNaN(number)) return send();
+    request = [number];
+    return 0;
+  };
 }
 
-function requestReader(): (numbers: readonly number[]) => PageRequest {
+/** Reads the values that follow the first number of a request. */
+function requestReader(): (numbers: readonly number[]) => Wire[] {
   const texts: string[] = [];
   let numbers: readonly number[] = [];
   let at = 0;
@@ -48,6 +67,8 @@ function requestReader(): (numbers: readonly number[]) => PageRequest {
   /** The value whose first number is `tag + TAGS * content`. */
   function valueFrom(tag: number, content: number): Wire {
     switch (tag) {
+      case TAG.undefined:
+        return undefined;
       case TAG.null:
         return null;
       case TAG.false:
@@ -58,12 +79,14 @@ function requestReader(): (numbers: readonly number[]) => PageRequest {
         return NaN;
       case TAG.number:
         return numbers[at++]!;
+      case TAG.negative:
+        return -numbers[at++]!;
       case TAG.text:
         return text(content);
       case TAG.keptText:
-        return (texts[texts.length] = text(content));
+        return (texts[content] = text(numbers[at++]!));
       case TAG.knownText:
-        return texts[content]!;
+        return texts[content] ?? disagree();
       case TAG.list:
         return list(content);
       case TAG.object:
@@ -82,7 +105,7 @@ function requestReader(): (numbers: readonly number[]) => PageRequest {
         return { r: Object.fromEntries(pairs) as Record<string, Wire> };
       }
     }
-    return undefined;
+    return disagree();
   }
   function value(): Wire {
     const head = numbers[at++]!;
@@ -90,16 +113,23 @@ function requestReader(): (numbers: readonly number[]) => PageRequest {
   }
   return (request) => {
     numbers = request;
-    const head = numbers[0]!;
     at = 1;
-    const parts: Wire[] = [OPERATIONS[head % TAGS]!, Math.floor(head / TAGS)];
-    while (at < numbers.length) parts.push(value());
-    return parts as unknown as PageRequest;
+    const values: Wire[] = [];
+    while (at < numbers.length) values.push(value());
+    return values;
   };
 }
 
-function replyWriter(): (reply: PageReply) => number[] {
+interface ReplyWriter {
+  write(reply: PageReply): number[];
+  /** Says whether the program read the last reply, and with it the new texts. */
+  settle(isRead: boolean): void;
+}
+
+function replyWriter(): ReplyWriter {
   const texts = new Map<string, number>();
+  let newTexts: [text: string, number: number][] = [];
+  let textCount = 0;
   let numbers: number[] = [];
   const head = (tag: number, content: number): number => numbers.push(TAGS * content + tag);
   const text = (value: string): void => {
@@ -108,9 +138,11 @@ function replyWriter(): (reply: PageReply) => number[] {
       head(TAG.knownText, known);
       return;
     }
-    const isKept = value.length <= KEPT_TEXT.longest && texts.size < KEPT_TEXT.most;
-    if (isKept) texts.set(value, texts.size);
-    head(isKept ? TAG.keptText : TAG.text, value.length);
+    if (value.length <= KEPT_TEXT.longest && textCount < KEPT_TEXT.most) {
+      newTexts.push([value, textCount]);
+      head(TAG.keptText, textCount++);
+      numbers.push(value.length);
+    } else head(TAG.text, value.length);
     for (let index = 0; index < value.length; index++) numbers.push(value.charCodeAt(index));
   };
   const list = (values: readonly Wire[]): void => {
@@ -146,15 +178,21 @@ function replyWriter(): (reply: PageReply) => number[] {
       list(Object.entries(wire.r).flat());
     } else list(wire as readonly Wire[]);
   }
-  return (reply) => {
+  const write = (reply: PageReply): number[] => {
     numbers = [];
     if ("error" in reply) {
       head(TAG.thrown, 0);
       value(reply.error);
     } else {
       value(reply.value);
-      if (reply.written) list(reply.written);
+      if ("written" in reply) value(reply.written);
     }
     return numbers;
   };
+  const settle = (isRead: boolean): void => {
+    if (newTexts.length === 0) return;
+    if (isRead) for (const [text, number] of newTexts) texts.set(text, number);
+    newTexts = [];
+  };
+  return { write, settle };
 }

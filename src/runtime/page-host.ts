@@ -17,7 +17,7 @@ import type { ImportIntent } from "../index.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
 import { pageExchange } from "./page-line.js";
-import { type Holder, isBytes, isError, isHolder, isList, isRecord, tagOf } from "./page-values.js";
+import { copyOfBytes, type Holder, isBytes, isError, isHolder, isList, isRecord, tagOf } from "./page-values.js";
 import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
@@ -202,7 +202,8 @@ export class PageHost {
     const value = this.toProgram(
       operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
     );
-    return { value, written: args.map((arg) => (isHolder(arg) && isBytes(arg) ? { b: arg } : null)) };
+    const written = args.map((arg) => (isHolder(arg) && isBytes(arg) ? { b: copyOfBytes(arg) } : null));
+    return { value, written: written.some((bytes) => bytes !== null) ? written : undefined };
   }
 
   /** Says how the call that the page is making ends. */
@@ -262,7 +263,7 @@ export class PageHost {
     if (!isHolder(value))
       return typeof value === "bigint" || typeof value === "symbol" ? String(value) : (value as Wire);
     if (isList(value)) return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
-    if (isBytes(value)) return { b: value };
+    if (isBytes(value)) return { b: copyOfBytes(value) };
     if (isError(value)) return { e: [String(value.name), String(value.message), tagOf(value) === "DOMException"] };
     if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
     if (!this.numbers.has(value) && isRecord(value))

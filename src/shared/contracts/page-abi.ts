@@ -4,14 +4,18 @@
  * the page's `runtime/page-host.ts`.
  *
  * All goes through one function of the host that takes and answers a number, so it works on every backend and while the
- * program starts. The program hands over the numbers of a request one by one and then {@link SEND}, which answers the
- * first number of the reply. {@link NEXT} in place of a request asks for the next one, as long as something is missing.
+ * program starts. The program hands over the numbers of a request one by one, ends it with {@link SEND}, which answers
+ * the first number of the reply, and asks with {@link NEXT} for each further one.
  *
  * In both directions a value starts with one number, its {@link TAG} plus {@link TAGS} times a count or the number of
- * something, and what the tag says follows. A request starts likewise with its operation, a position in
- * {@link OPERATIONS}, and the object that it is about. The name of a member and the values follow. A reply is its value, and for a call the
- * bytes the page wrote into. A short text gets a number when it crosses first, counted for each direction, and later
- * only that number crosses.
+ * something, and what the tag says follows. No number of a value in a request is negative, so a negative one starts a
+ * request: {@link START} minus the same sum of the object that it is about and its operation, a position in
+ * {@link OPERATIONS} to which one of {@link REPLY} adds as many positions as there are. The name of a member and the
+ * values follow. A reply is its value, and for a call the bytes the page wrote into.
+ *
+ * A request may stop halfway, when the program runs out of stack. The next one then starts afresh. That is also why a
+ * short text crosses with a number of its own, by which the sender names it later, but only once it knows that the
+ * other side read it: the program after the reply, the page when the next request says so ({@link REPLY}).
  */
 import { VALUE_BRIDGE_PREFIX } from "./value-bridge-abi.js";
 
@@ -28,6 +32,9 @@ export const NEXT = -1;
 /** Ends a request. No other number of a request is `NaN`. */
 export const SEND = NaN;
 
+/** The highest number that starts a request. */
+export const START = -2;
+
 /** More than there are tags or operations. */
 export const TAGS = 32;
 
@@ -37,11 +44,11 @@ export const TAG = {
   false: 2,
   true: 3,
   NaN: 4,
-  /** Any other number follows. */
+  /** Any other number follows; in a request it is not negative. */
   number: 5,
   /** How many code units follow. */
   text: 6,
-  /** The same for a text that gets the next number, see {@link KEPT_TEXT}. */
+  /** The number that a short text gets, see {@link KEPT_TEXT}. How many code units it has and these follow. */
   keptText: 7,
   /** The number of a kept text. */
   knownText: 8,
@@ -65,9 +72,11 @@ export const TAG = {
   record: 17,
   /** The value follows that the reply throws. */
   thrown: 18,
+  /** In a request: a number below zero, or -0, whose opposite follows. */
+  negative: 19,
 } as const;
 
-/** Which texts are kept, and how many of them in each direction. */
+/** Which texts get a number, and how many numbers there are in each direction. */
 export const KEPT_TEXT = { longest: 40, most: 4096 } as const;
 
 /** The capability `page@1` as an embedder provides it. */
@@ -114,6 +123,9 @@ export const OPERATIONS = [
   "answer",
   "throw",
 ] as const;
+
+/** What became of the reply before a request: there was none, the program read it, or it stopped before the end. */
+export const REPLY = { none: 0, read: 1, lost: 2 } as const;
 
 /** `object` is 0 and `member` is empty where they say nothing. */
 export type PageRequest =

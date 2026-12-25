@@ -25,4 +25,8 @@ export const isError = (value: Holder): boolean => ERRORS.has(tagOf(value));
 
 export const isBytes = (value: Holder): value is ArrayBuffer | Uint8Array => BYTES.has(tagOf(value));
 
+/** The bytes as they are now. Throws where the page gave them away, as a transfer to a worker does. */
+export const copyOfBytes = (bytes: ArrayBuffer | Uint8Array): ArrayBuffer | Uint8Array =>
+  ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0);
+
 export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
