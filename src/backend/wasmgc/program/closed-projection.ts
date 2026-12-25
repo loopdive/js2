@@ -11,15 +11,17 @@ export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
   readonly javaScriptExports?: ReadonlySet<string>;
 };
 
-/** No external producer or consumer can retain an instance of a projected GC type. (#8773) The exports only JavaScript
- * reads do not count: it sees every reference of the module alike. */
+/**
+ * No outside code can hand the module an instance of a projected GC type. An exported variable (#9514) only shows what
+ * it holds: a binding of a module is read-only for its importers, and JavaScript sees every reference of the module
+ * alike. For the same reason the functions and tags only JavaScript uses do not count (#8773).
+ */
 export function closedScalarInterface(mod: JavaScriptReadModule) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
   for (const { name, desc } of mod.exports) {
-    if (desc.kind === "memory" || mod.javaScriptExports?.has(name)) continue;
-    if (desc.kind === "global" && isScalar(mod.globals[desc.index]!.type)) continue;
+    if (desc.kind === "memory" || desc.kind === "global" || mod.javaScriptExports?.has(name)) continue;
     if (desc.kind !== "func") return;
     const type = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
     const d = flat[type]!.definition;
