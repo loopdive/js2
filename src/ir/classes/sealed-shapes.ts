@@ -7,6 +7,7 @@
  * The header is its own class, the parent of all the others: it answers "is this a sealed instance" and "what is its
  * prototype" for a receiver whose constructor is not known. (#9151) Between the two are the classes of `sealed-families.ts`.
  */
+import { ts } from "../../ts-api.js";
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irClassTypeRef } from "../abi-bindings.js";
 import {
@@ -183,8 +184,9 @@ export function sealedShapes(
       (family, ordinal) => [family, createDerivedIrClassId({ parentId, role: "sealed-family", ordinal })] as const,
     ),
     ...constructors.map((maker) => {
-      const { ordinal } = maker;
-      return [maker, createDerivedIrClassId({ parentId: unitOf(maker), role: "sealed-instance", ordinal })] as const;
+      const { ordinal, layout } = maker;
+      const role = ts.isObjectLiteralExpression(layout.declaration) ? "sealed-literal" : "sealed-instance";
+      return [maker, createDerivedIrClassId({ parentId: unitOf(maker), role, ordinal })] as const;
     }),
   ]);
   const familyOf = (makers: readonly SealedConstructor[]): SealedFamily | undefined =>

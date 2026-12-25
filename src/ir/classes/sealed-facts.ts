@@ -64,6 +64,8 @@ export interface SealedArrays {
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
+  /** (#9433) The object literals that make a struct. */
+  readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
   readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
@@ -102,9 +104,16 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       isOnly(known.expression(node.expression), flow.madeWith(instance, "function"));
     return isDirect ? instance : undefined;
   };
-  const madeOtherwise = new Set(
-    places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
-  );
+  /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
+  const literalAt = (node: ts.ObjectLiteralExpression): AbstractObject | undefined => {
+    const made = known.expression(node);
+    const [object] = objectsOf(made);
+    return isOnly(made, object) ? object : undefined;
+  };
+  const madeOtherwise = new Set([
+    ...places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
+    ...places.literals.flatMap((node) => (literalAt(node) ? [] : objectsOf(known.expression(node)))),
+  ]);
   const uses = generalUses(source, known);
   const receivesObject = (fn: ts.Node): boolean => {
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
@@ -175,7 +184,15 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     };
   };
 
-  const viewIn = (context: Context | undefined, { accesses, constructions, calls, addends }: Places): SealedView => {
+  const makerAt = (node: ts.ObjectLiteralExpression): SealedConstructor | undefined => {
+    const object = literalAt(node);
+    return object && constructors.of(object);
+  };
+
+  const viewIn = (
+    context: Context | undefined,
+    { accesses, constructions, literals, calls, addends }: Places,
+  ): SealedView => {
     const here =
       <K, V>(get: (of: K) => V) =>
       (of: K): V =>
@@ -184,6 +201,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     return {
       accesses: found(accesses, here(accessAt)),
       constructions: found(constructions, here(constructionAt)),
+      literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
       arrays: {

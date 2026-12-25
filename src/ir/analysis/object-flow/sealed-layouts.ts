@@ -8,7 +8,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, isIndexName } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
 
@@ -31,7 +31,7 @@ export interface Field {
 }
 
 export interface SealedLayout {
-  /** The constructor function or the class. */
+  /** The constructor function, the class or the object literal. */
   readonly declaration: ts.Node;
   readonly name: string;
   /** In the order of the stores. */
@@ -47,7 +47,7 @@ export interface Refusal {
 export interface SealedLayouts {
   /** One for each kind of object; a function that a helper makes once per call can have several. */
   readonly all: readonly (SealedLayout | Refusal)[];
-  /** The same, by what stands for the instances of a constructor. */
+  /** The same, by what stands for the instances of a constructor, and that of each plain object literal. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
@@ -93,6 +93,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   const { flow } = known;
   const layouts = new Map<AbstractObject, SealedLayout | Refusal>();
   const instances = instancesOf(flow);
+  const literals = literalsOf(flow);
 
   const layout = (object: AbstractObject): SealedLayout | undefined => {
     const found = layouts.get(object);
@@ -117,7 +118,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
 
   // The types refer to each other's layouts, so each layout exists before its fields.
   const pending: (() => void)[] = [];
-  for (const object of instances) {
+  for (const object of [...instances, ...literals]) {
     const { name } = object;
     const declaration = object.origin.at as ts.Node;
     const refused = refusalOf(object);
@@ -144,7 +145,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     return isDeclared ? fn : undefined;
   };
   return {
-    all: [...layouts.values()],
+    all: instances.map((instance) => layouts.get(instance)!),
     ofInstance: layouts,
     target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
     functionOf,
@@ -176,6 +177,22 @@ export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside
 
 const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter((object) => flow.madeWith(object, "instance") === object);
+
+/** The objects of literals that name their properties and give each a value, once. */
+const literalsOf = (flow: ProgramFlow): AbstractObject[] =>
+  [...flow.objects()].filter(({ origin: { at } }) => typeof at !== "string" && isPlainLiteral(at));
+
+function isPlainLiteral(node: ts.Node): node is ts.ObjectLiteralExpression {
+  if (!api.isObjectLiteralExpression(node)) return false;
+  const names = node.properties.map((property) => {
+    const isValue = api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property);
+    const { name } = property;
+    return isValue && name && (api.isIdentifier(name) || api.isStringLiteral(name)) ? name.text : undefined;
+  });
+  const isPlainName = (name: string | undefined): boolean =>
+    name !== undefined && name !== "__proto__" && !isIndexName(name);
+  return names.every(isPlainName) && new Set(names).size === names.length;
+}
 
 function nullableOf({ types, open }: Known): Nullable {
   if (open) return "both";

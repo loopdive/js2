@@ -11,12 +11,12 @@ import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 
-/** A constructor function whose instances are structs. */
+/** A constructor function whose instances are structs, or (#9433) an object literal whose objects are. */
 export interface SealedConstructor {
   readonly layout: SealedLayout;
   /** The call of a helper that made the function, where it is told apart from the others with its text. */
   readonly context: Context | undefined;
-  /** The same as a number. */
+  /** Tells apart the constructors of one text, and the literals of the program. */
   readonly ordinal: number;
   /** Whether every instance inherits from the same object. */
   readonly hasOnePrototype: boolean;
@@ -37,10 +37,13 @@ export class SealedConstructors {
     const { flow } = known;
     const ordinals = new Map<unknown, number>();
     for (const [instance, layout] of layouts.ofInstance) {
-      if (!("fields" in layout) || !canBeStruct(instance) || !isPlainConstructor(instance, known)) continue;
-      const ordinal = ordinals.get(layout.declaration) ?? 0;
-      ordinals.set(layout.declaration, ordinal + 1);
-      const { context } = flow.madeWith(instance, "function")!.origin;
+      if (!("fields" in layout) || !canBeStruct(instance)) continue;
+      const isOfLiteral = api.isObjectLiteralExpression(layout.declaration);
+      if (isOfLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known)) continue;
+      const text = isOfLiteral ? "literal" : layout.declaration;
+      const ordinal = ordinals.get(text) ?? 0;
+      ordinals.set(text, ordinal + 1);
+      const { context } = (flow.madeWith(instance, "function") ?? instance).origin;
       const hasOne = hasOnePrototype(instance, known);
       const maker = { layout, context, ordinal, hasOnePrototype: hasOne, keptKeys: new Set<string>() };
       this.#byInstance.set(instance, maker);
@@ -84,22 +87,27 @@ function isPlainConstructor(instance: AbstractObject, { flow }: KnownTypes): boo
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
   const isObject = !given.open && [...given.types].every((type) => typeof type !== "string");
-  const runsCode = (above: AbstractObject): boolean =>
+  return isObject && !inheritsCode(instance);
+}
+
+/** Whether the object or one of its prototypes has an accessor. */
+const inheritsCode = (instance: AbstractObject): boolean =>
+  [...instance.chain()].some((above) =>
     (["get", "set"] as const).some((accessor) => {
       const { types, open } = above.accessors(accessor);
       return types.size > 0 || open !== undefined;
-    });
-  return isObject && ![...instance.chain()].some(runsCode);
-}
+    }),
+  );
 
 /** Whether every object of the constructor inherits from the same one. */
 function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {
   const [above, ...others] = instance.prototypes.types;
+  const maker = flow.madeWith(instance, "function");
   return (
     typeof above === "object" &&
     others.length === 0 &&
     above.origin.isOnlyOne() &&
-    flow.madeWith(instance, "function")!.origin.isOnlyOne()
+    (maker === undefined || maker.origin.isOnlyOne())
   );
 }
 

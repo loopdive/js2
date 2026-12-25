@@ -12,6 +12,7 @@ export const isAccess = (node: ts.Node): node is Access =>
 export interface Places {
   readonly accesses: readonly Access[];
   readonly constructions: readonly ts.NewExpression[];
+  readonly literals: readonly ts.ObjectLiteralExpression[];
   readonly calls: readonly ts.CallExpression[];
   /** The operands of `+`. */
   readonly addends: readonly ts.Expression[];
@@ -22,12 +23,14 @@ export interface Places {
 export function placesIn(code: ts.Node): Places {
   const accesses: Access[] = [];
   const constructions: ts.NewExpression[] = [];
+  const literals: ts.ObjectLiteralExpression[] = [];
   const calls: ts.CallExpression[] = [];
   const addends: ts.Expression[] = [];
   const newTargets = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
     if (isAccess(node)) accesses.push(node);
     else if (api.isNewExpression(node)) constructions.push(node);
+    else if (api.isObjectLiteralExpression(node)) literals.push(node);
     else if (api.isCallExpression(node)) calls.push(node);
     else if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.PlusToken)
       addends.push(node.left, node.right);
@@ -36,5 +39,5 @@ export function placesIn(code: ts.Node): Places {
     api.forEachChild(node, visit);
   };
   visit(code);
-  return { accesses, constructions, calls, addends, newTargets };
+  return { accesses, constructions, literals, calls, addends, newTargets };
 }

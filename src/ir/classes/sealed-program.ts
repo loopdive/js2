@@ -119,7 +119,13 @@ export function prepareSealedProgram(
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
-  const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;
+  /** The unit of the constructor, or the one around the literal. */
+  const unitOf = ({ layout: { declaration } }: SealedConstructor): IrUnitId => {
+    const unit = api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node));
+    return unit
+      ? identity.unitIdByDeclaration.get(unit)!
+      : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
+  };
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -206,9 +212,9 @@ function bodyIdentities(
 /** Adds the global among the `var`s of the constructor's source, whose module-init owns it. */
 function addHome(
   unitId: IrUnitId,
-  { ordinal }: SealedConstructor,
+  { ordinal, layout }: SealedConstructor,
   key: string,
-  identity: Pick<IrPlanningIdentityContext, "unitByUnitId" | "declarationByUnitId">,
+  identity: Pick<IrPlanningIdentityContext, "unitByUnitId">,
   { startup, globalById }: SealedProgramStorage,
 ): IrGlobalRef | undefined {
   const unit = identity.unitByUnitId.get(unitId);
@@ -216,10 +222,10 @@ function addHome(
   const plan = startup[row];
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
   const name = `${unit.displayName}.${key}`;
-  const role = `sealed:${key}`;
+  const role = `sealed${api.isObjectLiteralExpression(layout.declaration) ? "-literal" : ""}:${key}`;
   const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
   const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type: irDynamic(), mutable: true });
-  const { pos, end } = identity.declarationByUnitId.get(unit.id)!;
+  const { pos, end } = layout.declaration;
   const binding: IrModuleInitPlan["bindings"][number] = {
     declarationOrdinal: plan.bindings.length,
     names: [name],

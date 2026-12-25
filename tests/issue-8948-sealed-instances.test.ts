@@ -275,7 +275,7 @@ function test() {
   });
 
   it("ends the program where a receiver is not what the analysis says", async () => {
-    const program = `${POINT} function get(o) { return o.x; } function test() { var o = { x: "wrong" }; return get(new P(1, 2)) + get(o); }`;
+    const program = `${POINT} function get(o) { return o.x; } function test() { var o = { ["x"]: "wrong" }; return get(new P(1, 2)) + get(o); }`;
     const failure = await run(program, "wrong").catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(WebAssembly.RuntimeError);
     expect((failure as Error).stack).toContain("__js_value_unsupported");

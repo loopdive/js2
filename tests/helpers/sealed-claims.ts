@@ -234,6 +234,18 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       }
       return value;
     },
+    /** (#9433) What an object literal makes. */
+    literal(index: number, value: object, context?: Context): object {
+      for (const { literals } of viewsAt(nodes[index]!, context)) {
+        const maker = literals.get(nodes[index]!);
+        if (!maker) continue;
+        made.set(value, maker);
+        isDone.add(value);
+        checkFields(value, maker, true);
+        if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(value));
+      }
+      return value;
+    },
     constructing(index: number): void {
       running.push(nodes[index]!);
     },
@@ -276,6 +288,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver");
     } else if (ts.isNewExpression(node))
       mark(node, node, "constructed", `__check.constructing(${nodes.length}),${callingAt(node)}`);
+    else if (ts.isObjectLiteralExpression(node) && views.some(({ literals }) => literals.has(node)))
+      mark(node, node, "literal");
     else if (ts.isCallExpression(node) && (hasContext.has(node) || views.some(({ calls }) => calls.has(node))))
       mark(node, node, "returned", callingAt(node));
     else if (isConstructor(node)) {
@@ -316,6 +330,9 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const direct = [
     ...new Set(views.flatMap(({ calls }) => [...calls.keys()]).map(({ expression }) => expression.getText())),
   ].sort();
-  const structs = facts.constructors.map(({ layout }) => layout.name).sort();
+  const structs = facts.constructors.flatMap(({ layout: { declaration, name } }) =>
+    ts.isObjectLiteralExpression(declaration) ? [] : [name],
+  );
+  structs.sort();
   return { structs, objects: made.size, accesses: met, keptKeys, direct, calls: called, wrong: [...wrong], thrown };
 }

@@ -53,7 +53,7 @@ function hasInnerPattern(pattern: ts.Expression): boolean {
 
 export interface GeneralUses {
   has(object: AbstractObject): boolean;
-  /** Whether it is an instance that `+` converts, which `has` does not count. */
+  /** Whether it is an instance or the object of a literal that `+` converts, which `has` does not count. */
   isAddend(object: AbstractObject): boolean;
 }
 
@@ -67,6 +67,10 @@ export function generalUses(source: ts.SourceFile, known: KnownTypes): GeneralUs
     isAddend: (object) => addends.has(object),
   };
 }
+
+/** Whether the object is of a kind that `sealed-layouts.ts` looks at. */
+const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean =>
+  ["instance", "literal"].some((role) => flow.madeWith(object, role) === object);
 
 class Uses {
   readonly found = new Set<AbstractObject>();
@@ -83,14 +87,15 @@ class Uses {
     if (node) this.#add(this.known.expression(node));
   }
 
-  /** Uses that show in the objects and not in the code: a prototype, a settled value and a conversion. */
+  /** Uses that show in the objects and not in the code: a prototype, a settled value, an iteration and a conversion. */
   ofObjects(): void {
     const { flow } = this.known;
     for (const object of flow.objects()) {
       this.#add(object.prototypes);
       if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
     }
-    this.#add(only(...flow.conversions.reached((object) => flow.madeWith(object, "instance") === object)));
+    this.#add(flow.iterators);
+    this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
   }
 
   readonly visit = (node: ts.Node): void => {

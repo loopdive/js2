@@ -11,13 +11,21 @@ import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, lowerArrayCall, makeProvenArray, ProvenArrayMember } from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import { kept, type MemberSite, namedKey, prototypeSlot, type SealedHomes, SealedMember } from "./sealed-members.js";
-import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
+import {
+  BOOLEAN,
+  slotOf,
+  type SealedShape,
+  type SealedShapes,
+  type SealedSlot,
+  type SlotStorage,
+} from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
@@ -59,27 +67,40 @@ export const constructedBy = (
       )
     : instance;
 
-/** `new F(…)`: the instance before the constructor's body runs on it. `readPrototype` is the [[Get]] of F.prototype. */
+/** What slots hold from the start, by field. */
+type Contents = ReadonlyMap<string, IrValueId>;
+
+/**
+ * `new F(…)`: the instance before the constructor's body runs on it. `readPrototype` is the [[Get]] of F.prototype. Or
+ * (#9433) the object of a literal, with the contents that it is `given`.
+ */
 export function allocateSealedInstance(
   builder: IrFunctionBuilder,
-  site: SealedConstructionSite,
+  site: SealedShape & Pick<SealedConstructionSite, "prototypeHome">,
   readPrototype: () => IrValueId,
+  given: Contents = new Map(),
 ): IrValueId {
   const { shape, slots, prototypeHome } = site;
-  if (!prototypeHome) return firstInstance(builder, site, readPrototype());
-  if (![...slots.values()].some(({ field }) => field.isInherited))
-    return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype));
+  if (!prototypeHome) return firstInstance(builder, site, readPrototype(), given);
+  if (![...slots].some(([key, { field }]) => field.isInherited && !given.has(key)))
+    return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype), given);
   const make = () => firstInstance(builder, site, readPrototype());
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
-  const contents = shape.fields.map(({ name, type }) => builder.emitClassGet(model, name, type));
+  const own = new Map([...given].map(([key, content]) => [slotOf(key), content]));
+  const contents = shape.fields.map(({ name, type }) => own.get(name) ?? builder.emitClassGet(model, name, type));
   return builder.emitBox(builder.emitClassNew(shape, contents), irDynamic());
 }
 
 /** An instance with what it finds on `prototype`. */
-function firstInstance(builder: IrFunctionBuilder, { shape, slots }: SealedShape, prototype: IrValueId): IrValueId {
+function firstInstance(
+  builder: IrFunctionBuilder,
+  { shape, slots }: SealedShape,
+  prototype: IrValueId,
+  given: Contents = new Map(),
+): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
-  const contents = [...slots.values()].map((slot) => initialContent(builder, slot, inherited));
+  const contents = [...slots].map(([key, slot]) => given.get(key) ?? initialContent(builder, slot, inherited));
   return builder.emitBox(
     builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents]),
     irDynamic(),
@@ -93,6 +114,12 @@ export interface SealedSites {
   member(access: ts.Node): MemberSite | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
+  /** (#9433) The object that the literal makes, where it is a struct. `lower` gives the value of a property. */
+  literal(
+    expr: ts.ObjectLiteralExpression,
+    builder: IrFunctionBuilder,
+    lower: (value: ts.Expression) => IrValueId,
+  ): IrValueId | undefined;
   /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
   primitiveOf(expr: ts.Expression): Primitive | undefined;
   /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
@@ -157,6 +184,20 @@ export function sealedSites(
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       return array && makeProvenArray(builder, expr, array, shapes, source);
+    },
+    literal(expr, builder, lower) {
+      const maker = facts.literals.get(expr);
+      if (!maker) return undefined;
+      const shape = shapes.of.get(maker)!;
+      const values = expr.properties.map((property): [string, IrValueId] => {
+        const { name, initializer = name } = property as ts.PropertyAssignment;
+        return [(name as ts.Identifier).text, lower(initializer as ts.Expression)];
+      });
+      const given = new Map(
+        values.map(([key, value]) => [key, intoContent(builder, value, shape.slots.get(key)!.storage)]),
+      );
+      const site = { ...shape, prototypeHome: homes.prototype(maker) };
+      return allocateSealedInstance(builder, site, () => literalPrototype(builder), given);
     },
     constantOf: facts.constantOf,
     numericOf(expr) {

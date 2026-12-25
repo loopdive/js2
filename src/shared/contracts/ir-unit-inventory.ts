@@ -19,6 +19,8 @@ export type IrSyntheticClassRole =
   | `compiler-class:${CompilerSourceProducer}:${string}`
   /** (#8948) The struct of a sealed constructor's instances, and the header all of them start with. */
   | "sealed-instance"
+  /** (#9433) The struct of the objects of a literal. */
+  | "sealed-literal"
   | "sealed-header"
   /** (#9151) A struct between the header and those of several constructors. */
   | "sealed-family"

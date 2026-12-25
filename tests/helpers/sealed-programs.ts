@@ -7,16 +7,28 @@ import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile } from "../../src/test262/test262-prepared-entry.js";
+import { ts } from "../../src/ts-api.js";
 
 /** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
 type Claims = "real" | "none" | "no-calls" | "wrong";
 
-const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[], makers: [] as string[] };
+const structs = {
+  claims: "real" as Claims,
+  names: [] as string[],
+  /** (#9433) The texts of the object literals that make structs. */
+  literals: [] as string[],
+  calls: [] as string[],
+  makers: [] as string[],
+};
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   const real = sealedFacts(source, known);
   if (structs.claims === "none") return { ...real, constructors: [] };
-  structs.names = real.constructors.map(({ layout }) => layout.name).sort();
+  const [literals, functions] = [true, false].map((isLiteral) =>
+    real.constructors.filter(({ layout }) => ts.isObjectLiteralExpression(layout.declaration) === isLiteral),
+  );
+  structs.names = functions!.map(({ layout }) => layout.name).sort();
+  structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();
   if (structs.claims === "no-calls") {
     const constructions = new Map(
       [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
@@ -52,6 +64,7 @@ export function unit(i: number): number { if (i === 0) __text = String(test()); 
 async function compiled(source: string, claims: Claims, emitWat = false) {
   structs.claims = claims;
   structs.names = [];
+  structs.literals = [];
   structs.calls = [];
   const result = await compile(source + READER, { ...OPTIONS, emitWat } as never);
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
@@ -88,6 +101,12 @@ export const engineAnswerOf = (source: string): string => String(runInContext(`$
 /** The program answers as in the JS engine, with the instances of `sealed` as structs. */
 export async function check(source: string, sealed: readonly string[]): Promise<void> {
   expect(await run(source)).toEqual({ answer: engineAnswerOf(source), sealed });
+}
+
+/** The program answers as in the JS engine, with the objects of exactly these `literals` as structs. */
+export async function checkLiterals(source: string, literals: readonly string[]): Promise<void> {
+  expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
+  expect(structs.literals).toEqual([...literals].sort());
 }
 
 /** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */

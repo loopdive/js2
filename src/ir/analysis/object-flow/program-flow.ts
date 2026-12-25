@@ -83,6 +83,8 @@ export class ProgramFlow implements Machine {
   at: ts.Node;
   readonly thrown = new Cell(this.growth);
   readonly conversions = new Conversions(this);
+  /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
+  readonly iterators = new Cell(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -284,9 +286,11 @@ export class ProgramFlow implements Machine {
         const step = awaited(this.callMethod(iterator, "next", sent, at));
         // What ends the generator of a `yield*` from outside gets to its iterator too.
         const ended = { listed: delegate ? [this.outside.anything] : [] };
-        for (const method of delegate ? ["return", "throw"] : ["return"])
-          this.outside.touch(awaited(this.callMethod(iterator, method, ended, at)));
-        this.outside.touch(step);
+        const ends = (delegate ? ["return", "throw"] : ["return"]).map((method) =>
+          awaited(this.callMethod(iterator, method, ended, at)),
+        );
+        for (const result of [...ends, step]) this.outside.touch(result);
+        this.iterators.add(join(iterator, step, ...ends));
         values.push(this.read(step, "value", at));
       }
     }
