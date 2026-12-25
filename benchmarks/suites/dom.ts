@@ -3,11 +3,8 @@ import type { BenchmarkDef } from "../harness.js";
 /**
  * DOM benchmarks measure the boundary-crossing overhead for DOM operations.
  *
- * Since wasm cannot access the DOM directly, a Wasm lane needs a DOM
- * capability. The host-call lane that measured it ended with the JS-host
- * sunset; the GC-native lane is paused until the Prepared path has the DOM
- * capability (#8053), and records an explicit paused row meanwhile (#8054).
- * Linear memory has no DOM lane.
+ * WebAssembly cannot access the DOM directly, so a Wasm lane reaches its page
+ * through the one import of the IR path (#9449).
  *
  * Note: These benchmarks use mock DOM objects since Node.js has no real DOM.
  * The mock overhead is constant across strategies, so relative performance
@@ -41,6 +38,9 @@ class MockElement {
 }
 
 class MockDocument {
+  /** What the page's end of the exchange knows a document by. */
+  readonly nodeType = 9;
+
   createElement(tag: string): MockElement {
     return new MockElement(tag);
   }
@@ -49,7 +49,7 @@ class MockDocument {
   }
 }
 
-const mockDoc = new MockDocument();
+const mockDoc = new MockDocument() as MockDocument & Document;
 
 // ---------------------------------------------------------------------------
 // JS baselines
@@ -126,8 +126,7 @@ export function run(): number {
   return 0;
 }`,
     js: createElements,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    page: mockDoc,
   },
   {
     name: "dom/set-attributes",
@@ -155,8 +154,7 @@ export function run(): number {
   return 0;
 }`,
     js: setAttributes,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    page: mockDoc,
   },
   {
     name: "dom/read-attributes",
@@ -184,8 +182,7 @@ export function run(): number {
   return count;
 }`,
     js: readAttributes,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    page: mockDoc,
   },
   {
     name: "dom/modify-text",
@@ -210,7 +207,6 @@ export function run(): number {
   return 0;
 }`,
     js: modifyText,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    page: mockDoc,
   },
 ];

@@ -9,7 +9,7 @@
  *
  * In both directions a value starts with one number, its {@link TAG} plus {@link TAGS} times a count or the number of
  * something, and what the tag says follows. A request starts likewise with its operation, a position in
- * {@link OPERATIONS}, and the object that it is about, and its values follow. A reply is its value, and for a call the
+ * {@link OPERATIONS}, and the object that it is about. The name of a member and the values follow. A reply is its value, and for a call the
  * bytes the page wrote into. A short text gets a number when it crosses first, counted for each direction, and later
  * only that number crosses.
  */
@@ -115,23 +115,23 @@ export const OPERATIONS = [
   "throw",
 ] as const;
 
-/** `object` is 0 where it says nothing. */
+/** `object` is 0 and `member` is empty where they say nothing. */
 export type PageRequest =
   /** The global of the page. One whose reading fails fails again at each use, as it would where the program reads it. */
-  | readonly [operation: "global", object: number, name: string]
+  | readonly [operation: "global", object: number, member: string]
   | readonly [operation: "get", object: number, member: string]
   | readonly [operation: "set", object: number, member: string, value: Wire]
-  | readonly [operation: "call" | "new", object: number, member: string, args: readonly Wire[]]
+  | readonly [operation: "call" | "new", object: number, member: string, ...args: readonly Wire[]]
   /** Whether the value is an instance of the member, a class. */
   | readonly [operation: "instance", object: number, member: string, value: Wire]
   /** The functions of the program that a promise calls once it is settled. */
-  | readonly [operation: "settle", promise: number, resolve: Wire, reject: Wire]
+  | readonly [operation: "settle", promise: number, member: string, resolve: Wire, reject: Wire]
   /** `this` and the arguments of the function that the page is calling. */
-  | readonly [operation: "arguments", object: number]
+  | readonly [operation: "arguments", object: number, member: string]
   /** What that function answered. */
-  | readonly [operation: "answer", object: number, value: Wire]
+  | readonly [operation: "answer", object: number, member: string, value: Wire]
   /** What it threw. */
-  | readonly [operation: "throw", object: number, value: Wire];
+  | readonly [operation: "throw", object: number, member: string, value: Wire];
 
 /** What the request answers or throws. `written` has the bytes after a call, for each argument that has any. */
 export type PageReply =

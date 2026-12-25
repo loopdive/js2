@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9438) The page's end of the line to a program: `page-abi.ts` says how requests and replies cross as numbers. */
+/** (#9449) The page's end of the line to a program: `page-abi.ts` says how requests and replies cross as numbers. */
 import {
   KEPT_TEXT,
   NEXT,

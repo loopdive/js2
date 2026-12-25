@@ -25,8 +25,8 @@ const operation = (name: (typeof OPERATIONS)[number]): number => OPERATIONS.inde
 function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
-  return `  get ${name}() { return ask(${operation("get")}, this.${B}id, ${key}); }
-  set ${name}(value) { ask(${operation("set")}, this.${B}id, ${key}, toPage(value)); }`;
+  return `  get ${name}() { return ask(${operation("get")}, this.${B}id, ${key}, []); }
+  set ${name}(value) { ask(${operation("set")}, this.${B}id, ${key}, [toPage(value)]); }`;
 }
 
 /** What a program uses of its page. */
@@ -47,7 +47,7 @@ export type LibraryPart = "classes" | "promises" | "bytes";
 const CLASSES = {
   method: `  Object.defineProperty(member, Symbol.hasInstance, {
     value: (value) => value instanceof PageObject
-      ? ask(${operation("instance")}, object.${B}id, name, toPage(value))
+      ? ask(${operation("instance")}, object.${B}id, name, [toPage(value)])
       : name === "DOMException" && value instanceof Error && value.${B}dom === true,
   });
 `,
@@ -56,7 +56,7 @@ const CLASSES = {
 };
 
 const PROMISES = `    case ${TAG.promise}:
-      return new Promise((...settle) => ask(${operation("settle")}, value.content, ...settle.map(toPage)));
+      return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
 `;
 
 /** Bytes cross as they are, and the page writes into a copy of those it is given. */
@@ -198,7 +198,7 @@ const functions = [];
 const numbers = new Map();
 
 function run(operation, object, name, args) {
-  const value = exchange(operation, object.${B}id, [name, args.map(toPage)]);
+  const value = exchange(operation, object.${B}id, name, args.map(toPage));
 ${parts.has("bytes") ? BYTES.written : ""}  return fromPage(value);
 }
 
@@ -263,11 +263,12 @@ ${parts.has("promises") ? PROMISES : ""}    case ${TAG.record}: return recordOf(
 /** How many requests of the program are being answered. */
 let waiting = 0;
 
-const ask = (operation, object, ...values) => fromPage(exchange(operation, object, values));
+const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
 
 /** Sends a request and reads the value of its reply, or throws it. */
-function exchange(operation, object, values) {
+function exchange(operation, object, name, values) {
   writeHead(operation, object);
+  writeText(name);
   for (let index = 0; index < values.length; index++) write(values[index]);
   waiting++;
   const head = ${EXCHANGE_CALL}(${SEND});
@@ -276,7 +277,7 @@ function exchange(operation, object, values) {
   return valueFrom(head);
 }
 
-${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)});`).join("\n")}
+${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
 ${realm.size > 0 ? `Object.assign(objectOf(${WINDOW}), { ${[...realm].join(", ")} });` : ""}
 
 function ${RUN_REALM_JOBS}() {}
@@ -284,12 +285,12 @@ function ${RUN_REALM_JOBS}() {}
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = ask(${operation("arguments")}, 0);
+    const [self, ...args] = ask(${operation("arguments")}, 0, "", []);
     const answer = functions[number].apply(self, args);
     // The page takes no object of the program as an answer.
-    ask(${operation("answer")}, 0, toPage(typeof answer === "object" ? undefined : answer));
+    ask(${operation("answer")}, 0, "", [toPage(typeof answer === "object" ? undefined : answer)]);
   } catch (error) {
-    ask(${operation("throw")}, 0, toPage(error));
+    ask(${operation("throw")}, 0, "", [toPage(error)]);
   } finally {
     if (waiting === 0) ${RUN_REALM_JOBS}();
   }

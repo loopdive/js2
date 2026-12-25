@@ -158,17 +158,17 @@ export class PageHost {
           return { o: this.numberOf(new Unreadable(error)) };
         }
       case "settle": {
-        const [, id, resolve, reject] = request;
+        const [, id, , resolve, reject] = request;
         (this.object(id) as Promise<unknown>).then(this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
         return null;
       }
       case "arguments":
         return this.toProgram(this.calls.at(-1)!.args);
       case "answer":
-        return this.finish(() => this.fromProgram(request[2]));
+        return this.finish(() => this.fromProgram(request[3]));
       case "throw":
         return this.finish(() => {
-          throw this.fromProgram(request[2]);
+          throw this.fromProgram(request[3]);
         });
       case "get":
         return this.read(request[1], request[2]);
@@ -193,11 +193,11 @@ export class PageHost {
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
 
-  private run([operation, id, member, wires]: CallRequest): PageReply {
+  private run([operation, id, member, ...wires]: CallRequest): PageReply {
     const receiver = this.receiver(id, member);
     const args = wires.map((wire) => this.fromProgram(wire));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
-    if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
+    if (args.includes(this.body) && MOVERS.test(member)) throw this.outside(member);
     if (typeof receiver[member] !== "function") throw new TypeError(`${member} is not a function of the page's object`);
     const value = this.toProgram(
       operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),

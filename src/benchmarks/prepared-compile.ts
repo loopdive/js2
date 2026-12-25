@@ -22,6 +22,7 @@ import {
   requiredPreparedAbortSites,
 } from "../test262/test262-prepared-entry.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
+import type { CompileResult } from "../index.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -124,10 +125,10 @@ function firstError(errors: readonly { severity?: string; message: string }[]): 
   return (errors.find((e) => e.severity === "error") ?? errors[0])?.message ?? "compile returned no binary";
 }
 
-/** Imports a host-free module may keep: none, except the WASI system interface on the `wasi` target. */
-function hostImports(binary: Uint8Array, target: PreparedBenchmarkTarget): string[] {
+/** What the module imports beyond the WASI system interface on the `wasi` target and the import named `allowed`. */
+function hostImports(binary: Uint8Array, target: PreparedBenchmarkTarget, allowed: string | undefined): string[] {
   return WebAssembly.Module.imports(new WebAssembly.Module(binary as BufferSource))
-    .filter((i) => !(target === "wasi" && i.module === "wasi_snapshot_preview1"))
+    .filter((i) => !(target === "wasi" && i.module === "wasi_snapshot_preview1") && i.name !== allowed)
     .map((i) => `${i.module}.${i.name}:${i.kind}`);
 }
 
@@ -143,14 +144,33 @@ async function optimize(binary: Uint8Array, options: OptimizeOptions) {
   }
 }
 
-/** Never rejects: whatever goes wrong comes back as a refusal the harness records (#3904). */
-export async function compilePreparedBenchmark(
-  program: PreparedBenchmarkProgram,
+export const compilePreparedBenchmark = (
+  { files, entry, projectResolutions }: PreparedBenchmarkProgram,
   options: PreparedBenchmarkOptions,
+): Promise<PreparedBenchmarkBuild> =>
+  buildBenchmark(options, () =>
+    compileMulti({ ...files }, entry, {
+      allowJs: true,
+      target: options.target,
+      prefer: options.prefer,
+      ...(projectResolutions ? { projectResolutions } : {}),
+      ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+    }),
+  );
+
+/**
+ * What `compile` answers, optimized and checked; `allowedImport` names the one host import it may have. Never rejects:
+ * whatever goes wrong comes back as a refusal the harness records (#3904).
+ */
+export async function buildBenchmark(
+  options: PreparedBenchmarkOptions,
+  compile: () => Promise<CompileResult>,
+  allowedImport?: string,
 ): Promise<PreparedBenchmarkBuild> {
   const started = performance.now();
   try {
-    return await buildPrepared(program, options, started);
+    return await buildPrepared(options, await compile(), performance.now() - started, allowedImport);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {
@@ -165,23 +185,16 @@ export async function compilePreparedBenchmark(
 }
 
 async function buildPrepared(
-  program: PreparedBenchmarkProgram,
   options: PreparedBenchmarkOptions,
-  started: number,
+  result: CompileResult,
+  compileMs: number,
+  allowedImport: string | undefined,
 ): Promise<PreparedBenchmarkBuild> {
   const { target, prefer, optimizeLevel: level } = options;
-  const result = await compileMulti({ ...program.files }, program.entry, {
-    allowJs: true,
-    target,
-    prefer,
-    ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
-    ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
   const base = {
     compilerPath: PREPARED_COMPILER_PATH,
     target,
-    compileMs: performance.now() - started,
+    compileMs,
   } as const;
   if (!result.success || !result.binary?.length)
     return {
@@ -218,7 +231,7 @@ async function buildPrepared(
         : undefined);
   const warning = [optimized.warning, profileWarning].filter(Boolean).join("\n");
   const optimizeMs = performance.now() - optimizeStarted;
-  const leaked = hostImports(optimized.binary, target);
+  const leaked = hostImports(optimized.binary, target, allowedImport);
   if (leaked.length > 0)
     return {
       ...base,
