@@ -86,6 +86,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedPaths, priorityFirst, priorityGate } from "./lib/queue-priority.mjs";
 
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
 const MERGEABLE_SETTLE_MS = 2000;
@@ -440,6 +441,11 @@ const [OWNER, NAME] = REPO.split("/");
 function gh(args) {
   return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
+/** The first line of a failed call's message, short enough for the log. */
+const errorLine = (e) =>
+  String(e.stderr || e.message || e)
+    .split("\n")[0]
+    .slice(0, 120);
 function ghMaybe(args) {
   try {
     return { ok: true, stdout: gh(args), stderr: "" };
@@ -517,9 +523,7 @@ function armAutoMerge(pullRequestId) {
     );
     return { ok: true, why: "auto-merge armed" };
   } catch (e) {
-    const msg = String(e.stderr || e.message || e)
-      .split("\n")[0]
-      .slice(0, 120);
+    const msg = errorLine(e);
     // Benign shapes: already armed, or GitHub refuses because the PR is in a
     // state where arming is unnecessary (already queued / already mergeable).
     if (/already.*(enabled|auto.?merge)|clean status/i.test(msg)) return { ok: true, why: "auto-merge already armed" };
@@ -878,6 +882,14 @@ function visibleCheckState(prNumber) {
   if (parsed === 0) return { failed: [], pending: [], rows: [], error: "no parseable checks" };
 
   return { failed, pending, rows, error: null };
+}
+
+/** Why a visibleCheckState() is not all green, or null. */
+function unsettledChecks({ error, failed, pending }) {
+  if (error) return `checks-unavailable: ${error}`;
+  if (failed.length > 0) return `failing-checks: ${failed.slice(0, 5).join(", ")}`;
+  if (pending.length > 0) return `pending-checks: ${pending.slice(0, 5).join(", ")}`;
+  return null;
 }
 
 // CLA-CHECK SHA STRANDING (#1958a). When the merge queue or a drift-update adds
@@ -1246,7 +1258,8 @@ function runSweep() {
     );
   }
 
-  const prs = openPrs();
+  const prs = priorityFirst(openPrs());
+  const waitsForPriority = priorityGate(prs, (number) => changedPaths(gh, REPO, number));
   // AUTHOR-TRUST GATE (#2549). Fetch authorAssociation for all open PRs once (gh
   // pr list cannot return it). The enqueue loop fails closed: a PR missing from
   // this map, or whose association is not trusted, is never auto-enqueued.
@@ -1292,9 +1305,7 @@ function runSweep() {
       gh(["api", "--method", "PUT", `/repos/${REPO}/pulls/${pr.number}/update-branch`]);
       updated.push([pr.number, "updated-branch (was BEHIND)"]);
     } catch (e) {
-      const msg = String(e.stderr || e.message || e)
-        .split("\n")[0]
-        .slice(0, 120);
+      const msg = errorLine(e);
       // Conflicts → DIRTY, can't auto-update — skip silently
       if (!msg.includes("conflict")) {
         updated.push([pr.number, `update-failed: ${msg}`]);
@@ -1397,16 +1408,9 @@ function runSweep() {
       continue;
     }
     const checks = visibleCheckState(pr.number);
-    if (checks.error) {
-      skipped.push([pr.number, `checks-unavailable: ${checks.error}`]);
-      continue;
-    }
-    if (checks.failed.length > 0) {
-      skipped.push([pr.number, `failing-checks: ${checks.failed.slice(0, 5).join(", ")}`]);
-      continue;
-    }
-    if (checks.pending.length > 0) {
-      skipped.push([pr.number, `pending-checks: ${checks.pending.slice(0, 5).join(", ")}`]);
+    const unsettled = unsettledChecks(checks);
+    if (unsettled) {
+      skipped.push([pr.number, unsettled]);
       continue;
     }
     // (#4094) The required contexts must be PRESENT, not merely non-failing. The
@@ -1437,9 +1441,7 @@ function runSweep() {
     try {
       green = greenSince(pr.number);
     } catch (e) {
-      const msg = String(e.stderr || e.message || e)
-        .split("\n")[0]
-        .slice(0, 120);
+      const msg = errorLine(e);
       skipped.push([pr.number, `green-since-failed: ${msg}`]);
       continue;
     }
@@ -1453,6 +1455,12 @@ function runSweep() {
       continue;
     }
 
+    const waits = waitsForPriority(pr);
+    if (waits) {
+      skipped.push([pr.number, waits]);
+      continue;
+    }
+
     // FINAL EXACT GUARD. Everything above used the sweep's initial open-PR
     // snapshot. A passive stack retarget can add its pending label and change
     // the PR base while those checks are running. Re-read immediately before
@@ -1463,9 +1471,7 @@ function runSweep() {
     try {
       fresh = freshPrForEnqueue(pr.number);
     } catch (e) {
-      const msg = String(e.stderr || e.message || e)
-        .split("\n")[0]
-        .slice(0, 120);
+      const msg = errorLine(e);
       skipped.push([pr.number, `fresh-pr-unavailable: ${msg}`]);
       continue;
     }
@@ -1486,16 +1492,9 @@ function runSweep() {
     }
     const headSha = headCheck.sha;
     const exactChecks = visibleCheckState(pr.number);
-    if (exactChecks.error) {
-      skipped.push([pr.number, `fresh-checks-unavailable: ${exactChecks.error}`]);
-      continue;
-    }
-    if (exactChecks.failed.length > 0) {
-      skipped.push([pr.number, `fresh-failing-checks: ${exactChecks.failed.slice(0, 5).join(", ")}`]);
-      continue;
-    }
-    if (exactChecks.pending.length > 0) {
-      skipped.push([pr.number, `fresh-pending-checks: ${exactChecks.pending.slice(0, 5).join(", ")}`]);
+    const freshlyUnsettled = unsettledChecks(exactChecks);
+    if (freshlyUnsettled) {
+      skipped.push([pr.number, `fresh-${freshlyUnsettled}`]);
       continue;
     }
 
@@ -1544,9 +1543,7 @@ function runSweep() {
     } catch (e) {
       // Most common benign error: required checks still in progress (PR just
       // turned mergeable). Leave it — the next sweep / CI-completion run gets it.
-      const msg = String(e.stderr || e.message || e)
-        .split("\n")[0]
-        .slice(0, 120);
+      const msg = errorLine(e);
       // CLA-CHECK SHA STRANDING (#1958a): if the ONLY blocker is a missing
       // cla-check status on the current head (typical after a merge-main commit),
       // rerun cla-check so the next sweep enqueues cleanly. We already verified

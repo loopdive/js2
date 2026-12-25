@@ -41,13 +41,14 @@ export const createIteratorObject = (
 
 /**
  * Where the next value of an iterator over `object` is: the next `position` at or after `index`, if one is `found`,
- * and (#8129) the index past its value where that spans more than the one position (a String's code point).
+ * and the index past its value, with what computes it at a position found, where that is not the next position (#8129: a
+ * String's code point may span two; #9486: a collection's entries may move).
  */
 export interface Seek {
   readonly instrs: IrInstr[];
   readonly position: IrValueId;
   readonly found: IrValueId;
-  readonly end?: IrValueId;
+  readonly past?: { readonly index: IrValueId; readonly instrs: IrInstr[] };
 }
 
 type Read = (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, position: IrValueId, end: IrValueId) => Arm;
@@ -167,12 +168,11 @@ export function iteratorObjectNext(
       const [index, following, value, done] = Array.from({ length: 4 }, b.fresh);
       const next = source.seek(b, instr, object, index);
       const yielded: Arm = (s) => {
-        const [end, past] =
-          next.end === undefined ? [following, successor(b, next.position, following)] : [next.end, []];
+        const { position, past = { index: following, instrs: successor(b, position, following) } } = next;
         return [
-          ...past,
-          advanceIterator(receiver, object, end),
-          ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
+          ...past.instrs,
+          advanceIterator(receiver, object, past.index),
+          ...stepValue(b, source, instr, receiver, object, position, past.index)(value),
           booleanConst(false, done),
           ...iterResult(b, instr, value, done, s),
         ];

@@ -11,8 +11,8 @@
  *   flags — they cannot be flipped at runtime. So each measurement runs in a
  *   fresh `node` subprocess via `scripts/no-jit-bench-child.mjs`.
  *
- * Output shape is identical to the JIT sidebar JSON so the same
- * <perf-benchmark-chart> component can render either dataset.
+ * Output shape is identical to the JIT sidebar JSON so the
+ * benchmark page (benchmark-programs.js) reads both alike.
  */
 
 import { spawnSync } from "node:child_process";

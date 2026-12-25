@@ -235,6 +235,7 @@ the same verdict per case on the branch. They are in the 76 changed root test fi
 - `tests/issue-3518-native-source-closure-consumer.test.ts` (1)
 - `tests/issue-3518-native-string-number-source-admission.test.ts` (3, two in one loop)
 - `tests/issue-3518-native-string-output-consumer.test.ts` (1)
+- `tests/issue-3518-semantic-verification-ownership.test.ts` (1; red on main 131bea67ae, 2026-12-25)
 
 ## Added 2026-12-22 by #8547
 
