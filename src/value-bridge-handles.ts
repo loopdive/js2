@@ -108,7 +108,8 @@ export function handleBridge(
   }
   sources.add(STARTUP_STATEMENT);
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target);
-  const bridged = targets.filter((target) => !takesOnlyNumbers(target));
+  // A caller without the bridge still gets a number of a result that may be something else.
+  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
   if (bridged.length > 0) addValueFunctions(sources, bridged, names);
   return sources.finish(specifiers.bridge);
 }

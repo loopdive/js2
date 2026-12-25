@@ -311,6 +311,7 @@ import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
 import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
+import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
@@ -363,7 +364,7 @@ import {
   storesPlainField,
   type DynamicMember,
 } from "./dynamic/dynamic-member-keys.js";
-import { foldedTypeofConditionArm, globalTypeofTag } from "./bindings/global-typeof.js";
+import { foldedTypeofConditionArm, globalTypeofTag, staticTypeOfFor } from "./bindings/global-typeof.js";
 import {
   analyseClosureCaptures,
   bindSharedLocal,
@@ -1939,7 +1940,7 @@ function terminateTailFallOut(cx: LowerCtx): void {
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (statements[0] && endsRefused(statements[0].parent, cx)) return;
-  // (#7354 L0b) An EmptyStatement completes empty (§14.4); on the Prepared lane it neither lowers nor is the tail.
+  // (#7354 L0b) A statement that runs nothing neither lowers nor is the tail on the Prepared lane.
   // (L0c) A function body binds its hoisted names and declarations before its statements run (§10.2.11).
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const body = statements[0]?.parent;
@@ -1948,7 +1949,7 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
       ? hoistFunctionBody(body as ts.Block, cx)
       : new Set<ts.Statement>();
   lowerStatementSequence(
-    lane ? statements.filter((statement) => !ts.isEmptyStatement(statement) && !hoisted.has(statement)) : statements,
+    lane ? statements.filter((statement) => !isInertStatement(statement) && !hoisted.has(statement)) : statements,
     cx,
   );
 }
@@ -5607,17 +5608,6 @@ function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   return emitUndefinedStringOr(cx.builder, inner, () => cx.builder.emitStringConst(tag));
 }
 
-/** The `typeof` tag every value of an IR type has, or `null` when it varies (unions, boxed, references). */
-function staticTypeOfFor(t: IrType): string | null {
-  if (t.kind === "string") return "string";
-  if (t.kind === "vec") return "object";
-  if (t.kind === "val") {
-    if (t.val.kind === "f64" || t.val.kind === "f32" || t.val.kind === "i64") return "number";
-    if (t.val.kind === "i32") return "boolean"; // i32 represents bool in slice 1
-  }
-  return null;
-}
-
 /**
  * Optional-chaining gate (#1281). Returns true when the lowered IrType
  * could carry a null reference at runtime — i.e. cases where the IR's
@@ -6423,7 +6413,10 @@ function lowerElementIndex(
   cx: LowerCtx,
   rejectKey: (detail: string) => never,
 ): ElementSlot {
-  const { key, integral, proven, staticIndex } = lowerElementKey(access, cx, rejectKey);
+  const { key, integral, proven, staticIndex } = lowerElementKey(access, cx);
+  const keyType = cx.builder.typeOf(key);
+  const scalar = asVal(keyType)?.kind;
+  if (scalar !== "f64" && scalar !== "i32") rejectKey(`index must be number or bool (got ${describeIrType(keyType)})`);
   return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
 }
 
@@ -6431,7 +6424,6 @@ function lowerElementIndex(
 function lowerElementKey(
   access: ts.ElementAccessExpression,
   cx: LowerCtx,
-  rejectKey: (detail: string) => never,
 ): ElementKey & Pick<ElementSlot, "staticIndex"> {
   const proven = isProvenInBoundsIr(access, cx) || cx.resolver?.elementExists?.(access) === true;
   const range = int32ExactRange(staticRangeContextOf(cx), access.argumentExpression);
@@ -6440,9 +6432,6 @@ function lowerElementKey(
     return { key, integral: true, proven, staticIndex: range.min >= 0 };
   }
   const key = lowerExpr(access.argumentExpression, cx, IR_F64);
-  const keyType = cx.builder.typeOf(key);
-  const scalar = asVal(keyType)?.kind;
-  if (scalar !== "f64" && scalar !== "i32") rejectKey(`index must be number or bool (got ${describeIrType(keyType)})`);
   const oracle = cx.oracle;
   const staticIndex = isStaticArrayIndex(
     staticElementKey(
@@ -6786,8 +6775,7 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
       const binding = cx.resolver?.resolveModuleBinding?.(name);
       if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
     },
-    lowerKey: (access) =>
-      lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+    lowerKey: (access) => lowerElementKey(access, cx),
     lowerValue: (value) => lowerExpr(value, cx, IR_F64),
     lowerInteger: (value) => lowerBitwiseOperand(value, null, cx),
   };
@@ -12168,7 +12156,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): boolean {
 
 function lowerBodyStatement(stmt: ts.Statement, cx: LowerCtx): void {
   if (entersSourceSite(cx, stmt, lowerBodyStatement)) return;
-  if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
+  if (isInertStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {

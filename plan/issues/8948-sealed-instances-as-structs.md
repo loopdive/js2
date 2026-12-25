@@ -187,3 +187,9 @@ The same fault came to main on 2026-12-24 with the proven types of #9065, withou
 `export`, `var g = 1; function test() { globalThis.g = "q"; return g; }` gave NaN. `provenTypes` now gets the goal of the
 entry too. #9033 took each file with an `export` for strict code, so `(function () { this.g = "q"; })()` ended such a
 script; a script goal now counts there as well.
+
+## On top of #8635 (2026-12-25)
+
+A library and a program on a compiled one get no structs: the other half can change what the analysis reads, and the
+stored library holds no struct types, so the compiler stopped with "image lacks physical:sealed-class:header:0".
+`prepareSealedProgram` asks `libraryRole`, and `tests/issue-8635-program-on-compiled-library.test.ts` has the case.
