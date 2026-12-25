@@ -9,7 +9,7 @@ import { freezePreparedIrValue } from "../src/ir/program/data.js";
 import { ts } from "../src/ts-api.js";
 
 describe("#9210", () => {
-  it("does not ask the checker in each round for the symbol of a name", () => {
+  it("does not ask the checker in each round for the symbol of a name that is read or written", () => {
     const file = "./source.js";
     // Each round moves the array one variable further to the front.
     const text =
