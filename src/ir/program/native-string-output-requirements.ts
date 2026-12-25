@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
@@ -97,9 +98,10 @@ function locate(demands: NativeStringValueDemands, occurrence: number, detail: s
   });
 }
 
-/** A census is a property of its demands, not of the derivation that reads it: authenticated once per demands. */
+/** A census is a property of its demands, not of the derivation that reads it: authenticated once per demands (#7380). */
 const authenticatedCensus = settledChecks<NativeStringValueDemands>();
 function authenticateCensus(demands: NativeStringValueDemands): void {
+  if (!preparedValidationEnabled()) return;
   authenticatedCensus.check(demands, () => checkCensus(demands));
 }
 function checkCensus(demands: NativeStringValueDemands): void {
@@ -391,7 +393,7 @@ export function deriveNativeStringOutputRequirements(
     issued.set(result, {
       demands,
       options,
-      metadataCurrent: metadataIdentityChecks(demands.allocations),
+      metadataCurrent: preparedValidationEnabled() ? metadataIdentityChecks(demands.allocations) : [],
       authentication: settledAtIssue(Object.freeze([result, options])),
     });
   return result;

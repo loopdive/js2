@@ -66,6 +66,8 @@ export class Evaluation {
   readonly statements: Statements;
   readonly stores: Stores;
   readonly #values = new Map<ts.Node, Cell>();
+  /** What the checker answers for a name does not change from round to round. */
+  readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
   /** The keys a `for … in` steps through, one at a time. */
   readonly constants = new Map<ts.Symbol, string>();
   place: Place = {};
@@ -119,10 +121,16 @@ export class Evaluation {
     return symbol && this.isOwn(symbol) ? symbol : (this.names.atTop(node.text) ?? symbol);
   };
 
-  readonly #resolved = (node: ts.Identifier): ts.Symbol | undefined =>
-    node.parent && api.isVariableDeclaration(node.parent)
-      ? this.checker.getSymbolAtLocation(node)
-      : (identifierValueSymbol(this.checker, node) ?? this.checker.getSymbolAtLocation(node));
+  #resolved(node: ts.Identifier): ts.Symbol | undefined {
+    if (!this.#symbols.has(node))
+      this.#symbols.set(
+        node,
+        node.parent && api.isVariableDeclaration(node.parent)
+          ? this.checker.getSymbolAtLocation(node)
+          : (identifierValueSymbol(this.checker, node) ?? this.checker.getSymbolAtLocation(node)),
+      );
+    return this.#symbols.get(node);
+  }
 
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {

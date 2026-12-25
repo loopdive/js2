@@ -98,7 +98,8 @@ shows equal module bytes on the proving programs. No cache without an owner and 
 through `settledChecks` (`src/shared/contracts/settled-verdict.ts`).
 
 - [x] 1: #8539, facts of a prepared function and program once per immutable input
-- [x] 2: #8542 and #8657, checks that repeat a proof; #9187, snapshots and checks between the passes
+- [x] 2: #8542 and #8657, checks that repeat a proof; #9187, snapshots and checks between the passes; #9210, repeated
+  proofs of the requirement packs
 - [ ] 3: second full copies
 - [ ] 4: demand collections and hygiene; here also `irValueTypes` (`src/ir/analysis/value-types.ts`), a near copy of
   `nativeAsyncCallableValueTypes` that skips the async state bodies, and its private map in `nativeStringsReachCarrier`
