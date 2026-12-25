@@ -137,6 +137,30 @@ const EITHER: Readonly<Record<string, NumberProgram>> = {
     "function same(a, b) { return a === b; }",
     "const a = [1]; return (same(a, a) ? 1 : 2) + (same(a, [1]) ? 10 : 20);",
   ],
+  "a default that is the array": [
+    "function f(a, b = a) { return a.length + b[0]; }",
+    "return f([1, 2]) + f([1], [8]) * 10;",
+  ],
+  "a default that shortens the array": [
+    "function f(a, n = a.pop()) { return a.length; }",
+    "const a = [1, 2]; f(a); const x = a[1]; return x === undefined ? 1 : 2;",
+  ],
+  "a default that opens a gap": [
+    "function f(a, n = (a[3] = 1)) { let c = 0; for (let i = 0; i < a.length; i++) if (a[i] === undefined) c++; return c; }",
+    "return f([5]);",
+  ],
+  "a default that makes an array of it": [
+    "function f(a, b = a.slice(1)) { return a.length * 10 + b.length; }",
+    "return f([1, 2]);",
+  ],
+  "a pattern whose default is the array": [
+    "function f(a, { b = a } = {}) { b.push(1); return a.length; }",
+    "return f([1, 2]);",
+  ],
+  "a call with a spread for the result": [
+    `${SUM}function make(n) { return [n, 2]; }`,
+    "const n = [4]; return sum(make(...n)) + sum(make(1)) * 10;",
+  ],
   "a default": ["function f(a = [5, 6]) { return a[1]; }", "return f() + f([1, 2]) * 10;"],
   "a rest parameter": ["function f(...a) { return a.length + a[0]; }", "return f(4, 5, 6);"],
   "an inherited element": [

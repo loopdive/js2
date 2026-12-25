@@ -22,8 +22,10 @@ in the function around it takes 2.5 ms. The typed arrays have had this since #90
 
 ## Implementation Plan
 
-- `src/ir/dynamic/vector-places.ts` (new): the places an array goes through, a parameter or a result, and what goes into
-  them and comes out. It stands on `functions/calls-in-sight.ts`, as `functions/typed-array-flow.ts` does.
+- `src/ir/functions/function-places.ts` (new): how a value goes into a function and comes out. The steps come out of
+  `typed-array-flow.ts`, which uses them for the typed arrays.
+- `src/ir/dynamic/vector-places.ts` (new): which of these places may hold an ordinary array, and which vectors of
+  different functions are the same.
 - `src/ir/dynamic/source-number-vectors.ts`: a place holds vectors if everything that reaches it and every reader is a
   vector (`holdsVectors`). It is one more question of the same fixpoint, so that recursion needs no treatment of its own.
 - `src/ir/arrays/array-element-inference.ts`: a parameter, and a call that answers an array, are candidates.
@@ -52,4 +54,15 @@ Not covered:
 - a store at an index with no known upper bound (`flags[j] = 0` with `j <= n` and `n` a parameter): it could be far past
   the end, where an array gets no memory;
 - a function that takes elements away (`pop`);
-- an array kept in a property or in a variable of the module.
+- an array kept in a property or in a variable of the module;
+- a parameter that the default of another one reads (`f(a, n = a.length)`);
+- `sum(k ? a : b)`, a caller's variable that is written again, and a function that is not a declaration of the module;
+- a function that answers an element (`max(a)`), which may be missing.
+
+## Review
+
+An independent review ran about 350 programs on both backends against the JS engine. It found one mistake: a default
+value that reads an array parameter (`f(a, b = a)`, `f(a, n = a.pop())`) was not looked at, which gave wrong answers and
+traps. Such a parameter holds no vector now, and the programs are tests. It also found that the steps between functions
+were written a second time beside those of the typed arrays, and that the check of a callback was quadratic. Both are
+fixed.

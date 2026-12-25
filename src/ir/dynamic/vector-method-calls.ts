@@ -20,7 +20,7 @@ export interface VectorProof {
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
   /** (#9302) A parameter or a result holds the group's vectors, so that another group may hold them, too. */
   readonly isShared: (group: VectorGroup) => boolean;
-  /** (#9302) The call may hand an array to a function that changes it. */
+  /** (#9302) An argument of the call may be a number vector, which the function called then holds, too. */
   readonly passesArray: (call: ts.CallExpression) => boolean;
   readonly holdsNumbers: (vector: ts.Expression) => boolean;
   readonly isGapless: (vector: ts.Expression) => boolean;
@@ -53,17 +53,13 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
     placeOf(answeringFunction(value))?.shape.returns;
   const isDiscarded = (value: ts.Expression): boolean => isDiscardedValue(value) || answeredTo(value) === "nothing";
 
-  const changes = (group: VectorGroup, body: ts.Node): boolean =>
-    someVectorUse(groupOf, group, body, { store: () => true, call: ({ method }) => method.effect !== "reads" });
-  /** (#9302) Two parameters may hold one vector, and a function called there may change it. */
-  const mayChangeShared = (body: ts.Node): boolean => {
-    const isChange = (node: ts.Node): boolean => {
-      if (ts.isCallExpression(node) && passesArray(node)) return true;
-      const group = ts.isExpression(node) ? groupOf(node) : undefined;
-      return (group && isShared(group) && changes(group, body)) || forEachChild(node, isChange) === true;
-    };
-    return isChange(body);
-  };
+  const changes = (isOf: (group: VectorGroup) => boolean, body: ts.Node): boolean =>
+    someVectorUse(groupOf, isOf, body, { store: () => true, call: ({ method }) => method.effect !== "reads" });
+  const callsWithArray = (node: ts.Node): boolean =>
+    (ts.isCallExpression(node) && passesArray(node)) || forEachChild(node, callsWithArray) === true;
+  /** (#9302) Two parameters may hold one vector, and a function called in `body` may change it. */
+  const mayChange = (group: VectorGroup, body: ts.Node): boolean =>
+    isShared(group) ? changes(isShared, body) || callsWithArray(body) : changes((used) => used === group, body);
   /**
    * A read of a function's `let`, `const` or class whose declaration `call` comes before throws, which only a closure's
    * read does.
@@ -88,8 +84,7 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
     const place = inPlaceCall(argument);
     return (
       place !== undefined &&
-      !changes(group, place.callback.body) &&
-      !(isShared(group) && mayChangeShared(place.callback.body)) &&
+      !mayChange(group, place.callback.body) &&
       !readsLaterDeclaration(place.call)(place.callback.body) &&
       (place.shape.returns !== "number" || answersNumber(place.callback.body))
     );

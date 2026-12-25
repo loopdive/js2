@@ -20,7 +20,7 @@ export type VectorGroup = EmptyArrayInferenceResult;
 export interface VectorGroups {
   readonly oracle: TypeOracle;
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
-  /** The body of the function every use of the group is in. */
+  /** The body of the function every use of the group is in. A parameter of it may hold the group, too. */
   readonly bodyOf: (group: VectorGroup) => ts.Node;
   /** (#9302) The groups of other functions that hold the same vectors. None of them takes elements away. */
   readonly sharedWith: (group: VectorGroup) => readonly VectorGroup[];
@@ -101,7 +101,9 @@ export function vectorElements({
     if (!shrinking.has(group))
       shrinking.set(
         group,
-        someVectorUse(groupOf, group, bodyOf(group), { call: ({ method }) => method.effect === "shrinks" }),
+        someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
+          call: ({ method }) => method.effect === "shrinks",
+        }),
       );
     return shrinking.get(group)!;
   };
@@ -114,7 +116,7 @@ export function vectorElements({
    */
   const opensGap = solved((group: VectorGroup): boolean => sharedWith(group).some(opensGap) || opensGapItself(group));
   const opensGapItself = (group: VectorGroup): boolean =>
-    someVectorUse(groupOf, group, bodyOf(group), {
+    someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
       store: (element) => !isBelowLength(element, 0) || storedInto(element).some(mayBeMissing),
       literal: ({ elements }) => elements.some(mayBeMissing),
       call: ({ call, receiver, method }) =>
@@ -142,26 +144,30 @@ export function vectorElements({
   };
 }
 
-/** (#8537) Whether code in `root` stores into the group's vectors, allocates one or calls a method on one, as asked. */
+/** (#8537) Whether code in `root` stores into vectors of the groups `isOf` accepts, allocates one or calls a method on one, as asked. */
 export function someVectorUse(
   groupOf: VectorGroups["groupOf"],
-  group: VectorGroup,
+  isOf: (group: VectorGroup) => boolean,
   root: ts.Node,
   asked: {
     readonly store?: (element: ts.ElementAccessExpression) => boolean;
     readonly literal?: (literal: ts.ArrayLiteralExpression) => boolean;
-    /** Also for a call that makes a vector of the group out of another one. */
+    /** Also for a call that makes a vector of such a group out of another one. */
     readonly call: (call: VectorMethodCall) => boolean;
   },
 ): boolean {
+  const isUsed = (vector: ts.Expression): boolean => {
+    const group = groupOf(vector);
+    return group !== undefined && isOf(group);
+  };
   const isAsked = (node: ts.Node): boolean => {
     if (ts.isElementAccessExpression(node)) {
-      if (asked.store && groupOf(node.expression) === group && isStoreTarget(node) && asked.store(node)) return true;
+      if (asked.store && isUsed(node.expression) && isStoreTarget(node) && asked.store(node)) return true;
     } else if (ts.isArrayLiteralExpression(node)) {
-      if (asked.literal && groupOf(node) === group && asked.literal(node)) return true;
+      if (asked.literal && isUsed(node) && asked.literal(node)) return true;
     } else {
       const called = vectorMethodCall(node);
-      const ofGroup = called && [called.receiver, called.call].some((vector) => groupOf(vector) === group);
+      const ofGroup = called && [called.receiver, called.call].some(isUsed);
       if (ofGroup && asked.call(called)) return true;
     }
     return forEachChild(node, isAsked) === true;

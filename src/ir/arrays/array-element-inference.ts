@@ -299,7 +299,7 @@ function inferElementTypes(
     addFact(group, oracle?.contextualFactOf(literal));
   }
   for (const call of arrayCalls) addFact(groupForExpression(call), oracle?.elementFactOf(call));
-  // Whoever asks proves that it is a vector of numbers there, too.
+  // An assumption: `holdsVectors` of `source-number-vectors.ts` proves it on both sides before the vector is used.
   for (const array of arraysOfFunctions) groupForExpression(array)?.concrete.add("number");
   const noteUse = (array: ts.Expression, group: GroupEvidence, inNested: boolean): void => {
     if (inNested || !isSafeAliasUse(array, uses)) group.escaped = true;

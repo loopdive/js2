@@ -137,10 +137,10 @@ function typesInFunction(fn: NamedFunction, types: KnownTypes, calls: CallsInSig
       passedArguments(parameter, calls) !== undefined,
   );
   return [...parameters, fn].flatMap((declaration) => {
-    if (declaration.type) return [];
-    const type = provenType(types.declared(declaration), types, declaration);
-    const isTaken = type && (type === "number[]" || !ts.isParameter(declaration) || takesProvenType(declaration));
-    return isTaken ? [{ declaration, type }] : [];
+    const type = declaration.type ? undefined : provenType(types.declared(declaration), types, declaration);
+    // `takesProvenType` is about the members of a primitive: an array has its elements itself.
+    const isTaken = type === "number[]" || !ts.isParameter(declaration) || takesProvenType(declaration);
+    return type && isTaken ? [{ declaration, type }] : [];
   });
 }
 

@@ -22306,6 +22306,14 @@
       "nextBoundary": "The syntax that allocates memory of numbers (#8886, #9091); moves with source-number-buffers.ts under frontend/ts."
     },
     {
+      "path": "src/ir/functions/function-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9302",
+      "nextBoundary": "Syntax of a value that goes into a function or comes out of it (#9091, #9302); moves with calls-in-sight.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/typed-array-flow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -40,6 +40,7 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import type { FunctionPlace } from "../functions/function-places.js";
 import { typedArrayFlow } from "../functions/typed-array-flow.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
@@ -55,13 +56,13 @@ import {
   sourceNumberBuffers,
 } from "./source-number-buffers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
-import { type VectorPlace, vectorPlaces } from "./vector-places.js";
+import { sharedVectors, vectorPlaces } from "./vector-places.js";
 
 export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsArguments"> {
   /** `expression` is a number vector: what allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
   /** (#9302) The parameter or the result is a number vector. */
-  readonly holdsVectors: (place: VectorPlace) => boolean;
+  readonly holdsVectors: (place: FunctionPlace) => boolean;
   /** The array is one, or (#8886) a number buffer. */
   readonly holdsNumbers: (array: ts.Expression) => boolean;
   /**
@@ -137,17 +138,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const provenUses = {
     methodOf: vectorMethodCall,
     isInPlace: (fn: ts.Node) => inPlaceCall(fn) !== undefined,
-    comesFromFunction: (origin: ts.ParameterDeclaration | ts.CallExpression) => {
-      const place = ts.isParameter(origin) ? origin : places.calledBy(origin);
-      return place !== undefined && places.arraysInto(place) !== undefined;
-    },
-    goesToFunction: (value: ts.Expression) => {
-      const place = places.placeOf(value);
-      return place !== undefined && places.arraysInto(place) !== undefined;
-    },
+    comesFromFunction: (origin: ts.ParameterDeclaration | ts.CallExpression) =>
+      places.mayHoldArrays(ts.isParameter(origin) ? origin : places.calleeOf(origin)),
+    goesToFunction: (value: ts.Expression) => places.mayHoldArrays(places.placeOf(value)),
   };
 
-  const shared = new Map<VectorGroup, readonly VectorGroup[]>();
   const inferenceOf = (fn: VectorFunction): EmptyArrayElementInference => {
     let inference = inferences.get(fn);
     if (!inference) inferences.set(fn, (inference = inferArrayElementTypes(fn, oracle, provenUses)));
@@ -190,32 +185,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     findsElement: (read) => (groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read)),
     mayHoldNonFinite: (array) => buffers.mayHoldNonFinite(array),
   });
-  /** (#9302) The groups of other functions that a parameter, a result or an argument shares its vectors with. */
-  const sharedWith = (group: VectorGroup): readonly VectorGroup[] => {
-    const known = shared.get(group);
-    if (known) return known;
-    const found = new Set<VectorGroup>();
-    const add = (vector: ts.Expression): void => {
-      const other = groupOf(vector);
-      if (other) found.add(other);
-    };
-    const visit = (node: ts.Node): void => {
-      if (ts.isExpression(node) && groupOf(node) === group) {
-        const place = places.placeOf(node);
-        if (place) places.arraysOutOf(place).forEach(add);
-        const callee = ts.isCallExpression(node) ? places.calledBy(node) : undefined;
-        if (callee) places.arraysInto(callee)?.forEach(add);
-      }
-      forEachChild(node, visit);
-    };
-    visit(bodyOf(group));
-    parametersOf(group).forEach((parameter) => places.arraysInto(parameter)?.forEach(add));
-    const groups = [...found];
-    shared.set(group, groups);
-    return groups;
-  };
-  const parametersOf = (group: VectorGroup): readonly ts.ParameterDeclaration[] =>
-    owners.get(group)!.parameters.filter(({ name }) => ts.isIdentifier(name) && groupOf(name) === group);
+  const { parametersOf, sharedWith } = sharedVectors(places, groupOf, (group) => owners.get(group)!);
   const elements = vectorElements({ oracle, groupOf, bodyOf, sharedWith, solved, mayBeMissing });
   const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
@@ -224,7 +194,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return group !== undefined && !holdsOther(group);
   };
   /** (#9302) Everything that reaches the parameter or the result, and everyone who reads it, has a vector there. */
-  const holdsVectors = (place: VectorPlace): boolean =>
+  const holdsVectors = (place: FunctionPlace): boolean =>
     places.arraysInto(place)?.every(isVector) === true && places.arraysOutOf(place).every(isVector);
   const isInPlace = (fn: ts.Node | undefined): boolean => {
     const place = fn && inPlaceCall(fn);
@@ -310,7 +280,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     if (ts.isArrayLiteralExpression(use)) return use.elements.every(isNumber) && goesOn(use);
     const made = vectorMethodCall(use);
     if (made && !isVector(made.receiver)) return false;
-    if (!made && ts.isCallExpression(use) && !holdsVectors(places.calledBy(use)!)) return false;
+    if (!made && ts.isCallExpression(use) && !holdsVectors(places.calleeOf(use)!)) return false;
     const member = use.parent;
     // `a?.[0]`, and `a.push?.(1)`: from-ast lowers a chain over dynamic values.
     if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;

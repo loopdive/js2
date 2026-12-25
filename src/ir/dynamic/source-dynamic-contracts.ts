@@ -31,7 +31,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
-import type { VectorPlace } from "./vector-places.js";
+import type { FunctionPlace } from "../functions/function-places.js";
 import { typedArrayType } from "../arrays/number-memory-access.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -330,7 +330,7 @@ function sourceBooleanResult(
 /** The type of a parameter or result that holds a typed array or (#9302) a number vector. */
 const arrayTypes =
   ({ buffers, holdsVectors }: SourceNumberVectors) =>
-  (place: VectorPlace): IrType | undefined => {
+  (place: FunctionPlace): IrType | undefined => {
     if (holdsVectors(place)) return irVec(irVal({ kind: "f64" }), true);
     const memory = buffers.memoryOf(place);
     return memory && typedArrayType(memory);
@@ -939,7 +939,7 @@ export function programDynamicContracts(
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
-  const memoryType = arrayTypes(provenance.numberVectors);
+  const arrayType = arrayTypes(provenance.numberVectors);
   return {
     ...provenance,
     conversions,
@@ -956,7 +956,7 @@ export function programDynamicContracts(
     blockFunctions,
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
-    parameter: (declaration, place) => memoryType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
+    parameter: (declaration, place) => arrayType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
     resolver: nativeDynamicLane(policy)
       ? {
           resolveDynamic: () => ({ kind: "externref" }),
@@ -1015,7 +1015,7 @@ export function programDynamicContracts(
         }
       : {},
     result: (declaration) =>
-      memoryType(declaration as NamedFunction) ??
+      arrayType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
     propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
