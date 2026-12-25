@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { findSlowSpots } from "../scripts/annotate-ir.mts";
 import { formatSlowSpots } from "../src/ir/text/slow-spots.js";
 
+const LISTS = "lists the property names of an unknown object";
 const PROGRAM = `function dot(a, b) { return a.x * b.x; }
 function apply(f, n) { return f(n); }
 var list = [{ x: 1 }, { x: 2, y: 1 }];
@@ -35,6 +36,32 @@ describe("#9184 slow spots", () => {
   it("names a call of an unknown function outside every loop", () => {
     expect(inFunction("apply")).toContainEqual(
       expect.objectContaining({ line: 2, work: "calls a function that is not known", runs: 1 }),
+    );
+  });
+
+  /** The reasons of the spots with this work; code that was inlined into its caller has a row of its own there. */
+  const reasonsOf = (source: string, work: string) =>
+    findSlowSpots("w.js", source).flatMap((spot) => (spot.work === work ? [spot.reason] : []));
+  const unproven = (name: string) => `the type of the parameter \`${name}\` is not proven`;
+
+  it.each([
+    ["function f(o, k) { return o[k]; } f({ a: 1 }, 'a'); f([1], 0);", "looks up a key of unknown type", "o"],
+    ["function f(a, b) { return a + b; } f(1, 2); f('a', {});", "finds out whether + adds or joins text", "a"],
+    ["function f(a, b) { return a < b; } f(1, 2); f('a', {});", "compares values of unknown type", "a"],
+    ["function f(a, b) { return a === b; } f(1, 2); f('a', {});", "compares values of unknown type", "a"],
+    ["function f(o, v) { o.x = v; } f({}, 1); f([], 'a');", "stores a property by name", "o"],
+    ["function f(o) { delete o.x; } f({}); f([]);", "deletes a property by name", "o"],
+    ["function f(o) { return new o(); } f(Object); f(Array);", "constructs with a function that is not known", "o"],
+    ["function f(o) { var n = 0; for (var k in o) n++; return n; } f({}); f([]);", LISTS, "o"],
+  ])("knows the work and its cause in %s", (source, work, parameter) => {
+    expect(reasonsOf(source, work)).toContain(unproven(parameter));
+  });
+
+  it("does not blame the stored value for a store, and names what takes a box", () => {
+    const source = "class P { constructor(q) { this.q = q; } } new P(1); new P('a');";
+    expect(reasonsOf(source, "stores a property by name")).not.toContain(unproven("q"));
+    expect(reasonsOf("var t = 'a'; for (var i = 0; i < 9; i++) t = i;", "puts a number in a box")).toContain(
+      "`t` holds any value",
     );
   });
 

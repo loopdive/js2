@@ -4,7 +4,9 @@
 // are read off the final IR, so what an optimization removed is not listed.
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { calledIntrinsic } from "../core/node-questions.js";
+import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import { IR_CLOSURE_METHOD_PREFIX } from "../core/closure-invocation-callables.js";
+import { isLoop } from "../core/node-questions.js";
 import {
   directUses,
   forEachInstrDeep,
@@ -14,7 +16,6 @@ import {
   type IrInstrCall,
   type IrValueId,
 } from "../core/nodes.js";
-import { isLoop } from "../passes/inline-small.js";
 import { type AnnotatedProgram, lineOwnership, sourceUnit } from "./source-units.js";
 
 export interface SlowSpot {
@@ -35,22 +36,54 @@ const PASSES = 10;
 /** Keeps the estimate of a recursive function finite. */
 const MOST_RUNS = 1e6;
 
-const WORK: Readonly<Record<string, string>> = {
-  "js.object.get": "looks up a property by name",
-  "js.object.get-index": "looks up an element of an unknown object",
-  "js.object.set": "stores a property by name",
-  "js.object.set-index": "stores an element of an unknown object",
-  __dynamic_add: "finds out whether + adds or joins text",
-  "js.number.box": "puts a number in a box",
+interface Work {
+  readonly text: string;
+  /** The operands whose unproven types cause it. For none, it is a box, which whoever takes it causes. */
+  readonly causes: readonly number[];
+}
+
+const COMPARES: Work = { text: "compares values of unknown type", causes: [0, 1] };
+/** By the name of the called function or intrinsic. A name that ends in `*` stands for all that begin so. */
+const WORK: Readonly<Record<string, Work>> = {
+  "js.object.get": { text: "looks up a property by name", causes: [0] },
+  "js.object.get-index": { text: "looks up an element of an unknown object", causes: [0] },
+  "js.object.set": { text: "stores a property by name", causes: [0] },
+  "js.object.set-index": { text: "stores an element of an unknown object", causes: [0] },
+  "js.object.has": { text: "searches a property by name", causes: [0] },
+  "js.object.has-index": { text: "searches an element of an unknown object", causes: [0] },
+  "js.object.delete": { text: "deletes a property by name", causes: [0] },
+  "js.object.delete-index": { text: "deletes an element of an unknown object", causes: [0] },
+  "js.object.for-in-keys": { text: "lists the property names of an unknown object", causes: [0] },
+  "js.value.strict_eq": COMPARES,
+  "js.number.box": { text: "puts a number in a box", causes: [] },
+  [`${IR_CLOSURE_METHOD_PREFIX}*`]: { text: "calls a function that is not known", causes: [1] },
+  "__member_get*": { text: "looks up a key of unknown type", causes: [0, 1] },
+  "__member_set*": { text: "stores under a key of unknown type", causes: [0, 1] },
+  "__construct*": { text: "constructs with a function that is not known", causes: [0] },
+  __iterable_list: { text: "iterates over an unknown object", causes: [0] },
+  __dynamic_add: { text: "finds out whether + adds or joins text", causes: [0, 1] },
+  "__numeric_*": { text: "calculates with values of unknown type", causes: [0, 1] },
+  "__compare_*": COMPARES,
+  __loose_equals: COMPARES,
+  __to_number_slow: { text: "tests whether a value is a number", causes: [0] },
+  "__to_primitive_*": { text: "turns an unknown value into a number or text", causes: [0] },
 };
+const WORK_BY_PREFIX = Object.entries(WORK)
+  .filter(([name]) => name.endsWith("*"))
+  .map(([name, work]) => [name.slice(0, -1), work] as const);
 
 /** The work of an instruction that proven types would avoid. */
-function workOf(instr: IrInstr): string | undefined {
-  if (instr.kind.startsWith("dyn.")) return `runs ${instr.kind.slice(4)} on a value of unknown type`;
-  const name = instr.kind === "intrinsic" ? instr.id : calledIntrinsic(instr);
-  if (name === undefined) return undefined;
-  return name.startsWith("js.closure.call") ? "calls a function that is not known" : WORK[name];
+function workOf(instr: IrInstr): Work | undefined {
+  if (instr.kind !== "call" && instr.kind !== "intrinsic") return undefined;
+  const name = instr.kind === "call" ? instr.target.name : instr.id;
+  return WORK[name] ?? WORK_BY_PREFIX.find(([prefix]) => name.startsWith(prefix))?.[1];
 }
+
+/** Whether a variable has its name from the source, not from the compiler. */
+const isSourceName = (name: string): boolean => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(name);
+
+const unproven = (name: string): string | undefined =>
+  isSourceName(name) ? `the type of \`${name}\` is not proven` : undefined;
 
 /** Where the values of a function come from and go to, in the words of its source. */
 class ValueNames {
@@ -64,12 +97,14 @@ class ValueNames {
     private readonly fn: IrFunction,
     /** Whether a call goes to a function of the source. */
     private readonly isOwn: (call: IrInstrCall) => boolean,
+    /** A function split off another one has parameters that the source does not know. */
+    hasSourceParams: boolean,
   ) {
-    this.params = new Map(fn.params.map(({ value, name }) => [value, name]));
+    this.params = new Map(hasSourceParams ? fn.params.map(({ value, name }) => [value, name]) : []);
     for (const { instrs, terminator } of fn.blocks) {
       for (const root of instrs) forEachInstrDeep(root, (instr) => this.enter(instr));
       if (terminator.kind === "return")
-        for (const value of terminator.values) this.takers.set(value, `\`${fn.name}\` returns any value`);
+        for (const value of terminator.values) this.takers.set(value, "the function returns any value");
     }
   }
 
@@ -77,14 +112,18 @@ class ValueNames {
     if (instr.result !== null) this.definitions.set(instr.result, instr);
     if (instr.kind === "if" && instr.result !== null)
       for (const value of [instr.thenValue, instr.elseValue]) this.joins.set(value, instr.result);
-    if (instr.kind === "slot.write") this.takers.set(instr.value, `\`${this.slot(instr.slotIndex)}\` holds any value`);
-    if (instr.kind === "global.set") this.takers.set(instr.value, `\`${instr.target.name}\` holds any value`);
+    if (instr.kind === "slot.write") this.holds(instr.value, this.slot(instr.slotIndex));
+    if (instr.kind === "global.set") this.holds(instr.value, instr.target.name);
     if (instr.kind === "call") for (const arg of instr.args) this.takers.set(arg, this.callee(instr));
+  }
+
+  private holds(value: IrValueId, name: string): void {
+    if (isSourceName(name)) this.takers.set(value, `\`${name}\` holds any value`);
   }
 
   private callee(call: IrInstrCall): string {
     const work = workOf(call);
-    if (work !== undefined) return `the code that takes it ${work}`;
+    if (work !== undefined) return `the code that takes it ${work.text}`;
     return this.isOwn(call) ? `\`${call.target.name}\` takes any value` : "a helper of the compiler takes any value";
   }
 
@@ -93,13 +132,10 @@ class ValueNames {
   }
 
   /** Why the compiler could not avoid the work of `instr`: what it works on or, for a box, what takes it. */
-  reason(instr: IrInstr): string | undefined {
-    if (instr.kind === "intrinsic") return this.taker(instr.result!);
-    for (const operand of directUses(instr)) {
-      const origin = this.origin(operand);
-      if (origin !== undefined) return origin;
-    }
-    return undefined;
+  reason(instr: IrInstr, { causes }: Work): string | undefined {
+    if (causes.length === 0) return this.taker(instr.result!);
+    const operands = directUses(instr);
+    return causes.map((index) => this.origin(operands[index]!)).find((origin) => origin !== undefined);
   }
 
   private taker(value: IrValueId): string | undefined {
@@ -117,11 +153,11 @@ class ValueNames {
       case "if":
         return this.origin(definition.thenValue) ?? this.origin(definition.elseValue);
       case "slot.read":
-        return `the type of \`${this.slot(definition.slotIndex)}\` is not proven`;
+        return unproven(this.slot(definition.slotIndex));
       case "loop.param":
-        return `the type of \`${definition.name}\` is not proven`;
+        return unproven(definition.name);
       case "global.get":
-        return `the type of \`${definition.target.name}\` is not proven`;
+        return unproven(definition.target.name);
       case "call":
         return workOf(definition) ? "it works on the result of another such place" : undefined;
       default:
@@ -133,13 +169,15 @@ class ValueNames {
 /** One place that does such work, `depth` loops deep in its function. */
 interface Site {
   readonly instr: IrInstr;
-  readonly work: string;
+  readonly work: Work;
   readonly line: number;
   readonly depth: number;
 }
 
 interface FunctionSites {
   readonly fn: IrFunction;
+  /** The function of the source that `fn` is or was split off. */
+  readonly unit?: IrUnitRecord;
   /** Undefined for a support function the compiler adds, which has no line in the source. */
   readonly sites?: readonly Site[];
   readonly calls: readonly { readonly callee: IrUnitId; readonly depth: number }[];
@@ -168,7 +206,7 @@ function functionSites(program: AnnotatedProgram, source: string): FunctionSites
       forEachNestedBuffer(instr, (body) => body.forEach((nested) => visit(nested, inner)));
     };
     for (const block of fn.blocks) for (const instr of block.instrs) visit(instr, 0);
-    return { fn, calls, sites: isWritten ? sites : undefined };
+    return { fn, unit, calls, sites: isWritten ? sites : undefined };
   });
 }
 
@@ -198,17 +236,18 @@ export function slowSpots(program: AnnotatedProgram, source: string): SlowSpot[]
   const own = new Set(functions.filter(({ sites }) => sites).map(({ fn }) => fn.unitId));
   const isOwn = ({ target: { binding } }: IrInstrCall): boolean => binding.kind === "unit" && own.has(binding.unitId);
   const spots = new Map<string, SlowSpot>();
-  for (const { fn, sites = [] } of functions) {
-    const names = new ValueNames(fn, isOwn);
+  for (const { fn, unit, sites } of functions) {
+    if (!unit || !sites) continue;
+    const names = new ValueNames(fn, isOwn, fn.unitId === unit.id);
     for (const { instr, work, line, depth } of sites) {
       const spot = {
         line,
-        functionName: fn.name,
-        work,
-        reason: names.reason(instr),
+        functionName: unit.displayName,
+        work: work.text,
+        reason: names.reason(instr, work),
         runs: runsAt(runs.get(fn.unitId)!, depth),
       };
-      const key = JSON.stringify([fn.unitId, spot]);
+      const key = JSON.stringify([unit.id, spot]);
       spots.set(key, { ...spot, count: (spots.get(key)?.count ?? 0) + 1 });
     }
   }

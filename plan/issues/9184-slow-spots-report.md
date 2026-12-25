@@ -40,7 +40,7 @@ Acceptance criteria:
 - A lookup in a function called from two loops comes before one outside every loop.
 - Helpers the compiler adds have no line in the source and are not listed.
 - A compile neither runs this nor changes: no emitted byte differs.
-- Quality: no second walk that maps functions to source lines.
+- Quality: whose line a line is, and which function of the source a function is, is asked in one place.
 
 ## Result (2026-12-25)
 
@@ -52,5 +52,13 @@ All of it is in. `acorn.js` (6,000 lines) takes 33 seconds, almost all of it the
        10  s.js:6 in sum: puts a number in a box, because `total` holds any value
 ```
 
-Limits: the estimate knows nothing of real loop counts. A function that is only called through a value counts as run once.
-The tool takes one file.
+Limits:
+
+- The estimate knows no real loop counts and no arms of an `if`: it is made to be followed in the source.
+  `prepared-call-frequency.ts` weighs for inlining and stops at 4096, so it cannot rank a whole program.
+- A function that is only called through a value, the body of a callback and the steps of a generator or an async function
+  count as run once.
+- The tool takes one file.
+
+Review with fresh context: it found that the shared helpers (`o[k]`, `+`, `<`, `===`) were not recognized and that a store
+could blame the stored value. Both are fixed, with a test per kind of work. `isLoop` moved to `node-questions.ts`.
