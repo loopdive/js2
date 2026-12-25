@@ -73,7 +73,7 @@ import {
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
-import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
+import { holdsFamily, iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
@@ -156,11 +156,11 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
 /**
  * The families whose own conversion to a primitive may re-enter ToPrimitive, a cycle only a lifted call breaks:
  * Array.toString can call join, whose length and elements may themselves require it, (#8424) so may the source and flags
- * RegExp.toString reads, and (#8363) JSON.stringify's serializer re-enters itself for a nested container. (#8541) An
- * object operation on a proxy has no in-place form. A program with one of them, or with the built-in caller, which calls
+ * RegExp.toString and (#9176) the name and message Error.toString reads, and (#8363) JSON.stringify's serializer
+ * re-enters itself for a nested container. (#8541) An object operation on a proxy has no in-place form. A program with one of them, or with the built-in caller, which calls
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
-const REENTRANT_CONVERSION_FAMILIES = ["array", "regexp", "proxy", "json"] as const;
+const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "json"] as const;
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -898,7 +898,7 @@ export function programDynamicContracts(
     sharedFunctionInitializer ??
     (builtinCaller ||
     imports.sitesOf.size > 0 ||
-    REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
+    REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects, catches: costs.catches }, family))
       ? sharedFunctionFallback
       : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(

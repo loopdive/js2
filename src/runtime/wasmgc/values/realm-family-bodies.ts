@@ -22,7 +22,6 @@ import {
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
-import { kernelGetInto } from "./kernel-get-body.js";
 import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
 import { eachStoredGlobalKey, type GlobalObjectOperands, type TableWalkLocals } from "./global-key-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -356,96 +355,46 @@ export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): 
 }
 
 export interface ErrorToStringOperands {
-  /** The kernel's [[Get]] `(object, key, receiver) -> (status, value)`. */
-  readonly get: FuncHandle;
-  readonly undefinedGlobal: number;
-  readonly anyValueTypeIdx: number;
   readonly anyStrTypeIdx: number;
   readonly consStrTypeIdx: number;
-  readonly text: (value: string) => NeutralInstr[];
+  /** The carrier of ": ". */
+  readonly separator: NeutralInstr[];
 }
 
 /**
- * `js.object.error-to-string(object) -> string` (§20.5.3.4; the caller passes an object): `name` (undefined →
- * "Error") and `message` (undefined → ""), then the name alone, the message alone, or `name + ": " + message`.
- * ToString of a `name` or `message` that is neither a string nor undefined (a program wrote one) is the run-time abort:
- * the realm has no ToString of a number or an object, and a wrong text is never an answer.
+ * `js.object.error-to-string(name, message) -> string` (§20.5.3.4 steps 7 to 9; the caller passes two strings): the
+ * name alone, the message alone, or `name + ": " + message`.
  */
 export function buildErrorToStringDefinition(d: ErrorToStringOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
-  const [name, message] = [1, 2];
-  const string = (local: number): NeutralInstr[] => [
-    { op: "local.get", index: local },
+  const [name, message] = [0, 1];
+  const native = (carrier: NeutralInstr[]): NeutralInstr[] => [
+    ...carrier,
     { op: "value.to_object" },
     { op: "object.as", type: d.anyStrTypeIdx },
   ];
+  const string = (local: number): NeutralInstr[] => native([{ op: "local.get", index: local }]);
   const length = (local: number): NeutralInstr[] => [
     ...string(local),
     { op: "record.get", type: d.anyStrTypeIdx, field: 0 },
-  ];
-  const isUndefined = (local: number): NeutralInstr[] => [
-    { op: "local.get", index: local },
-    { op: "value.to_object" },
-    { op: "object.is", type: d.anyValueTypeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: local },
-        { op: "value.to_object" },
-        { op: "object.as", type: d.anyValueTypeIdx },
-        global(d.undefinedGlobal),
-        { op: "object.same" },
-      ],
-      else: [{ op: "i32.const", value: 0 }],
-    },
-  ];
-  const part = (key: string, local: number, absent: string): NeutralInstr[] => [
-    ...kernelGetInto(d.get, [{ op: "local.get", index: 0 }, ...d.text(key), { op: "local.get", index: 0 }], local),
-    ...isUndefined(local),
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [...d.text(absent), { op: "local.set", index: local }],
-      else: [
-        { op: "local.get", index: local },
-        { op: "value.to_object" },
-        { op: "object.is", type: d.anyStrTypeIdx },
-        { op: "i32.eqz" },
-        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      ],
-    },
   ];
   const returnIfEmpty = (local: number, other: number): NeutralInstr[] => [
     ...length(local),
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "local.get", index: other }, { op: "return" }] },
   ];
-  const separator: NeutralInstr[] = [
-    ...d.text(": "),
-    { op: "value.to_object" },
-    { op: "object.as", type: d.anyStrTypeIdx },
-  ];
+  const prefixLength: NeutralInstr[] = [...length(name), { op: "i32.const", value: 2 }, { op: "i32.add" }];
   return {
-    locals: [
-      { name: "name", type: { kind: "externref" } },
-      { name: "message", type: { kind: "externref" } },
-    ],
+    locals: [],
     body: [
-      ...part("name", name, "Error"),
-      ...part("message", message, ""),
       ...returnIfEmpty(name, message),
       ...returnIfEmpty(message, name),
       // (name + ": ") + message, as two ropes: their lengths are the parts' sums.
-      ...length(name),
-      { op: "i32.const", value: 2 },
-      { op: "i32.add" },
+      ...prefixLength,
       ...length(message),
       { op: "i32.add" },
-      ...length(name),
-      { op: "i32.const", value: 2 },
-      { op: "i32.add" },
+      ...structuredClone(prefixLength),
       ...string(name),
-      ...separator,
+      ...native(d.separator),
       { op: "record.new", type: d.consStrTypeIdx },
       ...string(message),
       { op: "record.new", type: d.consStrTypeIdx },
