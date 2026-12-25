@@ -67,9 +67,49 @@ such a scan. What is left needs one kind of vector.
 
 ## Result (2026-12-24)
 
-RESULT9110
+Time on linear memory compared with V8 running the same JavaScript, below 1.0 is faster than V8. Before is the branch of #9163.
+
+| Program | Before | Now |
+| --- | --- | --- |
+| btree-index | @B0 | @B1 |
+| quicksort of random numbers | 1.21 | 1.07 |
+| looking up random keys in nodes of 15 | 2.13 | 1.67 |
+| looking up the same keys in order | 2.40 | 2.47 |
+
+btree-index gains less than the 11 % of the trial by hand, so the first criterion asked for more than there is.
+
+What a search costs depends on how long the runs are and whether the processor can guess where they end. Nanoseconds for each element
+passed, before and now:
+
+| Length of the runs | Always the same | Random with this average |
+| --- | --- | --- |
+| 2 | 0.35, 1.29 | |
+| 3 | 0.32, 0.88 | 1.18, 1.03 |
+| 5 | 0.27, 0.63 | 0.65, 0.60 |
+| 9 | 0.32, 0.49 | 0.34, 0.33 |
+| 16 | 0.28, 0.48 | |
+| 40 | 0.29, 0.17 | 0.14, 0.13 |
+| 2000 | 0.32, 0.11 | 0.11, 0.05 |
+
+## Limits
+
+- **Short runs that are always alike get slower**, up to 3.7 times for runs of 2, since a guess that is always right costs nothing and a count
+  has to be waited for. A search for a place among elements in order rarely has such runs, and scans of text, which do, are not taken.
+- Elements of 8 and 16 bits, `Float64Array`, and a comparison with a constant stay as they are.
+- WasmGC has no vector load from an array.
+
 
 ## Tests
 
-`tests/issue-9110-search-loops.test.ts`: 25 loops that compare 16 elements at once and 16 that do not, each against the JS engine
-on both backends, from many places with failing elements at many others.
+`tests/issue-9110-search-loops.test.ts`: 36 loops that compare 16 elements at once and 24 that do not, each against the JS engine
+on both backends, from many places with failing elements at many others, and the four relations in both directions on the vector code itself.
+
+## Review
+
+A review with fresh context found wrong answers in the first version, all fixed and tested:
+
+- A bound with a fraction or a tiny one was rounded after the distance to it was taken, so the search could end at the wrong element.
+- A counter that starts again at the other end of int32 was followed by an index of 64 bits that does not.
+- Scans of text got up to eight times slower. They are not taken any more (see above).
+
+Of 18 deliberate mistakes tried afterwards, four passed the tests. There is a test for each of them now.

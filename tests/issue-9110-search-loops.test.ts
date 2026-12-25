@@ -63,6 +63,8 @@ const UP: Record<string, string> = {
   "a condition that stays": "while (base > 0 && i < n && DATA[i] < key) i++;",
   "as many elements as one step takes": "while (i < n && SHORT[i] < key) i++;",
   "words that are small": "if (i >= 0) while (i < n && i < 100 && (WORDS[i] | 0) < key) i++;",
+  "a node and a number of elements from buffers":
+    "const node = DATA[base] | 0; const count = SHORT[base]; while (i < count && key > DATA[node * 15 + i]) i++;",
   "a key from the buffer": "const pivot = DATA[base] | 0; while (i < n && DATA[i] <= pivot) i++;",
 };
 
@@ -95,6 +97,10 @@ const ONE_BY_ONE: Record<string, string> = {
   "a bound that moves too": "while (i < n - i && DATA[i] < key) i++;",
   "an index of 64 bits, where the counter starts again at the other end of int32":
     "i = (i + 2147483640) | 0; const first = n - 2147483640; for (; DATA[first + i] < key; i = (i + 1) | 0) {}",
+  "an index of 64 bits, where the bound lies past int32":
+    "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = DATA[base] * 15 + 3000000000; while (i < end && DATA[first + i] < key) i = (i + 1) | 0;",
+  "an index of 64 bits, where the bound lies past int32 on one of two ways":
+    "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = base > 5 ? 3000000000 : key; while (i < end && DATA[first + i] < key) i = (i + 1) | 0;",
   "an index of 64 bits, where a sum starts again at the other end of int32":
     "while (i < n && DATA[((i + 2147483640) | 0) - 2147483640] < key) i++;",
   "a start that each step adds one to":

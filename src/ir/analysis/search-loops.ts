@@ -19,7 +19,7 @@ import {
 } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
-import { mirroredRelation, orderOf, type NumberOrder } from "./counter-bounds.js";
+import { I32_MAX, I32_MIN, mirroredRelation, orderOf, type NumberOrder } from "./counter-bounds.js";
 import { effectsOf, effectsOnlyRead } from "./effects.js";
 import { testedLength } from "./index-conversions.js";
 import { decidedConditions } from "./slot-tests.js";
@@ -114,11 +114,22 @@ class SearchCondition {
     const { index, indexType, buffer } = comparison;
     if (tests.some((test) => test.index !== index || test.length !== buffer.length)) return undefined;
     // A counter of int32 may go on at the other end of int32, where an index of int64 does not follow it.
-    const isBounded = bounds.some(
-      ({ less, greater, operands }) => operands === "int32" && [less, greater].some((value) => this.isCounter(value)),
-    );
-    if (counting.type !== indexType && !isBounded) return undefined;
+    if (counting.type !== indexType && !bounds.some((bound) => this.endsInInt32(bound))) return undefined;
     return { ...counting, ...comparison, bounds, computed };
+  }
+
+  /** Whether the counter reaches a bound before the end of int32. */
+  private endsInInt32({ less, greater, operands }: SearchBound): boolean {
+    const goesUp = this.counting.step === 1;
+    const isInFront = (end: IrValueId): boolean => {
+      const def = this.defs.get(end);
+      if (def?.kind === "if") return isInFront(def.thenValue) && isInFront(def.elseValue);
+      if (def?.kind === "unary") return def.op === "i64.extend_i32_s";
+      const value = constantOf(def);
+      return value !== undefined && (goesUp ? value <= I32_MAX : value >= I32_MIN);
+    };
+    const [counter, end] = goesUp ? [less, greater] : [greater, less];
+    return this.isCounter(counter) && (operands === "int32" || isInFront(end));
   }
 
   /** Notes what has to be asked for `condition` to hold in passes to come, now that it held in one. */
@@ -180,16 +191,16 @@ class SearchCondition {
       if (lhs === undefined || rhs === undefined) return undefined;
       return def.op.endsWith("add") ? lhs + rhs : lhs - rhs;
     }
-    // A sum of int32 may go on at the other end of int32 while the wider number does not.
-    const isWidened = def.kind === "unary" && (def.op === "i64.extend_i32_s" || def.op === "f64.convert_i32_s");
-    if (isWidened && this.isCounter(def.rand)) return this.counting.step;
     let isFixed = directUses(def).every((operand) => this.moveOf(operand) === 0);
     forEachNestedBuffer(def, () => (isFixed = false));
     return isFixed ? 0 : undefined;
   }
 
+  /** The counter, or the wider number that it is. A sum of int32 may go on at the other end of int32, its wider number not. */
   private isCounter(value: IrValueId): boolean {
     const def = this.computed.get(value);
+    if (def?.kind === "unary" && (def.op === "i64.extend_i32_s" || def.op === "f64.convert_i32_s"))
+      return this.isCounter(def.rand);
     return def?.kind === "slot.read" && def.slotIndex === this.counting.counter;
   }
 
