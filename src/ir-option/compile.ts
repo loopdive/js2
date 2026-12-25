@@ -12,7 +12,7 @@ import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
-import { withNodeModules } from "../node-library/shipped-modules.js";
+import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";

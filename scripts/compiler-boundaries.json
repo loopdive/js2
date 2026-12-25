@@ -6761,6 +6761,30 @@
       "nextBoundary": "What one file of Node's library needs (#9227); pure text analysis, moves with library-text.ts."
     },
     {
+      "path": "src/node-library/module-statements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9439",
+      "nextBoundary": "What an import takes of a module (#9439); pure syntax, moves with outline.ts."
+    },
+    {
+      "path": "src/node-library/module-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9439",
+      "nextBoundary": "Which names of a file are a module (#9439); pure syntax, moves with outline.ts."
+    },
+    {
+      "path": "src/node-library/with-node-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9439",
+      "nextBoundary": "Loads module-files.ts for a program that imports a module of Node (#9439); moves with it."
+    },
+    {
       "path": "src/node-library/outline.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

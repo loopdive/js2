@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an `import … from` and an `export … from` take of the module they name. */
-import { LOADER_EXPORT } from "../cjs-module-loader.js";
+import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import { ts } from "../ts-api.js";
 
 export type ModuleStatement = ts.ImportDeclaration | ts.ExportDeclaration;

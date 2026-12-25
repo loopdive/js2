@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { ModuleResolver } from "../../src/index.ts";
-import { withNodeModules } from "../../src/node-library/shipped-modules.ts";
+import { withNodeModules } from "../../src/node-library/with-node-modules.ts";
 import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
 
 /**

@@ -3,7 +3,7 @@
  * Joins Node's modules to a program that imports them: one file with Node's library for all of them, so that they share
  * what they load, and a file for each module that exports its members.
  */
-import { LOADER_EXPORT } from "../cjs-module-loader.js";
+import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import {
   normalizeMultiFileName,
   type ProjectModuleResolutions,

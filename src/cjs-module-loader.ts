@@ -14,11 +14,9 @@
 
 import { type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
+import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { ts } from "./ts-api.js";
-
-/** What every module that `require` reaches exports: a function that answers its `module.exports`. */
-export const LOADER_EXPORT = "__cjs_load";
 
 interface TextEdit {
   readonly start: number;
