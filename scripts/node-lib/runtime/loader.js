@@ -17,7 +17,11 @@ function missing(library, what) {
 /** Runs `source`, js2's own part of Node named `owner`, which declares what that part of Node has and js2 lacks. */
 function runPart(library, owner, source, module, ...given) {
   const absent = (object, members) => {
-    for (const member of members) object[member] = () => missing(library, `${owner}.${member}`);
+    for (const member of members)
+      // No arrow function: some of them are classes.
+      object[member] = function () {
+        missing(library, `${owner}.${member}`);
+      };
   };
   // For what is no function: reading or assigning it is what fails.
   const absentValues = (object, members, path = "") => {
@@ -77,11 +81,13 @@ module.exports = function createLoader(library, builtinIds) {
     },
     loaded: true,
   };
-  /** Node's C++ does this when the program's script is done. */
-  library.require.endScript = () => {
-    const { async_wrap, task_queue } = library.loadedBindings;
-    async_wrap?.exports.clearAsyncIdStack();
-    task_queue?.exports.endEntry();
+  // `entry.js` does more here for a program that Node's modules run as a whole.
+  library.runThrough = (part) => part();
+  library.enter = (part) => {
+    part();
+    library.loadedBindings.task_queue?.exports.endEntry();
   };
+  library.missing = (what) => missing(library, what);
+  library.require.library = library;
   return library.require;
 };
