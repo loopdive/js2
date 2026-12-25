@@ -1233,6 +1233,7 @@ import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
+import { SES_PACKAGE } from "./shared/contracts/ses-package.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1451,7 +1452,12 @@ export async function compileProject(entryFile: string, options?: CompileOptions
   const effectiveOptions = isJs && !options?.allowJs ? { ...options, allowJs: true } : options;
 
   // Create resolver
-  const resolver = new ModuleResolver(logicalRootDir, effectiveOptions);
+  const resolver = new ModuleResolver(
+    logicalRootDir,
+    takesIrPath(effectiveOptions)
+      ? { ...effectiveOptions, externals: [...(effectiveOptions.externals ?? []), SES_PACKAGE] }
+      : effectiveOptions,
+  );
   const resolvedEntry = resolver.canonicalize(logicalEntry);
   const rootDir = path.dirname(resolvedEntry);
 

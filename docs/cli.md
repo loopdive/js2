@@ -246,6 +246,9 @@ object: a TypeError in strict code, nothing in sloppy code. Implies `--ir`; from
 
 It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
 
+A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
+[`lockdown` and `harden`](hardened-javascript.md).
+
 ```bash
 js2wasm main.js --freeze-built-ins --guard-keys
 ```

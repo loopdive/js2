@@ -31,6 +31,10 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import {
+  buildBuiltInKeysDefinition,
+  buildBuiltInsDefinition,
+} from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
 import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -365,11 +369,29 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
 
+/** (#9315) An operation that answers a new array over the built-ins as the realm stores them. */
+const builtInListRow = (
+  params: readonly ValType[],
+  build: (d: Parameters<typeof buildBuiltInsDefinition>[0]) => SourceObjectDefinition,
+): Row => ({
+  signature: { params, results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => {
+    if (!arrays) throw new Error("native realm arrays: a list over the built-ins requires the realm's arrays");
+    return build({
+      ...nativeBuiltinFunctionOperands(tx, kernel),
+      createArray: arrays.create.handle,
+      freshArray: denseArrayOperations(arrays.dense),
+    });
+  },
+});
+
 export const KEY_LIST_ROWS: Record<
   | "js.object.own-names"
   | "js.object.own-enumerable-names"
   | "js.object.own-symbols"
   | "js.object.own-keys"
+  | "js.object.built-ins"
+  | "js.object.built-in-keys"
   | "js.object.for-in-keys"
   | "js.object.key-list-length"
   | "js.object.key-list-get",
@@ -379,6 +401,8 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
+  "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
+  "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>

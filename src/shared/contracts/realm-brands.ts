@@ -48,6 +48,8 @@ export const REALM_BRAND = {
   generatorFunction: bit(20),
   /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
   sharedArrayBuffer: bit(21),
+  /** (#9315) `harden` has frozen the object and all it leads to, or `lockdown` has. No slot, but every kind can have it. */
+  hardened: bit(22),
   /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
   arrayIterator: numbered(1),
   /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */

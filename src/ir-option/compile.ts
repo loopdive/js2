@@ -19,6 +19,7 @@ import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { otherResults } from "./result-types.js";
+import { lockdownLibrary, provideSes } from "./ses-package.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -130,8 +131,12 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
-export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
-  const refused = requestErrors(program, options);
+export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const { program, refused: refusedSes, usesSes } = provideSes(given, options);
+  const refused = [
+    ...requestErrors(given, options),
+    ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
+  ];
   if (refused.length > 0) return failResult(refused);
   const { define } = options;
   const files = Object.fromEntries(
@@ -159,6 +164,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       allowJs: true,
       ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+      ...(usesSes ? { realmLibraries: [lockdownLibrary(ast.sourceFiles)] } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
     },

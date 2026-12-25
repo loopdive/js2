@@ -16232,7 +16232,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/run-realm-jobs.ts",
+      "path": "src/ir/realm/compiler-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -25108,6 +25108,67 @@
       "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/generated/lockdown-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9315",
+      "nextBoundary": "Generated text of src/stdlib/lockdown (#9315), written by scripts/build-realm-libraries.mjs; a source join of ir-option/ses-package.ts."
+    },
+    {
+      "path": "src/stdlib/lockdown/harden.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9315",
+      "nextBoundary": "The source of lockdown and harden (#9315), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/lockdown/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9315",
+      "nextBoundary": "The source of lockdown and harden (#9315), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/lockdown/options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9315",
+      "nextBoundary": "The source of lockdown and harden (#9315), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/lockdown/realm.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9315",
+      "nextBoundary": "The source of lockdown and harden (#9315), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/lockdown/tame.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9315",
+      "nextBoundary": "The source of lockdown and harden (#9315), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/ir-option/ses-package.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9315",
+      "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
+    },
+    {
+      "path": "src/shared/contracts/ses-package.ts",
+      "state": "clean",
+      "layer": "foundation"
     }
   ]
 }
