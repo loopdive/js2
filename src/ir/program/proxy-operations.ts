@@ -23,14 +23,12 @@ import {
   OBJECT_TRAP_METHODS,
   internalMethod,
   proxyDelete,
-  guardedGet,
-  guardedSet,
+  forwardedGet,
+  forwardedSet,
   proxyGet,
-  proxyGetStored,
   proxyHas,
   proxyMemberAccess,
   proxySet,
-  proxySetStored,
 } from "./dynamic-proxy.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -73,8 +71,8 @@ const PROXY_OPERATIONS: InternalMethods = {
   inherits: proxyInherits,
   "for-in-keys": proxyForInKeys,
   "for-in-visits": proxyForInVisits,
-  "get-stored": proxyGetStored,
-  "set-stored": proxySetStored,
+  "get-stored": (b, instr, ...operands) => proxyGet(b, instr, ...operands, true),
+  "set-stored": (b, instr, ...operands) => proxySet(b, instr, ...operands, true),
 };
 
 const realmBody =
@@ -102,8 +100,8 @@ const ORDINARY_OPERATIONS: InternalMethods = {
   inherits: inheritsFrom,
   "for-in-keys": ordinaryForInKeys,
   "for-in-visits": ordinaryForInVisits,
-  "get-stored": (b, instr, object, ...operands) => onObject(b, object, guardedGet(b, instr, ...operands)),
-  "set-stored": (b, instr, object, ...operands) => onObject(b, object, guardedSet(b, instr, ...operands)),
+  "get-stored": (b, instr, object, ...operands) => onObject(b, object, forwardedGet(b, instr, ...operands, true)),
+  "set-stored": (b, instr, object, ...operands) => onObject(b, object, forwardedSet(b, instr, ...operands, true)),
 };
 
 /**

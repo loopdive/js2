@@ -6,6 +6,7 @@
 // certified producer result and every read is handed to a certified
 // operation. Names never matter.
 
+import { importedSymbol } from "../../shared/binding-writes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import type { IrModuleCapabilityExternValueKind } from "../modules/module-binding-value-kinds.js";
 import type { DomModuleBindingCertifier, IrStandaloneDomFamily } from "./dom-capability-plan.js";
@@ -26,10 +27,8 @@ const DOM_HANDLE_KINDS: Readonly<Record<IrStandaloneDomFamily, IrModuleCapabilit
   CSSStyleDeclaration: handleKind("CSSStyleDeclaration"),
 });
 
-function targetSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
-  const symbol = checker.getSymbolAtLocation(identifier);
-  return symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
-}
+const targetSymbol = (identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined =>
+  importedSymbol(checker, checker.getSymbolAtLocation(identifier));
 
 /** The only declaration of an identifier's (alias-resolved) symbol. */
 function soleDeclaration(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Declaration | undefined {

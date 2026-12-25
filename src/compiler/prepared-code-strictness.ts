@@ -77,7 +77,7 @@ export function preparedSourceOptions(
     entrySourceGoal,
     codeStrictness: preparedCodeStrictness(inferModuleStrictArguments, entry),
     omitsFunctionSource: omitFunctionSource === true,
-    guardsKeys: guardKeys === true,
+    guardsKeys: Boolean(guardKeys),
     prefer,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };

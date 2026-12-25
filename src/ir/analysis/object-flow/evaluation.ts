@@ -2,7 +2,7 @@
 //
 // (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
-import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { identifierValueSymbol, importedSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import {
   From,
@@ -137,7 +137,7 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.constants.get(symbol);
     if (constant !== undefined) return [constant];
-    const text = node && spelledKey(node, (name) => this.symbolOf(name));
+    const text = node && spelledKey(node, (name) => importedSymbol(this.checker, this.symbolOf(name)));
     if (text !== undefined) return [text];
     return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
   }

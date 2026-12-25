@@ -96,6 +96,7 @@ import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shar
 import {
   isPlainAssignmentTarget,
   identifierValueSymbol,
+  importedSymbol,
   skipOuterExpressions,
   storesRightOperand,
   stripParens,
@@ -721,6 +722,10 @@ function declarationReceivers(
   };
 }
 
+/** (#9190) {@link spelledKey} of an access in the program of `checker`. */
+const spelledKeyOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
+  spelledKey(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -942,15 +947,11 @@ export function programDynamicContracts(
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           vectorNumberStaysDynamic: provenance.vectorNumberStaysDynamic,
-          withFallbackIsGlobalProperty: (id, outer) => {
-            if (
-              !((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) ||
-              ownStartup.length !== 1 ||
-              excludedGlobalKey(id.text)
-            )
-              return false;
-            return declaredOnlyByPropertyWrites(checker, id.text, outer);
-          },
+          withFallbackIsGlobalProperty: (id, outer) =>
+            ((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) &&
+            ownStartup.length === 1 &&
+            !excludedGlobalKey(id.text) &&
+            declaredOnlyByPropertyWrites(checker, id.text, outer),
           unboundGlobalName: unboundProgramGlobal(
             checker,
             sourceFiles,
@@ -991,10 +992,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          ...(input.guardsKeys && {
-            spelledKey: (key: ts.Expression) =>
-              spelledKey(skipOuterExpressions(key), (name) => identifierValueSymbol(checker, name)),
-          }),
+          ...(input.guardsKeys && { spelledKey: spelledKeyOf(checker) }),
           dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }

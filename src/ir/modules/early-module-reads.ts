@@ -11,7 +11,7 @@
  * planned direct call runs a function's body and leaves its home alone.
  */
 import { ts } from "../../ts-api.js";
-import { identifierValueSymbol } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, importedSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { isGeneratorDeclaration } from "../async/generator-selection.js";
@@ -98,9 +98,7 @@ function collectReads(
   };
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && isValueReference(node)) {
-      const symbol = identifierValueSymbol(checker, node);
-      const alias = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
-      add(node, (alias ? checker.getAliasedSymbol(symbol) : symbol)?.declarations);
+      add(node, importedSymbol(checker, identifierValueSymbol(checker, node))?.declarations);
     } else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
       if (member && isResolvedBinding(member)) add(node, [member]);

@@ -211,12 +211,16 @@ but `undefined`, and a store under `"__proto__"` makes an ordinary property. So 
 such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
 program shares (prototype pollution). Implies `--ir`; from JavaScript: `{ guardKeys: true }`.
 
-- A key is spelled where a text stands in the brackets, or the name of a `const` that
-  holds one: `o["constructor"]` and `o.constructor` work as always.
-- An index, a Symbol, the own `length` and `name`, and methods of the program's own classes
-  and prototypes work as always.
+- A key is spelled where a text stands in the brackets, or the name of a `const`, also an
+  imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
+  always. A `let`, a member of an `enum` or of a namespace import (`N.K`),
+  a default import and `const A = B` spell nothing.
+- An index, a Symbol, the own `length` and `name` of the program's functions, and methods of
+  its own classes and prototypes work as always.
+- A store under `"prototype"` of any function, also one without a prototype, fails: a
+  TypeError in strict code.
 - A program that picks a built-in by a computed name stops working: `list[method]()`,
-  `Math[name]`, `globalThis[name]`, also for what the program itself put on a built-in.
+  `Math[name]`, `globalThis[name]`, `error[name]` for `name`, also for what the program itself put on a built-in.
 - `Reflect.get`, `Reflect.set`, `Object.assign` and the other functions of the language are
   not guarded, nor is code that names a built-in: `Array.prototype.x = 1` still works.
 

@@ -102,6 +102,7 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { hideShadowed } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
+import { guardedKey } from "./dynamic/guarded-keys.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -336,7 +337,6 @@ import {
   dynamicIndexRead,
   dynamicNamedPropertyRead,
   emitIteratorKey,
-  guardedKey,
   isBoxedReceiver,
   isRawExternrefReceiver,
   isScriptVarVec,
@@ -6309,8 +6309,9 @@ function dynamicMember(
   }
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
-  const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
   const key = guardedKey(lhs.argumentExpression, boxDynamicStoreOperand(value, lhs.argumentExpression, cx), cx);
+  const convertsKey =
+    !cx.builder.isConstantText(key) && keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
   return { target, key, convertsKey, sloppy };
 }
 
@@ -7146,6 +7147,7 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
 function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjectLoweringHost {
   return {
     builder: cx.builder,
+    resolver: cx.resolver,
     ownerUnitId: cx.ownerUnitId,
     funcName: cx.funcName,
     dynamicCarrierIsExternref: () =>

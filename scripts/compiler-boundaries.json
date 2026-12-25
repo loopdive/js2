@@ -23213,6 +23213,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/dynamic/guarded-keys.ts",
+      "state": "clean",
+      "layer": "ir-ast"
+    },
+    {
       "path": "src/ir/program/dynamic-guarded-keys.ts",
       "state": "clean",
       "layer": "ir-program"

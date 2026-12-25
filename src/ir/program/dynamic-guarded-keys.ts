@@ -28,15 +28,20 @@ export function readsOwnProgram(
   };
 }
 
-/**
- * `write` of the string `key`, but for `__proto__` the `define` on an empty object: a [[Set]] that no setter of a
- * prototype sees creates the property on its receiver (§10.1.9.2).
- */
-export function writesProtoAsOwn(
+/** A guarded write's special cases: each settles the write with the answer of its own [[Set]]. */
+export interface GuardedWrite {
+  /** `__proto__`, on an empty object: a [[Set]] that no setter of a prototype sees creates it on its receiver. */
+  readonly define: (empty: IrValueId) => Arm;
+  /** `prototype` of a function, which no data may replace: the write fails as on a class. */
+  readonly refuse?: Arm;
+}
+
+/** `write` of the string `key`, but for the keys by which {@link GuardedWrite} changes what other objects inherit. */
+export function writesOwnProgram(
   b: MemberAccessBuilders,
   instr: IrInstr,
   key: IrValueId,
-  define: (empty: IrValueId) => Arm,
+  { define, refuse }: GuardedWrite,
   write: Arm,
   resultType: IrType,
 ): Arm {
@@ -44,5 +49,6 @@ export function writesProtoAsOwn(
     const empty = b.fresh();
     return [realmCall("js.object.create-null", [], empty), ...define(empty)(r)];
   };
-  return (r) => onStringKey(b, instr, key, "__proto__", own, write, r, resultType);
+  const other: Arm = refuse ? (r) => onStringKey(b, instr, key, "prototype", refuse, write, r, resultType) : write;
+  return (r) => onStringKey(b, instr, key, "__proto__", own, other, r, resultType);
 }

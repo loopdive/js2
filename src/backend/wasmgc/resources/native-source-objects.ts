@@ -1212,11 +1212,11 @@ const ROWS = {
   "js.object.finds-built-in": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: LINK_KEYS,
-    body: (dependencies, tx) =>
-      buildFindsBuiltInDefinition(
-        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
-        LINK_KEYS.map(literalKey(tx, dependencies)),
-      ),
+    body: (dependencies, tx) => {
+      const key = literalKey(tx, dependencies);
+      const linkKeys = { constructor: key("constructor"), prototype: key("prototype") };
+      return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
+    },
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },

@@ -1259,7 +1259,7 @@ export async function compile(source: string, options?: CompileOptions): Promise
 const takesIrPath = (
   options: CompileOptions | undefined,
 ): options is CompileOptions & ({ readonly ir: true } | { readonly guardKeys: true }) =>
-  options?.ir === true || options?.guardKeys === true;
+  Boolean(options?.ir || options?.guardKeys);
 
 /** Loaded on demand: the default path needs nothing of it. */
 async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
@@ -1548,7 +1548,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 } {
   const service = new IncrementalLanguageService();
   let projectService: IncrementalProjectLanguageService | undefined;
-  const guardsKeys = (options?: CompileOptions) => ({ ...defaultOptions, ...options }).guardKeys === true;
+  const guardsKeys = (options?: CompileOptions) => ({ ...defaultOptions, ...options }).guardKeys;
   return {
     compile(source: string, options?: CompileOptions): Promise<CompileResult> {
       if (guardsKeys(options)) return compile(source, { ...defaultOptions, ...options });

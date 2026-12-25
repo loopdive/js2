@@ -31,7 +31,7 @@ import {
   primitivePrototypeName,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { readsOwnProgram, writesProtoAsOwn } from "./dynamic-guarded-keys.js";
+import { readsOwnProgram, writesOwnProgram } from "./dynamic-guarded-keys.js";
 import {
   throwPropertyError,
   unnamedAccessError,
@@ -1026,18 +1026,19 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
           (t) => [unread(t)],
         )(s);
       const error = `Cannot assign to read only property of ${kind}`;
-      const define =
-        (empty: IrValueId): Arm =>
-        (t) => {
-          const { value, receiver } = mode;
-          const set: Arm = (r) => [
-            receiver === undefined
-              ? realmCall("js.object.set", [empty, key, value, recv], r)
-              : sharedObjectOperation("set", [empty, key, value, receiver], r),
-          ];
-          return settleWrite(b, { ...site, mode }, set, error, t, throwTypeError);
-        };
-      return writesProtoAsOwn(b, instr, key, define, (t) => resolved(key, t), resultType)(s);
+      const { value, receiver } = mode;
+      const settled =
+        (set: Arm): Arm =>
+        (t) =>
+          settleWrite(b, { ...site, mode }, set, error, t, throwTypeError);
+      const define = (empty: IrValueId) =>
+        settled((r) => [
+          receiver === undefined
+            ? realmCall("js.object.set", [empty, key, value, recv], r)
+            : sharedObjectOperation("set", [empty, key, value, receiver], r),
+        ]);
+      const refuse = kind === "function" ? settled((r) => [booleanConst(false, r)]) : undefined;
+      return writesOwnProgram(b, instr, key, { define, refuse }, (t) => resolved(key, t), resultType)(s);
     };
     /** The access by the key's ToString, where it holds one of `kinds` (no Symbol). */
     const byString = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {

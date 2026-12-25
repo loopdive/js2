@@ -5,13 +5,23 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileToObject, createIncrementalCompiler, type CompileOptions } from "../src/index.js";
+import {
+  compile,
+  compileMulti,
+  compileToObject,
+  createIncrementalCompiler,
+  type CompileOptions,
+} from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 
 type Api = Record<string, (...args: unknown[]) => unknown>;
 
+/** The keys that the programs spell with a constant of their module, or of another. */
+const FILES = { "keys.js": 'export const IMPORTED = ("constructor");' };
+const CONSTANTS = 'import { IMPORTED } from "./keys.js"; const CTOR = "constructor", TEXT = "toString", PUSH = "push";';
+
 async function load(source: string, options: CompileOptions): Promise<Api> {
-  const result = await compile(source, { fileName: "main.js", allowJs: true, ...options });
+  const result = await compileMulti({ ...FILES, "main.js": source }, "main.js", { allowJs: true, ...options });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
   return wrapCompiledExports(result, instance) as Api;
@@ -50,6 +60,10 @@ const FINDS_NOTHING: Record<string, readonly [key: string, body: string]> = {
     "",
     'let c = "constructor"; const [d] = ["constructor"]; return ({})[c] === undefined && ({})[d] === undefined;',
   ],
+  "a method by a text the compiler knows": [
+    "",
+    'let q = "push"; const a = [1]; try { a[q](2); } catch { const none = a[q]?.(2), found = a?.[q]; return a.length === 1 && none === undefined && found === undefined; }',
+  ],
 };
 
 /** The same, but what the program stored must be there. */
@@ -79,6 +93,28 @@ const KEEPS: Record<string, readonly [key: string, body: string]> = {
   "a key that the source spells": [
     "",
     'const C = "constructor"; return ({})["constructor"] === Object && ({})[C] === Object && ({}).constructor === Object;',
+  ],
+  "a key that a constant of the module spells": [
+    "",
+    'return ({})[CTOR] === Object && ({})?.[CTOR] === Object && ({})[IMPORTED] === Object && ({})[TEXT]() === "[object Object]";',
+  ],
+  "a method that a constant of the module spells": [
+    "",
+    "const a = [1]; a[PUSH](2); a[PUSH]?.(3); a?.[PUSH](4); a[PUSH](...[5, 6]); [7].forEach((x) => a[PUSH](x)); return a.length === 7;",
+  ],
+  "an update by a constant of the module": [
+    "",
+    'const [o, p, q] = [{}, {}, {}]; o[TEXT] &&= 5; p[TEXT] ??= 5; q[TEXT] += "x"; return o[TEXT] === 5 && Object.keys(p).length === 0 && q[TEXT] !== "undefinedx";',
+  ],
+  "a method called constructor or prototype": [
+    "constructor",
+    `class A { [k]() { return 1; } prototype() { return 2; } } const p = ["prototype"][0];
+     class B { get [k]() { return 3; } }
+     return new A()[k]() === 1 && new A()[p]() === 2 && new B()[k] === 3;`,
+  ],
+  "a constructor property that the program replaced": [
+    "constructor",
+    "class A {} A.prototype[k] = 5; return new A()[k] === 5;",
   ],
   "Reflect.get": ["push", "return Reflect.get([1], k) === Array.prototype.push;"],
 };
@@ -122,6 +158,10 @@ const STORES: Record<string, readonly [key: string, body: string]> = {
     merge({}, JSON.parse('{"__proto__":{"p":1},"constructor":{"prototype":{"q":1}}}'));
     return ({}).p === undefined && ({}).q === undefined;`,
   ],
+  "a refused prototype of a function": [
+    "prototype",
+    "function A() {} A.prototype.m = () => 1; try { A[k] = { z: 1 }; } catch {} const a = new A(); return a.z === undefined && a.m() === 1;",
+  ],
   "a path of hostile data": [
     "",
     `
@@ -147,8 +187,8 @@ describe("#9190 guardKeys", () => {
     "a computed key%s finds what the program stored, and nothing else: %s",
     async (group, target) => {
       const programs = GROUPS[group];
-      const source = programs.map(([, [, body]], index) => `export function p${index}(k) { ${body} }`).join("\n");
-      const api = await load(source, { target, guardKeys: true });
+      const functions = programs.map(([, [, body]], index) => `export function p${index}(k) { ${body} }`).join("\n");
+      const api = await load(`${CONSTANTS}\n${functions}`, { target, guardKeys: true });
       const answers = programs.map(([name, [key]], index) => {
         try {
           return [name, api[`p${index}`]!(key)];
@@ -177,12 +217,21 @@ describe("#9190 guardKeys", () => {
 
   it("is never left out in silence", async () => {
     const program = "export function p(k) { return ({})[k] === undefined; }";
-    const options: CompileOptions = { guardKeys: true, ir: false, fileName: "main.js", allowJs: true };
+    // A caller in JavaScript may pass any truthy value.
+    const options = {
+      guardKeys: 1 as unknown as true,
+      ir: false,
+      fileName: "main.js",
+      allowJs: true,
+    } satisfies CompileOptions;
     const compiler = createIncrementalCompiler(options);
     const result = await compiler.compile(program);
     compiler.dispose();
     const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
     expect((wrapCompiledExports(result, instance) as Api).p!("constructor")).toBe(true);
+    const single = await compile(program, options);
+    const alone = await WebAssembly.instantiate(single.binary as BufferSource, {});
+    expect((wrapCompiledExports(single, alone.instance) as Api).p!("constructor")).toBe(true);
     expect((await load(program, options)).p!("constructor")).toBe(true);
     expect(() => compileToObject(program, options)).toThrow("guardKeys");
   });

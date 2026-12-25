@@ -26,7 +26,8 @@ import {
   type PatternTarget,
 } from "../bindings/destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
-import { dynamicIndexRead, guardedKey, type GuardedKeyContext } from "./dynamic-member-keys.js";
+import { dynamicIndexRead } from "./dynamic-member-keys.js";
+import { guardedKey, type GuardedKeyContext } from "./guarded-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";

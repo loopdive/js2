@@ -16,7 +16,7 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { classHome, classRecordName } from "../classes/class-record.js";
 import { DERIVED_FRAME_NAMES, THIS_BINDINGS, type FrameScope } from "../classes/derived-constructors.js";
 import { instanceInitializerName } from "../classes/class-initializer-units.js";
-import type { GuardedKeyContext } from "../dynamic/dynamic-member-keys.js";
+import { guardsKey, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { boundThis } from "../functions/this-binding.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -104,9 +104,7 @@ export function superReference(operand: ts.Expression, host: SuperReferenceHost)
     return resolved;
   };
   const strict = host.functionCodeStrict === true;
-  const { spelledKey } = host.resolver ?? {};
-  const guarded =
-    spelledKey && ts.isElementAccessExpression(operand) && spelledKey(operand.argumentExpression) === undefined;
+  const guarded = ts.isElementAccessExpression(operand) && guardsKey(operand.argumentExpression, host);
   const helper = (operation: "get" | "set") =>
     irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf(guarded ? `${operation}-stored` : operation));
   return {
