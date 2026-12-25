@@ -1,10 +1,11 @@
 ---
 id: 4198
 title: "standalone: `this` inside a function DECLARATION used as a descriptor getter/setter does not bind the receiver (function EXPRESSION getters do) — both consumer and non-consumer mode"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-07
-updated: 2026-08-07
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -85,3 +86,7 @@ plus the two corrections W16 confirmed on 2026-08-07:
 2. `tests/test262-runner.ts` still omits the `js2wasm:runtime-eval` namespace
    (#4163 unlanded as of this writing), so an unshimmed in-process run reports a
    link error in place of every real per-file signature.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4198.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

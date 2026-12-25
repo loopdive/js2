@@ -1,7 +1,9 @@
 ---
 id: 3313
 title: "Driven async-gen consumer misdispatches when two producers' $AsyncFrame structs are structurally identical (WasmGC canonicalization)"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 priority: medium
 feasibility: hard
@@ -67,3 +69,7 @@ type-switch — var-held frames, multiple for-awaits in one fn, etc.)
 
 - The repro returns 54 host-free.
 - No de-drive of the multi-async-gen corpus (or a measured, accepted trade).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3313.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

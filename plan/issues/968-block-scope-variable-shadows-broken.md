@@ -1,11 +1,11 @@
 ---
 id: 968
 title: "Block scope variable shadows broken by #954 dedup locals (25 tests)"
-status: in-review
+status: done
 pr: 6540
 created: 2026-04-05
-updated: 2026-10-06
-completed: 2026-04-14
+updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -320,3 +320,7 @@ separate non-draft against canonical loopdive/js2 main using Description/CLA
 sections and the normal maintainer exemption. Current CI is a separate live
 gate, not inferred green from local results. No GitHub issue was created,
 no full-census score is claimed and the17 native diagnostic failures remain.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a1c99454ed` (2026-10-06); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

@@ -13,8 +13,7 @@ import { planInvocationContext } from "./invocation-context-plan.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
-/** Apply only to the closed projection produced by internalGcCarriers: of its exports, only those JavaScript alone
- * reads (`javaScriptExports`) may hold a reference. */
+/** Apply only to the closed projection produced by internalGcCarriers, whose exports `closedScalarInterface` checked. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(mod: M, profile?: CallTargetPlan): M {

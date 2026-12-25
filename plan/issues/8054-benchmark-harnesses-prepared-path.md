@@ -1,9 +1,10 @@
 ---
 id: 8054
 title: "Switch the CI benchmark harnesses to the Prepared IR path, series continued"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -437,3 +438,7 @@ styled-components hits too). So no first refusal measured today was caused by th
 - Rows carried forward from earlier reports (stale packages) keep their ordinary-pipeline standalone rows without
   `compilerPath` until the package is measured again.
 - Slice 2 items (Wasmtime lanes, host-call benches outside `run.ts`, Wasmtime module-size rows) are unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `b08ca3a64d` (2026-12-16).

@@ -1,7 +1,8 @@
 ---
 id: 4656
 title: "ES5 standalone: Function.prototype residual — 23 rows: this-binding writes to opaque compiled receivers (reverse membrane), bind-of-builtin + curried [[Construct]], %Function.prototype% unreachable through a function-valued prototype, primitive-this in function-code"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: dev-4656
 sprint: current
 loc-budget-allow:
@@ -54,7 +55,7 @@ oracle-ratchet-allow:
   # global `Function` without changing the shared helper's oracle contract.
   - src/codegen/expressions/calls.ts
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -562,3 +563,7 @@ reason is recorded rather than glossed: its substrate turned out to be wider
 than the issue described (`%Object.prototype%` too, not just
 `%Function.prototype%`), which makes it another issue's whole slice rather than
 this one's next step.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `dca31ca53f` (2026-08-25); 22 of the 22 test262 files it names pass in the standalone baseline of 2026-12-25.

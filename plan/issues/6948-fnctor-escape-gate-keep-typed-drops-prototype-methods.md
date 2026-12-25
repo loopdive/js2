@@ -1,10 +1,11 @@
 ---
 id: 6948
 title: "Standalone: a fnctor whose `new` sites classify `keep-typed` in the escape gate is not approved, so its prototype methods are never compiled — yet its instances still reach an untyped `x.method()` call (Octane richards `packet.addTo`)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -74,3 +75,7 @@ methods, the other assumes the dynamic path does. Neither compiles them.
 - Escape-gate soundness, #4261 family. The gate is in Session A's WasmGC
   scope (see https://github.com/loopdive/js2/pull/6583); implementation needs
   A's release of the exact functions before C dispatches it.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6948.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).
