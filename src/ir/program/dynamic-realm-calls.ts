@@ -228,6 +228,17 @@ export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrVal
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
+/** The realm's record behind `contract` into `record`; the first time it is made of `elements`. */
+export function realmRecord(
+  b: { readonly fresh: () => IrValueId },
+  contract: Parameters<typeof realmCall>[0],
+  elements: readonly IrValueId[],
+  record: IrValueId,
+): IrInstr[] {
+  const initial = b.fresh();
+  return [...vectorOf(b, elements, initial), realmCall(contract, [initial], record)];
+}
+
 /** Element `index` of the record `record`, an argument vector of the realm's own, becomes `value`. */
 export function setElement(
   b: { readonly fresh: () => IrValueId },
