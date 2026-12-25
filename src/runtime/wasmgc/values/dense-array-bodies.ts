@@ -20,6 +20,7 @@ import {
   f64Const,
   i32Const,
   ifEmpty,
+  increment,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -90,18 +91,21 @@ export const denseLength = (d: DenseArrayTypes): NeutralInstr[] => [
   { op: "object.as", type: SMALL_INTEGER },
   { op: "integer.unbox" },
 ];
-/** Writes the i32 `length` pushes as the length of the dense array in the local `array`. */
-export const writeDenseLength = (
+/** Writes the i32 `length` pushes as the length of the dense array `array` pushes. */
+const storeDenseLength = (
   d: DenseArrayTypes,
-  array: number,
+  array: readonly NeutralInstr[],
   length: readonly NeutralInstr[],
 ): NeutralInstr[] => [
-  get(array),
+  ...array,
   denseArrayField(d, "lengthEntry"),
   ...length,
   { op: "integer.box" },
   { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
 ];
+/** The same for the dense array in the local `array`. */
+export const writeDenseLength = (d: DenseArrayTypes, array: number, length: readonly NeutralInstr[]): NeutralInstr[] =>
+  storeDenseLength(d, [get(array)], length);
 
 /**
  * Leaves the enclosing block unless the object that `object` pushes is a dense array, which goes to the local `array`
@@ -267,6 +271,22 @@ export function buildDenseArrayExpose(
   };
 }
 
+/** `[room] -> []`: `elements` becomes a sequence with that much room, which begins with its first `size` elements. */
+const moveToLarger = (
+  d: DenseArrayTypes,
+  { elements, larger, size }: Readonly<Record<"elements" | "larger" | "size", number>>,
+): NeutralInstr[] => [
+  { op: "sequence.new_default", type: d.elementsTypeIdx },
+  tee(larger),
+  i32Const(0),
+  get(elements),
+  i32Const(0),
+  get(size),
+  { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+  get(larger),
+  set(elements),
+];
+
 /** `(array: ref, value) -> ()`: the element behind the last one, which no property of the array may hold yet. */
 export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
   const [size, elements, larger, room, length] = [2, 3, 4, 5, 6];
@@ -314,16 +334,9 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
         get(room),
         { op: "i32.gt_u" },
         { op: "select" },
-        { op: "sequence.new_default", type: d.elementsTypeIdx },
-        tee(larger),
-        i32Const(0),
-        get(elements),
-        i32Const(0),
-        get(size),
-        { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+        ...moveToLarger(d, { elements, larger, size }),
         get(0),
-        get(larger),
-        tee(elements),
+        get(elements),
         writeDenseArrayField(d, "elements"),
       ]),
       get(elements),
@@ -360,6 +373,50 @@ export const appendToFreshArray = (
   ...value,
   call(d.append),
 ];
+
+/** Room for so many gathered elements at first: most arrays a native body makes are short. */
+const FIRST_ROOM = 4;
+
+/**
+ * The elements of an array the caller has just made (an externref in the local `array`), gathered in a sequence of the
+ * caller's own and handed over by `finish`. Until then the array is empty, and an element costs no reads and writes of
+ * the array. `start` comes before the first `push`, whose element `value` pushes; `count` counts them.
+ */
+export function gatherFreshArray(
+  d: DenseArrayTypes,
+  { array, count, elements, larger }: Readonly<Record<"array" | "count" | "elements" | "larger", number>>,
+): { start: NeutralInstr[]; push: (value: readonly NeutralInstr[]) => NeutralInstr[]; finish: NeutralInstr[] } {
+  const fresh: NeutralInstr[] = [get(array), { op: "value.to_object" }, { op: "object.as", type: d.arrayTypeIdx }];
+  return {
+    start: [i32Const(FIRST_ROOM), { op: "sequence.new_default", type: d.elementsTypeIdx }, set(elements)],
+    push: (value) => [
+      get(count),
+      get(elements),
+      { op: "sequence.length" },
+      { op: "i32.eq" },
+      ifEmpty<NeutralInstr>([
+        get(count),
+        i32Const(1),
+        { op: "i32.shl" },
+        ...moveToLarger(d, { elements, larger, size: count }),
+      ]),
+      get(elements),
+      get(count),
+      ...value,
+      { op: "sequence.set", type: d.elementsTypeIdx },
+      ...increment(count),
+    ],
+    finish: [
+      ...fresh,
+      get(elements),
+      writeDenseArrayField(d, "elements"),
+      ...fresh,
+      get(count),
+      writeDenseArrayField(d, "size"),
+      ...storeDenseLength(d, fresh, [get(count)]),
+    ],
+  };
+}
 
 /** The element at the index in the local `index`, the last one, goes. The length stays, so its place becomes a hole. */
 export const dropLastElement = (

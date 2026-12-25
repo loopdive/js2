@@ -391,16 +391,13 @@ async function runStrategy(
     if (mismatch) return failedRow(def.name, strategy, "cross-lane", mismatch);
   }
 
-  // Linear-memory benchmarks may use a bump allocator whose state persists
-  // between calls, so retain their historical single-call samples. Other
-  // strategies are safe to batch: the harness already invokes each function
-  // repeatedly and observes timing rather than individual return values.
-  let batchSize = 1;
+  // Every strategy is safe to batch: the harness already invokes each function
+  // repeatedly and observes timing rather than individual return values, and
+  // linear memory gives back what a call allocated when it ends (#8513).
+  let batchSize: number;
   try {
-    if (strategy !== "linear-memory") {
-      batchSize = calibrateBenchmarkBatchSize(fn);
-      timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
-    }
+    batchSize = calibrateBenchmarkBatchSize(fn);
+    timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
   } catch (err) {
     return failedResult(def.name, strategy, "calibration", err, wasm);
   }

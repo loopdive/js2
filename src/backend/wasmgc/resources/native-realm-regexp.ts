@@ -407,7 +407,7 @@ export function reserveNativeRealmRegExpMatch(
             strings: layout,
             flatten: flatten.flatten.handle,
             createArray: arrays.create.handle,
-            arrays: denseArrayOperations(arrays.dense),
+            arrays: arrays.dense.types,
           },
           {
             object: regexp.carrier.typeIndex,

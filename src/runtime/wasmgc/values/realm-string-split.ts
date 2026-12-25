@@ -2,7 +2,7 @@
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
-import { appendToFreshArray, type FreshArrayAppend } from "./dense-array-bodies.js";
+import { type DenseArrayTypes, gatherFreshArray, nullable } from "./dense-array-bodies.js";
 import {
   RE_FIELD_CLASS_TABLE,
   RE_FIELD_FLAGS,
@@ -11,14 +11,24 @@ import {
   RE_FIELD_PROG,
 } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs } from "./regexp-shared-instrs.js";
-import { i32Local } from "./emit-idioms.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import {
+  i32Const as i32,
+  i32If,
+  i32Local,
+  increment,
+  localGet as get,
+  localSet as put,
+  localSlotTable,
+} from "./emit-idioms.js";
+import { search } from "./sequence-scans.js";
+import { type SplitMemo, splitMemo } from "./string-split-memo.js";
+import { flatStringStart, NATIVE_STR_FIELD_LEN, type NativeStringLayout } from "./string-layouts.js";
 
 interface SplitOperands {
   readonly strings: NativeStringLayout;
   readonly flatten: FuncHandle;
   readonly createArray: FuncHandle;
-  readonly arrays: FreshArrayAppend;
+  readonly arrays: DenseArrayTypes;
 }
 
 export interface RegExpSplitOperands {
@@ -30,11 +40,9 @@ export interface RegExpSplitOperands {
   readonly undefinedValue: NeutralInstr[];
 }
 
-type Separator = { readonly indexOf: FuncHandle } | RegExpSplitOperands;
+/** A string separator needs nothing but the string itself. */
+type Separator = "string" | RegExpSplitOperands;
 
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const put = (index: number): PlainInstr => ({ op: "local.set", index });
-const i32 = (value: number): PlainInstr => ({ op: "i32.const", value });
 const f64 = (value: number): PlainInstr => ({ op: "f64.const", value });
 const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
@@ -48,7 +56,10 @@ const SUBJECT = 3,
   PREVIOUS = 9,
   CURSOR = 10,
   START = 11,
-  END = 12;
+  END = 12,
+  ELEMENTS = 13,
+  LARGER = 14,
+  FIRST_OWN = 15;
 const I32 = { kind: "i32" } as const;
 
 type Span = (start: number, end: number) => NeutralInstr[];
@@ -58,6 +69,7 @@ type Flatten = (param: number, slot: number) => NeutralInstr[];
 interface SplitMatcher {
   readonly locals: LocalDef[];
   readonly prepare: NeutralInstr[];
+  readonly memo?: SplitMemo;
   readonly find: NeutralInstr[];
   readonly advance: NeutralInstr[];
   readonly captures: NeutralInstr[];
@@ -91,14 +103,9 @@ export function buildStringSplitDefinition(
     { op: "record.new", type: flat },
     { op: "value.from_object" },
   ];
-  const append = (value: NeutralInstr[]): NeutralInstr[] => [
-    ...appendToFreshArray(d.arrays, [get(ARRAY)], value),
-    get(COUNT),
-    i32(1),
-    { op: "i32.add" },
-    put(COUNT),
-  ];
-  const done: NeutralInstr[] = [get(ARRAY), { op: "return" }];
+  const pieces = gatherFreshArray(d.arrays, { array: ARRAY, count: COUNT, elements: ELEMENTS, larger: LARGER });
+  const append: Append = pieces.push;
+  const done: NeutralInstr[] = [...pieces.finish, get(ARRAY), { op: "return" }];
   const atLimit: NeutralInstr = {
     op: "if",
     blockType: empty,
@@ -106,8 +113,8 @@ export function buildStringSplitDefinition(
   };
   const limitReached: NeutralInstr[] = [get(COUNT), get(LIMIT), { op: "i32.eq" }, atLimit];
   const matcher =
-    "indexOf" in separator
-      ? stringMatcher(flat, separator.indexOf, flatten)
+    separator === "string"
+      ? stringMatcher(d, flatten, done)
       : regExpMatcher(d.strings, separator, range, (value) => [...append(value), ...limitReached]);
   const loop: NeutralInstr[] = [
     get(CURSOR),
@@ -142,9 +149,10 @@ export function buildStringSplitDefinition(
   return {
     locals: [
       { name: "subject", type: ref },
-      { name: "separator", type: "indexOf" in separator ? ref : { kind: "ref", typeIdx: separator.matcher } },
+      { name: "separator", type: separator === "string" ? ref : { kind: "ref", typeIdx: separator.matcher } },
       { name: "array", type: { kind: "externref" } },
       ...["limit", "count", "size", "previous", "cursor", "start", "end"].map(i32Local),
+      ...["elements", "larger"].map((name): LocalDef => ({ name, type: nullable(d.arrays.elementsTypeIdx) })),
       ...matcher.locals,
     ],
     body: [
@@ -155,7 +163,8 @@ export function buildStringSplitDefinition(
       put(ARRAY),
       get(LIMIT),
       { op: "i32.eqz" },
-      { op: "if", blockType: empty, then: done },
+      { op: "if", blockType: empty, then: [get(ARRAY), { op: "return" }] },
+      ...pieces.start,
       get(1),
       { op: "object.is_null" },
       {
@@ -182,28 +191,69 @@ export function buildStringSplitDefinition(
           { op: "if", blockType: empty, then: done },
         ],
       },
+      ...(matcher.memo?.recall ?? []),
       { op: "block", blockType: empty, body: [{ op: "loop", blockType: empty, body: loop }] },
       ...append(range(PREVIOUS, SIZE)),
+      ...(matcher.memo?.remember ?? []),
+      ...pieces.finish,
       get(ARRAY),
     ],
   };
 }
 
-function stringMatcher(flat: TypeHandle, indexOf: FuncHandle, flatten: Flatten): SplitMatcher {
+/** The search stands in the loop itself: a call for each piece would prepare both strings again. */
+function stringMatcher(
+  { strings, arrays }: SplitOperands,
+  flatten: Flatten,
+  done: readonly NeutralInstr[],
+): SplitMatcher {
+  const { nativeStrTypeIdx: flat, nativeStrDataTypeIdx: dataType } = strings;
+  const data = { kind: "ref", typeIdx: dataType } as const;
+  const { at, locals } = localSlotTable(FIRST_OWN, {
+    a: { name: "subject-data", type: data },
+    aStart: i32Local("subject-start"),
+    b: { name: "separator-data", type: data },
+    bStart: i32Local("separator-start"),
+    length: i32Local("separator-length"),
+    last: i32Local("last"),
+    first: i32Local("first"),
+    at: i32Local("at"),
+  });
+  const { length } = at;
+  const memo = splitMemo(
+    strings,
+    arrays,
+    { subject: SUBJECT, separator: SEPARATOR, limit: LIMIT, count: COUNT, elements: ELEMENTS },
+    FIRST_OWN + locals.length,
+    done,
+  );
   return {
-    locals: [],
-    prepare: flatten(1, SEPARATOR),
-    find: [
-      get(SUBJECT),
-      { op: "value.from_object" },
+    locals: [...locals, ...memo.locals],
+    prepare: [
+      ...flatten(1, SEPARATOR),
       get(SEPARATOR),
-      { op: "value.from_object" },
-      get(CURSOR),
-      call(indexOf),
+      { op: "record.get", type: flat, field: NATIVE_STR_FIELD_LEN },
+      put(length),
+    ],
+    memo,
+    find: [
+      get(length),
+      i32If(
+        [
+          ...flatStringStart(SUBJECT, flat),
+          ...flatStringStart(SEPARATOR, flat),
+          get(length),
+          get(CURSOR),
+          get(SIZE),
+          get(length),
+          { op: "i32.sub" },
+          search(dataType, { ...at, place: START }),
+        ],
+        [get(CURSOR)], // The empty string is everywhere.
+      ),
       put(START),
       get(START),
-      get(SEPARATOR),
-      { op: "record.get", type: flat, field: 0 },
+      get(length),
       { op: "i32.add" },
       put(END),
     ],
@@ -213,7 +263,16 @@ function stringMatcher(flat: TypeHandle, indexOf: FuncHandle, flatten: Flatten):
 }
 
 function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, range: Span, append: Append): SplitMatcher {
-  const [slots, offsets, unicode, groups, group, lo, hi] = [13, 14, 15, 16, 17, 18, 19];
+  const { at: own, locals } = localSlotTable(FIRST_OWN, {
+    slots: i32Local("matcher-slots"),
+    offsets: { name: "match-offsets", type: { kind: "ref", typeIdx: d.array } },
+    unicode: i32Local("unicode"),
+    groups: i32Local("group-count"),
+    group: i32Local("group"),
+    lo: i32Local("capture-start"),
+    hi: i32Local("capture-end"),
+  });
+  const { slots, offsets, unicode } = own;
   const matcher = (fieldIdx: number): NeutralInstr[] => [
     get(SEPARATOR),
     { op: "record.get", type: d.matcher, field: fieldIdx },
@@ -224,11 +283,7 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
   ];
   const at = (index: NeutralInstr[]): NeutralInstr[] => [get(offsets), ...index, { op: "sequence.get", type: d.array }];
   return {
-    locals: [
-      i32Local("matcher-slots"),
-      { name: "match-offsets", type: { kind: "ref", typeIdx: d.array } },
-      ...["unicode", "group-count", "group", "capture-start", "capture-end"].map(i32Local),
-    ],
+    locals,
     prepare: [
       get(1),
       { op: "value.to_object" },
@@ -240,8 +295,8 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
       { op: "i32.and" },
       put(unicode),
       ...matcher(RE_FIELD_NGROUPS),
-      put(groups),
-      get(groups),
+      put(own.groups),
+      get(own.groups),
       i32(2),
       { op: "i32.mul" },
       ...matcher(RE_FIELD_NSCRATCH),
@@ -276,7 +331,7 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
       ),
       put(CURSOR),
     ],
-    captures: appendCaptures(d, { groups, group, lo, hi }, range, append, at),
+    captures: appendCaptures(d, own, range, append, at),
   };
 }
 
@@ -317,10 +372,7 @@ function appendCaptures(
                 else: range(lo, hi),
               },
             ]),
-            get(group),
-            i32(1),
-            { op: "i32.add" },
-            put(group),
+            ...increment(group),
             { op: "br", depth: 0 },
           ],
         },
