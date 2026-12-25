@@ -14,7 +14,7 @@ import { literalPropertyKey } from "./literal-property-key.js";
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
-// Unless most objects are records, a smaller one costs more to search than it saves.
+// Without site caches (`record-site-access.ts`) a smaller record costs more to search than it saves.
 const MIN_FIELDS = 3;
 
 function target(mod: PhysicalModuleStorage<NeutralInstr>, op?: NeutralInstr) {
@@ -29,7 +29,6 @@ interface ConstructorPart {
   readonly index: number;
   readonly write: number;
   readonly isReceiver: (origin: NeutralInstr | undefined) => boolean;
-  readonly sloppy?: boolean;
 }
 
 /** How the parts of a constructor are found and what they write. */
@@ -78,7 +77,7 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
     const receiver = prologue?.(fn);
     if (!receiver) return undefined;
     const saved = fn.body[receiver.end - 2];
-    return { index, write: source.set, isReceiver: (origin) => origin === saved, sloppy: receiver.sloppy };
+    return { index, write: source.set, isReceiver: (origin) => origin === saved };
   };
   const direct = bodyAt(entry);
   if (direct) return { parts: [direct] };
@@ -134,17 +133,15 @@ function writtenKeys({ mod, calls, slots }: ConstructorReader, part: Constructor
 function smallConstructor(
   reader: ConstructorReader,
   entry: number,
-  everywhere: boolean,
   keysOf: (entry: number) => readonly number[] | undefined,
 ) {
   const construction = constructorParts(reader, entry);
   if (!construction) return;
   const { parts, parent } = construction;
-  if (parts.some(({ sloppy }) => sloppy) && !everywhere) return;
   const written = [parent === undefined ? [] : keysOf(parent), ...parts.map((part) => writtenKeys(reader, part))];
   if (written.includes(undefined)) return;
   const keys = [...new Set(written.flatMap((each) => each!))];
-  if (keys.length >= (everywhere ? 0 : MIN_FIELDS) && keys.length <= RECORD_WIDTH)
+  if (keys.length >= (reader.slots.recordsOnly ? 0 : MIN_FIELDS) && keys.length <= RECORD_WIDTH)
     return { body: parent === undefined ? parts.at(-1)?.index : undefined, keys };
 }
 
@@ -165,14 +162,10 @@ interface Allocation {
 }
 
 /**
- * Whether at least half of the `new` sites and of the calls of shared construct functions name a constructor whose code is known. A record costs every access of an
- * ordinary object a test, and its fields are predicted from the known constructors. Octane's raytrace makes nearly all
- * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
- * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
- * raytrace 5 %.
- * (#9045) A sealed instance is no record, but the reads that may get one test for records all the same.
+ * (#9045) Whether at least half of the objects a program makes with `new` come from a known constructor that has no
+ * struct. A sealed instance is no record, but the reads that may get one test for records all the same.
  */
-const mostlyKnown = (
+const mostlyRecords = (
   allocations: readonly Allocation[],
   sealed: number,
   entryOf: (binding: number | undefined) => number | null | undefined,
@@ -267,10 +260,10 @@ export function specializeRecordAllocations(
     for (const allocation of shared.get(index)!) allocation.bindings = bindings;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
-  const { recordsOnly = false, sealedAllocations = 0 } = slots;
-  const everywhere = recordsOnly && mostlyKnown([...candidates.values()].flat(), sealedAllocations, entryOf);
+  const { recordsOnly, sealedAllocations = 0 } = slots;
   // The few records left would give every generic access of the program a cache.
-  if (recordsOnly && !everywhere && sealedAllocations > 0) return;
+  const isWorthRecords = () => mostlyRecords([...candidates.values()].flat(), sealedAllocations, entryOf);
+  if (recordsOnly && sealedAllocations > 0 && !isWorthRecords()) return;
   const reader: ConstructorReader = {
     mod,
     calls,
@@ -285,7 +278,7 @@ export function specializeRecordAllocations(
   const keysOf = (entry: number): readonly number[] | undefined => {
     if (!eligible.has(entry)) {
       eligible.set(entry, undefined);
-      const layout = smallConstructor(reader, entry, everywhere, keysOf);
+      const layout = smallConstructor(reader, entry, keysOf);
       eligible.set(entry, layout?.keys);
       if (layout?.body !== undefined) constructorLayouts.set(layout.body, layout.keys);
     }
@@ -301,7 +294,7 @@ export function specializeRecordAllocations(
     } of sites) {
       // Without a known constructor nothing speaks against a record: a wide object leaves it at the first key too many.
       const entries = bindings.map(entryOf).filter((entry) => entry != null);
-      if (entries.length < bindings.length && !everywhere) continue;
+      if (entries.length < bindings.length && !slots.recordsOnly) continue;
       if (2 * entries.filter(keysOf).length < entries.length) continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
