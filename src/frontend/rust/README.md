@@ -22,7 +22,7 @@ without `main`, whose `#[unsafe(no_mangle)]` functions the host can call after
 | `u128`, `i128`                                    | two `i64`; division and the like are the library's functions       |
 | `fn` pointers, `dyn Trait`                        | a number; a function for each signature calls the one it stands for |
 | generics, closures, iterators                     | nothing: rustc has made plain functions of them                    |
-| the jumps of the MIR                              | loops, blocks and `switch` (`flow.ts`)                             |
+| the jumps of the MIR                              | loops, blocks and `switch` (`../flow.ts`)                          |
 
 The sizes are those of wasm32: `usize` has 4 bytes. The stack lies below the
 data, so one that is too deep traps. A panic writes its message and stops the
@@ -32,8 +32,9 @@ program (`panic=abort`).
 
 A program prints and calculates what rustc's own Wasm does, or the compiler
 refuses it with the function it stopped at. Refused today: files, threads,
-sockets, inline assembly, SIMD, and every other C function that
-`scripts/rust-toolchain/support/` lacks.
+sockets, inline assembly, SIMD, every other C function that
+`scripts/rust-toolchain/support/` lacks, and the compiler's functions that
+neither `intrinsics.ts` nor the standard library has.
 
 ## Modules
 
@@ -44,11 +45,11 @@ sockets, inline assembly, SIMD, and every other C function that
 - `inline.ts`, `references.ts`, `rewrite.ts`: small functions copied into their
   callers, and the pointers this leaves behind. rustc copies before it knows
   the types of a generic function, so much is left to do.
-- `lower-function.ts` with `flow.ts`, `assign.ts`, `operators.ts`, `calls.ts`
+- `lower-function.ts` with `assign.ts`, `operators.ts`, `calls.ts`
   and `intrinsics.ts`; what they share: `function-body.ts`
 - `frame.ts`, `uses.ts`: which variables lie in memory; `places.ts`: reading
   and writing; `signature.ts`: how values are passed
 - `numbers.ts`, `integers.ts`, `wide.ts`, `bits.ts`, `bytes.ts`: arithmetic
 
-The stack, the host's functions and the order of translation are shared with C:
-`../addressed-module.ts`. `src/compiler/rust-program.ts` compiles the program.
+Shared with C: the stack, the host's functions and the order of translation
+(`../addressed-module.ts`) and the arithmetic (`../machine-code.ts`). `src/compiler/rust-program.ts` compiles the program.

@@ -2,7 +2,7 @@
 /** Translates the body of a C function. */
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFunction, IrLabelId, IrValueId } from "../../ir/core/nodes.js";
-import { irTypeOf } from "../addressed-module.js";
+import { irTypeOf } from "../machine-code.js";
 import { Code, type CValue } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import { completeType, type Frame, frameOf } from "./frame.js";

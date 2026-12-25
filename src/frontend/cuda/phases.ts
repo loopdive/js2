@@ -73,7 +73,8 @@ function waitInStep(blocks: readonly Block[]): boolean {
 
 /**
  * The blocks where a loop begins that some passes wait in and others do not. A thread that goes on after its wait
- * comes into the middle of such a loop, which would give it two entrances.
+ * comes into the middle of such a loop, which would give it two entrances. The code would then be one switch over all
+ * blocks, in which WGSL does not see that all threads come to the end of the round.
  */
 function mixedLoops(blocks: readonly Block[]): Set<string> {
   const reached = reachIn(blocks);

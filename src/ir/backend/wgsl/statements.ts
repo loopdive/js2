@@ -2,6 +2,7 @@
 /** Writes the instructions of a kernel as WGSL. */
 import type { MemorySpace } from "../../core/memory-access.js";
 import type { IrInstr, IrValueId } from "../../core/nodes.js";
+import { completes, isEndless } from "./completion.js";
 import { Jumps } from "./jumps.js";
 import { type Declaration, GPU_FUNCTIONS } from "./machine.js";
 import { Names, numberText, UnsupportedOnGpuError, type WgslType, wgslTypeOf } from "./names.js";
@@ -144,14 +145,12 @@ export class Statements {
     else this.lines.push(known.result ? `_ = ${text};` : `${text};`);
   }
 
-  private loop({ cond, condValue, body, loopLabel, postCond }: Of<"while.loop">): void {
+  private loop(loop: Of<"while.loop">): void {
+    const { cond, condValue, body, loopLabel, postCond } = loop;
     if (postCond) throw new UnsupportedOnGpuError("loop with its condition at the end");
-    const [only] = cond;
-    const isEndless =
-      cond.length === 1 && only!.kind === "const" && only!.value.kind === "i32" && only!.value.value === 1;
     this.lines.push("loop {");
     const write = () => {
-      if (!isEndless) {
+      if (!isEndless(loop)) {
         this.write(cond);
         this.lines.push(`if (!${this.names.as(condValue, "bool")}) { break; }`);
       }
@@ -167,13 +166,15 @@ export class Statements {
       tests.forEach((test, index) => {
         together.push(test === null ? "default" : numberText("i32", test));
         const body = bodies[index]!;
-        // One without code goes on into the next.
-        if (body.length === 0 && index < tests.length - 1) return;
+        const isLast = index === tests.length - 1;
+        if (body.length === 0 && !isLast) return;
+        if (!isLast && completes(body)) throw new UnsupportedOnGpuError("switch whose arms go on into each other");
         this.lines.push(`case ${together.join(", ")}: {`);
         this.write(body);
         this.lines.push("}");
         together = [];
       });
+      if (!tests.includes(null)) this.lines.push("default: {}");
     };
     this.nested(breakLabel, false, write, "}");
   }

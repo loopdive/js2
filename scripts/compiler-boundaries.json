@@ -9819,6 +9819,22 @@
       "nextBoundary": "The functions of a program in C or Rust (#9561); it follows src/ir/builder.ts."
     },
     {
+      "path": "src/frontend/machine-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The arithmetic of a program in C or Rust (#9561); it follows src/ir/builder.ts."
+    },
+    {
+      "path": "src/frontend/flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Blocks and jumps as nested code (#9561); it follows src/ir/builder.ts."
+    },
+    {
       "path": "src/ir/passes/rewriting.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

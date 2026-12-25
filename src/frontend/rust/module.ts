@@ -2,10 +2,10 @@
 /** The functions of a Rust program, each of which is translated when something can call it. */
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
-import { AddressedModule, irTypeOf, type Signature } from "../addressed-module.js";
+import { AddressedModule, type Signature } from "../addressed-module.js";
+import { I32, irTypeOf } from "../machine-code.js";
 import type { ProgramInput } from "../program-input.js";
 import { refuse } from "./diagnostics.js";
-import { I32 } from "./function-body.js";
 import { FunctionTable, writeDispatcher } from "./function-table.js";
 import { Inliner } from "./inline.js";
 import { lowerFunction } from "./lower-function.js";
@@ -21,7 +21,6 @@ const POSITION = { line: 1, column: 1 };
 
 interface Callable {
   readonly ref: IrFuncRef;
-  readonly signature: Signature;
   readonly result: RustType;
 }
 
@@ -86,7 +85,7 @@ export class RustModule extends AddressedModule {
           (builder) => lowerFunction(this, definition, this.inliner.bodyOf(index)!, builder),
         )
       : this.host(extern!.name, signature);
-    callable = { ref, signature, result };
+    callable = { ref, result };
     this.callables.set(index, callable);
     return callable;
   }

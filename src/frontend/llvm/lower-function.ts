@@ -2,7 +2,7 @@
 /** Translates a function of LLVM's IR into ours. */
 import type { MemorySpace } from "../../ir/core/memory-access.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { writeFlow } from "../rust/flow.js";
+import { writeFlow } from "../flow.js";
 import { accessOf, type Numbers } from "../rust/numbers.js";
 import { calculatedNumber, castNumber, comparedNumbers, negated } from "./calculate.js";
 import { type Layout, type Leaf, UnsupportedLlvmError } from "./layout.js";

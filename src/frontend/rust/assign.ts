@@ -1,18 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The assignments of the MIR. */
 import { holdsSameBits } from "./frame.js";
-import { type FunctionBody, integerOf } from "./function-body.js";
+import { type FunctionBody, integerOf, typeOfOperand } from "./function-body.js";
 import { type Operand, type Place, placeBehind, type Rvalue, type RustType } from "./mir.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { carrierOf, type Integer, isFloat, type Numbers } from "./numbers.js";
+import { isFloat } from "../machine-code.js";
+import { carrierOf, type Integer, type Numbers } from "./numbers.js";
 import { binaryValue, unaryValue } from "./operators.js";
 import type { Location, Value } from "./places.js";
-import { typeOfOperand } from "./function-body.js";
 
 export function lowerAssignment(fn: FunctionBody, to: Place, value: Rvalue): void {
   const { places } = fn;
   if ("parts" in value) {
-    // All are read before one is written, because the old value can be among them.
+    // All numbers are read before one is written, because the old value can be among them. What lies in memory does
+    // not overlap with the target: the MIR has it in a local of its own.
     const parts = value.parts.map(([offset, part]) => {
       const place = placeBehind(to, offset, typeOfOperand(fn.body, part));
       return [place, fn.value(part)] as const;
@@ -37,14 +38,14 @@ function calculated(fn: FunctionBody, type: RustType, value: Calculated): Value 
   return [variantOf(fn, value, type)];
 }
 
-function castValue({ numbers }: FunctionBody, value: Value, from: RustType, to: RustType): Value {
+export function castValue({ numbers }: FunctionBody, value: Value, from: RustType, to: RustType): Value {
   const [source, target] = [from.pieces![0]![1], to.pieces![0]![1]];
   const integer: Integer = { kind: source, signed: from.signed === true };
   if (isFloat(source)) {
-    if (isFloat(target)) return [numbers.floatAs(value[0]!, source, target)];
-    return [numbers.floatAsInteger(value[0]!, source as "f32" | "f64", integerOf(to)!)];
+    if (isFloat(target)) return [numbers.changedKind(value[0]!, source, target, false)];
+    return [numbers.floatAsInteger(value[0]!, source, integerOf(to)!)];
   }
-  if (isFloat(target)) return [numbers.integerAsFloat(value[0]!, integer, target as "f32" | "f64")];
+  if (isFloat(target)) return [numbers.integerAsFloat(value[0]!, integer, target)];
   const low = numbers.integerAs(value[0]!, integer, target);
   if (to.pieces!.length === 1) return [low];
   if (from.pieces!.length === 2) return value;

@@ -2,9 +2,18 @@
 /** Where the values of a function lie: in slots of the IR function, one for each number, or at an address. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { copyBytes } from "./bytes.js";
-import type { Frame } from "./frame.js";
-import { holdsSameBits } from "./frame.js";
-import type { Body, LocalIndex, NumberKind, Piece, Place, RustType, Step } from "./mir.js";
+import { type Frame, holdsSameBits } from "./frame.js";
+import {
+  type Body,
+  type LocalIndex,
+  type NumberKind,
+  type Piece,
+  type Place,
+  type RustType,
+  type Step,
+  TABLE,
+  WORD,
+} from "./mir.js";
 import { accessOf, carrierOf, type Numbers } from "./numbers.js";
 
 /**
@@ -12,10 +21,6 @@ import { accessOf, carrierOf, type Numbers } from "./numbers.js";
  * metadata.
  */
 export type Value = readonly IrValueId[];
-
-/** The second piece of a pointer to a value of no fixed size, and where in a `dyn` table the alignment stands. */
-const METADATA = 4;
-const ALIGNMENT_IN_TABLE = 8;
 
 interface SlotPiece {
   readonly piece: Piece;
@@ -76,7 +81,7 @@ export class Places {
         type: from.type,
         address: this.number(from, [0, "i32"]),
         offset: 0,
-        metadata: () => this.number(from, [METADATA, "i32"]),
+        metadata: () => this.number(from, [WORD, "i32"]),
       };
     }
     if ("slots" in from) throw new Error("rust: a local whose elements are chosen at run time is not in memory");
@@ -90,7 +95,7 @@ export class Places {
       const length = from.metadata!;
       return { ...from, metadata: () => numbers.binary("sub", "i32", length(), numbers.word(step.shorter)) };
     }
-    const alignment = numbers.builder.emitMemoryLoad("int32", from.metadata!(), ALIGNMENT_IN_TABLE);
+    const alignment = numbers.builder.emitMemoryLoad("int32", from.metadata!(), TABLE.alignment);
     return moved(numbers.roundedUp(numbers.word(step.dynField), alignment));
   }
 

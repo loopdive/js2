@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The arithmetic of LLVM on one number: narrow integers are zero-extended, and each operator says how it reads them. */
 import type { IrUnop, IrValueId } from "../../ir/core/nodes.js";
+import { isFloat } from "../machine-code.js";
 import { calculated } from "../rust/integers.js";
-import { carrierOf, type Integer, isFloat, type Numbers } from "../rust/numbers.js";
+import { carrierOf, type Integer, type Numbers } from "../rust/numbers.js";
 import { type Leaf, UnsupportedLlvmError } from "./layout.js";
 
 const INTEGER: Readonly<Record<string, readonly [name: string, signed: boolean]>> = {
@@ -113,7 +114,7 @@ export function castNumber(numbers: Numbers, operator: string, from: Leaf, to: L
         : numbers.integerAs(withSign(numbers, from, value), signedKind(from), to.kind);
     case "fpext":
     case "fptrunc":
-      return numbers.floatAs(value, from.kind, to.kind);
+      return numbers.changedKind(value, carrierOf(from.kind), carrierOf(to.kind), false);
     case "sitofp":
       return numbers.integerAsFloat(withSign(numbers, from, value), signedKind(from), to.kind as "f32" | "f64");
     case "uitofp":

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the memory holds when the program starts: the stack, and behind it the constants and variables. */
-import { type DataSegment, STACK_SIZE } from "../addressed-module.js";
+import { type DataSegment, STACK_ALIGNMENT, STACK_SIZE } from "../addressed-module.js";
 import { RustCompileError } from "./diagnostics.js";
-import { aligned, STACK_ALIGNMENT } from "./frame.js";
+import { alignedTo } from "../machine-code.js";
 import type { Address, Data } from "./mir.js";
 
 export class MemoryImage {
@@ -17,11 +17,11 @@ export class MemoryImage {
     let end = STACK_SIZE;
     for (const row of data) {
       if ("extern" in row) throw new RustCompileError(`the variable ${row.extern} is outside of the program`);
-      const start = aligned(end, row.align);
+      const start = alignedTo(row.align, end);
       this.starts.push(start);
       end = start + row.bytes.length / 2;
     }
-    this.size = aligned(end, STACK_ALIGNMENT);
+    this.size = alignedTo(STACK_ALIGNMENT, end);
   }
 
   address(target: Address): number {

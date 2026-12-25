@@ -20,7 +20,7 @@ export interface Rewrite {
   operand?(operand: Operand): Operand | undefined;
 }
 
-export function rewrittenOperand(operand: Operand, by: Rewrite): Operand {
+function rewrittenOperand(operand: Operand, by: Rewrite): Operand {
   const other = by.operand?.(operand);
   if (other !== undefined) return other;
   if (typeof operand === "string" || "constant" in operand) return operand;
@@ -30,7 +30,7 @@ export function rewrittenOperand(operand: Operand, by: Rewrite): Operand {
   return { ...operand, part: rewrittenOperand(operand.part, by) };
 }
 
-export function rewrittenValue(value: Rvalue, by: Rewrite): Rvalue {
+function rewrittenValue(value: Rvalue, by: Rewrite): Rvalue {
   const operand = (given: Operand): Operand => rewrittenOperand(given, by);
   if ("use" in value) return { use: operand(value.use) };
   if ("parts" in value)
@@ -44,7 +44,7 @@ export function rewrittenValue(value: Rvalue, by: Rewrite): Rvalue {
   return { ...value, tag: by.place(value.tag, "read") };
 }
 
-export function rewrittenStatement(statement: Statement, by: Rewrite): Statement {
+function rewrittenStatement(statement: Statement, by: Rewrite): Statement {
   const operand = (given: Operand): Operand => rewrittenOperand(given, by);
   const written = (to: Place) => by.place(to, "written");
   if ("value" in statement) return { value: rewrittenValue(statement.value, by), to: written(statement.to) };
@@ -68,7 +68,7 @@ export function rewrittenStatement(statement: Statement, by: Rewrite): Statement
   return statement;
 }
 
-export const rewrittenEnd = (end: End, by: Rewrite): End =>
+const rewrittenEnd = (end: End, by: Rewrite): End =>
   typeof end === "object" && "switch" in end ? { ...end, switch: rewrittenOperand(end.switch, by) } : end;
 
 export const rewrittenBlock = ({ code, end }: Block, by: Rewrite): Block => ({

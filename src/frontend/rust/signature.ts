@@ -9,6 +9,9 @@ import type { NumberKind as Carrier } from "../../ir/core/machine-operators.js";
 import type { Body, RustFunction, RustType, TypeIndex } from "./mir.js";
 import { carrierOf } from "./numbers.js";
 
+/** The type of a function that gives nothing back. */
+export const NOTHING: RustType = { name: "()", size: 0, align: 1, pieces: [] };
+
 export const isInMemory = ({ pieces }: RustType): boolean => pieces === undefined;
 export const returnsInMemory = ({ pieces }: RustType): boolean => pieces?.length !== 0 && pieces?.length !== 1;
 
@@ -37,7 +40,7 @@ export function signatureOfFunction({ body, signature }: RustFunction, types: re
   const type = result === undefined ? undefined : types[result];
   return signatureOf(
     parameters.map((index) => types[index]!),
-    type ?? { name: "()", size: 0, align: 1, pieces: [] },
+    type ?? NOTHING,
   );
 }
 

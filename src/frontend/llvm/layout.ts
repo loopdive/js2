@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Where the parts of a type lie in memory, and which numbers it consists of. Addresses have 32 bits. */
+import { alignedTo } from "../machine-code.js";
 import type { NumberKind } from "../rust/mir.js";
 import type { LlvmType } from "./syntax.js";
 
@@ -11,8 +12,6 @@ export interface Leaf {
 }
 
 export class UnsupportedLlvmError extends Error {}
-
-export const alignedTo = (offset: number, alignment: number): number => Math.ceil(offset / alignment) * alignment;
 
 const INTEGERS: ReadonlyMap<number, NumberKind> = new Map([
   [1, "u8"],
@@ -48,7 +47,7 @@ export class Layout {
       case "vector":
         return type.length * this.sizeOf(type.of);
       case "struct":
-        return alignedTo(this.offsets(type.fields, type.packed).end, this.alignmentOf(type));
+        return alignedTo(this.alignmentOf(type), this.offsets(type.fields, type.packed).end);
       default:
         throw new UnsupportedLlvmError(`the size of ${type.kind}`);
     }
@@ -72,7 +71,7 @@ export class Layout {
   private offsets(fields: readonly LlvmType[], packed: boolean): { starts: number[]; end: number } {
     let end = 0;
     const starts = fields.map((field) => {
-      const start = packed ? end : alignedTo(end, this.alignmentOf(field));
+      const start = packed ? end : alignedTo(this.alignmentOf(field), end);
       end = start + this.sizeOf(field);
       return start;
     });

@@ -2,12 +2,14 @@
 /** Translates a function: its parameters, its blocks and their ends. */
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { irTypeOf } from "../addressed-module.js";
+import type { IrGlobalRef } from "../../ir/core/value-references.js";
+import { STACK_ALIGNMENT } from "../addressed-module.js";
+import { writeFlow } from "../flow.js";
+import { I32, irTypeOf } from "../machine-code.js";
 import { lowerAssignment } from "./assign.js";
 import { lowerAssertion, lowerCall, lowerDropDyn } from "./calls.js";
-import { writeFlow } from "./flow.js";
-import { frameOf, STACK_ALIGNMENT } from "./frame.js";
-import { FunctionBody, I32, integerOf, typeOfOperand } from "./function-body.js";
+import { type Frame, frameOf } from "./frame.js";
+import { FunctionBody, integerOf, typeOfOperand } from "./function-body.js";
 import { lowerIntrinsic } from "./intrinsics.js";
 import {
   type BlockIndex,
@@ -18,15 +20,17 @@ import {
   type LocalIndex,
   type NumberKind,
   type Piece,
+  type Place,
   placeBehind,
   type RustFunction,
   type RustType,
   type Statement,
+  type TypeIndex,
 } from "./mir.js";
 import type { RustModule } from "./module.js";
 import { carrierOf, Numbers } from "./numbers.js";
 import { Places, type Value } from "./places.js";
-import { isInMemory, parameterTypes, returnsInMemory } from "./signature.js";
+import { isInMemory, returnsInMemory } from "./signature.js";
 import { comparedWide } from "./wide.js";
 
 const RESULT = 0;
@@ -37,56 +41,35 @@ export function lowerFunction(
   body: Body,
   builder: IrFunctionBuilder,
 ): void {
-  const { types, stackPointer } = module;
+  const { types } = module;
   const numbers = new Numbers(builder);
   const result = types[body.locals[RESULT]!]!;
   const resultAddress = returnsInMemory(result) ? builder.addParam("result", I32) : undefined;
-  const parameters = parameterTypes(body).map((type) => takeParameter(builder, types[type]!));
-  const callerLocation = body.callerLocation === undefined ? undefined : parameters.pop()![0];
+  const { whole, fields, callerLocation } = takeParameters(builder, body, types);
   builder.openBlock();
 
   const given = new Map<LocalIndex, IrValueId>();
   if (isInMemory(result)) given.set(RESULT, resultAddress!);
-  const { spread } = body;
-  const first = (local: LocalIndex): number =>
-    local - 1 + (spread && local > spread.local ? spread.fields.length - 1 : 0);
-  for (let local = 1; local <= body.parameters; local++)
-    if (local !== spread?.local && isInMemory(types[body.locals[local]!]!))
-      given.set(local, parameters[first(local)]![0]!);
-
+  for (const [local, [address]] of whole) if (isInMemory(types[body.locals[local]!]!)) given.set(local, address!);
   const frame = frameOf(
     body,
     types,
     (operand) => typeOfOperand(body, operand),
     (local) => given.has(local),
   );
-  const before = frame.size === 0 ? undefined : builder.emitGlobalGet(stackPointer, I32);
-  // What takes no memory still has an address.
-  const base =
-    before === undefined
-      ? numbers.word(STACK_ALIGNMENT)
-      : numbers.binary("sub", "i32", before, numbers.word(frame.size));
-  if (before !== undefined) builder.emitGlobalSet(stackPointer, base);
+  const { base, leaveFrame } = enterFrame(numbers, module.stackPointer, frame);
   const places = new Places(numbers, types, body.locals, frame, base, given);
   const fn = new FunctionBody(module, definition, body, numbers, places, frame, callerLocation);
 
-  for (let local = 1; local <= body.parameters; local++) {
-    if (local !== spread?.local) {
-      if (!given.has(local)) places.write(places.local(local), parameters[first(local)]!);
-      continue;
-    }
-    spread.fields.forEach(([offset, type], field) => {
-      const place = placeBehind({ local, path: [], type }, offset, type);
-      places.write(places.find(place), parameters[local - 1 + field]!);
-    });
-  }
+  for (const [local, value] of whole) if (!given.has(local)) places.write(places.local(local), value);
+  for (const [place, value] of fields) places.write(places.find(place), value);
 
   const leave = (): void => {
     const { pieces } = result;
     const value = pieces ? places.read(places.local(RESULT)) : [];
     const isReturned = resultAddress === undefined;
     if (!isReturned && pieces) places.write({ type: result, address: resultAddress, offset: 0 }, value);
-    if (before !== undefined) builder.emitGlobalSet(stackPointer, before);
+    leaveFrame();
     builder.emitEarlyReturn((isReturned && value[0]) || null);
   };
   writeFlow(builder, {
@@ -103,9 +86,37 @@ export function lowerFunction(
   builder.terminate({ kind: "unreachable" });
 }
 
-function takeParameter(builder: IrFunctionBuilder, { pieces }: RustType): Value {
-  const kinds: readonly Piece[] = pieces ?? [[0, "i32"]];
-  return kinds.map(([, kind], index) => builder.addParam(`arg${index}`, irTypeOf(carrierOf(kind))));
+/** What the function is passed: the locals that come whole, and the fields of the one that comes in parts. */
+function takeParameters(
+  builder: IrFunctionBuilder,
+  { parameters, locals, spread, callerLocation }: Body,
+  types: readonly RustType[],
+) {
+  const take = (type: TypeIndex): Value => {
+    const kinds: readonly Piece[] = types[type]!.pieces ?? [[0, "i32"]];
+    return kinds.map(([, kind], index) => builder.addParam(`arg${index}`, irTypeOf(carrierOf(kind))));
+  };
+  const whole = new Map<LocalIndex, Value>();
+  let fields: (readonly [Place, Value])[] = [];
+  for (let local = 1; local <= parameters; local++)
+    if (local === spread?.local)
+      fields = spread.fields.map(([offset, type]) => [
+        placeBehind({ local, path: [], type }, offset, type),
+        take(type),
+      ]);
+    else whole.set(local, take(locals[local]!));
+  return { whole, fields, callerLocation: callerLocation === undefined ? undefined : take(callerLocation)[0] };
+}
+
+/** `base`: the address of the frame. What takes no memory still has one. */
+function enterFrame(numbers: Numbers, stackPointer: IrGlobalRef, { size, alignment }: Frame) {
+  const { builder } = numbers;
+  if (size === 0) return { base: numbers.word(alignment), leaveFrame: () => {} };
+  const before = builder.emitGlobalGet(stackPointer, I32);
+  const below = numbers.binary("sub", "i32", before, numbers.word(size));
+  const base = alignment > STACK_ALIGNMENT ? numbers.binary("and", "i32", below, numbers.word(-alignment)) : below;
+  builder.emitGlobalSet(stackPointer, base);
+  return { base, leaveFrame: () => builder.emitGlobalSet(stackPointer, before) };
 }
 
 function lowerStatement(fn: FunctionBody, statement: Statement): void {

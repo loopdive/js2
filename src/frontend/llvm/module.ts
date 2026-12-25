@@ -3,13 +3,13 @@
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { irTypeOf } from "../addressed-module.js";
 import { CModule } from "../c/module.js";
 import type { TranslationUnit } from "../c/syntax.js";
-import type { Carrier } from "../rust/numbers.js";
+import type { NumberKind as Carrier } from "../../ir/core/machine-operators.js";
+import { alignedTo, irTypeOf } from "../machine-code.js";
 import { carrierOf, Numbers } from "../rust/numbers.js";
 import { calledIntrinsic } from "./intrinsics.js";
-import { alignedTo, type Layout, UnsupportedLlvmError } from "./layout.js";
+import { type Layout, UnsupportedLlvmError } from "./layout.js";
 import { FunctionBody, type FunctionHome } from "./lower-function.js";
 import { writeInitial } from "./static-data.js";
 import type { Instruction, LlvmFunction, LlvmModule, LlvmType } from "./syntax.js";
@@ -131,7 +131,7 @@ class Frame implements FunctionHome {
     );
     let size = usesRest(program, statements) ? Math.max(0, ...passed) * ARGUMENT_SIZE : 0;
     const place = (bytes: number, alignment: number): number => {
-      const offset = alignedTo(size, alignment);
+      const offset = alignedTo(alignment, size);
       size = offset + bytes;
       return offset;
     };
@@ -141,18 +141,18 @@ class Frame implements FunctionHome {
         if (count === undefined) throw new UnsupportedLlvmError("a variable whose size is not known");
         this.offsets.set(instruction, place(count * this.layout.sizeOf(instruction.type), instruction.alignment));
       }
-    this.copied = alignedTo(size, STACK_ALIGNMENT);
+    this.copied = alignedTo(STACK_ALIGNMENT, size);
     for (const { byValue } of parameters) if (byValue) size = this.copied + this.roomFor(byValue, size - this.copied);
     if (size === 0) return;
     const { builder } = numbers;
     this.before = builder.emitGlobalGet(program.stackPointer, I32);
-    this.base = numbers.binary("sub", "i32", this.before, numbers.word(alignedTo(size, STACK_ALIGNMENT)));
+    this.base = numbers.binary("sub", "i32", this.before, numbers.word(alignedTo(STACK_ALIGNMENT, size)));
     builder.emitGlobalSet(program.stackPointer, this.base);
   }
 
   /** The room for the copies of parameters, which lie one after the other. */
   private roomFor(type: LlvmType, before: number): number {
-    return alignedTo(Math.max(0, before), STACK_ALIGNMENT) + alignedTo(this.layout.sizeOf(type), STACK_ALIGNMENT);
+    return alignedTo(STACK_ALIGNMENT, Math.max(0, before)) + alignedTo(STACK_ALIGNMENT, this.layout.sizeOf(type));
   }
 
   /** The function can change its parameter, and the caller must not see that. */

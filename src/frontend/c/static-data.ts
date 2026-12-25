@@ -6,7 +6,8 @@ import { refuse } from "./diagnostics.js";
 import { type InitializerPart, initializerOf } from "./initializers.js";
 import { type PlacedVariable, staticAddress, type StaticPlaces } from "./static-addresses.js";
 import type { Variable } from "./syntax.js";
-import { alignedTo, alignmentOf, describe, isArithmetic, sizeOf } from "./types.js";
+import { alignedTo } from "../machine-code.js";
+import { alignmentOf, describe, isArithmetic, sizeOf } from "./types.js";
 
 export class StaticData {
   private readonly segments: DataSegment[] = [];

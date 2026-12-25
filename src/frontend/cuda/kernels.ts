@@ -8,14 +8,14 @@ import { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFunction, IrValueId } from "../../ir/core/nodes.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
 import { createIrSourceId } from "../../shared/contracts/identity-values.js";
-import { irTypeOf } from "../addressed-module.js";
 import { calledIntrinsic } from "../llvm/intrinsics.js";
-import { alignedTo, Layout, UnsupportedLlvmError } from "../llvm/layout.js";
+import { Layout, UnsupportedLlvmError } from "../llvm/layout.js";
 import { FunctionBody, type FunctionHome } from "../llvm/lower-function.js";
 import { parseLlvm } from "../llvm/parse-module.js";
 import { withoutImpossibleWays } from "../llvm/reachable.js";
 import type { LlvmFunction, LlvmModule } from "../llvm/syntax.js";
 import { type Ids, isGlobal, knownInteger } from "../llvm/values.js";
+import { alignedTo, irTypeOf } from "../machine-code.js";
 import { sourceUnitId } from "../program-input.js";
 import { carrierOf, Numbers } from "../rust/numbers.js";
 import { BARRIER, inPhases, OFFER, TAKE, WAIT } from "./phases.js";
@@ -81,7 +81,7 @@ class KernelHome implements FunctionHome {
     // Those without a size begin where the others end, all at the same place.
     for (const { name, size } of sized.sort((a, b) => Number(isOpen(a.size)) - Number(isOpen(b.size)))) {
       this.places.set(name, this.groupMemory);
-      this.groupMemory = alignedTo(this.groupMemory + size, 16);
+      this.groupMemory = alignedTo(16, this.groupMemory + size);
     }
   }
 
