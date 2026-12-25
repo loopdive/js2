@@ -65,13 +65,15 @@ export function nullOf(type: ValType): Instr | undefined {
 /** Whether a slot can start as null and get its value later. */
 export const canWait = ({ type, mutable }: Slot): boolean =>
   mutable && nullOf(type) !== undefined && type.kind !== "ref" && type.kind !== "ref_extern";
+export const isNumberArray = ({ kind, slots }: ObjectType): boolean => kind === "array" && !nullOf(slots[0]!.type);
+/** From how many numbers on a data segment pays. Below it a text would bring a start function into a small module. */
+const LONG_ARRAY = 100;
 /**
- * Whether an array begins empty and gets its numbers from a data segment. As a constant each number is an instruction
- * that an engine reads before the program starts: of a parser with the texts of its functions, most of the module.
+ * Whether a constant array begins empty and gets its numbers from a data segment. In an initial value each number is an
+ * instruction that an engine reads before the program starts: most of the module for a parser with its source texts.
  */
-export const isFilledLater = ({ kind, slots }: ObjectType, length: number): boolean =>
-  kind === "array" && length >= LONG && slots[0]!.mutable && !nullOf(slots[0]!.type);
-const LONG = 100;
+export const comesFromData = (type: ObjectType, length: number): boolean =>
+  length >= LONG_ARRAY && isNumberArray(type) && type.slots[0]!.mutable;
 /** What is outside the hierarchy of the module's objects. */
 export const isExternal = ({ kind }: ValType): boolean => kind === "externref" || kind === "ref_extern";
 /** `code` for a reference to an object, for a slot of `type`. */

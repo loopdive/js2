@@ -88,7 +88,7 @@ const PROGRAMS: Record<string, string> = {
   "constant texts and the text of a function": `
     const long = "${"0123456789\\u00e4".repeat(30)}", again = [long, long + "!"], table = "${"x".repeat(99)}";
     function described(a, b) { /* ${"a comment that makes the text long ".repeat(5)} */ return a + b; }
-    function run() { again.push(again[1] + table); return described.toString().length * 1e4 + (again[0] === long) + long.charCodeAt(10) + again.at(-1).length + String(described).charCodeAt(150); }`,
+    function run() { const inside = "${"0123456789\\u00e4".repeat(30)}"; again[1] += inside === long; again.push(again[1] + table); return described.toString().length * 1e4 + (again[0] === long) + long.charCodeAt(10) + again.at(-1).length + String(described).charCodeAt(150); }`,
   "long strings that are copied often": `
     let sum = 0; const s = "abcdefgh".repeat(1000);
     for (let i = 0; i < 6000; i++) { const t = s + i; sum += t.charCodeAt(8000); }

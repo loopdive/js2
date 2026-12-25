@@ -4,7 +4,7 @@ import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/p
 
 async function build(text: string, optimizeLevel?: 3) {
   const program = typedEntryProgram(
-    `const text = ${JSON.stringify(text)}; let calls = 0; export function run() { return text.length + text.charCodeAt(calls++); }`,
+    `let calls = 0; export function run() { const text = ${JSON.stringify(text)}; return text.length + text.charCodeAt(calls++); }`,
     [{ name: "run", arity: 0 }],
   );
   const built = await compilePreparedBenchmark(program, { target: "standalone", optimizeLevel });

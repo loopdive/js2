@@ -2,7 +2,7 @@
 //
 // (#9059) The start function of a program that has already started: it makes the objects from a compact table. Constant
 // expressions could make them too, but engines compile those as one function, and one took five times as long for a
-// parser whose objects were all there.
+// parser whose objects were all there. (#9565) It also fills the long arrays that begin empty as constants.
 //
 // Objects are named by the order they are made in, from 1. A reference in the table is 0 for null, twice the number of an
 // object, or an odd number for a small integer. A function has a number of its own kind, also from 1.
@@ -11,11 +11,11 @@ import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { ConstantObjects } from "./constant-objects.js";
 import type { CreationOrder, LateSlot } from "./creation-order.js";
 import { type FreeIndices, LoaderModule } from "./loader-module.js";
-import { getGlobal, OBJECT, repeat, setGlobal } from "./code.js";
+import { OBJECT, repeat, setGlobal } from "./code.js";
 import { call, get, I32, i32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import { StreamReader } from "./stream-reader.js";
 import { ObjectStream } from "./object-stream.js";
-import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
+import { isNumberArray, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedObject, StartedValue } from "./started-heap.js";
 
 /** What the loader works on. */
@@ -44,13 +44,16 @@ export class ObjectLoader {
     this.#loaded = loaded;
     this.module = new LoaderModule(free);
     this.#reader = new StreamReader(this.module, loaded.types);
+    const contents = loaded.constants.empty.flatMap(({ object, reference }) => this.#fillArray(object, reference));
     const work = this.#work();
     const { stream, arrays } = this.#stream.segments();
     this.segments = [stream, arrays];
     this.start = this.module.function(
       "start",
       undefined,
-      this.#reader.around(work, stream.length, this.#numbers.size, this.#functions.size),
+      work.length
+        ? [...contents, ...this.#reader.around(work, stream.length, this.#numbers.size, this.#functions.size)]
+        : contents,
     );
   }
 
@@ -67,8 +70,7 @@ export class ObjectLoader {
       return [...this.#reader.read(type), setGlobal(index)];
     });
     const functions = [...this.#functions].flatMap(([funcIdx, number]) => this.#reader.setFunction(number, funcIdx));
-    const contents = constants.empty.flatMap(({ object, global }) => this.#fillArray(object, global));
-    return [...contents, ...functions, ...known, ...made, ...filled, ...set];
+    return [...functions, ...known, ...made, ...filled, ...set];
   }
 
   #number(object: number): number {
@@ -92,10 +94,10 @@ export class ObjectLoader {
     );
   }
 
-  #fillArray(object: number, global: number): Instr[] {
+  #fillArray(object: number, reference: readonly Instr[]): Instr[] {
     const array = this.#loaded.heap.objects[object]!;
     const source = [i32(0), i32(this.#numbersOf(array)), i32(array.values.length)];
-    return [getGlobal(global), ...source, { op: "array.init_data", typeIdx: array.type, dataIdx: this.#arrayData }];
+    return [...reference, ...source, { op: "array.init_data", typeIdx: array.type, dataIdx: this.#arrayData }];
   }
 
   /** The segment that holds the numbers of arrays. */
@@ -172,23 +174,23 @@ export class ObjectLoader {
     const { type, values } = object;
     const definition = this.#loaded.types.get(type)!;
     if (definition.kind === "array") {
-      const isNumbers = !nullOf(slotAt(definition, 0).type);
-      if (isNumbers) this.#stream.int(this.#numbersOf(object));
+      if (isNumberArray(definition)) this.#stream.int(this.#numbersOf(object));
       this.#stream.int(values.length);
-      if (isNumbers) return;
+      if (isNumberArray(definition)) return;
     }
     for (const value of values) this.#write(value);
   }
 
   #maker(typeIdx: number): number {
-    const { kind, slots } = this.#loaded.types.get(typeIdx)!;
+    const definition = this.#loaded.types.get(typeIdx)!;
+    const { kind, slots } = definition;
     const name = `make ${typeIdx}`;
     if (kind === "struct") {
       const values = slots.flatMap(({ type }) => this.#reader.read(type));
       return this.module.function(name, OBJECT, [...values, { op: "struct.new", typeIdx }]);
     }
     const next = call(this.#reader.next);
-    if (nullOf(slots[0]!.type)) return this.#referencesMaker(name, typeIdx, slots[0]!.type);
+    if (!isNumberArray(definition)) return this.#referencesMaker(name, typeIdx, slots[0]!.type);
     return this.module.function(name, OBJECT, [
       next,
       next,
