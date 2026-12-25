@@ -49,3 +49,14 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
 - **9226**: the snapshot of `issue-8838-annotated-ir`, which stopped the PR in the queue.
 - Outdated expectations: the number of stages in `issue-9188`, the size of an unfolded `fib` in `issue-9270`, the locals of
   `__construct_other` in `issue-9328`, and `sourceMap: true` in `test262-prepared-entry` (red on main, which supports it).
+- **9226** erases the type declarations of a TypeScript module, but `export default D;` of an interface `D` stayed and read a
+  name that nothing declares (8 rows of `issue-8828`, red on the PR). `erasedModuleSyntax` now drops it, as tsc does.
+
+## Trains that land in front, merged in
+
+- **Web 1 (#9421)**: one test each in `test262-prepared-entry.test.ts`; both stay.
+- **Eval 1 (#9422)**: `receivesGlobalObject` with the literal functions beside this branch's `receivesObject`; `holdsScalar` stays;
+  `addGlobals` takes the block functions' `var`s. `scriptVarProperties` lost two helpers and is below the size limit.
+- **Built-ins 1 (#9419)** with eval 1: `globalPropertyStorage` replaces `updatedScriptProperty`, which did the same.
+  `ordinaryCreate` keeps the one test for an ordinary prototype (#9328), and its other arm links a proxy as #9419 does. The held
+  globals count a member of a script's `this` (#9422) and a member that `globalThis` itself is asked for (#9345).
