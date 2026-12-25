@@ -16608,6 +16608,14 @@
       "nextBoundary": "The pass only reads core modules. It becomes an ir-passes root together with rewriting.ts."
     },
     {
+      "path": "src/ir/passes/split-tested-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9309",
+      "nextBoundary": "The pass only reads clean analysis and core modules. It becomes an ir-passes root together with inline-small.ts, whose renaming it uses."
+    },
+    {
       "path": "src/ir/passes/widen-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

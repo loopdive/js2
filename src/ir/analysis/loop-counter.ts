@@ -21,16 +21,10 @@ import {
 } from "../../shared/binding-writes.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindingOf, bindsBelow, lexicalVariableDeclarationOf, namesakesOf, unwrittenBindingOf } from "./ast-scope.js";
-import {
-  fitsInt32,
-  I32_MAX,
-  I32_MIN,
-  lastCounterValue,
-  mirroredRelation,
-  type CounterRelation,
-} from "./counter-bounds.js";
+import { fitsInt32, I32_MAX, I32_MIN, lastCounterValue, mirroredRelation } from "./counter-bounds.js";
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
@@ -330,7 +324,7 @@ function counterStep(node: ts.Node, name: string): number | undefined {
   return subtracts ? -step : undefined;
 }
 
-const RELATIONS: Partial<Record<ts.SyntaxKind, CounterRelation>> = {
+const RELATIONS: Partial<Record<ts.SyntaxKind, NumberRelation>> = {
   [ts.SyntaxKind.LessThanToken]: "lt",
   [ts.SyntaxKind.LessThanEqualsToken]: "le",
   [ts.SyntaxKind.GreaterThanToken]: "gt",

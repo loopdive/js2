@@ -30,6 +30,7 @@ import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { widenIntegers } from "../passes/widen-integers.js";
+import { splitTestedValues } from "../passes/split-tested-values.js";
 import { splitNumberJoins } from "../passes/split-number-joins.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
@@ -169,7 +170,7 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) => mathToOperators(foldIntoArms(readFlatStrings(fn))));
+  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
   const foldedRanges = new ProgramRanges(folded);
   const functions = mapArray(folded, (fn) => {
     const divided = divideIntegers(fn, foldedRanges.rangesOf(fn));

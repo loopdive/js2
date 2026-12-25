@@ -298,7 +298,10 @@ export class IntegerRanges {
   private withinLimits(range: IntegerRange, test: SlotTest): IntegerRange | undefined {
     const min = Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
     const max = Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
-    return min <= max ? rangeBetween(min, max) : undefined;
+    // What is not equal to an integer inside the range leaves a gap there.
+    const excluded = test.relation === "ne" && test.power === 1 ? this.constantOf(test.bound) : undefined;
+    const passing = { min: min === excluded ? min + 1 : min, max: max === excluded ? max - 1 : max };
+    return passing.min <= passing.max ? rangeBetween(passing.min, passing.max) : undefined;
   }
 
   /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */
