@@ -4,9 +4,8 @@
  *
  * Both pages share the JS-host/standalone lane, ES edition scope and compiler
  * path. The IR view is the default (#7537); `?ir=0` (or `?ir=`) selects the
- * legacy view. Both paths' headline numbers are on the page in either view
- * (components/t262-path-comparison.js); the knob picks the path of the detailed
- * views. Links carry these choices:
+ * legacy view. The trend graph draws both paths in either view; the knob picks
+ * the path of the detailed views. Links carry these choices:
  *
  *   /?mode=standalone&edition=ES2015
  *   /benchmarks/report.html?mode=standalone&edition=ES2020
@@ -173,13 +172,6 @@
     return readData(await response.json(), field, target, ir);
   };
 
-  /** Switches the detailed views to one compiler path. */
-  const selectIr = (ir) => {
-    write({ ir });
-    // A fresh document keeps one path's in-flight hydration out of the other's view.
-    global.location.reload();
-  };
-
   const irMeasurementLabel = (data, mode) => {
     const target = mode === "standalone" ? "standalone" : "gc";
     if (!measuredIrData(data, target)) return "IR requested · " + mode + " · unmeasured";
@@ -289,7 +281,6 @@
     measuredIrData,
     readData,
     fetchData,
-    selectIr,
     documentIr,
     irMeasurementLabel,
     showIrProvenance,

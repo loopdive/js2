@@ -481,10 +481,12 @@ const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;
 /**
  * (#8368) Whether the program can hold a function whose [[Prototype]] is not %Function.prototype%: one of
  * {@link FUNCTION_KINDS}, whose constructors' is %Function%; a derived class's constructor; an Error constructor
- * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6).
+ * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6);
+ * (#9020) one that it gave another.
  */
 export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): boolean =>
   program.objects.derivedClasses === true ||
+  program.objects.setsPrototypeOf ||
   [...FUNCTION_KINDS.map(({ family }) => family), ...CONSTRUCTOR_PARENT_FAMILIES].some((family) =>
     holdsFamily(program, family),
   );
