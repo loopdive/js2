@@ -2,10 +2,10 @@
 //
 // #8760 — on the standalone Prepared path a class's static blocks run in its static initializer, in the source's order
 // with its static fields (§15.7.14 step 31): `this` is the class, and each block has `var` and lexical bindings of its
-// own (§15.7.11). A direct `eval` in one stays refused at select. Each compile takes seconds, so the
+// own (§15.7.11), a direct `eval`'s among them. Each compile takes seconds, so the
 // sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -130,7 +130,12 @@ var out = r.join();`,
 );
 
 it(
-  "refuses a direct eval in a static block at select",
-  async () => expect(await refusal("class C { static { eval('1'); } }", runnerOptions())).toContain("eval"),
+  "runs a direct eval in a static block",
+  () =>
+    agreesWithNode(
+      "class C { static { this.n = eval('var v = 1; this.name + v'); } } var out = C.n;",
+      true,
+      runnerOptions(),
+    ),
   SLOW,
 );

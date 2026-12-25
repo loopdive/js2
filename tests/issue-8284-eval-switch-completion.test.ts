@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const cases = [
   "7; switch (0) {}",
@@ -14,6 +14,8 @@ const cases = [
   "switch (2) { default: 1; case 3: false; }",
   "7; do { switch (1) { case 1: { 3; continue; } } } while (false)",
   "7; do switch (1) { case 1: continue; } while (false)",
+  "switch (1) { case 1: 3; if (false) 4; }",
+  "switch (1) { default: 3; switch (2) {} }",
 ];
 for (const callee of ["eval", "(0, eval)"]) {
   it.each(cases)(callee + " preserves the completion of %s", async (text) => {
@@ -28,13 +30,4 @@ it("runs prefix, discriminant, selected tests and values once in order", async (
  if (result !== "abcfg" || state.log !== "abcfg") throw 1;`;
   expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
   expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
-});
-it.each([
-  "switch (1) { case 1: 3; if (false) 4; }",
-  "do { switch (1) { default: 3; } } while (1)",
-  "switch (1) { default: 3; switch (2) {} }",
-])("refuses unsupported completion flow in %s", async (text) => {
-  expect(
-    await preparedScriptRefusal(`var result=eval(${JSON.stringify(text)});`, "test.js", TEST262_SCRIPT),
-  ).toBeDefined();
 });

@@ -18,6 +18,7 @@ import {
   liftSourceSharedFunctions,
   lowerSourceUnit,
   type SourceUnitLowering,
+  storingUnit,
 } from "./program-source-units.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramInput } from "../program/input-contracts.js";
@@ -51,11 +52,10 @@ import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { sourcesWithoutCode, startupPrologues, type StartupInventoryOptions } from "./startup-prologues.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
-import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
-import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
+import { instantiatingUnit, prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
@@ -78,7 +78,7 @@ import {
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
 import { templateHomes } from "../arrays/template-homes.js";
-import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import { scriptBlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import {
@@ -1515,7 +1515,7 @@ function prepareInitializedSources(
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const own = ownSources(sourceFiles);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
-    const blockFunctionHomes = scriptBlockFunctionHomes(
+    const blockFunctionVars = scriptBlockFunctionVars(
       input.checker,
       own,
       identity,
@@ -1523,7 +1523,7 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
-    for (const global of [...(blockFunctionHomes?.globals ?? []), ...templates.values()])
+    for (const global of [...(blockFunctionVars?.globals ?? []), ...templates.values()])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
@@ -1558,12 +1558,13 @@ function prepareInitializedSources(
       globalByDeclaration,
       postStartupUnits,
       moduleInitStatements,
+      instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,
       exportedUnits,
       closureInvocations,
       closureCallableParameters,
       functionValues: values.filter(isFunctionDeclarationValue),
-      blockFunctionHomes,
+      blockFunctionVars,
       templateHomes: templates,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
@@ -1585,7 +1586,6 @@ function prepareInitializedSources(
       imports,
     };
     refuseUnloweredImports(units, diagnostic);
-    refuseEarlyModuleReads(units, diagnostic);
     for (const unit of inventory.terminalUnits) {
       diagnostic.active = unit.id;
       if (functions.some((fn) => fn.unitId === unit.id)) continue;
@@ -1594,8 +1594,7 @@ function prepareInitializedSources(
       appendLiftedSourceProvenance(lowered.liftedUnitProvenance, inventory, unit, derivedUnits);
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
     }
-    // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
-    // on the lowered ones.
+    // Asked of the lowered functions: the ToPrimitive lift below retargets calls into new function objects.
     const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
     if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
@@ -1625,7 +1624,7 @@ function prepareInitializedSources(
       );
     const sourceMap =
       sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(functions), globals);
+    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(functions), globals, storingUnit(units));
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

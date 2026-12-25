@@ -216,7 +216,6 @@ interface BuiltinGlobalFacts {
   readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
     created: readonly string[],
-    lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly mayReadComputedKey: (name: string) => boolean;
@@ -338,14 +337,11 @@ function builtinGlobalFacts(
     rebinds: (name) => rebound.has(name),
     pristine,
     mayWriteKey,
-    unboundGlobal: (closedSites, created, lexicalEvalSources) => {
-      // A discarded eval certified to bind names only lexically cannot publish any of its
-      // declarations. Its stores and property writes still participate in the whole-program proof.
+    unboundGlobal: (closedSites, created) => {
       const visible = new Set(stores);
       // (#9090) A module's names are bound in that module alone, but for the text of a direct eval in it.
       const bindsAlone = (file: ts.SourceFile): boolean =>
-        lexicalEvalSources?.has(file) === true ||
-        (isModuleSourceFile(file) && sourceDirectEvalCallees(file).length === 0);
+        isModuleSourceFile(file) && sourceDirectEvalCallees(file).length === 0;
       for (const [file, names] of declarations) if (!bindsAlone(file)) for (const name of names) visible.add(name);
       return (identifier) => {
         const name = identifier.text;
@@ -354,7 +350,6 @@ function builtinGlobalFacts(
         const declaredHere = declarations.get(file)?.has(name) === true;
         const unbound =
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
-          !(lexicalEvalSources?.has(file) && declaredHere) &&
           // (#8762) A live name's write goes to the property the read asks for.
           (live.has(name) ||
             (!visible.has(name) &&
@@ -416,12 +411,9 @@ export function unboundProgramGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
-  lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
   const created = libraryGlobals(sourceFiles);
-  return perPart(sourceFiles, (part) =>
-    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created, lexicalEvalSources),
-  );
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created));
 }
 
 /**

@@ -22,7 +22,12 @@ import { lowerNativeConsoleLine } from "./host/console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./objects/native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { scopeScanClosureHint } from "./analysis/scope-scan-guards.js";
-import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./realm/script-property-reference.js";
+import {
+  scriptProperty,
+  scriptPropertyReference,
+  throwIfUnresolvable,
+  updatedScriptProperty,
+} from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import {
   emitScannerLookahead,
@@ -1691,20 +1696,15 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
 
 /**
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
- * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
- * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). A simple
+ * declaration is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B one (§B.3.2)
+ * records the var binding of its function or script, which its evaluation assigns (`evaluateBlockFunction`). A simple
  * catch parameter can hide that binding from ordinary reads without changing the Annex B target. (#8477) The
  * lexical declarations that code names before they run are bound first.
- * A block function of global code is the script's (`annexb-block-function-lowering.ts`).
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   bindEntryLexicals(statements, cx);
-  const declarations = statements.filter(
-    (s): s is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(s) &&
-      (enclosingFunctionBody(s) !== undefined || cx.resolver?.isLexicalEvalBlockFunction?.(s) === true),
-  );
+  const declarations = statements.filter(ts.isFunctionDeclaration);
   for (const declaration of declarations) {
     const name = declaration.name!.text;
     const body = enclosingFunctionBody(declaration);
@@ -1714,8 +1714,9 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
     // A sloppy block may repeat a function (B.3.3.4): the name is bound once.
     const scope = hoisting.blockFunctionScope(declaration);
     if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
-    let varBinding: HoistedVarBinding | undefined;
-    if (!cx.resolver?.isLexicalEvalBlockFunction?.(declaration) && hoisting.annexBApplies(declaration)) {
+    let varBinding: BlockFunctionBinding["varBinding"];
+    if (body === undefined) varBinding = cx.resolver?.scriptBlockFunctionVar?.(declaration);
+    else if (hoisting.annexBApplies(declaration)) {
       const target = outer?.kind === "slot" ? (outer.catchBodyVar ?? outer) : outer;
       if ((target?.kind !== "local" && target?.kind !== "slot") || target.bodyVar !== body)
         demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
@@ -1726,11 +1727,10 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
   assignFunctionValues(declarations, cx);
 }
 
-/** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
+/** The entry of a block or a case block: `cx` for the code of the block. */
 function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
   const own = hideShadowed(block, cx);
   hoistBlockFunctions(blockScopeStatements(block), own);
-  annexB.instantiateBlockFunctions(block, annexBHost(own));
   return own;
 }
 
@@ -2259,7 +2259,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (
-    isPreparedFallthroughTail(stmt, cx.unselected === true, cx.funcKind === "regular") &&
+    isPreparedFallthroughTail(stmt, cx.unselected === true) &&
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     (cx.returnType === null || cx.returnType.kind === "dynamic")
   ) {
@@ -2297,7 +2297,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
 /** (#7354 L0c) A block function's cell: the scope that binds it and, for Annex B, the var binding it assigns. */
 interface BlockFunctionBinding {
   readonly scope: ts.Node;
-  readonly varBinding?: HoistedVarBinding;
+  readonly varBinding?: HoistedVarBinding | annexB.ScriptVarTarget;
 }
 
 type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
@@ -11629,7 +11629,7 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
 function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
   const home = cx.resolver?.declarationHome?.(stmt);
   if (!home) throw new IrInvariantError("selection-preparation-mismatch", "build", "export default has no home");
-  initializeModuleBinding(cx.builder, home, lowerCarrierOperand(stmt.expression, "export default", cx));
+  initializeModuleBinding(cx.builder, home, lowerDynamicStoreOperand(stmt.expression, cx));
 }
 
 /**
@@ -11658,12 +11658,11 @@ function lowerBodyStatement(stmt: ts.Statement, cx: LowerCtx): void {
     joinScopeStringEncodingFacts(cx.scope, [childCx.scope]);
     return;
   }
-  // (#7372) A script's block function; (#7354 L0c) a function's, whose `if` arm is a block of its own (B.3.4).
-  if (ts.isFunctionDeclaration(stmt) && annexB.evaluateBlockFunction(stmt, annexBHost(cx))) return;
+  // (#7354 L0c) An `if` arm is a block of its own (B.3.4).
   if (ts.isFunctionDeclaration(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) {
     const blockCx: LowerCtx = ts.isIfStatement(stmt.parent) ? { ...cx, scope: new Map(cx.scope) } : cx;
     if (ts.isIfStatement(stmt.parent)) hoistBlockFunctions([stmt], blockCx);
-    annexB.evaluateBlockFunctionCell(stmt, blockCx);
+    annexB.evaluateBlockFunction(stmt, blockCx);
     return;
   }
   if (lowerResolvedReferenceStatement(stmt, cx)) return;
@@ -12527,8 +12526,7 @@ function lowerCompoundAssignment(
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
-    return lowerCarrierCompound(id, compoundOp, rhs, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx)
-      .updated;
+    return lowerCarrierCompound(id, compoundOp, rhs, updatedScriptProperty(id, cx), cx).updated;
   }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
@@ -12679,7 +12677,7 @@ function lowerIncrementDecrement(
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx);
+    return lowerCarrierCompound(id, op, null, updatedScriptProperty(id, cx), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
@@ -15194,16 +15192,6 @@ function assertUndefinedOnlyVoidClosure(expr: IrClosureLiteral, cx: LowerCtx): v
       "body-shape-rejected",
       `ir/from-ast: void closure value-bearing return requires an actual returned-value representation (${cx.funcName})`,
     );
-}
-
-/** `unbind` drops a local from `cx`'s scope: there the name reaches its homes (`resolveModuleBinding`). */
-function annexBHost(cx: LowerCtx): annexB.BlockFunctionLoweringHost {
-  const value = (fn: ts.FunctionDeclaration) => lowerClosureExpression(fn, cx);
-  const functionValue = (fn: ts.FunctionDeclaration) =>
-    functionObjects.functionObjectDynamicValue(value(fn), fn.name!, functionObjectLoweringHost(cx));
-  const homesOf = (fn: ts.FunctionDeclaration) => cx.resolver?.annexBBlockFunctionHomes?.(fn);
-  const scoped = () => annexBHost({ ...cx, scope: new Map(cx.scope) });
-  return { builder: cx.builder, homesOf, functionValue, unbind: (name) => cx.scope.delete(name), scoped };
 }
 
 function lowerClosureExpression(expr: IrClosureLiteral, cx: LowerCtx, runtimeName?: IrValueId): IrValueId {
