@@ -49,7 +49,6 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
-import type { reserveNativeRealmSumPrecise } from "./native-realm-sum-precise.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -192,6 +191,8 @@ import { DISPOSABLE_STORAGE_ROWS, type DisposableStorageDependencies } from "./n
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
+import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
+import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -219,18 +220,16 @@ export interface NativeSourceObjectDependencies
     IteratorStorageDependencies,
     DisposableStorageDependencies,
     ProxyDependencies,
-    PromiseDependencies {
+    PromiseDependencies,
+    SumPreciseDependencies,
+    JoinStackDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
   readonly realmSymbols: ReturnType<typeof reserveNativeRealmSymbols>;
-  /** (#8359) Where the program calls Math.sumPrecise: its exact sum. */
-  readonly sumPrecise?: NonNullable<ReturnType<typeof reserveNativeRealmSumPrecise>>;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
-  /** Standard three-argument Call for reviver(key, value, context), including the holder receiver. */
-  readonly reviverCall?: FunctionReservation;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -582,6 +581,18 @@ const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
   body: ({ kernel, flatten }, tx) =>
     buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
+/** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
+const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
+  signature,
+  body: (_dependencies, _tx, _helpers, [entry]) => ({
+    locals: [],
+    body: [
+      ...signature.params.map((_type, index) => ({ op: "local.get", index }) as const),
+      { op: "call", funcIdx: entry! },
+      ...after,
+    ],
+  }),
+});
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -791,6 +802,8 @@ const ROWS = {
   ...PRIVATE_ELEMENT_ROWS,
   ...BIGINT_OPERATOR_ROWS,
   ...PROMISE_ROWS,
+  ...SUM_PRECISE_ROWS,
+  ...JOIN_STACK_ROWS,
   "js.object.try-ascii-token-region": asciiRow(
     "dispatch",
     ASCII_TOKEN_REGION_BITMAP,
@@ -876,18 +889,10 @@ const ROWS = {
       buildStringEscapeQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.json-parse": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
-    // Its one helper is the parser pack's entry (`reserveJsonParser`), bound at reservation.
-    body: (_dependencies, _tx, _helpers, [parser]): SourceObjectDefinition => ({
-      locals: [],
-      body: [
-        { op: "local.get", index: 0 },
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: parser! },
-      ],
-    }),
+    ...packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }, [{ op: "value.from_object" }]),
+    literals: Object.values(JSON_PARSE_ERRORS),
   },
+  "js.object.json-record": packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }),
   "js.object.json-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
@@ -925,13 +930,7 @@ const ROWS = {
     body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
   },
   // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
-  "js.object.math-random": {
-    signature: { params: [], results: [F64] },
-    body: (_dependencies, _tx, _helpers, [next]): SourceObjectDefinition => ({
-      locals: [],
-      body: [{ op: "call", funcIdx: next! }],
-    }),
-  },
+  "js.object.math-random": packEntryRow({ params: [], results: [F64] }),
   "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
   "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),
   "js.object.decode-uri": uriRow(buildUriDecodeDefinition, false),
@@ -1007,9 +1006,6 @@ const ROWS = {
   "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
   "js.object.symbol-for": { binds: ({ realmSymbols }) => realmSymbols.symbolFor ?? fail("missing Symbol.for") },
   "js.object.symbol-key-for": { binds: ({ realmSymbols }) => realmSymbols.keyFor ?? fail("missing Symbol.keyFor") },
-  "js.object.sum-precise-new": { binds: ({ sumPrecise }) => sumPrecise?.create ?? fail("missing exact sum") },
-  "js.object.sum-precise-add": { binds: ({ sumPrecise }) => sumPrecise?.add ?? fail("missing exact sum") },
-  "js.object.sum-precise-result": { binds: ({ sumPrecise }) => sumPrecise?.result ?? fail("missing exact sum") },
   "js.object.symbol-description": {
     binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
@@ -1223,7 +1219,7 @@ const ROWS = {
       const key = literalKey(tx, dependencies);
       const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
       return buildSourceObjectUnheldDefinition(operands, {
-        anyReceiver: unheld.anyReceiver.map(key),
+        error: unheld.error.map(key),
         boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
           object: heldObject(tx, kernel, object),
@@ -1383,7 +1379,7 @@ export function reserveNativeSourceObjectResources(
   // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
-  if (json) own.set("js.object.json-parse", [json.reviver.f.parse]);
+  if (json) own.set("js.object.json-parse", [json.f.text]).set("js.object.json-record", [json.f.field]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
   const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
@@ -1416,7 +1412,7 @@ const ownedHelpers = ({
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
-  ...(json ? [...Object.values(json.f), ...Object.values(json.reviver.f)] : []),
+  ...(json ? Object.values(json.f) : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
@@ -1424,7 +1420,7 @@ const ownedHelpers = ({
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json, casing } = requireOwner(tx, pack);
-  return [...(json ? [json.cursor, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
+  return [...(json ? [json.cursor, json.record] : []), ...(casing ? [casing.array] : [])];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {

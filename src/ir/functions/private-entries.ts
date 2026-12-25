@@ -13,18 +13,30 @@ import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-inter
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { lowerCreateRealmCall } from "../realm/realm-entry.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { ts } from "../../ts-api.js";
 
 /** An argument as a carrier. */
 type Operand = (argument: ts.Expression) => IrValueId;
 type Entry = (expr: ts.CallExpression, builder: IrFunctionBuilder, operand: Operand) => IrValueId;
 
+/** The first argument as a carrier (undefined: none), after the others are evaluated. */
+const firstOperand = (args: readonly ts.Expression[], builder: IrFunctionBuilder, operand: Operand): IrValueId => {
+  const [first = builder.emitDynUndefined()] = args.map(operand);
+  return first;
+};
+
 /** (#8168) DetachArrayBuffer of the argument (`dynamic-buffer.ts`); it answers `undefined`. */
 const detachArrayBuffer: Entry = ({ arguments: args }, builder, operand) => {
-  const [buffer = builder.emitDynUndefined()] = args.map(operand);
-  builder.emitCall(irRuntimeFuncRef(DETACH_ARRAY_BUFFER_ENTRY), [buffer], null);
+  builder.emitCall(irRuntimeFuncRef(DETACH_ARRAY_BUFFER_ENTRY), [firstOperand(args, builder, operand)], null);
   return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 };
+
+/** (#4365) An entry of the Test262 host's agents (`dynamic-agent-waiters.ts`) on its argument, which answers a value. */
+const agentEntry =
+  (name: string): Entry =>
+  ({ arguments: args }, builder, operand) =>
+    builder.emitCall(irRuntimeFuncRef(name), [firstOperand(args, builder, operand)], irDynamic())!;
 
 /** (#8987) An internal slot of the first argument, which the second, a literal, names (`dynamic-internal-slots.ts`). */
 const internalSlot =
@@ -43,6 +55,7 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [HAS_SLOT_ENTRY, internalSlot(HAS_SLOT_ENTRY)],
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
   [CREATE_REALM_ENTRY, lowerCreateRealmCall],
+  ...Object.values(AGENT_ENTRIES).map((name) => [name, agentEntry(name)] as const),
 ]);
 
 /**
