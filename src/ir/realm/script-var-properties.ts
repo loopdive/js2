@@ -374,8 +374,7 @@ const canBeProperty = (
   name: string,
   declaration: ts.VariableDeclaration | ts.BindingElement,
 ): declaration is ts.VariableDeclaration =>
-  (!realmGlobalMayHold(name) || inheritedGlobalKey(name)) &&
-  name !== "globalThis" &&
+  !realmGlobalMayOwn(name) &&
   ts.isVariableDeclaration(declaration) &&
   !declaration.type &&
   isModuleInitVarList(declaration.parent, "with-for-in-of-heads") &&
@@ -391,6 +390,13 @@ const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
 const isInWithBody = (node: ts.Node): boolean =>
   ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
   undefined;
+
+/**
+ * Whether the global object may have `name` before any code runs as a property of its own. A `var` of a key it only
+ * inherits (`toString`) makes one.
+ */
+const realmGlobalMayOwn = (name: string): boolean =>
+  name === "globalThis" || (realmGlobalMayHold(name) && !inheritedGlobalKey(name));
 
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */
 const isRealmGlobalKey = (name: string): boolean => realmGlobalMayHold(name) || !name.length;
