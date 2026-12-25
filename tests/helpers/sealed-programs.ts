@@ -22,6 +22,7 @@ const structs = {
   /** (#9433) The texts of the object literals that make structs. */
   literals: [] as string[],
   calls: [] as string[],
+  named: [] as string[],
   makers: [] as string[],
   hasArrays: false,
 };
@@ -54,7 +55,11 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
     return { ...real, calls: new Map(), constructions, bodies };
   }
   const calls = [real, ...real.bodies.values()].flatMap((view) => [...view.calls.keys()]);
-  structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  const [named, others] = [true, false].map((ofNames) =>
+    calls.flatMap(({ expression }) => (ts.isIdentifier(expression) === ofNames ? [expression.getText()] : [])),
+  );
+  structs.calls = [...new Set(others)].sort();
+  structs.named = [...new Set(named)].sort();
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
@@ -83,6 +88,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
+  structs.named = [];
   structs.hasArrays = false;
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
@@ -115,8 +121,10 @@ async function answerIn(binary: Uint8Array): Promise<string> {
 
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
-/** (#9395) The callees of the last program's direct calls, in order and each once. */
+/** (#9395) The callees of the last program's direct calls that are no names, in order and each once. */
 export const directCalls = (): readonly string[] => structs.calls;
+/** (#9609) The functions that the last program calls directly by their names. */
+export const namedCalls = (): readonly string[] => structs.named;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {

@@ -2,7 +2,7 @@
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
  * prototypes, where it was before the first instance and stays. (#9117) Also a function that the program keeps at one
- * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
+ * place for good (`Vector.prototype.add(a, b)`, or (#9609) `check(node)`), and both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -72,8 +72,9 @@ export function sealedInvocations(
     return !open && others.length === 0 && typeof found === "object" && found.isBuiltIn ? found.origin.at : undefined;
   };
 
-  /** `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. */
+  /** `f(…)`, `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
+    if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
     if (!isAccess(callee)) return undefined;
     const path = builtInAt(callee);
     const [self, ...others] = args;
