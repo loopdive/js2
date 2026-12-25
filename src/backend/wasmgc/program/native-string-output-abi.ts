@@ -17,6 +17,8 @@ import {
   assertNativeStringOutputRequirementsCurrent,
   type NativeStringOutputRequirements,
 } from "../../../ir/program/native-string-output-requirements.js";
+import { declarationForRole } from "./native-primitive-boundary-abi.js";
+import { abiEntryIndex } from "../../../shared/contracts/abi-entry-index.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
 import type { PreparedIrProgram } from "../../../ir/program/prepared-contracts.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -43,7 +45,7 @@ function existingOutputEntry(
   expected: RequiredEntry,
   allowAlias: boolean,
 ): ProgramAbiPlanEntry | undefined {
-  const previous = program.abi.entries.find((row) => row.plan.id === expected.id);
+  const previous = abiEntryIndex(program.abi.entries).byId.get(expected.id);
   if (!previous) return undefined;
   const { slotSpace: _slotSpace, ...alias } = expected;
   same(
@@ -110,7 +112,7 @@ function joinFivePartBindings(
     const ids = new Set(existing.map((entry) => abi.canonicalId(entry.id)));
     if (ids.size !== 1) fail("batch-five refs have competing existing required owners");
     const id = [...ids][0]!;
-    const root = program.abi.entries.find((row) => row.plan.id === id);
+    const root = abiEntryIndex(program.abi.entries).byId.get(id);
     if (!root || root.contract.kind !== "callable") fail("batch-five alias has no callable owner");
     const rootReference = root.contract.ref;
     const reference = references.find(
@@ -161,10 +163,7 @@ export function nativeStringOutputAbiBindings(
         : use.kind === "batched-concat"
           ? ["output", "batch", String(use.arity)]
           : ["output", "stdout-append"];
-    const declarations = plan.declarations.filter((row) => preparedIrDataMismatch(row.role, role) === undefined);
-    if (declarations.length !== 1 || declarations[0]!.space !== "function")
-      fail("missing unique output callable declaration");
-    const declaration = declarations[0]!;
+    const declaration = declarationForRole(plan, role);
     if (declaration.space !== "function") fail("output callable is not a function");
     const types = ownerTypes.get(buffer.ownerUnitId);
     if (!types) fail("output occurrence has no physical owner");
