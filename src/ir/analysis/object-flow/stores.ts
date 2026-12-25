@@ -111,7 +111,10 @@ export class Stores {
       this.evaluation.flow.builtIns.copy(value, rest, at);
       return rest;
     }
-    return this.evaluation.read(value, this.evaluation.nameKeys(name!), at);
+    const keys = api.isComputedPropertyName(name!)
+      ? this.evaluation.keysOf(name.expression)
+      : this.evaluation.nameKeys(name!);
+    return this.evaluation.read(value, keys, at);
   }
 
   orDefault(value: Known, initializer: ts.Expression | undefined): Known {

@@ -16,6 +16,18 @@ import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
 import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
 
+/** (#9190) The part of {@link provenTypes} that `number-parameters.ts` proves. */
+export function provenNumbers(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+): readonly ProvenDeclaration[] {
+  return numbersOf(numberParameters(checker, sources, callsInSight(checker, sources, entry)));
+}
+
+const numbersOf = (parameters: readonly ts.ParameterDeclaration[]): ProvenDeclaration[] =>
+  parameters.map((declaration) => ({ declaration, type: "number" }));
+
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
 export function provenTypes(
   checker: ts.TypeChecker,
@@ -25,7 +37,7 @@ export function provenTypes(
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
   const parameters = numberParameters(checker, sources, calls);
-  const proven: ProvenDeclaration[] = parameters.map((declaration) => ({ declaration, type: "number" }));
+  const proven: ProvenDeclaration[] = numbersOf(parameters);
   const numbers: ReadonlySet<ts.Node> = new Set(parameters);
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
   const [source, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));

@@ -616,6 +616,7 @@
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
         "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
+        "src/runtime/wasmgc/values/built-in-key-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
@@ -19614,6 +19615,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/kernel-get-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -23123,6 +23129,11 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-guarded-keys.ts",
       "state": "clean",
       "layer": "ir-program"
     },

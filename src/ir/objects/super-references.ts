@@ -16,6 +16,7 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { classHome, classRecordName } from "../classes/class-record.js";
 import { DERIVED_FRAME_NAMES, THIS_BINDINGS, type FrameScope } from "../classes/derived-constructors.js";
 import { instanceInitializerName } from "../classes/class-initializer-units.js";
+import type { GuardedKeyContext } from "../dynamic/dynamic-member-keys.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { boundThis } from "../functions/this-binding.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -66,6 +67,7 @@ export interface SuperReferenceHost extends ReferenceFormHost {
   readonly builder: IrFunctionBuilder;
   readonly scope: FrameScope;
   readonly functionCodeStrict?: boolean;
+  readonly resolver?: GuardedKeyContext["resolver"];
 }
 
 /** The [[HomeObject]] `access` reads; none where no home is in scope. */
@@ -102,13 +104,17 @@ export function superReference(operand: ts.Expression, host: SuperReferenceHost)
     return resolved;
   };
   const strict = host.functionCodeStrict === true;
+  const { spelledKey } = host.resolver ?? {};
+  const guarded =
+    spelledKey && ts.isElementAccessExpression(operand) && spelledKey(operand.argumentExpression) === undefined;
+  const helper = (operation: "get" | "set") =>
+    irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf(guarded ? `${operation}-stored` : operation));
   return {
     base,
-    read: () =>
-      b.emitCall(irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("get")), [...property(), base], irDynamic())!,
+    read: () => b.emitCall(helper("get"), [...property(), base], irDynamic())!,
     write: (value) => {
       const operands = [...property(), value, base];
-      const stored = b.emitCall(irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("set")), operands, irBool())!;
+      const stored = b.emitCall(helper("set"), operands, irBool())!;
       if (!strict) return;
       const failed = b.emitUnary("i32.eqz", stored, irBool());
       emitThrowTypeErrorIf(b, failed, "Cannot assign to property", REALM_TYPE_ERROR);

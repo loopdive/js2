@@ -203,6 +203,27 @@ What it does not do yet:
   recursive number function 8 times.
 - `createIncrementalCompiler` and `compileToObject` ignore the option.
 
+### `--guard-keys`
+
+`object[key]` finds only what the program stored. With a key that the source does not
+spell, it never gives `__proto__`, `constructor`, `prototype` or a member of a built-in,
+but `undefined`, and a store under `"__proto__"` makes an ordinary property. So data
+such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
+program shares (prototype pollution). Implies `--ir`; from JavaScript: `{ guardKeys: true }`.
+
+- A key is spelled where a text stands in the brackets, or the name of a `const` that
+  holds one: `o["constructor"]` and `o.constructor` work as always.
+- An index, a Symbol, the own `length` and `name`, and methods of the program's own classes
+  and prototypes work as always.
+- A program that picks a built-in by a computed name stops working: `list[method]()`,
+  `Math[name]`, `globalThis[name]`, also for what the program itself put on a built-in.
+- `Reflect.get`, `Reflect.set`, `Object.assign` and the other functions of the language are
+  not guarded, nor is code that names a built-in: `Array.prototype.x = 1` still works.
+
+```bash
+js2wasm main.js --guard-keys
+```
+
 ### `--utf8-storage`
 
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,

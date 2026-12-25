@@ -837,6 +837,11 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  conversion to a string then answer `function () { [native code] }` for every function (§20.2.3.5 allows it).
    *  Default false: a module keeps the texts wherever it holds code that can read one. Prepared programs only. */
   omitFunctionSource?: boolean;
+  /** (#9190) `object[key]` finds only what the program stored: with a key that the source does not spell, never
+   *  `__proto__`, `constructor`, `prototype` or a member of a built-in, but `undefined`. A store under such a key makes
+   *  an ordinary property, `"__proto__"` included. So data cannot reach what all code of the program shares. A program
+   *  that picks a built-in by name (`Math[name]`, `list[method]()`) stops working. Implies `ir`. Default false. */
+  guardKeys?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
    *  Has no effect unless `nativeStrings` is also true. Production builds should
@@ -1243,12 +1248,18 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  * ```
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
-  if (options?.ir) {
+  if (takesIrPath(options)) {
     const entry = options.fileName ?? "input.ts";
     return compileIr({ files: { [entry]: source }, entry }, options);
   }
   return withImportObject(await compileSource(source, options));
 }
+
+/** (#9190) Only the IR path guards keys, and a build must not leave a guard out in silence. */
+const takesIrPath = (
+  options: CompileOptions | undefined,
+): options is CompileOptions & ({ readonly ir: true } | { readonly guardKeys: true }) =>
+  options?.ir === true || options?.guardKeys === true;
 
 /** Loaded on demand: the default path needs nothing of it. */
 async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
@@ -1370,7 +1381,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
-  if (options?.ir) return compileIr({ files, entry: entryFile }, options);
+  if (takesIrPath(options)) return compileIr({ files, entry: entryFile }, options);
   return withImportObject(await compileMultiSource(files, entryFile, options));
 }
 
@@ -1392,7 +1403,7 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
-  if (options?.ir) return compileProject(entryPath, options);
+  if (takesIrPath(options)) return compileProject(entryPath, options);
   return withImportObject(await compileFilesSource(entryPath, options));
 }
 
@@ -1408,6 +1419,7 @@ export async function compileToWat(source: string): Promise<string> {
  * suitable for use with a Wasm linker.
  */
 export function compileToObject(source: string, options?: CompileOptions) {
+  if (options?.guardKeys) throw new Error("compileToObject does not support the option 'guardKeys'");
   return compileToObjectSource(source, options);
 }
 
@@ -1453,7 +1465,7 @@ export async function compileProject(entryFile: string, options?: CompileOptions
   const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
   const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
 
-  if (effectiveOptions?.ir) {
+  if (takesIrPath(effectiveOptions)) {
     return compileIr({ files, entry: entryKey, resolutions: projectResolutions }, effectiveOptions);
   }
 
@@ -1536,8 +1548,10 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 } {
   const service = new IncrementalLanguageService();
   let projectService: IncrementalProjectLanguageService | undefined;
+  const guardsKeys = (options?: CompileOptions) => ({ ...defaultOptions, ...options }).guardKeys === true;
   return {
     compile(source: string, options?: CompileOptions): Promise<CompileResult> {
+      if (guardsKeys(options)) return compile(source, { ...defaultOptions, ...options });
       return compileSource(
         source,
         withIrCompileRoute({ ...defaultOptions, ...options }, "incremental.compile"),
@@ -1549,6 +1563,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
       entryFile: string,
       options?: CompileOptions,
     ): Promise<CompileResult> {
+      if (guardsKeys(options)) return compileMulti(files, entryFile, { ...defaultOptions, ...options });
       projectService ??= new IncrementalProjectLanguageService();
       return withImportObject(
         await compileMultiSource(

@@ -83,6 +83,7 @@ import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/value
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
+import { buildFindsBuiltInDefinition, LINK_KEYS } from "../../../runtime/wasmgc/values/built-in-key-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
@@ -1207,6 +1208,15 @@ const ROWS = {
         })),
       });
     },
+  },
+  "js.object.finds-built-in": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: LINK_KEYS,
+    body: (dependencies, tx) =>
+      buildFindsBuiltInDefinition(
+        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+        LINK_KEYS.map(literalKey(tx, dependencies)),
+      ),
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },

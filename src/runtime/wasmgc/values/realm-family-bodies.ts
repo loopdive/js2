@@ -9,6 +9,7 @@
  * `message` when one was given (§20.5.1.1 step 3), and the [[ErrorData]] bit of the object's flags, which only
  * `Object.prototype.toString` reads (§20.1.3.6 step 9).
  */
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
@@ -88,6 +89,8 @@ export interface RealmFamilyOperands {
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
+  /** (#9190) The realm gives its ordinary objects the brand `REALM_BRAND.builtIn`. */
+  readonly brandsBuiltIns?: true;
   /** (#7561) Where the realm holds a wrapper prototype: the wrapper `id` of `primitiveData` over `prototype`. */
   readonly wrapperAllocation?: (
     id: string,
@@ -268,6 +271,9 @@ export function realmFamilySeed(d: RealmSeedOperands, walk: TableWalkLocals): Ne
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
     ...d.entries.flatMap((entry) => marks(bag(entry), entry)),
     ...d.objects.flatMap((object) => marks([global(object.global)], object)),
+    ...(d.brandsBuiltIns ? [d.objectPrototype, ...d.objects.map((object) => object.global)] : []).flatMap((object) =>
+      markBrand(d.objectTypeIdx, [global(object)], REALM_BRAND.builtIn),
+    ),
   ];
 }
 

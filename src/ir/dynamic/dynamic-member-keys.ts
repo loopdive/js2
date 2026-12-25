@@ -17,7 +17,7 @@ import { irTypeIsBoolean } from "../core/types.js";
 import type { CarrierReference } from "../lowering/reference-forms.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
-import { REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";
+import { EVALUATED_KEY_HELPER, REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { ts } from "../../ts-api.js";
 
@@ -52,6 +52,11 @@ interface MemberKeyContext {
     IrFromAstResolver,
     "isolatedSymbolBinding" | "stringIsExternref" | "createsFunctionObjects" | "resolveModuleBinding"
   >;
+}
+
+export interface GuardedKeyContext {
+  readonly builder: IrFunctionBuilder;
+  readonly resolver?: Pick<IrFromAstResolver, "spelledKey">;
 }
 
 /** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
@@ -180,6 +185,18 @@ export function usesCarrierMethodCall(
       isFunctionObjectValue(receiverType, cx.resolver) ||
       primitiveRealmMethodCall(access, cx.checker, receiverType))
   );
+}
+
+/**
+ * (#9190) The value `key` of the computed key `source`, as `CompileOptions.guardKeys` reads it. A key that the source
+ * spells is a constant to its access, any other is none, whatever the lowering knows of it.
+ */
+export function guardedKey(source: ts.Expression, key: IrValueId, { builder, resolver }: GuardedKeyContext): IrValueId {
+  if (!resolver?.spelledKey) return key;
+  const text = resolver.spelledKey(source);
+  if (text !== undefined) return builder.emitBox(builder.emitStringConst(text), irDynamic(JS_TAG_IDS.String));
+  if (!builder.isConstantText(key)) return key;
+  return builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [key], irDynamic())!;
 }
 
 /** The proven iterator key reaches the object kernel in its native Symbol representation. */

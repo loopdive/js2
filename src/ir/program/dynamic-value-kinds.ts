@@ -447,6 +447,8 @@ export interface LegalizationProgram {
   readonly observesNewTarget?: boolean;
   /** (#8853) The build leaves the source text of functions out (`omitFunctionSource`). */
   readonly omitsFunctionSource?: boolean;
+  /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
+  readonly guardsKeys?: boolean;
 }
 
 /** A program that builds no ordinary object. */

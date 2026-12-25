@@ -7,11 +7,21 @@ import type { Type } from "./known.js";
 import { ANY, INDEX, type Key, SYMBOL } from "./objects.js";
 
 /** The text of `const NAME = "text"`. */
-export function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | undefined {
+function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | undefined {
   if (!declaration || !api.isVariableDeclaration(declaration) || !api.isIdentifier(declaration.name)) return undefined;
   const { initializer, parent } = declaration;
   const isConstant = (parent.flags & api.NodeFlags.Const) !== 0;
   return isConstant && initializer && api.isStringLiteralLike(initializer) ? initializer.text : undefined;
+}
+
+/** The key that the source spells with `node`: a text, or the name of a constant one. */
+export function spelledKey(
+  node: ts.Expression,
+  symbolOf: (name: ts.Identifier) => ts.Symbol | undefined,
+): string | undefined {
+  if (api.isStringLiteralLike(node)) return node.text;
+  const symbol = api.isIdentifier(node) ? symbolOf(node) : undefined;
+  return symbol && textOfConstant(symbol);
 }
 
 /** What a value of `type` spells as a key. */

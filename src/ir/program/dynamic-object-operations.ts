@@ -27,9 +27,14 @@ const PARAMETERS = {
   inherits: ["object", "prototype"],
   "for-in-keys": ["object"],
   "for-in-visits": ["object", "key"],
+  "get-stored": ["object", "key", "receiver"],
+  "set-stored": ["object", "key", "value", "receiver"],
 } as const;
 
 export type ObjectOperation = keyof typeof PARAMETERS;
+/** (#9190) [[Get]] and [[Set]] by a guarded key (`dynamic-guarded-keys.ts`), which no realm body answers. */
+export type GuardedOperation = "get-stored" | "set-stored";
+export type RealmOperation = Exclude<ObjectOperation, GuardedOperation>;
 type ValuesOf<P extends readonly string[]> = { readonly [I in keyof P]: IrValueId };
 export type ObjectOperands<O extends ObjectOperation> = ValuesOf<(typeof PARAMETERS)[O]>;
 
@@ -40,6 +45,7 @@ const ANSWERS_VALUE: readonly ObjectOperation[] = [
   "own-descriptor",
   "own-keys",
   "for-in-keys",
+  "get-stored",
 ];
 
 export const objectOperationType = (operation: ObjectOperation): IrType =>
@@ -57,11 +63,11 @@ export const sharedObjectOperation = <O extends ObjectOperation>(
   sharedCall({}, SHARED_OBJECT_OPERATION.helperOf(operation), operands, result, objectOperationType(operation));
 
 /** The realm's body of `operation`, which is named like it; a for-in's visit asks whether the key is still there. */
-export const realmBodyOf = (operation: ObjectOperation) =>
+export const realmBodyOf = (operation: RealmOperation) =>
   operation === "for-in-visits" ? "js.object.has" : (`js.object.${operation}` as const);
 
 /** `operation` of its operands (the object first) into `result`. */
-export const objectOperation = <O extends ObjectOperation>(
+export const objectOperation = <O extends RealmOperation>(
   b: Pick<ChainBuilders, "kinds">,
   operation: O,
   operands: ObjectOperands<O>,

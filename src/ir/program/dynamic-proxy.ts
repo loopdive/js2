@@ -40,7 +40,12 @@ import {
   type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
-import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import {
+  getNamedOf,
+  objectOperation,
+  sharedObjectOperation,
+  type ObjectOperands,
+} from "./dynamic-object-operations.js";
 import {
   callbackCall,
   realmCall,
@@ -491,9 +496,36 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
+/** The [[Get]] of a target that is no proxy: the member read of a key known only at run time. */
+const forwardedGet =
+  (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, receiver: IrValueId, guarded = false) =>
+  (target: IrValueId): Arm =>
+  (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, guarded, mode: { kind: "read", receiver } }, r);
+
+/** (#9190) {@link forwardedGet} by a guarded key. */
+export const guardedGet = (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, receiver: IrValueId) =>
+  forwardedGet(b, instr, key, receiver, true);
+
+/** The [[Set]] of a target that is no proxy, a Boolean. */
+const forwardedSet =
+  (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, value: IrValueId, receiver: IrValueId, guarded = false) =>
+  (target: IrValueId): Arm =>
+  (r) => {
+    const mode = { kind: "write", value, failure: "answer", receiver } as const;
+    return computedMemberAccess(b.memberAccess, { instr, recv: target, key, guarded, mode }, r);
+  };
+
+/** (#9190) {@link forwardedSet} by a guarded key. */
+export const guardedSet = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  ...[key, value, receiver]: readonly [IrValueId, IrValueId, IrValueId]
+) => forwardedSet(b, instr, key, value, receiver, true);
+
 /**
- * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy, by default
- * the member read of a key known only at run time.
+ * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy;
+ * `held`: of an object that holds the key itself; `operation`: of a prototype that is a proxy.
  */
 export const proxyGet = (
   b: ObjectStaticBuilders,
@@ -501,8 +533,10 @@ export const proxyGet = (
   proxy: IrValueId,
   key: IrValueId,
   receiver: IrValueId,
-  forward: (target: IrValueId) => Arm = (target) => (r) =>
-    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+  forward = forwardedGet(b, instr, key, receiver),
+  held = (own: IrValueId): Arm =>
+    (r) => [realmCall("js.object.get", [own, key, receiver], r)],
+  operation: "get" | "get-stored" = "get",
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "get",
@@ -527,15 +561,18 @@ export const proxyGet = (
     ],
     forward,
     linked: (own, prototype) =>
-      ownOr(
-        b,
-        own,
-        key,
-        (r) => [realmCall("js.object.get", [own, key, receiver], r)],
-        (r) => [objectOperation(b, "get", [prototype, key, receiver], r)],
-        CARRIER,
-      ),
+      ownOr(b, own, key, held(own), (r) => [sharedObjectOperation(operation, [prototype, key, receiver], r)], CARRIER),
   });
+
+/** (#9190) {@link proxyGet} by a guarded key: a trap's answer stands, for the program wrote the trap. */
+export const proxyGetStored = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  ...[proxy, key, receiver]: ObjectOperands<"get-stored">
+): Arm => {
+  const forward = guardedGet(b, instr, key, receiver);
+  return proxyGet(b, instr, proxy, key, receiver, forward, forward, "get-stored");
+};
 
 /** §10.5.9 [[Set]](key, value, receiver) of `proxy`, a Boolean. */
 export const proxySet = (
@@ -545,6 +582,8 @@ export const proxySet = (
   key: IrValueId,
   value: IrValueId,
   receiver: IrValueId,
+  forward = forwardedSet(b, instr, key, value, receiver),
+  operation: "set" | "set-stored" = "set",
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "set",
@@ -567,14 +606,17 @@ export const proxySet = (
           ),
         r,
       ),
-    forward: (target) => (r) =>
-      computedMemberAccess(
-        b.memberAccess,
-        { instr, recv: target, key, mode: { kind: "write", value, failure: "answer", receiver } },
-        r,
-      ),
-    linked: (own, prototype) => setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)]),
+    forward,
+    linked: (own, prototype) =>
+      setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)], operation),
   });
+
+/** (#9190) {@link proxySet} by a guarded key. */
+export const proxySetStored = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  ...[proxy, key, value, receiver]: ObjectOperands<"set-stored">
+): Arm => proxySet(b, instr, proxy, key, value, receiver, guardedSet(b, instr, key, value, receiver), "set-stored");
 
 /** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
 export const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
@@ -598,17 +640,20 @@ export const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrVa
 /** The access `mode` of a site on its proxy receiver under the property key `key`. */
 function proxyAccess(
   b: ObjectStaticBuilders,
-  { instr, recv: proxy, mode }: MemberSite,
+  { instr, recv: proxy, guarded, mode }: MemberSite,
   key: IrValueId,
   throwTypeError: ThrowTypeError,
 ): Arm {
-  if (mode.kind === "read") return (r) => [objectOperation(b, "get", [proxy, key, mode.receiver ?? proxy], r)];
+  if (mode.kind === "read")
+    return (r) => [sharedObjectOperation(guarded ? "get-stored" : "get", [proxy, key, mode.receiver ?? proxy], r)];
   if (mode.kind === "delete") {
     const remove: Arm = (r) => [objectOperation(b, "delete", [proxy, key], r)];
     const deleted: Arm = (r) => [booleanConst(true, r)];
     return mode.strict ? unlessFalsish(b, "deleteProperty", throwTypeError, remove, deleted, BOOLEAN) : remove;
   }
-  const set: Arm = (r) => [objectOperation(b, "set", [proxy, key, mode.value, mode.receiver ?? proxy], r)];
+  const set: Arm = (r) => [
+    sharedObjectOperation(guarded ? "set-stored" : "set", [proxy, key, mode.value, mode.receiver ?? proxy], r),
+  ];
   // PutValue's answer is unread; its `false` is strict code's TypeError.
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   if (mode.failure === "answer") return set;

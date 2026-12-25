@@ -130,7 +130,7 @@ const callSetter =
 
 /**
  * §10.1.9.2 OrdinarySetWithOwnDescriptor where the Receiver is not the object: without an own property the [[Set]] of
- * `parentOf` the object, or (without a parent) as for a writable data property.
+ * `parentOf` the object (`operation`), or (without a parent) as for a writable data property.
  */
 export const setOnOther =
   (
@@ -138,6 +138,7 @@ export const setOnOther =
     instr: IrInstr,
     operands: OrdinarySetOperands,
     parentOf: Arm = (r) => [realmCall("js.object.get-prototype-of", [operands[0]], r)],
+    operation: "set" | "set-stored" = "set",
   ): Arm =>
   (result) => {
     const [object, key, value, receiver] = operands;
@@ -153,7 +154,7 @@ export const setOnOther =
       b.branch(
         last,
         settled,
-        (r) => [sharedObjectOperation("set", [parent, key, value, receiver], r)],
+        (r) => [sharedObjectOperation(operation, [parent, key, value, receiver], r)],
         result,
         BOOLEAN,
       ),

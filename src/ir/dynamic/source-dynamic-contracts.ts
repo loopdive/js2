@@ -28,6 +28,7 @@
  *   result contracts and the flow rule answer from the same provenance.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
+import { spelledKey } from "../analysis/object-flow/keys.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -91,6 +92,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
+  identifierValueSymbol,
   skipOuterExpressions,
   storesRightOperand,
   stripParens,
@@ -528,6 +530,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * failure follows (unknown code is strict, as there).
      */
     readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
+    readonly spelledKey?: (key: ts.Expression) => string | undefined;
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
@@ -592,6 +595,8 @@ export interface DynamicSourceInput {
   readonly exportCarrierProjection?: "standalone-native";
   /** (#8853) `Function.prototype.toString` answers the NativeFunction text for every function. */
   readonly omitsFunctionSource?: boolean;
+  /** (#9190) `CompileOptions.guardKeys`. */
+  readonly guardsKeys?: boolean;
   /** Explicit goal for the entry only. */
   readonly entrySourceGoal?: "script" | "module";
   readonly codeStrictness?: (node: ts.Node) => boolean;
@@ -902,6 +907,7 @@ export function programDynamicContracts(
       sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: costs.observesNewTarget,
       omitsFunctionSource: input.omitsFunctionSource,
+      guardsKeys: input.guardsKeys,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
@@ -976,6 +982,10 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
+          ...(input.guardsKeys && {
+            spelledKey: (key: ts.Expression) =>
+              spelledKey(skipOuterExpressions(key), (name) => identifierValueSymbol(checker, name)),
+          }),
           dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }
