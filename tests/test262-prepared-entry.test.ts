@@ -206,7 +206,10 @@ describe("Test262 strict prepared entry", () => {
       backend: "wasmgc",
     });
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    // The host's calls of a command that ends well: none.
+    const imports = WebAssembly.Module.imports(module).map(({ name }) => [name, () => expect.unreachable(name)]);
+    const { exports } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: Object.fromEntries(imports) });
     (exports._start as () => void)();
     expect((exports.read as () => number)()).toBe(1);
     for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
