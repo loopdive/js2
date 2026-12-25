@@ -464,7 +464,7 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
 
   // For every program of this file and every option set, the gate's verdict with the elision equals its verdict
   // without it (the identity in the entry's test seam), except in the intended case: a program the backend refused
-  // only because it lowered a dead binding, or whose dead binding only warned. A frontend verdict (a syntax or early error, or a TypeScript error the
+  // only because it lowered a dead binding. A frontend verdict (a syntax or early error, or a TypeScript error the
   // presentation refuses) and a success must never change.
   const PROGRAMS = [
     ...RUNS.map(([, template]) => template.replace("@", "1")),
@@ -508,8 +508,7 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
         const same =
           elided.success === bypassed.success && messages(elided).join("\n") === messages(bypassed).join("\n");
         if (same) continue;
-        const lowersMore = !bypassed.success || elided.success;
-        const intended = lowersMore && !frontendRefused(bypassed) && !frontendRefused(elided);
+        const intended = !bypassed.success && !frontendRefused(bypassed) && !frontendRefused(elided);
         expect({ source, elided: messages(elided), bypassed: messages(bypassed), intended }).toMatchObject({
           intended: true,
         });
