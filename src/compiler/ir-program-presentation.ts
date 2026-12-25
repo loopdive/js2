@@ -988,7 +988,8 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
-  const result = capture.backend.sourceMap ? loweringTrace.record(run) : run();
+  const isTraced = capture.backend.sourceMap || capture.context.options.performanceReport === true;
+  const result = isTraced ? loweringTrace.record(run) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;

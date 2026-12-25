@@ -413,10 +413,35 @@ js2wasm src/main.ts --ts7
 Print the compiler-owned provider/capability report for the input and write no
 artifacts. The `explain` subcommand is the same thing.
 
+The performance report follows: the functions of the program that decide at run
+time what the compiler could not prove, with the line, the work, the reason and,
+where one is known, a fix. The order is an estimate from the source. In a large
+program it often misses where the time goes; `--cpu-profile` orders by time.
+
 ### `--explain-json`
 
 Print that report as stable, schema-versioned JSON. `js2wasm explain <input.ts>
---json` is equivalent.
+--json` is equivalent. The performance report is in its field `performance`,
+which has a `schemaVersion` of its own.
+
+### `--no-performance-report`
+
+Leave out the performance report. By default every compile writes it to
+`<name>.performance.json`; the module is the same with and without it.
+
+### `--cpu-profile <file>`
+
+Order the performance report by the time of a real run:
+
+```bash
+js2wasm app.ts --no-optimize -o out          # keeps the names of the functions
+node --cpu-prof --cpu-prof-name=app.cpuprofile run.mjs   # loads out/app.wasm
+js2wasm explain app.ts --cpu-profile app.cpuprofile
+```
+
+The time of a compiler helper counts for the function that called it. V8 counts
+a function that it inlines for the one around it; to see each by itself, add
+`--wasm-inlining-budget=0 --wasm-inlining-max-size=0` to `node`.
 
 ### `-v, --verbose`
 

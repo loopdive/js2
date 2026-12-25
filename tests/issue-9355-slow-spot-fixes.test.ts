@@ -2,8 +2,9 @@
 //
 // #9355: a fix that the slow spot report suggests takes the place off the report.
 import { describe, expect, it } from "vitest";
-import { findSlowSpots } from "../scripts/annotate-ir.mts";
-import { formatSlowSpots, type SlowSpot } from "../src/ir/text/slow-spots.js";
+import { formatPerformanceReport } from "../src/ir/text/format-performance-report.js";
+import { performanceReport } from "../src/ir/text/performance-report.js";
+import { findSlowSpots, type FoundSpot, functionsOf } from "./helpers/slow-spots.js";
 
 const CALCULATION = "finds out whether + adds or joins text";
 
@@ -40,13 +41,13 @@ const FIXES = [
   },
   {
     place: { functionName: "f", work: BOX, runs: 10 },
-    fix: "keep `t` for numbers only, from its first value on",
+    fix: "if `t` can only be a number, make it one from its first value on",
     before: "export function f(o) { let t = o; for (let i = 0; i < 9; i++) t = i; return t; }",
     after: "export function f() { let t = 0; for (let i = 0; i < 9; i++) t = i; return t; }",
   },
   {
     place: { functionName: "h", work: BOX },
-    fix: "return a number on every path through the function",
+    fix: "if `h` can only return a number, return one on every path",
     before: `function h(n) { ${SUM} if (n > 5) return q; } export function g() { return h(1) === h(9); }`,
     after: `function h(n) { ${SUM} return n > 5 ? q : 0; } export function g() { return h(1) === h(9); }`,
   },
@@ -67,18 +68,20 @@ const NO_FIX = [
   ],
   ["a comparison with a text", "compares values of unknown type", "export function f(k) { return k === 'add'; }"],
   ["a parameter that gets numbers", BOX, "export function f(a) { for (let i = 0; i < 9; i++) a = i; return a; }"],
-  ["a variable of the module", BOX, "let c = 0; export function set(v) { c = Number(v); }"],
+  ["a variable of the module", BOX, "let c = 'a'; export function set(v) { c = Number(v); }"],
   ["a result that other modules take", BOX, "export function h(n) { return n ? 1 : 'a'; }"],
 ] as const;
 
-const isAt = (place: Partial<SlowSpot>) => (spot: SlowSpot) =>
-  Object.entries(place).every(([key, value]) => spot[key as keyof SlowSpot] === value);
+const isAt = (place: Partial<FoundSpot>) => (spot: FoundSpot) =>
+  Object.entries(place).every(([key, value]) => spot[key as keyof FoundSpot] === value);
 
 describe("#9355 fixes for slow spots", () => {
   it.each(FIXES)("suggests: $fix", ({ place, fix, before, after }) => {
     const slow = findSlowSpots("a.js", before);
     expect(slow.filter(isAt(place))).toContainEqual(expect.objectContaining({ fix }));
-    expect(formatSlowSpots("a.js", slow)).toContain(`\n${" ".repeat(11)}fix: ${fix}\n`);
+    expect(formatPerformanceReport(performanceReport(functionsOf("a.js", before), () => undefined))).toContain(
+      ` fix: ${fix}\n`,
+    );
     expect(findSlowSpots("a.js", after).filter(isAt(place))).toEqual([]);
   });
 

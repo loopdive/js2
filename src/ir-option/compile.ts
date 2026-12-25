@@ -11,7 +11,11 @@ import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../c
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
-import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
+import {
+  compileMulti,
+  requiredPreparedPerformanceReport,
+  requiredPreparedUnsupportedCode,
+} from "../test262/test262-prepared-entry.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
@@ -237,6 +241,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
       exceptionKindExport: true,
+      performanceReport: options.performanceReport !== false,
     },
     (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
   );
@@ -259,6 +264,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     // The bridge adds a statement and exports of its own.
     hasMain: targets.some(({ exportName }) => exportName === "main"),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
+    performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
   return applyOptimize(compiled, options, ast.entryFile);
