@@ -2708,6 +2708,14 @@
       "nextBoundary": "Frontend switch case-test admission shared by the selector and from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/function-objects/flat-data.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9188",
+      "nextBoundary": "Imports nothing. Moves with relocatable-function.ts, its only reader."
+    },
+    {
       "path": "src/ir/function-objects/function-stage.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
