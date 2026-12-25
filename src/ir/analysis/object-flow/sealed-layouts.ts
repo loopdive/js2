@@ -48,8 +48,6 @@ export interface SealedLayouts {
   readonly all: readonly (SealedLayout | Refusal)[];
   /** The same, by what stands for the instances of a constructor. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
-  /** What stands for the instances that have a layout. */
-  readonly sealed: readonly AbstractObject[];
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   /** The one function of the file that `value` is. */
@@ -58,13 +56,13 @@ export interface SealedLayouts {
   typeOfValue(value: Known): FieldType;
 }
 
-/** Objects that the language makes with more than a prototype and properties. */
-const isPlainBelow = (object: AbstractObject): boolean =>
+/** The language makes some objects with more than a prototype and properties. The object neither is nor inherits from one. */
+export const isPlainBelow = (object: AbstractObject): boolean =>
   [...object.chain()].every(
     (above) => !above.code && !above.isIterable && (!above.isBuiltIn || isObjectPrototype(above)),
   );
 
-const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
+export const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
 
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
@@ -147,7 +145,6 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   return {
     all: [...layouts.values()],
     ofInstance: layouts,
-    sealed: instances.filter((instance) => layout(instance) !== undefined),
     target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
     functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),

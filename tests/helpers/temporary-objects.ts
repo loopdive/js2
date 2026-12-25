@@ -180,4 +180,19 @@ export const KEPT: readonly Case[] = [
     "a prototype",
     "function make() { return Object.create(new D(1, 2)); } function test() { var o = make(); other(); other(); return sum(o); }",
   ],
+  [
+    "the `this` of a setter in a prototype that the analysis does not know",
+    `var g, holder = { p: { set z(v) { g = this; } } }; D.prototype = Object(holder.p);
+     function make() { var d = new D(1, 2); d.z = 1; return d.a; } function test() { make(); other(); other(); return sum(g); }`,
+  ],
+  [
+    "the `this` of a getter in such a prototype",
+    `var g, holder = { p: { get z() { g = this; return 5; } } }; D.prototype = Object(holder.p);
+     function make() { var d = new D(1, 2); return d.z; } function test() { make(); other(); other(); return sum(g); }`,
+  ],
+  [
+    "the receiver that a trap gets",
+    `var g; D.prototype = new Proxy({}, { set(t, k, v, r) { g = r; return true; } });
+     function make() { var d = new D(1, 2); d.z = 1; return 1; } function test() { make(); other(); other(); return g ? 1 : 0; }`,
+  ],
 ];

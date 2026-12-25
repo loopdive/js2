@@ -143,7 +143,10 @@ export class Heap {
   get reusedObject(): number | undefined {
     return this.#free.object;
   }
-  /** (#9568) `[] -> []`: the same of whatever is there, unless it is no such object or has its properties in a table. */
+  /**
+   * (#9568) `[] -> []`: the object in the local `address`, or none where that is 0, is no longer in use. It stays where it
+   * is of another type, or where its properties are in a table, because a cache of the runtime can refer to it then.
+   */
   giveBackObject(address: number): Instr[] {
     const type = this.reusedObject;
     if (type === undefined) return [];

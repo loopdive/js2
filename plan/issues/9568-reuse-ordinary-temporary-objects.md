@@ -39,8 +39,9 @@ such a program: structs cost it 1.7 times the time. So it lost the 5 % less memo
 
 ## Implementation Plan
 
-The proof (`src/ir/analysis/object-flow/temporaries.ts`) says how an instance is used, not how it is stored. It holds for
-an ordinary object as it is.
+The proof (`src/ir/analysis/object-flow/temporaries.ts`) says how an instance is used, not how it is stored. For structs
+`sealed-layouts.ts` has ruled out what the proof cannot follow; now it asks for that itself: every prototype of the
+instance must be known, and none of them a special object or in the hands of code outside the program.
 
 - **Facts**: `sealedFacts` asks it about all instances of the program's constructors, and `temporaryConstructions` names
   the `new` expressions whose every result is one of them. `sealedProgramFacts` gives the facts also where structs are
@@ -73,4 +74,15 @@ Measured on 2026-12-25 against `claude/train-speed-2` at aedcbb7a7, linear memor
   16 of 51 runs of the latter kind fail.
 
 Not covered: in a program with a `class`, ordinary objects had a property table from the start in every case tried, so they
-stay as before.
+stay as before. The same goes for programs with a `Proxy`, and for `new` with a spread argument, which gets no mark.
+
+## Review
+
+A reviewer with fresh context ran attack programs, 378 random ones among them, against Node and found no wrong answer, but
+showed that the proof was wrong for an instance whose prototype the analysis does not know: a setter there can store `this`.
+Only the check for a property table kept the memory from being reused. Now the proof refuses such instances, and three
+programs like that are among the shared cases. Acorn's numbers are the same after it.
+
+Also fixed: the outdated precondition in `temporaries.ts`, the unused `SealedLayouts.sealed`, the comments on
+`giveBackObject` and on the effect of the mark, and what is said to be not covered. Not changed: `areWorthStructs` answers
+one question for its one caller, whether to make structs, and its comment says so.
