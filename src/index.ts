@@ -1220,7 +1220,7 @@ import { IncrementalLanguageService, IncrementalProjectLanguageService } from ".
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { failResult } from "./compiler/output.js";
-import { type ResolvedProject, resolveProject } from "./resolve/project.js";
+import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
