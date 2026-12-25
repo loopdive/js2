@@ -54,6 +54,7 @@ import {
   type ProgramObjects,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -704,6 +705,7 @@ export function programObjects(
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let resizableBuffers = false;
+  let schedulesAgents = false;
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -760,6 +762,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
     resizableBuffers ||= namesLengthOption(node);
+    schedulesAgents ||= ts.isIdentifier(node) && node.text === AGENT_ENTRIES.scheduler;
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -957,7 +960,7 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties }),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, schedulesAgents }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),

@@ -339,7 +339,7 @@ import type {
   ToPrimitiveSymbolBindings,
 } from "../runtime/wasmgc/values/to-primitive-method-bodies.js";
 import { requireHelper } from "./helpers/required-helper.js";
-import { collectTupleArrayCarrierTypeIdxs } from "./array/tuple-array-carrier.js"; // (#7020)
+import { collectTupleArrayCarrierTypeIdxs, fillTupleIndexKeyArms } from "./array/tuple-array-carrier.js"; // (#7020)
 import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const restOnlyApplyServices = {
@@ -9917,9 +9917,9 @@ function buildVecEnumerationTail(ctx: CodegenContext, forIn: boolean, vecLocal: 
 }
 
 export function fillDynamicForinVecArms(ctx: CodegenContext): void {
-  // host imports own the dynamic path
   const anyStrTypeIdx = ctx.anyStrTypeIdx;
   if (anyStrTypeIdx < 0) return;
+  fillTupleIndexKeyArms(ctx);
   const vecBaseIdx = getOrRegisterVecBaseType(ctx);
   const numToStringIdx = ctx.funcMap.get("number_toString");
   const strToNumIdx = ctx.funcMap.get("__str_to_number");

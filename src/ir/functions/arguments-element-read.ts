@@ -14,6 +14,7 @@ import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { OBJECT_PROTOTYPE_ID, realmIntrinsicSelector } from "../program/builtin-prototype-keys.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
 import { emitVecIndex } from "../arrays/array-element-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import {
@@ -41,10 +42,6 @@ function i32Const(builder: IrFunctionBuilder, value: number): IrValueId {
   return builder.emitConst({ kind: "i32", value }, irVal({ kind: "i32" }));
 }
 
-function unsupported(builder: IrFunctionBuilder): IrValueId {
-  return builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic());
-}
-
 /** A missing position reads through to Object.prototype, which only the run-time abort answers when it has `key`. */
 function checkedMissingArgument(builder: IrFunctionBuilder, key: () => IrValueId, absent: () => IrValueId): IrValueId {
   const selector = i32Const(builder, realmIntrinsicSelector(OBJECT_PROTOTYPE_ID));
@@ -54,7 +51,7 @@ function checkedMissingArgument(builder: IrFunctionBuilder, key: () => IrValueId
     [proto, builder.emitCoerceToExternref(key())],
     irBool(),
   )!;
-  return builder.emitIfElseValue(inherited, () => unsupported(builder), absent, irDynamic());
+  return builder.emitIfElseValue(inherited, () => emitUnsupportedValue(builder), absent, irDynamic());
 }
 
 /** The key of a read whose receiver belongs to this invocation's indexed plan: a literal position, or computed. */
@@ -177,7 +174,7 @@ function computedArgumentRead(site: ArgumentRead, extrasVector: IrValueId, count
     return builder.emitIfElseValue(
       builder.emitIntrinsic("js.value.is_number", [builder.emitCoerceToExternref(key)]),
       () => read(builder.emitDynToNumber(key)),
-      () => unsupported(builder),
+      () => emitUnsupportedValue(builder),
       irDynamic(),
     );
   if (type.kind !== "val" || type.val.kind !== "f64")
