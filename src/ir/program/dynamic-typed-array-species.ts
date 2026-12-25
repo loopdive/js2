@@ -15,7 +15,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
-import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
+import { allocated, fromBuffer, ofSameType, realmElementOf, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
@@ -107,10 +107,7 @@ export function typedArraySpeciesCreate(
   const [ctor, valid] = [b.fresh(), b.fresh()];
   const read = getNamed(b, exemplar, "constructor", ctor);
   const create = creation(b, instr, args);
-  const fallback: Arm = (r) => {
-    const own = b.fresh();
-    return [realmCall("js.object.typed-array-element", [exemplar], own), ...create(own)(r)];
-  };
+  const fallback = ofSameType(b, exemplar, create);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, "object.constructor is not a constructor", r);
   const fromConstructor: Arm = (r) => {
     const realm = realmElementOf(b, instr, ctor);
