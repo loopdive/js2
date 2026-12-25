@@ -1,9 +1,10 @@
 ---
 id: 9178
 title: "Reads of top-level names without a check that their declaration has run"
-status: in-progress
+status: done
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -51,6 +52,15 @@ Acceptance: the same answers as the engine for reads before and after the declar
 - `tests/issue-9178-initialized-names.test.ts`: reads that throw in functions, initializers, getters, callbacks of
   built-ins, static fields and jobs that run while the file awaits; constants; other modules.
 - 90 random programs with declarations and calls in random order answer as the engine does.
+
+After the merge with main (2026-12-25), which brings gains of its own, all steps to here together, two modules, best of 9:
+
+| Program | V8 | before 9150 | now |
+| --- | --- | --- | --- |
+| scheduler with seven classes | 12.6 | 589 | 34.9 ms |
+| binary trees | 3.5 | 60 | 3.2 ms |
+| six shapes with one method | 2.2 | 12.4 | 4.5 ms |
+| five bodies of seven Numbers in an array | 1.2 | 79 | 6.0 ms |
 
 ## Review
 
