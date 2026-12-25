@@ -15,6 +15,10 @@ area: ir, compiler
 language_feature: functions
 goal: performance
 related: [9513, 9476, 9048, 9114, 9381, 1167]
+loc-budget-allow:
+  # 2026-12-25: `js.imul` is one more operator in the two tables that list them all.
+  - src/ir/core/nodes.ts
+  - src/ir/passes/constant-fold.ts
 origin: "Project lead, 2026-12-25: where a module cannot prove its types because the values come from outside, guess from the structure inside which types could come in, specialize for them, and fall back only where the assumption is wrong. The tests should lie as far out as possible."
 ---
 
@@ -49,8 +53,9 @@ function f(n) { return isNumber(n) ? box(f$guessed(unbox(n))) : f$general(n); }
    captures at the entry and hands them to its versions as parameters.
 3. `passes/guess-parameters.ts` sends calls whose arguments are known to have the
    kinds to the guessed version directly, so the test moves out to the caller. It
-   takes every version's result for a number and checks that afterwards; where it
-   is none, all versions are made again without that assumption.
+   does so after the tests in the caller are folded, because only then `n + 1` is a
+   number, and again for what such a call answers. It takes every version's result
+   for a number and checks that; where one is none, its callers are made again.
 4. `passes/unwrap-numbers.ts` and `passes/constant-slots.ts` drop the boxes and
    the kind flags that the versions no longer need.
 5. The kind analysis learns that a value of type `string` is a string.
@@ -70,13 +75,15 @@ Reused: the kind analysis of `prepared-value-flow.ts`, the copying of
   both backends, also conversions, exceptions and their order.
 - Octane and Acorn get no slower.
 - Quality: one concern per module, no second copier and no second path walk.
+- A chain of 80 functions that hand on their parameter compiles as fast as before.
 
 ## Result
 
 | ns per call | before | after | V8 |
 | --- | --- | --- | --- |
-| `sum(1000, 3)` | 2,800 | 670 | 908 |
-| `fib(20)` | 232,000 | 17,000 | 50,000 |
+| `sum(1000, 3)` | 2,800 | 560 to 710 | 908 |
+| `fib(20)` | 232,000 | 14,000 to 17,500 | 50,000 |
+| `g(n + 1) + g(n + 2)`, 24 levels | 2,770,000 | 335,000 | |
 | words of a text | 544 | 170 | 144 |
 | hash with `Math.imul`, seed 7 | 647 | 148 | 101 |
 | hash with `Math.imul`, seed from outside | 961 | 416 | 79 |
@@ -84,6 +91,14 @@ Reused: the kind analysis of `prepared-value-flow.ts`, the copying of
 
 Little changes for Octane, Acorn and the npm packages: their unknown values come
 from object fields and calls, not from parameters that are tested in loops.
+
+### Review
+
+A reviewer with fresh context compared about 330 programs with V8 and found no wrong
+answer. Fixed after it: a recursion on `n + 1` still tested every call (2.46 ms, now
+0.33); a chain of 80 functions compiled in 10.8 s (now 3.4, base 3.7); four walks and one
+emitter written a second time now use `rewriting.ts` and `intrinsicOf`; the versions are
+validated as a step.
 
 ## Not done
 

@@ -9,9 +9,7 @@ import { irUnitFuncRef } from "../callable-bindings.js";
 import {
   asBlockId,
   collectTerminatorUses,
-  directUses,
-  forEachInstrDeep,
-  mapNestedBuffers,
+  collectUses,
   mapTerminatorUses,
   type IrBlock,
   type IrFunction,
@@ -23,8 +21,9 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { copiedBlocks } from "./copy-function.js";
-import { boxedNumber, F64, NewValues } from "./new-values.js";
+import { F64, intrinsicOf, NewValues } from "./new-values.js";
 import { CARRIER } from "./number-parts.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 /** The type of a kind, what tells it, and what takes it out of a general value. */
 const KINDS: Readonly<Record<GuessedKind, { type: IrType; test: IntrinsicId; unwrap: IntrinsicId }>> = {
@@ -71,11 +70,9 @@ export function versionOf(fn: IrFunction, guesses: ParameterGuesses): Version | 
   };
 }
 
-function usesValue(block: IrBlock, value: IrValueId): boolean {
-  let found = collectTerminatorUses(block).includes(value);
-  for (const instr of block.instrs) forEachInstrDeep(instr, (nested) => (found ||= directUses(nested).includes(value)));
-  return found;
-}
+const usesValue = (block: IrBlock, value: IrValueId): boolean =>
+  collectTerminatorUses(block).includes(value) ||
+  block.instrs.some((instr) => collectUses(instr, { deep: true }).includes(value));
 
 const refTo = ({ fn }: Version, unitId: IrUnitId, suffix: string) =>
   irUnitFuncRef({ unitId, name: `${fn.name}$${suffix}` });
@@ -92,7 +89,7 @@ export function guessedBody({ body, guesses, guessed }: Version, registry?: Allo
     const { site } = entry!.instrs[0] ?? {};
     wrapped.push(
       kind === "number"
-        ? boxedNumber(value, param.value, { site })
+        ? intrinsicOf("js.number.box", value, param.value, { site })
         : { kind: "coerce.to_externref", value, result: param.value, resultType: CARRIER, site },
     );
     return { ...param, value, type: KINDS[kind].type };
@@ -174,25 +171,21 @@ export function emitGuessedCall(
   const direct = { ...call, target: refTo(version, version.guessed.id, "guessed"), args };
   if (call.result === null || !isNumeric) return void out.push(direct);
   const number = fresh.next();
-  out.push({ ...direct, result: number, resultType: F64 }, boxedNumber(number, call.result, call));
+  out.push({ ...direct, result: number, resultType: F64 }, intrinsicOf("js.number.box", number, call.result, call));
 }
 
 /** `fn`, which returns numbers in general values, with the numbers themselves as its results. */
 export function returningNumber(fn: IrFunction): IrFunction {
   const fresh = new NewValues(fn.valueCount);
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    buffer.flatMap((instr) => {
-      if (instr.kind !== "early.return") return [mapNestedBuffers(instr, rewrite)];
-      const out: IrInstr[] = [];
-      const value = fresh.intrinsic("js.number.unbox", instr.value!, instr, out);
-      return [...out, { ...instr, value }];
-    });
-  const blocks = fn.blocks.map((block) => {
-    const instrs = [...rewrite(block.instrs)];
-    if (block.terminator.kind !== "return") return { ...block, instrs };
-    const terminator = mapTerminatorUses(block.terminator, (value) =>
-      fresh.intrinsic("js.number.unbox", value, block.terminator, instrs),
-    );
+  const unbox = (value: IrValueId, place: Pick<IrInstr, "site">, out: IrInstr[]) =>
+    fresh.intrinsic("js.number.unbox", value, place, out);
+  const rewritten = rewriteBlocks(fn, (instr, out) =>
+    out.push(instr.kind === "early.return" ? { ...instr, value: unbox(instr.value!, instr, out) } : instr),
+  );
+  const blocks = rewritten.map((block) => {
+    if (block.terminator.kind !== "return") return block;
+    const instrs = [...block.instrs];
+    const terminator = mapTerminatorUses(block.terminator, (value) => unbox(value, block.terminator, instrs));
     return { ...block, instrs, terminator };
   });
   return { ...fn, blocks, valueCount: fresh.valueCount, resultTypes: [F64] };

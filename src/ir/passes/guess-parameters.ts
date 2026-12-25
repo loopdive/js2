@@ -9,11 +9,17 @@
  * directly, which moves the test further out, to the caller that gets the values from outside.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { parameterGuesses, type GuessedKind } from "../analysis/parameter-guesses.js";
-import { isPlainCarrier } from "../core/node-questions.js";
+import { calledUnit, parameterGuesses, type GuessedKind } from "../analysis/parameter-guesses.js";
+import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../nodes.js";
-import { mapPreparedValues, preparedCarrier, rewriteByPath } from "../program/prepared-value-flow.js";
+import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
+import {
+  mapPreparedValues,
+  preparedCarrier,
+  rewriteByPath,
+  type PreparedPath,
+  type PreparedValues,
+} from "../program/prepared-value-flow.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import {
   emitGuessedCall,
@@ -33,16 +39,13 @@ export interface GuessedModule {
   readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
 
-/** What the pass asks the pipeline to do with the functions that it made. */
-export interface GuessPasses {
-  readonly simplify: (functions: readonly IrFunction[]) => readonly IrFunction[];
-  readonly foldTests: (functions: readonly IrFunction[]) => readonly IrFunction[];
-}
+/** Folds the tests of functions that the pass made or changed, and all that goes with them. */
+type Tidy = (functions: readonly IrFunction[]) => readonly IrFunction[];
 
 /** `functions` are all of the program. */
 export function guessParameters(
   functions: readonly IrFunction[],
-  { simplify, foldTests }: GuessPasses,
+  tidy: Tidy,
   registry?: AllocSiteRegistry,
 ): GuessedModule {
   const versions = new Map<IrUnitId, Version>();
@@ -52,18 +55,7 @@ export function guessParameters(
   }
   if (versions.size === 0) return { functions, derivedUnits: [] };
 
-  // Take every version's result for a number. Where one is none, its callers cannot rely on it, so all are made again.
-  const numeric = new Set([...versions].filter(([, { fn }]) => isPlainCarrier(fn.resultTypes[0])).map(([id]) => id));
-  let made: readonly IrFunction[];
-  for (;;) {
-    const bodies = [...versions.values()].map((version) => guessedBody(version, registry));
-    made = simplify(foldTests(simplify(foldTests(withDirectCalls(bodies, versions, numeric)))));
-    const others = notNumeric(made, versions, numeric);
-    if (others.length === 0) break;
-    for (const id of others) numeric.delete(id);
-    for (const fn of made) retire(fn, registry);
-  }
-  const guessed = [...versions.keys()].map((id, at) => (numeric.has(id) ? returningNumber(made[at]!) : made[at]!));
+  const { made, numeric } = guessedVersions(versions, tidy, registry);
   const others = functions.flatMap((fn) => {
     const version = versions.get(fn.unitId);
     if (!version) return [fn];
@@ -71,84 +63,106 @@ export function guessParameters(
     retire(fn, registry);
     return [entryOf(version, numeric.has(fn.unitId)), general];
   });
-  const known = new Set(functions);
-  const rest = withDirectCalls(others, versions, numeric);
-  const simplified = simplify([...rest.filter((fn) => !known.has(fn)), ...guessed]);
-  let next = 0;
+  const guessed = [...made].map(([id, fn]) => (numeric.has(id) ? tidy([returningNumber(fn)])[0]! : fn));
   return {
-    functions: [...rest.map((fn) => (known.has(fn) ? fn : simplified[next++]!)), ...simplified.slice(-guessed.length)],
+    functions: [...withDirectCalls(others, versions, numeric, tidy), ...guessed],
     derivedUnits: [...versions.values()].flatMap((version) => [version.guessed, version.general]),
   };
+}
+
+/**
+ * The guessed versions, and which of them only return numbers. At first all are taken to do so. The callers of one that
+ * does not relied on it, so they are made again, and only they.
+ */
+function guessedVersions(versions: Versions, tidy: Tidy, registry: AllocSiteRegistry | undefined) {
+  const numeric = new Set([...versions].filter(([, { fn }]) => isPlainCarrier(fn.resultTypes[0])).map(([id]) => id));
+  const made = new Map<IrUnitId, IrFunction>();
+  for (let pending = [...versions.keys()]; pending.length > 0; ) {
+    for (const id of pending) if (made.has(id)) retire(made.get(id)!, registry);
+    // Only without its tests does `n + 1` show that it is a number.
+    const bodies = tidy(tidy(pending.map((id) => guessedBody(versions.get(id)!, registry))));
+    const direct = withDirectCalls(bodies, versions, numeric, tidy);
+    pending.forEach((id, at) => made.set(id, direct[at]!));
+    const areNumbers = mapPreparedValues(direct, returnsNumbers);
+    const wrong = new Set(pending.filter((id, at) => numeric.has(id) && !areNumbers[at]));
+    for (const id of wrong) numeric.delete(id);
+    const wrongVersions = new Set([...wrong].map((id) => versions.get(id)!.guessed.id));
+    pending = [...made].filter(([, fn]) => calls(fn, (unitId) => wrongVersions.has(unitId))).map(([id]) => id);
+  }
+  return { made, numeric };
 }
 
 function retire(fn: IrFunction, registry: AllocSiteRegistry | undefined): void {
   for (const { instrs } of fn.blocks) for (const instr of instrs) retireAllocsIn(instr, registry);
 }
 
-/** Calls of the guessed versions where the kinds of the arguments are known. */
+/**
+ * Calls the guessed versions where the kinds of the arguments are known. The result of one such call may be the argument
+ * of the next, so what changed is looked at again.
+ */
 function withDirectCalls(
   functions: readonly IrFunction[],
   versions: Versions,
   numeric: ReadonlySet<IrUnitId>,
+  tidy: Tidy,
 ): readonly IrFunction[] {
-  const callers = new Map(functions.filter((fn) => callsVersion(fn, versions)).map((fn) => [fn, fn]));
-  mapPreparedValues([...callers.keys()], (values) => {
-    const fresh = new NewValues(values.fn.valueCount);
-    const next = rewriteByPath(
-      values,
-      (instr, scope) => {
-        const version = versionCalled(instr, versions);
-        if (!version) return undefined;
-        const { args } = instr as IrInstrCall;
-        const isKind = (value: IrValueId, kind: GuessedKind) =>
-          preparedCarrier(values.types.get(value)) && scope.kindsOf(value).every((held) => held === kind);
-        if (![...version.guesses].every(([position, kind]) => isKind(args[position]!, kind))) return undefined;
-        const out: IrInstr[] = [];
-        emitGuessedCall(version, instr as IrInstrCall, numeric.has(version.fn.unitId), fresh, out);
-        return out;
-      },
-      () => fresh.valueCount,
+  const latest = [...functions];
+  const isCallable = (unitId: IrUnitId) => directlyCallable(unitId, versions) !== undefined;
+  for (let pending = [...latest.keys()]; pending.length > 0; ) {
+    const callers = pending.filter((at) => calls(latest[at]!, isCallable));
+    const next = mapPreparedValues(
+      callers.map((at) => latest[at]!),
+      (values) => directCallsIn(values, versions, numeric),
     );
-    callers.set(values.fn, next);
-  });
-  return functions.map((fn) => callers.get(fn) ?? fn);
+    const changed = next.filter((fn, index) => fn !== latest[callers[index]!]);
+    pending = callers.filter((at, index) => next[index] !== latest[at]);
+    const tidied = tidy(changed);
+    pending.forEach((at, index) => (latest[at] = tidied[index]!));
+  }
+  return latest;
 }
 
-function callsVersion({ blocks }: IrFunction, versions: Versions): boolean {
-  let found = false;
-  for (const { instrs } of blocks)
-    for (const instr of instrs)
-      forEachInstrDeep(instr, (nested) => (found ||= versionCalled(nested, versions) !== undefined));
-  return found;
+function directCallsIn(values: PreparedValues, versions: Versions, numeric: ReadonlySet<IrUnitId>): IrFunction {
+  const fresh = new NewValues(values.fn.valueCount);
+  const direct = (instr: IrInstr, scope: PreparedPath) => {
+    const callee = calledUnit(instr);
+    const version = callee && directlyCallable(callee, versions);
+    if (!version) return undefined;
+    const call = instr as IrInstrCall;
+    const isKind = (value: IrValueId, kind: GuessedKind) =>
+      preparedCarrier(values.types.get(value)) && scope.kindsOf(value).every((held) => held === kind);
+    if (![...version.guesses].every(([position, kind]) => isKind(call.args[position]!, kind))) return undefined;
+    const out: IrInstr[] = [];
+    emitGuessedCall(version, call, numeric.has(version.fn.unitId), fresh, out);
+    return out;
+  };
+  return rewriteByPath(values, direct, () => fresh.valueCount);
 }
 
 /** A closure is called with itself as the first argument, by the dispatcher only. */
-function versionCalled(instr: IrInstr, versions: Versions): Version | undefined {
-  if (instr.kind !== "call" || instr.target.binding.kind !== "unit") return undefined;
-  const version = versions.get(instr.target.binding.unitId);
+function directlyCallable(unitId: IrUnitId, versions: Versions): Version | undefined {
+  const version = versions.get(unitId);
   return version?.fn.closureSubtype ? undefined : version;
 }
 
-/** The functions among `numeric` whose version returns something else than a number. `made` has the order of `versions`. */
-function notNumeric(
-  made: readonly IrFunction[],
-  versions: Versions,
-  numeric: ReadonlySet<IrUnitId>,
-): readonly IrUnitId[] {
-  const areNumbers = mapPreparedValues(made, ({ fn, kindsOf }) =>
-    returnedValues(fn).every((value) => value !== undefined && kindsOf(value).every((kind) => kind === "number")),
-  );
-  return [...versions.keys()].filter((id, at) => numeric.has(id) && !areNumbers[at]);
+function calls(fn: IrFunction, isCallee: (unitId: IrUnitId) => boolean): boolean {
+  let found = false;
+  forEachBodyInstruction(fn, (instr) => {
+    const callee = calledUnit(instr);
+    found ||= callee !== undefined && isCallee(callee);
+  });
+  return found;
+}
+
+function returnsNumbers({ fn, kindsOf }: PreparedValues): boolean {
+  return returnedValues(fn).every((value) => value !== undefined && kindsOf(value).every((kind) => kind === "number"));
 }
 
 function returnedValues(fn: IrFunction): readonly (IrValueId | undefined)[] {
   const returned: (IrValueId | undefined)[] = [];
-  for (const { instrs, terminator } of fn.blocks) {
-    for (const instr of instrs)
-      forEachInstrDeep(instr, (nested) => {
-        if (nested.kind === "early.return") returned.push(nested.value ?? undefined);
-      });
-    if (terminator.kind === "return") returned.push(terminator.values[0]);
-  }
+  forEachBodyInstruction(fn, (instr) => {
+    if (instr.kind === "early.return") returned.push(instr.value ?? undefined);
+  });
+  for (const { terminator } of fn.blocks) if (terminator.kind === "return") returned.push(terminator.values[0]);
   return returned;
 }

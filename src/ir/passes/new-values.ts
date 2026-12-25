@@ -25,17 +25,21 @@ export type Computation =
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
-  | Pick<IrInstrIntrinsic, "kind" | "id" | "version" | "args">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
   | Pick<IrInstrUnary, "kind" | "op" | "rand">
   | Pick<IrInstrVecLen, "kind" | "vec" | "integer">;
 
 type Placed = Pick<IrInstr, "site">;
 
-/** `value` in the general form, as `result`. */
-export function boxedNumber(value: IrValueId, result: IrValueId, { site }: Placed): IrInstr {
-  const { version, result: resultType } = INTRINSIC_DEFINITIONS["js.number.box"].signature;
-  return { kind: "intrinsic", id: "js.number.box", version, args: [value], result, resultType, site };
+/** `result`, which the operation `id` of the runtime answers for `value`. */
+export function intrinsicOf(
+  id: IrInstrIntrinsic["id"],
+  value: IrValueId,
+  result: IrValueId,
+  { site }: Placed,
+): IrInstrIntrinsic {
+  const { version, result: resultType } = INTRINSIC_DEFINITIONS[id].signature;
+  return { kind: "intrinsic", id, version, args: [value], result, resultType, site };
 }
 
 /** Emits what computes new values, each for the instruction whose place in the source it gets. */
@@ -74,8 +78,9 @@ export class NewValues {
 
   /** What the operation `id` of the runtime answers for `value`. */
   intrinsic(id: IrInstrIntrinsic["id"], value: IrValueId, user: Placed, out: IrInstr[]): IrValueId {
-    const { version, result } = INTRINSIC_DEFINITIONS[id].signature;
-    return this.define({ kind: "intrinsic", id, version, args: [value] }, result, user, out);
+    const result = this.next();
+    out.push(intrinsicOf(id, value, result, user));
+    return result;
   }
 
   define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {

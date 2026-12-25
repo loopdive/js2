@@ -10,16 +10,10 @@
 import { leastFixpoint } from "../analysis/least-fixpoint.js";
 import { isNumberBox, slotAccesses } from "../analysis/number-homes.js";
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import {
-  flatMapArray,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrIf,
-  type IrValueId,
-} from "../nodes.js";
+import type { IrFunction, IrInstr, IrInstrIf, IrValueId } from "../nodes.js";
 import { valueDefinitions, type PreparedValues } from "../program/prepared-value-flow.js";
-import { boxedNumber, F64, NewValues } from "./new-values.js";
+import { F64, intrinsicOf, NewValues } from "./new-values.js";
+import { rewriteBlocks, withArmValues } from "./rewriting.js";
 
 export function unwrapNumbers(values: PreparedValues): IrFunction {
   const { fn } = values;
@@ -29,29 +23,22 @@ export function unwrapNumbers(values: PreparedValues): IrFunction {
   const fresh = new NewValues(fn.valueCount);
   const unbox = (value: IrValueId, place: IrInstr, out: IrInstr[]) =>
     fresh.intrinsic("js.number.unbox", value, place, out);
-  /** `instr`, whose answer is a number now, and what it answered before. */
-  const boxed = (instr: IrInstr): readonly IrInstr[] => {
+  /** Emits `instr`, whose answer is a number now, and what it answered before. */
+  const boxed = (instr: IrInstr, out: IrInstr[]) => {
     const number = fresh.next();
-    return [{ ...instr, result: number, resultType: F64 }, boxedNumber(number, instr.result!, instr)];
+    out.push({ ...instr, result: number, resultType: F64 }, intrinsicOf("js.number.box", number, instr.result!, instr));
   };
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      const inner = mapNestedBuffers(instr, rewrite);
-      if (inner.kind === "if" && joins.has(inner.result!)) {
-        const [then, otherwise] = [[...inner.then], [...inner.else]];
-        const thenValue = unbox(inner.thenValue, inner, then);
-        const elseValue = unbox(inner.elseValue, inner, otherwise);
-        return boxed({ ...inner, then, thenValue, else: otherwise, elseValue });
-      }
-      if (inner.kind === "slot.read" && slots.has(inner.slotIndex)) return boxed(inner);
-      if (inner.kind === "slot.write" && slots.has(inner.slotIndex)) {
-        const out: IrInstr[] = [];
-        const value = unbox(inner.value, inner, out);
-        return [...out, { ...inner, value }];
-      }
-      return inner;
-    });
-  const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs) }));
+  const blocks = rewriteBlocks(fn, (instr, out) => {
+    if (instr.kind === "if" && joins.has(instr.result!))
+      boxed(
+        withArmValues(instr, (value, arm) => unbox(value, instr, arm)),
+        out,
+      );
+    else if (instr.kind === "slot.read" && slots.has(instr.slotIndex)) boxed(instr, out);
+    else if (instr.kind === "slot.write" && slots.has(instr.slotIndex))
+      out.push({ ...instr, value: unbox(instr.value, instr, out) });
+    else out.push(instr);
+  });
   const types = fn.slots?.map((slot) => (slots.has(slot.index) ? { ...slot, type: { kind: "f64" } as const } : slot));
   return { ...fn, blocks, valueCount: fresh.valueCount, ...(types && { slots: types }) };
 }

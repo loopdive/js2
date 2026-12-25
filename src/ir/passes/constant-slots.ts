@@ -5,14 +5,8 @@
  */
 import { slotSsaOf, unguarded, type SlotDef, type SlotValue } from "../analysis/slot-ssa.js";
 import { valueDefinitions } from "../program/prepared-value-flow.js";
-import {
-  mapArray,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrConst,
-  type IrValueId,
-} from "../nodes.js";
+import type { IrFunction, IrInstr, IrInstrConst, IrValueId } from "../nodes.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 export function constantSlots(fn: IrFunction): IrFunction {
   const reaching = fn.slots?.length ? slotSsaOf(fn)?.reaching : undefined;
@@ -24,14 +18,12 @@ export function constantSlots(fn: IrFunction): IrFunction {
     if (constant) constants.set(read, constant);
   }
   if (constants.size === 0) return fn;
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    mapArray(buffer, (instr) => {
-      const constant = instr.kind === "slot.read" ? constants.get(instr.result!) : undefined;
-      if (!constant) return mapNestedBuffers(instr, rewrite);
-      const { result, resultType, site } = instr;
-      return { kind: "const", value: constant.value, result, resultType, site };
-    });
-  return { ...fn, blocks: fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs) })) };
+  const blocks = rewriteBlocks(fn, (instr, out) => {
+    const constant = instr.kind === "slot.read" ? constants.get(instr.result!) : undefined;
+    const { result, resultType, site } = instr;
+    out.push(constant ? { kind: "const", value: constant.value, result, resultType, site } : instr);
+  });
+  return { ...fn, blocks };
 }
 
 /** The integer that all writes behind `def` store. */

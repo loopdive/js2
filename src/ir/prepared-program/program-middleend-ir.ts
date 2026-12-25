@@ -16,9 +16,6 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { guessParameters } from "../passes/guess-parameters.js";
-import { constantSlots } from "../passes/constant-slots.js";
-import { unwrapNumbers } from "../passes/unwrap-numbers.js";
-import { mapPreparedValues } from "../program/prepared-value-flow.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
@@ -73,23 +70,32 @@ export function optimizePreparedIrProgramIr(
   };
   const { optimizes, jamsLoops, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
-    functionPasses(
-      {
-        standalone,
-        nativeNumbers,
-        nativeBoolean,
-        gvnMode,
-        jamsLoops,
-        searchesInRuns: backend === "linear",
-        batch: input.policy.stringConcatMany?.batch ?? "off",
-        verifyDominanceNaive,
-        verifyIntermediateAllocations,
-        // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
-        validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
-      },
-      { allocations, counters, finished: new Set() },
-    );
+  const {
+    hygiene,
+    validate,
+    validateStep,
+    withoutBoxes,
+    withKnownNumbers,
+    beforeInlining,
+    unrolled,
+    afterInlining,
+    finished,
+  } = functionPasses(
+    {
+      standalone,
+      nativeNumbers,
+      nativeBoolean,
+      gvnMode,
+      jamsLoops,
+      searchesInRuns: backend === "linear",
+      batch: input.policy.stringConcatMany?.batch ?? "off",
+      verifyDominanceNaive,
+      verifyIntermediateAllocations,
+      // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+      validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
+    },
+    { allocations, counters, finished: new Set() },
+  );
   // New lists: the caller froze its own ones, but not yet what they hold.
   if (!optimizes)
     return finishOptimization(
@@ -125,11 +131,9 @@ export function optimizePreparedIrProgramIr(
   );
   const foldTests = (functions: readonly IrFunction[]) =>
     specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native");
-  const simplify = (functions: readonly IrFunction[]) =>
-    mapPreparedValues(functions, unwrapNumbers).map((fn) => hygiene(forwardBoxedNumbers(constantSlots(fn))));
   const guessed =
     nativeNumbers && guessesParameters
-      ? guessParameters(mono.module.functions, { simplify, foldTests }, allocations)
+      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
       : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);

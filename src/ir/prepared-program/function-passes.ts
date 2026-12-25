@@ -9,6 +9,7 @@ import type { IrFunction } from "../nodes.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { constantSlots } from "../passes/constant-slots.js";
 import { convertIndexes } from "../passes/convert-indexes.js";
 import { deadCode } from "../passes/dead-code.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -22,6 +23,8 @@ import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
+import { unwrapNumbers } from "../passes/unwrap-numbers.js";
+import { mapPreparedValues } from "../program/prepared-value-flow.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
@@ -82,6 +85,11 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   /** The number passes, over what `prepare` makes of a function. */
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
     nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
+  /** What is left of functions whose tests are folded: numbers without boxes, and no flags of what they are. */
+  const withKnownNumbers = (functions: readonly IrFunction[]): readonly IrFunction[] =>
+    mapPreparedValues(functions, unwrapNumbers).map((fn) =>
+      validateStep(hygiene(forwardBoxedNumbers(constantSlots(fn)))),
+    );
   const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
@@ -89,6 +97,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     validate,
     validateStep,
     withoutBoxes,
+    withKnownNumbers,
     beforeInlining: stage("before inlining", (fn) => {
       const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
       return validateStep(

@@ -5,8 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { compile } from "../src/index.js";
 import { runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
 import { expected, runProgram } from "./helpers/prepared-program-answers.js";
+import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
 
 /** What the functions get. `log` shows when and how often a value is converted. */
 const VALUES = `
@@ -107,5 +109,15 @@ describe("#9569 in a build", () => {
     };
     expect((await build()).includes("f$guessed")).toBe(true);
     expect((await build("compact")).includes("f$guessed")).toBe(false);
+  }, 60_000);
+
+  it("calls itself without a test, also with a sum and with the answer of another such call", async () => {
+    const source = `export function f(m, n) { return m < 1 ? n + 1 : n < 1 ? f(m - 1, 1) : f(m - 1, f(m, n - 1)); }
+      export function g(n) { return n > 20 ? 1 : g(n + 1) + g(n + 2); }`;
+    const { wat = "" } = await compile(source, { fileName: "a.js", target: "standalone", emitWat: true, ir: true });
+    for (const name of ["f", "g"]) {
+      const targets = watCallTargets(wat, watFunction(wat, `${name}$guessed`));
+      expect(new Set(targets.filter((target) => target.startsWith(name)))).toEqual(new Set([`${name}$guessed`]));
+    }
   }, 60_000);
 });
