@@ -31,8 +31,7 @@ Two tests are red on main (552b9ba5a3, 2026-12-25):
 ## Implementation Plan
 
 - `lowerBridgeCall` (`src/ir/realm/bridge-calls.ts`) lowered these names on every path. Only the Prepared path has the calls,
-  and it refuses a program that uses their prefix. So it asks whether the resolver knows the realm's jobs, which only
-  that path's does. The check for a missing resolver further down goes.
+  and `compile` refuses a program that uses their prefix there. So it asks `onPreparedDynamicLane`, as other sites do.
 - The larger module is the intended price of #9434 (texts built from pieces share a buffer), so the limit follows: 2,600.
 
 ## Acceptance criteria

@@ -25,13 +25,14 @@ import {
 import { RESUME_REALM, RUN_REALM_JOBS, TEXT_CALLS } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { coerceIrToNumber } from "../numeric/numeric-slot-coercion.js";
+import { type LaneResolver, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_RESUME_HELPER } from "../program/dynamic-realm-calls.js";
 
 interface BridgeCallHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: { realmJobs?(): boolean };
+  readonly resolver?: LaneResolver & { realmJobs?(): boolean };
 }
 
 const F64 = irVal({ kind: "f64" });
@@ -70,11 +71,10 @@ export function lowerBridgeCall<Host extends BridgeCallHost>(
   lower: (argument: ts.Expression, host: Host, type: IrType) => IrValueId,
 ): IrValueId | null | undefined {
   const { builder, resolver } = host;
-  // Only the Prepared path has these calls and refuses a program that uses their prefix.
-  if (!ts.isIdentifier(expression) || resolver?.realmJobs === undefined) return undefined;
+  if (!ts.isIdentifier(expression) || !onPreparedDynamicLane(resolver)) return undefined;
   const jobs = JOB_CALLS.get(expression.text);
   if (jobs !== undefined) {
-    if (resolver.realmJobs()) builder.emitCall(irRuntimeFuncRef(jobs), [], null);
+    if (resolver?.realmJobs?.() === true) builder.emitCall(irRuntimeFuncRef(jobs), [], null);
     return null;
   }
   const call = RUNTIME_CALLS.get(expression.text);
