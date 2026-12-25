@@ -1,7 +1,7 @@
 # Reusable coordinator for npm-compat-refresh: assemble one LANE's partial
 # reports, sanity-check, and promote via the single reused PR branch. Extracted
 # from npm-compat-refresh.yml so the fast lane (22 quick packages) and the
-# long-pole lane (react-dom, lit) can each promote the moment THEIR rows
+# long-pole lane (react-dom) can each promote the moment THEIR rows
 # finish — per-package independence means the dashboard must not wait for the
 # slowest package (stakeholder, 2026-08-23).
 #

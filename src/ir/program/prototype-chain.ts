@@ -18,7 +18,14 @@ import { objectOperation, sharedObjectOperation } from "./dynamic-object-operati
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, isOrdinaryObject, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  crossesRealms,
+  holdsFamily,
+  isOrdinaryObject,
+  objectKinds,
+  type CarrierKind,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-types.js";
 
 type InheritanceBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "program">;
@@ -124,7 +131,8 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
  * that defines derived classes ({@link heritageWalkTest}). (#9020) A program that may change a function's
- * [[Prototype]] walks the links as they are.
+ * [[Prototype]] walks the links as they are, and so does (#8781) one that makes realms, whose answers would otherwise
+ * name the running realm's prototypes: the kernel's [[GetPrototypeOf]] runs in the function's realm.
  */
 function functionChainAnswer(
   b: InheritanceBuilders,
@@ -134,7 +142,8 @@ function functionChainAnswer(
   r: IrValueId,
 ): IrInstr[] {
   const { program } = b;
-  if (program.objects.setsPrototypeOf) return [realmCall("js.object.function-inherits", [fn, prototype], r)];
+  if (program.objects.setsPrototypeOf || crossesRealms(program))
+    return [realmCall("js.object.function-inherits", [fn, prototype], r)];
   const yes: Arm = (s) => [booleanConst(true, s)];
   // Function.prototype's own [[Prototype]] is the root.
   const functionPrototype = (s: IrValueId): IrInstr[] => {

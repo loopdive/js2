@@ -28,8 +28,8 @@ const compiled = (entry: string, files: Record<string, string>, options: Partial
   compileMulti({ ...files, "./entry.js": entry }, "./entry.js", { ...OPTIONS, ...options });
 
 /** Phase, place and text of the refusal; undefined: the frontend did not reject the program. */
-async function rejection(entry: string, files: Record<string, string>) {
-  const result = await compiled(entry, files);
+async function rejection(entry: string, files: Record<string, string>, options?: Partial<Test262CompileOptions>) {
+  const result = await compiled(entry, files, options);
   const failure = requiredPreparedFrontendFailure(result);
   if (!failure) return undefined;
   expect(result.success).toBe(false);
@@ -38,6 +38,13 @@ async function rejection(entry: string, files: Record<string, string>) {
 }
 
 describe("#9199 link errors", () => {
+  it("a Script with an import is a syntax error, whatever the import names (#9489)", async () => {
+    const script = { scriptGoal: true, moduleGoal: false, inferModuleStrictArguments: false };
+    expect(await rejection(`import v from "./entry.js";`, {}, script)).toBe(
+      "early entry.js:1 'import' declarations are only allowed in a module",
+    );
+  });
+
   it("names a binding no module provides, or two do", async () => {
     const one = { "./a.js": "export var x = 1;" };
     expect(await rejection(`import { y } from "./a.js";`, one)).toBe(

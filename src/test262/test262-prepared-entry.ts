@@ -716,9 +716,9 @@ function presentWithTexts(
     );
   };
   // The libraries are JavaScript.
-  const dynamicCode = parsedDynamicCode(codeTexts.map(({ text }) => text));
+  const dynamicCode = parsedDynamicCode(codeTexts);
   const supplies = options.allowJs
-    ? [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode), ...(options.realmLibraries ?? [])]
+    ? [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code)), ...(options.realmLibraries ?? [])]
     : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No

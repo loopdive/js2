@@ -2,7 +2,7 @@
 //
 // #9312 — a timer function of a `window` that the program never makes does not link the timer library.
 import { expect, it } from "vitest";
-import { TIMER_LIBRARY } from "../src/compiler/timer-libraries.js";
+import { GLOBAL_LIBRARIES } from "../src/compiler/global-libraries.js";
 import { demandedLibraries, parsedDynamicCode } from "../src/compiler/realm-library-supply.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
@@ -10,7 +10,14 @@ import { printedBy } from "./helpers/prepared-stdout.js";
 
 function linksTimers(files: Readonly<Record<string, string>>, texts: readonly string[] = []): boolean {
   const ast = analyzeMultiSource({ ...files }, "main.mjs", undefined, { allowJs: true });
-  return demandedLibraries([TIMER_LIBRARY], ast, false, parsedDynamicCode(texts)).sources.length > 0;
+  return (
+    demandedLibraries(
+      GLOBAL_LIBRARIES,
+      ast,
+      false,
+      parsedDynamicCode(texts.map((text) => ({ text, isComposed: false }))),
+    ).sources.length > 0
+  );
 }
 
 it.each([

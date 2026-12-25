@@ -394,4 +394,9 @@ describe("npm-compat refresh matrix wiring", () => {
     expect(autoRefresh).toContain("headRefName");
     expect(autoRefresh).toContain('select(.headRefName != "ci/npm-compat-refresh")');
   });
+
+  it("keeps react-dom alone in the slow lane, so that a superseded run publishes nothing (#9473)", () => {
+    const { slow } = JSON.parse(execFileSync("node", ["scripts/list-npm-compat-packages.mjs"], { encoding: "utf8" }));
+    expect(slow).toEqual(["react-dom"]);
+  });
 });

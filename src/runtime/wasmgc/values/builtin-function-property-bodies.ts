@@ -70,6 +70,9 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   /** Per constructor held in part, what tells an own miss of it. */
   readonly partialConstructors: readonly ({ readonly singleton: number } & OwnMissKeys<readonly NeutralInstr[]>)[];
   readonly defineData: FuncHandle;
+  /** The ordinary object's insertion and growth, for a property that its caller proved absent and allowed. */
+  readonly objInsertIdx: FuncHandle;
+  readonly objGrowIdx: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
   readonly writeOwn: FuncHandle;
@@ -674,8 +677,7 @@ export function buildBuiltinFunctionExtensibility(
         { op: "i32.and" },
         { op: "i32.eqz" },
       ];
-  const guard = prevent ? abortIfUnmodelled(d, bag(d)) : requireOwnedExtensibility(d);
-  return { locals: [], body: [...guard, ...body] };
+  return { locals: [], body: [...requireOwnedExtensibility(d), ...body] };
 }
 /** Own data assignment only: 2 needs prototype [[Set]], 3 needs accessor invocation. */
 export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {

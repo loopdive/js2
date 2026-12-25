@@ -3,7 +3,12 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { madeOnceBody } from "./made-once-body.js";
-import { NATIVE_STR_FIELD_DATA, type NativeStringLayout } from "./string-layouts.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  type NativeStringLayout,
+} from "./string-layouts.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 export { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 
@@ -120,6 +125,21 @@ export function wrapNativeWtf16String(
     { op: "object.null" },
     { op: "object.null" },
     { op: "record.new", type: layout.hashedStrTypeIdx },
+  ];
+}
+
+/** The text of the flat string that `flat` pushes, as a string with a place for its hash. */
+export function withPlaceForHash(
+  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "hashedStrTypeIdx">,
+  flat: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const type = layout.nativeStrTypeIdx;
+  return [
+    ...[NATIVE_STR_FIELD_LEN, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_DATA].flatMap((field): NeutralInstr[] => [
+      ...flat,
+      { op: "record.get", type, field },
+    ]),
+    ...wrapNativeWtf16String(layout, 0),
   ];
 }
 
