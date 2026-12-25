@@ -40,6 +40,20 @@ describe("#9313 keys that a loop moves", { timeout: 240_000 }, () => {
     same(program(["put"], [...STARTS.filter((start) => start !== "1e9"), "-3", "-4.5"])));
 });
 
+it("finds the index that a start which is none comes to by steps", { timeout: 240_000 }, () =>
+  same(`function V(n) { this.a = new Array(n); for (var i = 0; i < n; i++) this.a[i] = i + 1; }
+    V.prototype.move = function (i, n) { var a = this.a, s = 0; while (--n >= 0) { if (a[i] !== undefined) s += a[i] * 10 + 1; i += 1024; } return s; };
+    V.prototype.back = function (i, n) { var a = this.a, s = 0; while (--n >= 0) { if (a[i] !== undefined) s += a[i] * 10 + 1; i -= 1024; } return s; };
+    V.prototype.set = function (i) { var a = this.a; while (i >= 0) { if (i < 4096) a[i] = 7; i -= 1024; } return a[0] + "," + a[1] + "," + a[1024]; };
+    V.prototype.near = function (i) { var a = this.a, s = ""; for (var n = 0; n < 4; n++) { s += a[i] + "," + a[i + 1] + "," + a[i - 1] + ","; i++; } return s + i; };
+    function test() {
+      var s = "", v = new V(3000), near = [1e-20, -1e-20, 0.9999999999999999, -0.9999999999999999, 5e-324, 0.1 + 0.2 - 0.3];
+      for (var at = 0; at < near.length; at++) s += v.near(near[at]) + " ";
+      s += v.back(2147483648, 2100000) + " " + v.back(2147483649, 2100000) + " " + v.move(-2147484672, 2100000);
+      return s + " " + v.set(2147483648);
+    }`),
+);
+
 it("keeps the index beside its number through generators, exceptions, jumps and closures", { timeout: 240_000 }, () =>
   same(`function V(n) { this.a = new Array(n); for (var i = 0; i < n; i++) this.a[i] = i + 0.5; }
     function* give(v, i, n) { while (n-- > 0) { yield v.a[i]; i++; v.a[i] += 1; } return i; }

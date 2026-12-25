@@ -85,8 +85,8 @@ export interface IndexStep {
 }
 
 /**
- * What stands for a key that is no int32 starts 2^62 below zero, and an int32 is 2^53 steps of 1 away from where f64
- * rounds. With steps this small, no program runs long enough for either to come back as another index.
+ * The i64 is the number as long as f64 does not round, which starts at 2^53. With steps this small, no program runs long
+ * enough to come there from an int32 and back.
  */
 const MAX_STEP = 1 << 10;
 

@@ -4,8 +4,9 @@
  * out whether it has to saturate, and an access does not need that: `analysis/index-variables.ts` tells which
  * conversions only make an index.
  *
- * A variable that a loop moves by a constant gets an i64 beside its f64: the index, or `NO_INDEX` where the number is no
- * int32. Its accesses then compare that i64 with the length, unsigned. The f64 stays for every other use.
+ * A variable that a loop moves by a constant gets an i64 beside its f64: the integer it is, or `NO_INDEX` where that is
+ * unknown. Its accesses then compare that i64 with the length, unsigned. The f64 stays for every other use. Each step
+ * asks an unknown one again, because it can come to be an index: `2147483648 - 1024`, or `1e-20 + 1`, which is 1.
  */
 import { usesOf } from "../analysis/function-uses.js";
 import {
@@ -34,7 +35,7 @@ const I32 = irVal({ kind: "i32" });
 const I64 = irVal({ kind: "i64" });
 const F64 = irVal({ kind: "f64" });
 
-/** Far below every int32, and far above the least i64. */
+/** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);
 
 export function convertIndexes(fn: IrFunction): IrFunction {
@@ -107,8 +108,15 @@ class IndexConverting {
   private moveIndex(number: IrValueId, { from, by }: IndexStep, user: IrInstr, out: IrInstr[]): void {
     const lhs = this.indexes.get(from);
     if (lhs === undefined) return;
-    const rhs = this.constant(BigInt(by), user, out);
-    this.indexes.set(number, this.fresh.answer({ kind: "binary", op: "i64.add", lhs, rhs }, I64, user, out));
+    const { fresh } = this;
+    const unknown = this.constant(NO_INDEX, user, out);
+    const cond = fresh.answer({ kind: "binary", op: "i64.eq", lhs, rhs: unknown }, I32, user, out);
+    const [then, otherwise]: IrInstr[][] = [[], []];
+    const thenValue = this.indexOf(number, user, then);
+    const rhs = this.constant(BigInt(by), user, otherwise);
+    const elseValue = fresh.answer({ kind: "binary", op: "i64.add", lhs, rhs }, I64, user, otherwise);
+    const moved = fresh.answer({ kind: "if", cond, then, thenValue, else: otherwise, elseValue }, I64, user, out);
+    this.indexes.set(number, moved);
   }
 
   /** `test` on the i64 beside its key: whether that is an int32, or an index below a length. */

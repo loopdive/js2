@@ -1,7 +1,7 @@
 ---
 id: 9313
 title: "The test that an f64 is an index, and ToInt32, take most of the time of number loops"
-status: in-progress
+status: in-review
 created: 2026-12-25
 updated: 2026-12-25
 priority: high
@@ -66,13 +66,38 @@ that no range is known of, and works behind them. Taken over from #8964: `rewrit
    `f64(i32(key)) == key` holds; and which variables a loop moves by a constant step and uses as keys.
 2. `src/ir/passes/convert-indexes.ts`, behind the other number passes:
    - such a conversion takes the low bits of `key + 1.5 * 2^52`, which are the i32 if the key is one, and anything if not;
-   - such a variable gets an i64 beside its f64. It is the index, or -2^62 where the start is no int32. An access is then one unsigned
-     comparison of the i64 with the length. The f64 stays for the slow path and for every other use, so no result changes.
+   - such a variable gets an i64 beside its f64. It is the integer, or -2^62 where that is unknown. An access is then one unsigned
+     comparison of the i64 with the length. The f64 stays for the slow path and for every other use. A step computes an unknown one again
+     from the f64, because a step can lead to an index: `1e-20 + 1` is 1, and 2147483648 comes to 0 in steps of 1024.
 3. `emitWasmInt32Coercion`: the same addition in front, since nearly every operand is an int32.
 4. `WordOperations.isExact` takes the product of integers that may be -0: only its word is read there, and that is 0.
 5. `ProvenArray.write` tests against the length first. The limit of the vector only matters for an index behind the end.
 
-- **Exactness:** the test stays `f64(i32) == key`, whatever the i32 was made from. Steps are at most 1024, so the i64 of a key that is no
-  int32 needs 2^52 steps to get near an index, and a f64 needs 2^43 to round.
+- **Exactness:** the test stays `f64(i32) == key`, whatever the i32 was made from. Steps are at most 1024, so a number needs
+  2^43 of them from an int32 to where f64 rounds and the i64 does not.
 - **Quality criterion:** one pure analysis and one pass, each below 250 lines; no new instruction kind; `usesOf` and the rewriting
   helpers exist once, and `narrowIntegers` uses them too.
+
+## Result (2026-12-25)
+
+CPU µs per run, minimum / median, node 22, every build in its own process, builds alternating, 4 rounds of 40, shared box at load 22 to 25.
+V8 ran right after, 2 processes of 20.
+
+| Program | base 48f5ef5b08 | here | V8 |
+| --- | --: | --: | --: |
+| navier-stokes | 16382 / 17579 | 7740 / 10162 | 3016 / 3407 |
+| crypto | 25232 / 26503 | 10597 / 16686 | 9106 / 9568 |
+
+- V8's crypto is 3933 / 4005 in the table of #9151, so the gap of crypto depends on the series. Medians here jump between two speeds.
+- **ToInt32** gives nothing alone on the base; on top of the cheap index tests crypto went from 17.1 to 11.6 ms (minimum, one series).
+- **Module size**, raw: navier-stokes 215123 to 221006 bytes, crypto 388485 to 403138; after `wasm-opt -O4` 167044 to 171216 and
+  326204 to 337458.
+- **Found while testing:** the first version kept "no index" through all steps, so an array read at 2147483648, moved by -1024, missed
+  element 0. Now each step asks again; navier-stokes is about 2 % slower for it.
+
+### Left out
+
+- The slow paths stand inline at each access. Without them navier-stokes went from 6534 / 9994 to 4674 / 5295 (a build with wrong results, so
+  an upper bound). One shared function for them is the next step.
+- Arguments of `am3` and `lin_solve` arrive boxed, and the digits of crypto are not proven to be int32.
+- Ordinary vectors (`emitVecIndex`) keep the saturating conversion: their slow path reads the saturated index.

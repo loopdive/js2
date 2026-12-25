@@ -50,6 +50,7 @@ export type Computation =
   | IrInstr
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
   | Pick<IrInstrConst, "kind" | "value">
+  | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
   | Pick<IrInstrUnary, "kind" | "op" | "rand">;
 
