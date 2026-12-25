@@ -34,15 +34,17 @@ reaction of a promise the value its `then` or `await` ran with. js2 did not, so 
   and the watcher), `withContext` (a vector that ends in the current value) and `inContextOf` (a body between two exchanges).
 - `dynamic-promise-jobs.ts`: a reaction and a thenable job take the value when they are made and run in it. `then` and `await`
   are the only makers of reactions. Timers and `queueMicrotask` follow, since they wait through promises.
-- `scripts/node-lib/runtime/bindings/async_context_frame.js` calls the entry.
+- `scripts/node-lib/runtime/bindings/async_context_frame.js` calls the entry. What ends an operation of the system runs with the
+  stores of its request, and what a handle hears with those the handle was made with (`completer` in `bindings/timers.js`).
+- `library-text.ts`: a program that names `AsyncLocalStorage` holds its module, which hides behind a getter.
 
 Acceptance: the order and the values of `AsyncLocalStorage` in Node for `then`, `catch`, `finally`, `await`, thenables and `for await`;
 a program that does not name the entry keeps its bytes. Quality: the concern lies in one module, the job code only calls it.
 
 ## Result
 
-`tests/issue-9540-async-context.test.ts` runs the same program here and in Node with an `AsyncLocalStorage`. A program with
+`tests/issue-9540-async-context.test.ts` runs the same programs here and in Node with an `AsyncLocalStorage`. A program with
 an async generator, `for await`, `Promise.all`, a thenable and a timer has the same bytes as on `552b9ba5a3`, for `standalone` and `wasi`.
 
-What is not there: a timer that was unreferenced while nothing else kept the program running, and then runs after all, runs in
+What is not there: a listener of `uncaughtException` runs in no context, in Node in that of the job that threw. A timer that was unreferenced while nothing else kept the program running, and then runs after all, runs in
 the context of the timer that brought it back. The callbacks of a `FinalizationRegistry` run in none.

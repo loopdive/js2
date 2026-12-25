@@ -41,7 +41,7 @@ function expire() {
   });
 }
 
-/** What ends an operation of the system (`complete`), which Node calls before the immediates. */
+/** What ends an operation of the system, with its frame (`completer`). Node calls these before the immediates. */
 const completions = [];
 let immediate;
 function awaitImmediates() {
@@ -53,12 +53,24 @@ const isImmediateAwaited = () => immediateInfo[REF_COUNT] > 0;
 function runImmediates() {
   immediate = undefined;
   // One at a time, as the program waits for the rest of them; those that come meanwhile have their turn later.
-  for (let count = completions.length; count > 0; count--) requireBuiltin.library.enter(completions.shift());
+  for (let count = completions.length; count > 0; count--) requireBuiltin.library.enter(...completions.shift());
   // Those the program does not wait for run too while it waits for something else.
   if (!isKept() && !isImmediateAwaited()) return;
   enter("processImmediate", () => {
     if (isImmediateAwaited()) awaitImmediates();
   });
+}
+
+/** Calls `completion` as an entry into the program, once the current one and its queues have ended. */
+function completeIn(frame, completion) {
+  completions.push([completion, frame]);
+  awaitImmediates();
+}
+/** `complete` for an operation or a handle that begins now: with the stores that every `AsyncLocalStorage` has now. */
+function completer() {
+  const { async_context_frame } = requireBuiltin.library.loadedBindings;
+  const frame = async_context_frame?.exports.getContinuationPreservedEmbedderData();
+  return (completion) => completeIn(frame, completion);
 }
 
 Object.assign(module.exports, {
@@ -68,11 +80,11 @@ Object.assign(module.exports, {
   /** For `entry.js`: whether the program goes on when its queues are empty. */
   isWaiting: () =>
     (isAwaited && expiry !== Infinity) || completions.length > 0 || activeHandles.size > 0 || isImmediateAwaited(),
-  /** Calls `completion` as an entry into the program, once the current one and its queues have ended. */
-  complete(completion) {
-    completions.push(completion);
-    awaitImmediates();
-  },
+  completer,
+  /** Ends an operation that began now. */
+  complete: (completion) => completer()(completion),
+  /** For what the system does by itself: without stores. */
+  completeForSystem: (completion) => completeIn(undefined, completion),
   /** Whether the program waits for `handle`. */
   setHandleActive(handle, isActive) {
     const wasKept = isKept();

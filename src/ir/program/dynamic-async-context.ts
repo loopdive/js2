@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, attempt, realmRecord, setElement, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { carried } from "./dynamic-value-types.js";
 
@@ -15,15 +15,14 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 
 /** The realm's record, whose one element is the current context, and that context. */
 function currentContext(b: ObjectStaticBuilders, instr: IrInstr) {
-  const [absent, initial, record] = [b.fresh(), b.fresh(), b.fresh()];
+  const [absent, record] = [b.fresh(), b.fresh()];
   const context = argumentOf(b, record, 0);
   return {
     record,
     context: context.value,
     instrs: [
       b.intrinsic(instr, "js.value.undefined", [], absent),
-      ...vectorOf(b, [absent], initial),
-      realmCall("js.object.async-context", [initial], record),
+      ...realmRecord(b, "js.object.async-context", [absent], record),
       ...context.instrs,
     ],
   };
@@ -36,34 +35,31 @@ export function exchangeAsyncContext(b: ObjectStaticBuilders, instr: Call): IrIn
   return [...instrs, ...setElement(b, record, 0, instr.args[0]!), carried(context, instr.result!)];
 }
 
-/** The vector of `elements`, which something later runs with ({@link inContextOf}), and the current context. */
-export function withContext(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  elements: readonly IrValueId[],
-  result: IrValueId,
-): IrInstr[] {
+/** Where a holder has its context: after the four elements that a reaction and a thenable job have. */
+const CONTEXT = 4;
+type Elements = readonly [IrValueId, IrValueId, IrValueId, IrValueId];
+
+/** The vector of `elements` and the current context, which something runs in later ({@link inContextOf}). */
+export function withContext(b: ObjectStaticBuilders, instr: IrInstr, elements: Elements, result: IrValueId): IrInstr[] {
   if (!b.program.objects.carriesAsyncContext) return vectorOf(b, elements, result);
   const { context, instrs } = currentContext(b, instr);
   return [...instrs, ...vectorOf(b, [...elements, context], result)];
 }
 
-/** `body` in the context that is element `index` of `holder`, its last ({@link withContext}). */
-export function inContextOf(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  holder: IrValueId,
-  index: number,
-  body: IrInstr[],
-): IrInstr[] {
+/** `body` in the context of `holder` ({@link withContext}); then the one before is back, also where `body` throws. */
+export function inContextOf(b: ObjectStaticBuilders, instr: IrInstr, holder: IrValueId, body: IrInstr[]): IrInstr[] {
   if (!b.program.objects.carriesAsyncContext) return body;
-  const own = argumentOf(b, holder, index);
+  const own = argumentOf(b, holder, CONTEXT);
   const { record, context, instrs } = currentContext(b, instr);
+  const restore = () => setElement(b, record, 0, context);
   return [
     ...own.instrs,
     ...instrs,
     ...setElement(b, record, 0, own.value),
-    ...body,
-    ...setElement(b, record, 0, context),
+    attempt(b, "async context error", body, (error) => [
+      ...restore(),
+      { kind: "throw", value: error, result: null, resultType: null },
+    ]),
+    ...restore(),
   ];
 }
