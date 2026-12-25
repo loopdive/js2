@@ -1,10 +1,11 @@
 ---
 id: 5171
 title: "Reading any property off a genuine host object is broken in native-string lanes — typeof o.s answers null (nativeStrings) or traps with illegal cast (fast)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -46,3 +47,7 @@ pinned residual rows in `tests/issue-5161-native-string-error-message.test.ts`.
   both native lanes; default lane byte-identical.
 - The #5161 pinned residuals flipped where this unblocks them; #5159/#3481/
   #5161 suites green; A/B with base at first edit; equivalence clean by name.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

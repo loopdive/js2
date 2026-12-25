@@ -133,23 +133,24 @@ export interface CommandLibraries {
 }
 
 /**
- * The needs, each once. `ofPage` names the globals that the program gets from its page, and the libraries what a
- * command gets of `process`, `node:fs` and WebGPU.
+ * The needs, each once. `joined` names the globals that the program gets from its page, and from a library, and the
+ * libraries what a command gets of `process`, `node:fs` and WebGPU.
  */
 export function programNeeds(
   ast: MultiTypedAST,
-  ofPage: ReadonlySet<string>,
+  joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
   { system, webgpu }: CommandLibraries,
 ): ProgramNeed[] {
   const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
-  const ofScripts = new Set(
-    sourceFiles
+  const defined = new Set([
+    ...(joined.library ?? []),
+    ...sourceFiles
       .filter((file) => !ts.isExternalModule(file))
       .flatMap((file) => declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))),
-  );
+  ]);
   const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
     symbol?.declarations?.some(
       (declaration) =>
@@ -163,7 +164,8 @@ export function programNeeds(
     if (known === undefined)
       candidates.set(
         name,
-        (known = !ofScripts.has(name) && (ambient.has(name) || ofPage.has(name) || isHostGlobal(name, checker))),
+        (known =
+          !defined.has(name) && (ambient.has(name) || joined.page?.has(name) === true || isHostGlobal(name, checker))),
       );
     return known;
   };
@@ -175,7 +177,7 @@ export function programNeeds(
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
       // A property of `globalThis` has no symbol: the page's globals are names only.
-      const isOfPage = symbol !== undefined && ofPage.has(node.text);
+      const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
       const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
       const isServed = (system && isBareProcess(node)) || (webgpu && isWebgpuName(node));
       if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node))

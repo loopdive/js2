@@ -25,6 +25,7 @@ import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
+import { isPythonFile, withPythonModules } from "../compiler/python-modules.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
@@ -35,6 +36,7 @@ import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from
 import { compileOnConsole } from "./on-compiled-console.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, systemModule, systemUse } from "./system-program.js";
+import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
@@ -95,6 +97,10 @@ function checkerErrors(
       code: diagnostic.code,
     }));
 }
+
+/** Whether the checker found `error` in the JavaScript form of a TypeScript source, whose own types it has judged. */
+const judgesLostTypes = ({ code, file }: CompileError): boolean =>
+  typeof code === "number" && file !== undefined && isTypeScriptName(file);
 
 /** Whether the program is one text of the user's own: a graph of files, or a file of a project, can be a package's. */
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
@@ -162,7 +168,7 @@ const isFunction = (symbol: ts.Symbol, { checker, entryFile }: MultiTypedAST): b
 function programLacks(
   ast: MultiTypedAST,
   lost: readonly ts.Symbol[],
-  ofPage: ReadonlySet<string>,
+  joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
   libraries: CommandLibraries,
   options: CompileOptions,
 ): Lack[] {
@@ -171,7 +177,7 @@ function programLacks(
     what: `the export '${symbol.name}', which takes or returns more than data,`,
     at: declarationOf(symbol, ast),
   }));
-  return [...programNeeds(ast, ofPage, libraries), ...exports];
+  return [...programNeeds(ast, joined, libraries), ...exports];
 }
 
 /** Whether the program's own code has the word. */
@@ -227,11 +233,11 @@ interface DefinedProgram {
   locate<Row extends Place>(row: Row): Row;
 }
 
-/** The program with the values of `define` in its sources. */
+/** The program with the values of `define` in its scripts. */
 function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
   const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
     name,
-    define ? defineText(original, define) : { text: original },
+    define && !isPythonFile(name) ? defineText(original, define) : { text: original },
   ]);
   const placed = new Map(defined.map(([name, { locate }]) => [withoutRoot(name), { name, locate }]));
   return {
@@ -272,21 +278,26 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
  */
 export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
   rejectRemovedOptions(options);
-  const { files, locate: undefine } = definedProgram(given.files, options.define);
+  const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
+  const { files, locate: undefine } = definedProgram(provided.files, options.define);
   const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
-  const failed = (lacks: readonly Lack[]): CompileResult =>
-    failResult(
-      lacks.map((lack) => ({
-        ...entryRow(given.entry, unsupported(lack), "error"),
-        ...(lack.at && placeOf(lack.at)),
-      })),
-    );
-  const refused = requestLacks(given, options);
-  if (refused.length > 0) return failed(refused);
+  const lackRows = (lacks: readonly Lack[]): CompileError[] =>
+    lacks.map((lack) => ({
+      ...entryRow(given.entry, unsupported(lack), "error"),
+      ...(lack.at && placeOf(lack.at)),
+    }));
+  const refused = [
+    ...lackRows(requestLacks(given, options)),
+    ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
+  ];
+  if (refused.length > 0) return failResult(refused);
+  const python = await withPythonModules({ ...provided, files });
+  if (python.failures.length > 0)
+    return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
   // A command's own `process` and `fs` stand on WASI, where Node's stand on what only Node has.
   const isProvided = (specifier: string) => isCommand && systemModule(specifier) !== undefined;
-  const program = await withNodeModules({ ...given, files }, { isProvided });
+  const program = await withNodeModules(python.program, { isProvided });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -311,10 +322,12 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
+  const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
-  const lacks = options.ir ? [] : programLacks(ast, lost, page?.globals ?? new Set(), libraries, options);
-  if (lacks.length > 0) return failed(lacks);
+  const joined = { page: page?.globals, library: library?.library.globals };
+  const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
@@ -340,6 +353,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...forwardedOptions(options),
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
+        joinSources: python.joinSources,
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
@@ -348,7 +362,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const { result, warnings: libraryWarnings } = await compileOnConsole(ast, compileWith);
+  // The compiled console library holds neither frozen built-ins nor guarded keys, and has no library beside it.
+  const { result, warnings: libraryWarnings } =
+    library || options.freezeBuiltIns || options.guardKeys
+      ? { result: await compileWith(library ? { realmLibraries: [library] } : {}), warnings: [] }
+      : await compileOnConsole(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
@@ -363,7 +381,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...placeOf(declarationOf(symbol, ast)),
       })),
       ...libraryWarnings.map(undefine),
-      ...result.errors.map(locate),
+      // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
+      ...result.errors
+        .filter(({ code }) => !result.success || code === undefined)
+        .map(locate)
+        .filter((row) => !judgesLostTypes(row)),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],

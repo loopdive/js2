@@ -74,6 +74,7 @@ const LIBRARIES = {
     WEB_CRYPTO: ["digests", "crypto"],
     WEB_MESSAGES: ["body", "request", "response"],
   },
+  lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },
   system: {
     MEMORY: ["memory"],
     TEXT: ["../encoding/utf8", "text-coding"],

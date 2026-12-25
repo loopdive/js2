@@ -21,11 +21,14 @@ import { throwRealmError } from "../functions/function-object-lowering.js";
 import { IrFunctionBuilder } from "../builder.js";
 import {
   emitFunctionDeclarationValues,
+  functionName,
   type FunctionDeclarationValue,
   type FunctionValueHost,
 } from "../functions/function-declaration-values.js";
+import { emitFreezeBuiltIns } from "../realm/compiler-calls.js";
+import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_DRAIN_LAST_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { endTdz } from "../realm/throw-reference-error.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
@@ -62,6 +65,8 @@ export interface ModuleInitResolver {
   asyncModuleInit?(): AsyncModuleInit | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
+  /** (#9262) This initializer is the first of the program's own: it freezes the built-ins (`CompileOptions`). */
+  freezesBuiltIns?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
   realmJobs?(): boolean;
   /** (#8722) No other initializer runs after this one: the queued jobs run after it (§9.5), not between two modules. */
@@ -73,6 +78,8 @@ export interface ModuleInitResolver {
    * `export default <expression>`, (#7840) a class declaration's.
    */
   declarationHome?(statement: ts.ExportAssignment | ts.ClassDeclaration): ModuleBindingGlobal | undefined;
+  /** Whether the binding of `declaration` is a property of the global object. */
+  ownsScriptVarProperty?(declaration: ts.VariableDeclaration | ts.FunctionDeclaration): boolean;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
@@ -196,12 +203,17 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
 
 /** What the initializer makes before the source's first statement runs. */
 function emitModuleInstantiation(cx: ModuleInitChunkHost): void {
-  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
+  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? [], (declaration, object) => {
+    // (#8897) The binding of a declaration the global object owns is its property (`script-function-properties.ts`).
+    if (cx.resolver?.ownsScriptVarProperty?.(declaration))
+      setEvalGlobalVar(cx.builder, functionName(declaration), object);
+  });
   for (const namespace of cx.resolver?.moduleInitNamespaceObjects?.() ?? []) emitModuleNamespaceObject(cx, namespace);
   for (const home of cx.resolver?.moduleInitImportMetas?.() ?? []) emitImportMeta(cx.builder, home);
   const imported = cx.resolver?.importedNamespace?.();
   if (imported) endTdz(cx.builder, imported);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
+  if (cx.resolver?.freezesBuiltIns?.() === true) emitFreezeBuiltIns(cx.builder, false);
 }
 
 function lowerChunks<C extends ModuleInitChunkHost>(

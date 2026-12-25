@@ -1,7 +1,9 @@
 ---
 id: 4516
 title: "ES5 standalone small bundles: annexB Date getYear/setYear + escape/unescape + B.3.3 switch-dflt residue + harness-file fails + 4 compile timeouts (~39 rows, 2026-08-16 census)"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-08-16
 sprint: current
 priority: medium
@@ -103,3 +105,7 @@ other buckets in this umbrella issue remain independently scoped.
   passing (+2).
 - Focused Vitest: `tests/issue-4516-date-annex-b.test.ts` and
   `tests/issue-4516-strict-global-constants.test.ts` — 8/8 tests passing.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4922 (`52b61990fe`, 2026-08-26); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

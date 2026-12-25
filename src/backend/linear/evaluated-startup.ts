@@ -7,6 +7,7 @@
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
+import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
@@ -54,11 +55,15 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(
 
 function withoutUnreachableCode<M extends PhysicalModuleStorage>(module: M): M {
   const live = new LiveCode(module);
-  for (const { desc } of module.exports) if (desc.kind === "func") live.reach(desc.index);
-  for (const { funcIndices } of module.elements) for (const index of funcIndices) live.reach(index);
+  const publish = (exports: readonly WasmExport[]): void => {
+    for (const { desc } of exports) if (desc.kind === "func") live.reach(desc.index);
+    while (live.next());
+  };
+  const exports = module.exports.filter(({ name }) => !readsThrownValue(name));
   for (const { init } of module.globals) live.look(init);
-  while (live.next());
-  return { ...module, functions: live.withoutOthers() };
+  publish(exports);
+  if (live.throws) publish(module.exports);
+  return { ...module, exports: live.throws ? module.exports : exports, functions: live.withoutOthers() };
 }
 
 const MEMORY = "memory";

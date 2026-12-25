@@ -1,10 +1,11 @@
 ---
 id: 4421
 title: "Object literal mixing a spread with a method fails: Missing __make_getter_callback import"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-14
-updated: 2026-08-14
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -61,3 +62,7 @@ JavaScript shape, not something only a compiler writes.
 
 Found by the self-hosting investigation. Minimal repro above is verified;
 harnesses in `.tmp/selfhost/`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4421.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

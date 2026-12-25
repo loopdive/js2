@@ -74,6 +74,17 @@ it(
 );
 
 it(
+  "(#8903) a program that may override Symbol.match agrees with node",
+  async () =>
+    agreesWithNode(
+      `function unused() { return Symbol.match; } function m(t) { return t.match(/a/); } var out = m("aa").join();`,
+      true,
+      deferred(),
+    ),
+  SLOW,
+);
+
+it(
   "a match taken off a string by an object pattern agrees with node (#9085)",
   async () =>
     agreesWithNode(
