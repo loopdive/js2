@@ -109,6 +109,7 @@ it("#8748 — the native string demands of several functions", () => {
   ];
   expect(demands.irNativeStringDemands(bodies.map(places["a block"]!))).toEqual({
     constant: { literal: true, utf16: false },
+    concatMany: { arities: [] },
     eq: true,
     len: true,
     concat: { immutable: true, owned: false },
