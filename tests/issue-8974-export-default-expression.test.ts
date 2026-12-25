@@ -81,7 +81,7 @@ export default () => 3;`,
     "entry.mjs": `import { k } from "./a.mjs"; var out = String(k());`,
   },
   "an unread function whose body has no lowering": {
-    "lib.mjs": `export let k = 1; export default () => import.meta.url;`,
+    "lib.mjs": `export let k = 1; export default () => { debugger; };`,
     "entry.mjs": `import { k } from "./lib.mjs"; var out = String(k);`,
   },
 };
