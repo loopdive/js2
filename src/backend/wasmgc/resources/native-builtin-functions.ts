@@ -101,11 +101,7 @@ import {
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
-import {
-  PROGRAM_ACCESSOR_HALVES,
-  PROTO_GETTER_ID,
-  PROTO_SETTER_ID,
-} from "../../../runtime/contracts/program-accessors.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/program-accessors.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { withOwnElement } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
@@ -413,15 +409,12 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
+/** The held rows whose own keys the realm knows by name alone or must keep as they are. */
+export const rowsWithoutAttributes = ({ intrinsics, objects }: NativeBuiltinFunctionRequests["requirements"]) =>
+  [...intrinsics, ...(objects ?? [])].filter((row) => row.identityOnly || row.fixed);
 /** Named refusals for incomplete rows reached by kernel operations or a complete own-name or own-key query. */
 const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: NativeBuiltinFunctionRequests): string[] => [
-  ...new Set([
-    ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
-      .filter((row) => row.identityOnly || row.fixed)
-      .map((row) => row.id),
-    ...partialOwnNames,
-    ...partialOwnKeys,
-  ]),
+  ...new Set([...rowsWithoutAttributes(requirements).map((row) => row.id), ...partialOwnNames, ...partialOwnKeys]),
 ];
 /**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
@@ -972,11 +965,9 @@ export function fillNativeBuiltinFunctionResources(
   );
   const kinds = converting(wrappers.kinds);
   const { accessorCalls } = owner.dependencies;
-  // (#9155) A program that reaches `__proto__` only by a listed or a computed key has no dispatchers: a call traps.
+  // (#9155) A program that reaches an accessor only by a listed or a computed key has no dispatchers: a call traps.
   const programHalf = (id: string) => {
     const half = PROGRAM_ACCESSOR_HALVES[id];
-    if (half && !accessorCalls && id !== PROTO_GETTER_ID && id !== PROTO_SETTER_ID)
-      fail("an accessor function the program runs without its dispatchers");
     return half && accessorCalls && { half, method: accessorCalls[half].handle };
   };
   pack.entries.forEach((entry, index) => {

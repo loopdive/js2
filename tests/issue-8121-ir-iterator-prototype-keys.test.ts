@@ -6,7 +6,7 @@
 // of missing. (#8130) %GeneratorPrototype%'s `constructor`, %GeneratorFunction.prototype%, is held.
 import { describe, it } from "vitest";
 
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 const generators = `function* g() { yield 1; }
@@ -88,13 +88,12 @@ var out = [t.call(it), t.call(GP), t.call(g.prototype), t.call([].values())].joi
   );
 
   it(
-    "ends at the run-time abort for a write of an accessor through an heir",
-    async () => {
-      await abortsAtRunTime(
-        `var O = Object;\n${generators}var out = String(Object.create(IP).constructor = 1);`,
-        runnerOptions(),
-      );
-    },
+    "gives an heir its own property in a write of an accessor",
+    () =>
+      agreesWithNode(
+        `var O = Object;\n${generators}var heir = O.create(IP), written = heir.constructor = 1;
+var out = [written, heir.constructor, O.keys(heir), IP.constructor === 1].join();`,
+      ),
     SLOW,
   );
 });

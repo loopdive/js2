@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The realm's accessor properties whose functions run in the program. */
+import { ITERATOR_PROTOTYPE_ACCESSORS, iteratorAccessorId } from "../../shared/contracts/iterator-members.js";
 import { accessorPairRows } from "./realm-catalog-rows.js";
 import { ERROR_STACK_GETTER_ID, ERROR_STACK_SETTER_ID } from "./realm-error-family.js";
 
@@ -27,4 +28,7 @@ export const PROGRAM_ACCESSOR_HALVES: Readonly<Record<string, "get" | "set">> = 
   [ERROR_STACK_SETTER_ID]: "set",
   [PROTO_GETTER_ID]: "get",
   [PROTO_SETTER_ID]: "set",
+  ...Object.fromEntries(
+    ITERATOR_PROTOTYPE_ACCESSORS.map(([name]) => [iteratorAccessorId("set", name), "set" as const]),
+  ),
 };

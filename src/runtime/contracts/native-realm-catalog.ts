@@ -1778,19 +1778,13 @@ function generatorRows(): NativeRealmIntrinsic[] {
       initialStringKeys: ["length", "name", "prototype", ...ITERATOR_STATICS.map(([name]) => name)],
     },
     ...members("Iterator", ITERATOR_STATICS),
-    ...ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name, spelled]) => [
-      accessorFunction(
-        "get",
-        iteratorAccessorId("get", name),
-        spelled,
-        `%IteratorPrototype%.${name}`,
-        [ITERATOR_ID],
-        "native",
-      ),
-      accessorFunction("set", iteratorAccessorId("set", name), spelled, `%IteratorPrototype%.${name}`, [
-        "SetterThatIgnoresPrototypeProperties",
-      ]),
-    ]),
+    ...ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name, spelled]) =>
+      (["get", "set"] as const).map((half) => {
+        const needs = half === "get" ? ITERATOR_ID : "SetterThatIgnoresPrototypeProperties";
+        const property = `%IteratorPrototype%.${name}`;
+        return accessorFunction(half, iteratorAccessorId(half, name), spelled, property, [needs], "native");
+      }),
+    ),
     ...generatorObjectRows("Generator", ITERATOR_PROTOTYPE_ID, ["GeneratorValidate", "GeneratorResume"]),
     callable(
       ITERATOR_PROTOTYPE_ITERATOR_ID,

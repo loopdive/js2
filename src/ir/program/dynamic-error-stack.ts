@@ -110,7 +110,7 @@ export const errorStackSetter: Algorithm = (b, call, result) => {
       instr,
       value!,
       (kind) => kind === "string",
-      prototypeIgnoringSetter(b, call, errorPrototype, ERROR_STACK, value!),
+      prototypeIgnoringSetter(b, call, errorPrototype, { name: ERROR_STACK, ...namedKey(b, ERROR_STACK) }, value!),
       () => (r) => typeErrorAnswer(b, instr, "The stack of an error must be a string", r),
       result,
       CARRIER,

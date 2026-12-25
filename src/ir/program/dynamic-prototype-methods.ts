@@ -5,7 +5,11 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
-import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
+import {
+  ITERATOR_GETTER_IDS,
+  ITERATOR_PROTOTYPE_ACCESSORS,
+  iteratorAccessorId,
+} from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
@@ -142,6 +146,7 @@ import {
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
+  reachesIteratorConstructor,
   reachesIteratorPrototype,
   namesUnheldSymbol,
   readsSymbolKey,
@@ -180,7 +185,7 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
-import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
+import { iteratorConstructorRungs, iteratorSetter } from "./dynamic-iterator-constructor.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { protoGetter, protoSetter } from "./dynamic-proto-accessor.js";
 import { captureStackTrace, errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
@@ -531,6 +536,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
     ...iteratorConstructorRungs(program),
+    // (#9249) A key names a setter only through a value of `Iterator` or an heir of its prototype.
+    ...(reachesIteratorConstructor(program)
+      ? ITERATOR_PROTOTYPE_ACCESSORS.filter(([name]) => name === "constructor" || holdsFamily(program, "symbol")).map(
+          ([name]) => identityRung(iteratorAccessorId("set", name), iteratorSetter(name), {}),
+        )
+      : []),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [
