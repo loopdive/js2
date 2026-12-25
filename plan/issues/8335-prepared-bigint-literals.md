@@ -1,7 +1,9 @@
 ---
 id: 8335
 title: "Prepared IR path: BigInt literals as exact values (BigInt on the Prepared path, part 3)"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8397
 assignee: ttraenkler/claude-es2026-temporal
 created: 2026-12-21
 updated: 2026-12-21

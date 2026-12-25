@@ -43,6 +43,7 @@ export const VALUE_KIND = {
   date: 13,
   promise: 14,
   bytes: 15,
+  regexp: 16,
 } as const;
 
 /**

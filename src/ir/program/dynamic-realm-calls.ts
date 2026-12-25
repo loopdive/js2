@@ -499,7 +499,7 @@ type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | Re
 export type RealmTypeErrorContract = "js.object.create-type-error";
 export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
 /** The realm contract that builds a RangeError. */
-const REALM_RANGE_ERROR = "js.object.create-range-error";
+export const REALM_RANGE_ERROR = "js.object.create-range-error";
 
 /**
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the

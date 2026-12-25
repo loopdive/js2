@@ -1,7 +1,9 @@
 ---
 id: 8378
 title: "Prepared IR path: numeric operators on a BigInt the checker cannot see, and ToNumber's TypeError for a BigInt"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8727
 assignee: ttraenkler/claude-es2026-temporal
 created: 2026-12-22
 updated: 2026-12-23

@@ -157,6 +157,12 @@ export type SharedBufferContract = (typeof SHARED_BUFFER_CONTRACTS)[number];
  */
 export const DETACHED_BUFFER_MESSAGE = "Cannot perform this operation on a detached ArrayBuffer";
 
+/**
+ * The longest byte array the realm allocates: a longer one is the allocation's RangeError (§6.2.9.1 step 2). (#8741) An
+ * engine traps, uncatchably, past its own limit, which counts the array's header (V8 in node 25: 2^30 - 25 elements).
+ */
+export const MAX_BYTE_LENGTH = 2 ** 30 - 2 ** 16;
+
 /** (#7978) The TypedArray constructors of ES2015, by element type. */
 export type TypedArrayConstructor = `${TypedArrayElement}Array`;
 export const TYPED_ARRAY_CONSTRUCTORS = Object.freeze(

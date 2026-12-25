@@ -1,2 +1,0 @@
-
-LOC budget gate: OK — no unallowed growth in 15 changed src file(s) (base: merge-base(origin), net +253 LOC).
