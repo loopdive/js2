@@ -7,8 +7,9 @@ import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { ownDescriptor } from "./eval-declaration-edits.js";
-import { codeMayName, namedOnlyAfter } from "./eval-name-places.js";
-import { type EvalRewrite, heldBuiltin } from "./eval-rewrite.js";
+import { namedOnlyAfter } from "./eval-name-places.js";
+import { codeMayName } from "./run-texts.js";
+import { type EvalRewrite, heldBuiltin, throwsSyntaxError } from "./eval-rewrite.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { inlinedText, meansTheSameInCaller } from "./inlined-text.js";
 import { type EvalTextSite, evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
@@ -31,8 +32,9 @@ export function furtherScript(call: ts.CallExpression, rewrite: EvalRewrite): st
   const declared = scriptGlobalDeclarations(program);
   const taken = new Set([...declared.names, ...lexicalNames(program)]);
   if (HELD_GLOBALS.some((name) => taken.has(name))) return undefined;
-  if (rejectsEvalSite(call, site) || lexical.some((name) => GLOBAL_CONSTANTS.has(name))) return invalidScript(rewrite);
-  if (lexical.some((name) => taken.has(name))) return declared.exact ? invalidScript(rewrite) : undefined;
+  if (rejectsEvalSite(call, site) || lexical.some((name) => GLOBAL_CONSTANTS.has(name)))
+    return throwsSyntaxError(rewrite);
+  if (lexical.some((name) => taken.has(name))) return declared.exact ? throwsSyntaxError(rewrite) : undefined;
   // A block function whose name the program has as a lexical one declares no `var` (B.3.2.2).
   if (names.some((name) => lexicalNames(program).includes(name))) return undefined;
   // Which of two further Scripts that repeat a lexical name throws depends on the order they run in.
@@ -46,10 +48,6 @@ export function furtherScript(call: ts.CallExpression, rewrite: EvalRewrite): st
 
 const lexicalNames = (script: ts.SourceFile): readonly string[] =>
   scriptGlobalLexicalNames(script).map((name) => name.text);
-
-/** A call that throws the realm's SyntaxError. */
-const invalidScript = (rewrite: EvalRewrite): string =>
-  `(() => { throw new ${heldBuiltin(rewrite, "SyntaxError")}("Invalid script"); })()`;
 
 /**
  * A Script with lexical declarations. Its SyntaxError for a global property of such a name that is not configurable
@@ -67,7 +65,7 @@ function lexicalScript(
     .map((name) => `(${ownDescriptor(name, "globalThis", held)})?.configurable === false`)
     .join(" || ");
   const canStand = mayStandInProgram(call, site, lexical, rewrite);
-  const checked = `(${restricted} ? ${invalidScript(rewrite)} : ${canStand ? "0" : ABORT})`;
+  const checked = `(${restricted} ? ${throwsSyntaxError(rewrite)} : ${canStand ? "0" : ABORT})`;
   return canStand ? `${checked};\n${site.text}\n` : checked;
 }
 
@@ -81,7 +79,7 @@ function mayStandInProgram(
   // Whether a text other than a further Script's names `name`: an `eval` may declare it, too.
   const evalNames = (node: ts.Node, name: string): boolean =>
     !(ts.isCallExpression(node) && rewrite.facts.runsScript(node)) &&
-    (codeMayName(node, name) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
+    (codeMayName(node, name, program) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
   return (
     meansTheSameInCaller(call, site, rewrite) &&
     !site.script.bodyIsStrict &&

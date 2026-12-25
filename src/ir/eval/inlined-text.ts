@@ -18,7 +18,7 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { type DeclarationEdits, declarationEdits } from "./eval-declaration-edits.js";
-import { type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
+import { dependsOnText, type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
 import { type EvalRewrite, heldBuiltin, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { globalArgumentsStores, sloppyFunctionCall } from "./sloppy-function-call.js";
@@ -40,7 +40,7 @@ export function inlinedText(
   const { script, text, direct } = site;
   const { facts, fresh, late, declaring } = rewrite;
   const isEval = kind !== "script";
-  if (!hasMeaningInCaller(site)) return undefined;
+  if (!hasMeaningInCaller(call, site)) return undefined;
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
   if (!argumentsStores || (isSloppy && !isEval)) return undefined;
@@ -64,14 +64,14 @@ export function inlinedText(
   const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
   const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
   if (freshNames.length + lateNames.length > 0) {
-    // The caller has its `var`s whatever the guess is worth.
-    if (kind === "guess") return undefined;
+    // The caller has its `var`s whichever of the texts runs.
+    if (kind === "guess" && [...freshNames, ...lateNames].some((name) => dependsOnText(call, name))) return undefined;
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
   if (lateNames.length > 0) {
     const statement = statementRunningOnce(body!.parent, call)!;
-    late.set(statement, [...(late.get(statement) ?? []), ...lateNames]);
+    late.set(statement, new Set([...(late.get(statement) ?? []), ...lateNames]));
   }
   if (isSloppy) {
     const edits = [...declarations.edits, ...argumentsStores];
@@ -96,8 +96,8 @@ export function arrowBodyOf(script: ParsedEvalScript, used: boolean, declaration
   return `{${completionEdits(script, used, declarations)}\n}`;
 }
 
-const hasMeaningInCaller = (site: EvalTextSite): boolean =>
-  isValidEvalSite(site) && !hasOtherMeaningInCaller(site.script.sourceFile);
+const hasMeaningInCaller = (call: ts.CallExpression, site: EvalTextSite): boolean =>
+  isValidEvalSite(site) && !hasOtherMeaningInCaller(site.script.sourceFile, call);
 
 /** Whether `site` is sloppy code whose strict caller would give it another meaning. */
 const isSloppyInStrictCaller = (call: ts.CallExpression, site: EvalTextSite, rewrite: EvalRewrite): boolean =>
@@ -105,7 +105,7 @@ const isSloppyInStrictCaller = (call: ts.CallExpression, site: EvalTextSite, rew
 
 /** Whether the statements of `site` run as code of the caller as they do in a script of their own. */
 export const meansTheSameInCaller = (call: ts.CallExpression, site: EvalTextSite, rewrite: EvalRewrite): boolean =>
-  hasMeaningInCaller(site) && !isSloppyInStrictCaller(call, site, rewrite);
+  hasMeaningInCaller(call, site) && !isSloppyInStrictCaller(call, site, rewrite);
 
 /** `(0, a, b)` for the text `a; b`. */
 const expressionsOf = ({ sourceFile, statements }: ParsedEvalScript): string =>

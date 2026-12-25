@@ -11,7 +11,7 @@
  * - `function` (#7487): a call or `new` of the global `Function` whose arguments are all string literals. Its source
  *   is the one function declaration CreateDynamicFunction parses (§20.2.1.1.1), named
  *   `__js2wasm_dynamic_function_<N>` so that it binds no name user code can see; it is declaration-only, so startup
- *   runs nothing of it. (#8907) A site whose texts are only known as candidates (`known-function-texts.ts`) has one
+ *   runs nothing of it. (#8907) A site whose texts are only known as candidates (`reached-texts.ts`) has one
  *   such source per text, each with the arguments it was made of (`pieces`), and compares them when it runs.
  *
  * These are the texts that `inline-eval-text.ts` cannot write into their caller.
@@ -136,7 +136,7 @@ export interface LiteralDynamicCodeText {
   readonly kind: LiteralDynamicCodeKind;
   readonly name: string;
   readonly text: string;
-  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`reachedTexts`). */
   readonly pieces?: readonly string[];
   /** (#9264) The program makes the text at run time: its source spells the parts at most. */
   readonly isComposed?: true;

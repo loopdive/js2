@@ -9,6 +9,8 @@ import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-n
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
+import { privateNameDeclaration, refersToPrivateName } from "../../shared/private-names.js";
+import { engineParses } from "./engine-parse.js";
 import {
   evalCallerCapabilities,
   SLOPPY_SCRIPT_GOAL,
@@ -86,14 +88,14 @@ export function htmlCommentsAsLineComments(text: string, startsLine: boolean): s
 }
 
 /**
- * (#7487) Whether a sloppy global Script text, such as a dynamic function's assembled declaration, has a static
- * SyntaxError: a parse failure or an early error of the shared check.
+ * (#7487) Whether a Script text has a static SyntaxError: a parse failure or an early error of the shared check. The
+ * goal is that of a sloppy global one, such as a dynamic function's assembled declaration, if none is given.
  */
-export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boolean {
+export function scriptHasStaticSyntaxError(sourceFile: ts.SourceFile, goal = SLOPPY_SCRIPT_GOAL): boolean {
   return (
     hasParseDiagnostics(sourceFile) ||
     hasUnfinishedVarList(sourceFile) ||
-    staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined
+    staticEarlyError(sourceFile, goal) !== undefined
   );
 }
 
@@ -140,9 +142,17 @@ export function bindsOrEvaluates(node: ts.Node): boolean {
   return ts.forEachChild(node, bindsOrEvaluates) === true;
 }
 
+/**
+ * Octal literals and escapes, and the decimals and escapes like them (`010`, `08`, `"\\010"`, `"\\8"`; §12.9.3, §12.9.4),
+ * which TypeScript reports in sloppy code as well.
+ */
+const LEGACY_OCTAL_CODES = new Set([1121, 1487, 1488, 1489]);
+
 /** Whether the parser reported a syntax error in a foreign Script. */
 function hasParseDiagnostics(sourceFile: ts.SourceFile): boolean {
-  return parseDiagnostics(sourceFile).length > 0;
+  const diagnostics = parseDiagnostics(sourceFile);
+  if (diagnostics.some(({ code }) => !LEGACY_OCTAL_CODES.has(code))) return true;
+  return diagnostics.length > 0 && engineParses(sourceFile.text, false) !== true;
 }
 
 function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
@@ -222,7 +232,7 @@ export function evalTextCertainlyThrows(
 
 /**
  * Whether a sloppy global Script text, such as a dynamic function's assembled declaration, certainly has a static
- * SyntaxError: the proof {@link evalTextCertainlyThrows} makes, where {@link sloppyScriptHasStaticSyntaxError} is the
+ * SyntaxError: the proof {@link evalTextCertainlyThrows} makes, where {@link scriptHasStaticSyntaxError} is the
  * refusal check.
  */
 export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean {
@@ -230,6 +240,7 @@ export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean 
 }
 
 function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean {
+  if (engineProvesError(sourceFile, goal)) return true;
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
   if (diagnostics.length > 0)
@@ -239,6 +250,26 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
     );
   return hasUnfinishedVarList(sourceFile) || staticEarlyError(sourceFile, goal) !== undefined;
 }
+
+/** What an engine of 2022 may not know: decorators, `using`, forms of `import`, groups and the `v` flag of a RegExp. */
+const NEWER_SYNTAX = /@|\b(?:using|accessor|import)\b|\(\?[^:=!]|\/[a-z]*v/;
+
+/**
+ * The engine that runs the compiler rejects the text, and either TypeScript's parse has an error as well or no syntax is
+ * new to the engine: one alone may be wrong about a form the other knows better. The engine does not see what the code
+ * around a direct eval allows.
+ */
+const engineProvesError = (sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean =>
+  (!NEWER_SYNTAX.test(sourceFile.text) ||
+    scriptHasStaticSyntaxError(sourceFile, goal) ||
+    hasScriptOnlyEarlyError(sourceFile)) &&
+  !usesCaller(sourceFile, goal) &&
+  engineParses(sourceFile.text, goal.strict) === false;
+
+/** Whether the text has a form that only the code around it allows. */
+const usesCaller = (sourceFile: ts.SourceFile, { caller }: StaticEarlyErrorGoal): boolean =>
+  (caller.superProperty && /\bsuper\b/.test(sourceFile.text)) ||
+  refersToPrivateName(sourceFile, (name) => !privateNameDeclaration(name) && caller.declaresPrivateName(name));
 
 /** `var` or `var a,`: TypeScript recovers a missing declarator without a parse diagnostic. */
 const hasUnfinishedVarList = (node: ts.Node): boolean =>

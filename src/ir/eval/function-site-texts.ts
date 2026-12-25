@@ -10,15 +10,16 @@ import {
   htmlCommentsAsLineComments,
   parseEvalSource,
   sloppyScriptCertainlyThrows,
-  sloppyScriptHasStaticSyntaxError,
+  scriptHasStaticSyntaxError,
 } from "../../frontend/eval/script.js";
 import { fitsFunctionSourceText, functionSourceText } from "../../shared/contracts/function-source-text.js";
 import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
+import type { FunctionKeyword } from "./function-kinds.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
-import { knownFunctionPieces } from "./known-function-texts.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
+import { reachedTexts } from "./reached-texts.js";
 import { suspendsCaller } from "./text-at-call.js";
 
 export type FunctionSite = ts.CallExpression | ts.NewExpression;
@@ -27,7 +28,7 @@ export type FunctionSite = ts.CallExpression | ts.NewExpression;
 export interface FunctionSiteText {
   readonly site: FunctionSite;
   readonly text: string;
-  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`reachedTexts`). */
   readonly pieces?: readonly string[];
 }
 
@@ -80,9 +81,6 @@ function functionTextIsValid(text: string, name: string, parameters: string, sto
   return isSeparateScript(sourceFile, leavesOwnScope(own, storesProperty), own);
 }
 
-/** The keyword of the functions that a constructor makes: `function` for `Function`, `function*` for `GeneratorFunction`. */
-export type FunctionKeyword = `${"" | "async "}function${"" | "*"}`;
-
 /**
  * The declaration of the function that `texts` make (§20.2.1.1.1); "error" where they certainly make none, and
  * undefined where neither is known.
@@ -118,7 +116,7 @@ function holdsFunctionText(
   parameters: string,
   keyword?: FunctionKeyword,
 ): boolean {
-  if (sloppyScriptHasStaticSyntaxError(sourceFile)) return false;
+  if (scriptHasStaticSyntaxError(sourceFile) || sloppyScriptCertainlyThrows(sourceFile)) return false;
   // A parse without errors of a text that starts with the head of the function `name` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
@@ -224,7 +222,7 @@ export function functionSiteTexts(
 ): readonly FunctionSiteText[] {
   const literal = literalFunctionPieces(site, allowStringBindings);
   const mayBeKnown = !literal && allowStringBindings && calleeIsUnshadowedGlobal(site, "Function");
-  const candidates = mayBeKnown ? knownFunctionPieces(site) : [];
+  const candidates = mayBeKnown ? reachedTexts(site).texts : [];
   const texts: FunctionSiteText[] = [];
   const add = (made: LiteralFunctionPieces | undefined, pieces?: readonly string[]) => {
     const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesProperty);

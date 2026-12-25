@@ -5,19 +5,25 @@
  * stands that a text makes.
  */
 import { globalEvalCallee } from "../../eval-call-shape.js";
-import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
+import { constantTexts } from "../../shared/literal-string-value.js";
+import { isStrictContext } from "../../shared/is-strict-function.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
-import { type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
+import { type EvalRewrite, type InlineEvalFacts, newRewrite, throwsSyntaxError } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript } from "./further-script.js";
-import { guessedTexts } from "./guessed-texts.js";
-import { asksForBuiltInEval, BUILT_IN_EVAL_CAPTURE, callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
+import {
+  ABORT,
+  asksForBuiltInEval,
+  BUILT_IN_EVAL_CAPTURE,
+  callReplacement,
+  guardedEvalCall,
+} from "./guarded-eval-call.js";
 import { inlinedText, type TextKind } from "./inlined-text.js";
 import {
   bindsNameAt,
@@ -36,7 +42,10 @@ import {
   textWithOwnNames,
 } from "./parameter-eval-vars.js";
 import { partlyKnownRun } from "./partly-known-text.js";
-import { heldText, suspendsCaller } from "./text-at-call.js";
+import { hidesGlobal } from "./sloppy-function-call.js";
+import { suspendsCaller } from "./text-at-call.js";
+import { reachedTexts } from "./reached-texts.js";
+import { heldTextOf } from "./run-texts.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 /** The edits that write every literal eval of `file` that can run in its caller there. */
@@ -75,7 +84,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of rewrite.fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
   edits.push(...parameterVarEdits(rewrite.inParameters));
-  for (const [{ pos }, names] of rewrite.late) edits.push(insertion(pos, `\nlet ${names.join(", ")};`));
+  for (const [{ pos }, names] of rewrite.late) edits.push(insertion(pos, `\nlet ${[...names].join(", ")};`));
   return edits;
 }
 
@@ -98,23 +107,33 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   const [source, ...ignored] = call.arguments;
   if (!source) return "void 0";
   const run = (constant: string, kind: TextKind): string | undefined => {
-    const text = withOwnEvals(constant, rewrite, false);
-    const site = evalTextSite(call, callee?.direct === true, text);
-    if (site && (isHeld || call.questionDotToken) && rejectsEvalSite(call, site)) return INVALID_TEXT;
+    const direct = callee?.direct === true;
+    const text = withOwnEvals(constant, rewrite, direct && isStrictContext(call) ? "strict" : undefined);
+    const site = evalTextSite(call, direct, text);
+    // Any other text stays an argument of `eval`, which throws for it.
+    const mayStay = kind === "eval" && !isHeld && !call.questionDotToken && !facts.mayReplaceEval;
+    if (site && !mayStay && rejectsEvalSite(call, site)) return invalidText(rewrite);
     const vars = site && kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
       ? runInParameters(call, textWithOwnNames(site!, vars), vars, rewrite)
       : site && inlinedText(call, site, rewrite, kind);
   };
   if (ts.isSpreadElement(source) || !constantTexts(ignored)) {
-    const guess = call.arguments.map((argument) => constantStringValue(argument)).find((text) => text !== undefined);
-    return checkedArgument(`[${call.arguments.map((argument) => argument.getText()).join(", ")}][0]`, guess, run);
+    return checkedArgument(
+      `[${call.arguments.map((argument) => argument.getText()).join(", ")}][0]`,
+      call,
+      run,
+      rewrite,
+    );
   }
-  const held = constantStringValue(source, (node) => (ts.isIdentifier(node) ? heldText(node, call) : undefined));
+  const held = heldTextOf(source, call);
   if (held !== undefined) return run(held, "eval");
   const partly = partlyKnownRun(source, (text) => run(text, "guess"), asEvalValue);
-  return partly ?? checkedArgument(source.getText(), guessedTexts([source], call)?.[0], run);
+  return partly ?? checkedArgument(source.getText(), call, run, rewrite);
 }
+
+const invalidText = (rewrite: EvalRewrite): string =>
+  hidesGlobal(rewrite.file, "SyntaxError") ? INVALID_TEXT : throwsSyntaxError(rewrite);
 
 /** `text`, whose `var`s have the names that `vars` gives the parameters around the call. */
 function runInParameters(
@@ -130,16 +149,27 @@ function runInParameters(
   return declaringRun(run, vars);
 }
 
-/** The value of `source` where it is no string (§19.2.1.1 step 2); `guess` runs, any other goes to `eval` as a value. */
+/**
+ * The value of `source` where it is no string (§19.2.1.1 step 2). A text that was seen to reach `call` runs, any other
+ * goes to `eval` as a value.
+ */
 function checkedArgument(
   source: string,
-  guess: string | undefined,
+  call: ts.CallExpression,
   run: (text: string, kind: TextKind) => string | undefined,
+  rewrite: EvalRewrite,
 ): string {
-  const expected = guess === undefined ? undefined : run(guess, "guess");
+  const arms = reachedTexts(call).texts.flatMap(([text]) => {
+    const expected = run(text!, "guess");
+    return expected === undefined ? [] : [`${WRITTEN_VALUE} === ${JSON.stringify(text)} ? ${expected} : `];
+  });
   return (
-    `((${WRITTEN_VALUE}) => ${expected === undefined ? "" : `${WRITTEN_VALUE} === ${JSON.stringify(guess)} ? ${expected} : `}` +
-    `typeof ${WRITTEN_VALUE} === "string" ? ${asEvalValue(WRITTEN_VALUE)} : ${WRITTEN_VALUE})(${source})`
+    `((${WRITTEN_VALUE}) => ${arms.join("")}` +
+    // A caller that has the `var`s of the texts cannot go on without them (`guardedEvalCall`).
+    (rewrite.declaring.has(call)
+      ? ABORT
+      : `typeof ${WRITTEN_VALUE} === "string" ? ${asEvalValue(WRITTEN_VALUE)} : ${WRITTEN_VALUE}`) +
+    `)(${source})`
   );
 }
 

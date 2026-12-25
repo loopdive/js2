@@ -5,7 +5,7 @@
  */
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
-import { applyEdits, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, textMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
@@ -22,24 +22,38 @@ import {
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 
+const STRICT = '"use strict";';
+
 /**
- * `text` with those evals written, each a call that asks what `eval` holds where code may replace it. Those in a
- * function stay, for its `toString` would show them, except in the one declaration of a text that `isFunction`: that
- * one answers the text it had (`textMark`).
+ * `text` with those evals written, each a call that asks what `eval` holds where code may replace it. A function that
+ * holds one answers the text it had (`textMark`); one that has no place for it keeps its evals. The one declaration of
+ * a text that is a `"function"` gets its mark from the caller, and a `"strict"` text runs in strict code.
  */
-export function withOwnEvals(text: string, rewrite: EvalRewrite, isFunction: boolean): string {
+export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
   if (!text.includes("eval")) return text;
-  const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const head = kind === "strict" ? STRICT : "";
+  const file = ts.createSourceFile("text.js", head + text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const holders = rewrite.facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node) && !(isFunction && node === file.statements[0])) return;
+    const before = edits.length;
+    const mark = ts.isFunctionLike(node) && !(kind === "function" && node === file.statements[0]);
+    const place = mark ? placeOfMark(node) : undefined;
+    if (mark && !place) return;
     const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite) : undefined;
     if (written === undefined) ts.forEachChild(node, visit);
     else edits.push(callReplacement(node as ts.CallExpression, written));
+    if (place && edits.length > before) edits.push({ ...place, text: ` ${textMark(node.getText())}` });
   };
   visit(file);
-  return applyEdits(text, edits);
+  return applyEdits(head + text, edits).slice(head.length);
+}
+
+/** The space after `function` or `function*`, for the mark of what the function answers as its text. */
+function placeOfMark(node: ts.Node): Pick<TextEdit, "pos" | "end"> | undefined {
+  if (!ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node)) return undefined;
+  const head = /^(?:async )?function\*?(?= )/.exec(node.getText());
+  return head ? { pos: node.getStart() + head[0].length, end: node.getStart() + head[0].length } : undefined;
 }
 
 function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewrite: EvalRewrite): string | undefined {
@@ -84,7 +98,8 @@ function runOf(
 ): string | undefined {
   const own = evalTextSite(call, direct, text);
   if (own && !(direct && asksCaller(text)) && rejectsEvalSite(call, own)) return INVALID_TEXT;
-  const site = own && evalTextSite(call, direct, withOwnEvals(text, rewrite, false));
+  const site =
+    own && evalTextSite(call, direct, withOwnEvals(text, rewrite, own?.script.evalIsStrict ? "strict" : undefined));
   if (!site || !isValidEvalSite(site)) return undefined;
   const { varNames, blockFunctionNames } = site.names;
   return site.script.evalIsStrict || varNames.size + blockFunctionNames.size === 0 ? run(site) : undefined;

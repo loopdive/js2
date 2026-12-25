@@ -31,7 +31,7 @@ export interface EvalRewrite {
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
   /** The `let`s each statement gets before it. */
-  readonly late: Map<ts.Statement, readonly string[]>;
+  readonly late: Map<ts.Statement, ReadonlySet<string>>;
   /** The calls whose texts have `var`s among those. */
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
@@ -75,6 +75,10 @@ export function heldBuiltin({ atScript }: EvalRewrite, path: string): string {
   if (!atScript.includes(declaration)) atScript.push(declaration);
   return held;
 }
+
+/** An expression that throws the realm's SyntaxError. */
+export const throwsSyntaxError = (rewrite: EvalRewrite): string =>
+  `(() => { throw new ${heldBuiltin(rewrite, "SyntaxError")}("Invalid text"); })()`;
 
 /** The name of what `value` answers at the script's start, before the program's code; `key` is one per value. */
 export function heldAtScriptStart({ atScript }: EvalRewrite, key: string, value: string): string {

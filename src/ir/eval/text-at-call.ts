@@ -1,28 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an eval text and the names in it mean at the place of its call. */
 import { globalEvalCallee } from "../../eval-call-shape.js";
-import { identifierWritesOf } from "../../shared/binding-writes.js";
-import { constantStringValue } from "../../shared/literal-string-value.js";
 import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
-import {
-  collectPatternBindingNames,
-  isInitializedAt,
-  lexicalVariableDeclarationOf,
-  namesBeforeScript,
-} from "../analysis/ast-scope.js";
-import { precedingStringBinding } from "../analysis/first-evaluation.js";
-import { heldString, textMayName } from "./eval-name-places.js";
+import { collectPatternBindingNames, namesBeforeScript } from "../analysis/ast-scope.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
+import { textMayName } from "./run-texts.js";
 
-/** What the caller's place gives another meaning: `await` and `yield`, or a further direct eval of the text's scopes. */
-export const hasOtherMeaningInCaller = (node: ts.Node): boolean =>
-  (ts.isIdentifier(node) && /^(?:await|yield)$/.test(node.text)) ||
+/**
+ * What the caller's place gives another meaning: `await` and `yield`, which are names where nothing around `call`
+ * suspends, or a further direct eval of the text's scopes.
+ */
+export const hasOtherMeaningInCaller = (node: ts.Node, call?: ts.CallExpression): boolean =>
+  (ts.isIdentifier(node) && /^(?:await|yield)$/.test(node.text) && (!call || suspendsAround(call))) ||
   (ts.isCallExpression(node) && globalEvalCallee(node)?.direct === true) ||
   ((ts.isYieldExpression(node) || (ts.isForOfStatement(node) && !!node.awaitModifier)) &&
     !ts.findAncestor(node, ts.isFunctionLike)) ||
-  ts.forEachChild(node, hasOtherMeaningInCaller) === true;
+  ts.forEachChild(node, (child) => hasOtherMeaningInCaller(child, call)) === true;
+
+/** Whether `await` or `yield` is a keyword at `call`: in a module, a static block, or a function that suspends. */
+const suspendsAround = (call: ts.CallExpression): boolean =>
+  ts.isExternalModule(call.getSourceFile()) ||
+  ts.findAncestor(
+    call,
+    (node) =>
+      ts.isClassStaticBlockDeclaration(node) ||
+      (ts.isFunctionLike(node) &&
+        (("asteriskToken" in node && node.asteriskToken !== undefined) ||
+          (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async) !== 0)),
+  ) !== undefined;
 
 /** Whether code of `node` suspends the function around it, which it cannot do from a function in between. */
 export const suspendsCaller = (node: ts.Node): boolean =>
@@ -44,22 +51,6 @@ export function namesLaterParameter(call: ts.Node, text: string): boolean {
   return parameters
     .slice(parameters.indexOf(parameter))
     .some(({ name }) => [...collectPatternBindingNames(name)].some((bound) => textMayName(text, bound)));
-}
-
-/** The string `name` holds at `call`: of a `let` or `const` nothing stores into, or of a script's first `var`s. */
-export function heldText(name: ts.Identifier, call: ts.CallExpression): string | undefined {
-  const declaration = lexicalVariableDeclarationOf(name);
-  if (!declaration) return precedingStringBinding(name, call);
-  if (!isInitializedAt(declaration, name) || mayStoreInto(name.getSourceFile(), name.text)) return undefined;
-  return declaration.initializer && constantStringValue(declaration.initializer);
-}
-
-/** Whether code under `node`, a string it may run as code included, may store into a variable `name`. */
-function mayStoreInto(node: ts.Node, name: string): boolean {
-  const text = heldString(node);
-  if (text !== undefined) return textMayName(text, name);
-  if (identifierWritesOf(node).some(({ target }) => target.text === name)) return true;
-  return ts.forEachChild(node, (child) => mayStoreInto(child, name)) === true;
 }
 
 /** An indirect eval's text reads and binds in the global scope with the global `this`: no binding at the call differs. */

@@ -4,39 +4,50 @@
  * `AsyncGeneratorFunction` (§27.3, §27.7, §27.4), which a program reaches as the `constructor` of a function's
  * prototype, and `Function` where it is reached in that way.
  *
- * Which constructor a callee holds is a guess from the first value its variable gets, from its name, or (#9279) from each
- * element of the list a loop gives it. The written code compares the callee with the realm's constructor of that kind, so
- * a wrong one costs nothing.
+ * Which constructor a callee holds is what the trial run sees (`reached-texts.ts`), and that of a class's heritage a guess
+ * from the first value its variable gets or from its name. The written code compares it with the realm's constructor of
+ * that kind, so a wrong one costs nothing.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { hasAsyncModifier } from "../async/promise-delay.js";
-import { type EvalRewrite, heldAtScriptStart } from "./eval-rewrite.js";
-import { firstValue, listedValues } from "./first-values.js";
+import { withConvertedArguments } from "./converted-function-call.js";
+import { type EvalRewrite, heldAtScriptStart, throwsSyntaxError } from "./eval-rewrite.js";
+import { firstValue } from "./first-values.js";
 import { functionOfKeyword } from "./function-at-script-start.js";
-import { argumentTexts, type FunctionKeyword, type FunctionSite } from "./function-site-texts.js";
-import { guardedCall } from "./guarded-eval-call.js";
+import { CONSTRUCTOR_NAMES, type FunctionKeyword } from "./function-kinds.js";
+import { argumentTexts, type FunctionSite } from "./function-site-texts.js";
+import { CALLEE, guardedCall } from "./guarded-eval-call.js";
+import { reachedTexts } from "./reached-texts.js";
 import { hidesGlobal } from "./sloppy-function-call.js";
 
-/** The keywords of the functions that the callee of `call` is likely to make, and the constant texts it gets. */
-export function heldConstructorTexts(
-  call: FunctionSite,
-): { readonly keywords: ReadonlySet<FunctionKeyword>; readonly texts: readonly string[] } | undefined {
+interface HeldConstructorTexts {
+  readonly keywords: ReadonlySet<FunctionKeyword>;
+  readonly texts: readonly (readonly string[])[];
+  readonly constant: boolean;
+}
+
+/**
+ * The keywords of the functions that the callee of `call` is likely to make, and the lists of texts it may get: one
+ * where they are `constant`.
+ */
+export function heldConstructorTexts(call: FunctionSite): HeldConstructorTexts | undefined {
   const callee = skipOuterExpressions(call.expression);
   // The call of another callee may need the receiver.
   if (!ts.isNewExpression(call) && (call.questionDotToken || !isBareName(callee))) return undefined;
   // `converted-function-call.ts` takes the calls of the global by its name.
   if (namesFunction(callee)) return undefined;
-  const listed = ts.isIdentifier(callee) ? listedValues(callee) : [];
-  const keywords = new Set((listed.length ? listed : [callee]).flatMap((value) => keywordOfCallee(value) ?? []));
-  const texts = keywords.size ? argumentTexts(call, true) : undefined;
-  return texts && { keywords, texts };
+  const { keywords, texts } = reachedTexts(call);
+  if (keywords.size === 0) return undefined;
+  const constant = argumentTexts(call, true);
+  return {
+    keywords,
+    texts: constant ? [constant] : texts,
+    constant: constant !== undefined,
+  };
 }
 
 const namesFunction = (node: ts.Node): boolean => ts.isIdentifier(node) && node.text === "Function";
-
-const keywordOfCallee = (value: ts.Expression): FunctionKeyword | undefined =>
-  namesFunction(firstValue(value) ?? skipOuterExpressions(value)) ? "function" : keywordOfConstructor(value);
 
 const isBareName = (callee: ts.Expression): boolean =>
   ts.isIdentifier(callee) && !ts.findAncestor(callee, ts.isWithStatement);
@@ -47,7 +58,8 @@ export function functionConstructorCall(call: FunctionSite, rewrite: EvalRewrite
   if (!held) return undefined;
   const file = call.getSourceFile();
   const arms = [...held.keywords].flatMap((keyword) => {
-    const inlined = functionOfHeld(keyword, held.texts, file, rewrite);
+    const make = (texts: readonly string[]) => functionOfHeld(keyword, texts, file, rewrite);
+    const inlined = held.constant ? make(held.texts[0]!) : withConvertedArguments(call, held.texts, make, CALLEE);
     return inlined === undefined ? [] : [{ builtIn: functionConstructor(keyword, file, rewrite), inlined }];
   });
   return arms.length ? guardedCall(call, arms) : undefined;
@@ -69,21 +81,11 @@ export function functionOfHeld(
 export const functionConstructor = (keyword: FunctionKeyword, file: ts.SourceFile, rewrite: EvalRewrite): string =>
   heldAtScriptStart(
     rewrite,
-    KEYS[keyword],
+    CONSTRUCTOR_NAMES[keyword],
     keyword === "function" && !hidesGlobal(file, "Function") ? "Function" : `(${keyword}() {}).constructor`,
   );
 
-const throwsSyntaxError = (rewrite: EvalRewrite): string =>
-  `(() => { throw new ${heldAtScriptStart(rewrite, "SyntaxError", "SyntaxError")}("Invalid function text"); })()`;
-
-const KEYS: Readonly<Record<FunctionKeyword, string>> = {
-  function: "Function",
-  "function*": "GeneratorFunction",
-  "async function": "AsyncFunction",
-  "async function*": "AsyncGeneratorFunction",
-};
-
-const KEYWORDS = Object.keys(KEYS) as readonly FunctionKeyword[];
+const KEYWORDS = Object.keys(CONSTRUCTOR_NAMES) as readonly FunctionKeyword[];
 
 /** The keyword of the functions that the constructor in `value` makes. */
 export const keywordOfConstructor = (value: ts.Expression): FunctionKeyword | undefined =>
@@ -91,7 +93,9 @@ export const keywordOfConstructor = (value: ts.Expression): FunctionKeyword | un
 
 /** (#9264) By the constructor's own name, which a program gives the variable that holds it. */
 const keywordByName = (value: ts.Expression): FunctionKeyword | undefined =>
-  KEYWORDS.find((keyword) => keyword !== "function" && ts.isIdentifier(value) && value.text === KEYS[keyword]);
+  KEYWORDS.find(
+    (keyword) => keyword !== "function" && ts.isIdentifier(value) && value.text === CONSTRUCTOR_NAMES[keyword],
+  );
 
 /** By the function whose `constructor` it is. */
 function keywordByFunction(value: ts.Expression): FunctionKeyword | undefined {
