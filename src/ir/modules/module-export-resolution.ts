@@ -6,7 +6,7 @@ import { moduleFile, typedModuleName } from "../../shared/contracts/typed-module
 import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
-import { moduleRequests, type RequestsModule } from "./module-requests.js";
+import { moduleRequests, type RequestsModule } from "../../shared/module-requests.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
