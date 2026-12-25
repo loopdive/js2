@@ -398,7 +398,10 @@ function dependencyPhases(sourceBodies = true): FixturePhase[] {
         const { tx } = f;
         fillNativeObjectLookupResources(tx, f.lookup);
         fillNativeObjectStorageResources(tx, f.storage);
-        fillNativeObjectSameValueResources(tx, f.sameValue);
+        fillNativeObjectSameValueResources(tx, f.sameValue, {
+          ordinary: f.layouts.object,
+          closure: f.sourceOwner.types.closures.root,
+        });
       },
     },
     {

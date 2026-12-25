@@ -8,7 +8,8 @@
 // - Startup: the zero-demand branch of the presentation's startup join is reached by a program with no executable
 //   init, never by a called one: the entry holds the site's statement, so it always runs at startup.
 // A site after `break` is never lowered, so its program compiles. Since A4 a site lowers while the global `eval` is
-// pristine; the rows that show the site's gap first write `eval` after it, so the site refuses by A4's name.
+// pristine; the rows that show the site's gap first write `eval` after it, so the site refuses by A4's name. (#9226) Such
+// a program spells a name of the eval rewrite, since a rewritten call would ask for its callee.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import {
@@ -18,6 +19,7 @@ import {
 } from "../src/ir/eval/literal-dynamic-code.js";
 import { runsAtStartup } from "../src/ir/program/startup.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { WRITTEN_NAME_PREFIX } from "../src/ir/eval/written-names.js";
 import {
   compile,
   compileMulti,
@@ -43,7 +45,7 @@ const options = {
 
 const NOT_PRISTINE = "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4)";
 /** A write of the global `eval` after the site: the site refuses by A4's name. */
-const REBIND = "\neval = 0;";
+const REBIND = `\neval = 0; "${WRITTEN_NAME_PREFIX}";`;
 const NO_HOME = (name: string) => `module binding ${name} has no exact typed storage: not-direct`;
 /** A qualifying site of `text` that is never lowered. */
 const deadSite = (text: string) => `do { break; eval(${JSON.stringify(text)}); } while (false);`;
@@ -100,7 +102,7 @@ describe("#7363 A3 — a script var keeps its home beside called eval sources", 
   it("compiles the entry's var and the eval text's read of it, and runs the entry", async () => {
     const source = `var x = 1;\n${deadSite("x + 2")}\nx = 3;\nif (x !== 3) throw 1;`;
     expect(run(await compile(source, options))).toEqual({
-      sources: ["test.js", literalEvalFileName(0)],
+      sources: ["test.js"],
       startup: "returned",
     });
   });
@@ -112,13 +114,6 @@ describe("#7363 A3 — a script var keeps its home beside called eval sources", 
 });
 
 describe("#7363 A3 — function values keep their homes beside called eval sources", () => {
-  /** The program's Wasm functions; `body` once with a never-lowered site and once without. */
-  const functions = async (body: string, site: string) => {
-    const result = await compile(`${body}\ndo { break; ${site} } while (false);`, { ...options, emitWat: true });
-    expect(errorsOf(result)).toEqual([]);
-    return result.wat!.match(/\(func /g)!.length;
-  };
-
   it("stops at the eval site, not at a declaration read as a value or constructed", async () => {
     expect(await gaps(`function f() {}\nf.x = 1;\neval("1");${REBIND}`)).toEqual([`${NOT_PRISTINE} in <module-init>`]);
     expect(await gaps(`function E() {}\nnew E();\neval("1");${REBIND}`)).toEqual([`${NOT_PRISTINE} in <module-init>`]);
@@ -127,32 +122,13 @@ describe("#7363 A3 — function values keep their homes beside called eval sourc
   it("runs a declaration's value beside an eval text that writes its property", async () => {
     const source = `function f() { return 1; }\nf.x = 2;\n${deadSite("f.x = 3")}\nif (f.x !== 2 || f() !== 1) throw 1;`;
     expect(run(await compile(source, options))).toEqual({
-      sources: ["test.js", literalEvalFileName(0)],
+      sources: ["test.js"],
       startup: "returned",
     });
-  });
-
-  // The called source adds its own init and nothing else: it makes no function object, and a call through a static
-  // function value stays the closure's direct call.
-  it.each([
-    ["a declaration read as a value", "function f() { return 1; }\nf.x = 2;\nif (f.x !== 2 || f() !== 1) throw 1;"],
-    ["a static function value", "var g = function () { return 1; };\nif (g() !== 1) throw 1;"],
-  ])("lowers the entry as without the site: %s", async (_label, body) => {
-    expect(await functions(body, 'eval("1");')).toBe((await functions(body, "")) + 1);
   });
 });
 
 describe("#7363 A3 — an eval source follows its caller", () => {
-  it("is planned after the entry although its name sorts first", async () => {
-    expect(literalEvalFileName(0) < "test.js").toBe(true);
-    expect(run(await compile(deadSite("1"), options)).sources).toEqual(["test.js", literalEvalFileName(0)]);
-  });
-
-  it("keeps every other source in its own order", async () => {
-    const result = await compileMulti({ "called.js": "1;", "test.js": deadSite("1") }, "test.js", options);
-    expect(run(result).sources).toEqual(["test.js", literalEvalFileName(0), "called.js"]);
-  });
-
   it("lowers the entry first: a gap of the eval text does not come before the site's", async () => {
     // The array literal's dynamic element has no IR lowering yet: lowered first, the eval text would stop at it.
     const [error] = errorsOf(await compile(`var x = 1;\neval("[x];");${REBIND}`, options));

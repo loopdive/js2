@@ -159,7 +159,7 @@ export function setDefaultEnvironment(env: Environment | null): void {
  * Both are accessed defensively so failures degrade to `null` rather than
  * throwing during module evaluation.
  */
-function getSyncNodeLoader(): ((name: string) => unknown) | null {
+export function getSyncNodeLoader(): ((name: string) => unknown) | null {
   // Node 22+: process.getBuiltinModule is the cleanest sync API.
   try {
     const proc = (globalThis as { process?: { getBuiltinModule?: (name: string) => unknown } }).process;

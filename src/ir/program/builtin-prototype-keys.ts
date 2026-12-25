@@ -11,7 +11,6 @@
  */
 import { PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
-import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { mayOwnUnmodelled } from "../../runtime/contracts/realm-own-misses.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
@@ -271,14 +270,13 @@ interface RealmFamilyNames {
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
  * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (`console`), the members
- * the realm models, one of which the source must name for the program to hold it. (#8136) A row whose every initial
- * key is known (%Intl%) is held wherever it is named: a read of a key it does not model aborts at run time. Its own
- * @@toStringTag is its name.
+ * the realm models, one of which the source must name for the program to hold it. A row whose every initial key
+ * is known (Math) is held wherever it is named. Its own @@toStringTag is its name.
  */
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console" | "json" | "reflect" | "intl" | "atomics";
+  readonly family: "math" | "console" | "json" | "reflect" | "atomics";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -295,12 +293,8 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("console", "console"),
   realmObject("JSON", "json"),
   realmObject("Reflect", "reflect"),
-  realmObject("Intl", "intl"),
   realmObject("Atomics", "atomics"),
 ];
-/** The catalog ids of the rows that come with the intrinsic `id` (`heldWith`). */
-export const rowsHeldWith = (id: string): readonly string[] =>
-  NATIVE_REALM_CATALOG.intrinsics.filter(({ heldWith }) => heldWith === id).map((row) => row.id);
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** (#8572) The catalog id of the global function `name`, if the realm holds it as a value. */
 export const heldGlobalFunction = (name: string): string | undefined =>
@@ -330,6 +324,10 @@ export type RealmFamily =
   | "globalFunction"
   | IteratorObjectFamily
   | "lazyIterator";
+
+/** (#8846) Whether a program with these families may hold a waiter: one that spells `waitAsync` holds both. */
+export const holdsWaiters = (families: ReadonlySet<RealmFamily>): boolean =>
+  families.has("atomics") && families.has("promise");
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
  * the family whose realm holds them: a call of one is the kernel's own call of the built-in.
@@ -678,7 +676,6 @@ type GatedFamily =
   | "reflect"
   | "proxy"
   | "typedArray"
-  | "intl"
   | "buffer"
   | "sharedBuffer"
   | "atomics"
@@ -686,7 +683,6 @@ type GatedFamily =
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...WEAK_HOLDER_NAMES.map((name): [string, GatedFamily[]] => [`%${name}.prototype%`, ["weakHolder"]]),
-  ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Atomics"), ["atomics"]],
   [intrinsicId("Proxy"), ["proxy"]],
@@ -729,9 +725,9 @@ const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySe
 ].map(([id, families]) => [families, catalogKeysWhere((other) => other === id)]);
 /**
  * A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. (#7933) A keyed
- * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect (and %Intl% with its
- * services) in none of a program that does not name it (`holds`), so a name only those catalogue (`get`, `set`, `has`,
- * `ownKeys`, `format`, `compare`) misses there for certain.
+ * collection's prototype is in no chain of a program that holds no collection, and (#7979) Reflect in
+ * none of a program that does not name it (`holds`), so a name only those catalogue (`get`, `set`, `has`, `ownKeys`)
+ * misses there for certain.
  */
 export const isRealmCatalogKey = (key: string, holds: (family: GatedFamily) => boolean): boolean =>
   ungatedCatalogKeys.has(key) || GATED_CATALOG_KEYS.some(([families, keys]) => families.some(holds) && keys.has(key));
@@ -762,12 +758,11 @@ export const realmGlobalMayHold = (name: string): boolean =>
     Object.hasOwn(Object.prototype, name));
 
 /**
- * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
- * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
- * (#8365) the shared buffers, (#8540) `Atomics`, (#8570) the weak holders and (#8961) `Iterator` alike.
+ * (#8045) The provided and realm globals a standalone realm's global object has. A provided global that the realm
+ * came to hold later keeps its provided place, so the literals of a program that does not name it stay put: (#8365) the
+ * shared buffers, (#8540) `Atomics`, (#8570) the weak holders and (#8961) `Iterator`.
  */
 const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
-  INTL_NAMESPACE,
   ...SHARED_BUFFER_CONSTRUCTORS,
   "Atomics",
   ...WEAK_HOLDER_NAMES,
@@ -781,15 +776,22 @@ const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAM
 /** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
 export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
 
+type HeldGlobal = Pick<RealmConstructor | RealmObject, "name" | "id"> & { readonly family: RealmFamily };
+
 /**
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
- * realm holds only where the source names one (`console`).
+ * realm holds only where the source names one (`console`), nor a function of the object's own row (`GLOBAL_FUNCTION_IDS`).
  */
-export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject> = new Map(
-  [...REALM_CONSTRUCTORS.values(), ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined)].map((row) => [
-    row.name,
-    row,
-  ]),
+export const HELD_GLOBALS: ReadonlyMap<string, HeldGlobal> = new Map(
+  [
+    ...REALM_CONSTRUCTORS.values(),
+    ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
+    ...REALM_STRING_FUNCTION_NAMES.filter((name) => !GLOBAL_FUNCTION_IDS.has(name)).map((name) => ({
+      name,
+      id: intrinsicId(name),
+      family: "globalFunction" as const,
+    })),
+  ].map((row) => [row.name, row]),
 );
 
 /**

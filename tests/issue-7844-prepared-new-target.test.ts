@@ -129,19 +129,14 @@ try { first.callee; } catch (e) { out += "|" + e.name; }`,
     SLOW,
   );
 
-  // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
-  it.each([
-    ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
-    [
-      "a parenthesised direct eval",
-      "var s = 'x';\nclass C { f() { (eval)(s); return 1; } }\nnew C().f();",
-      "a direct `eval` call",
-    ],
-  ])(
-    "refuses %s in a member at select",
-    async (_label, source, detail) => {
-      expect(await refusal(source, options())).toContain(detail);
-    },
+  it(
+    "runs a direct eval in a member",
+    () =>
+      agreesWithNode(
+        "var s = '1 + 1';\nclass C { f() { return eval(s); } g() { return (eval)(s); } }\nvar out = new C().f() + '|' + new C().g();",
+        true,
+        options(),
+      ),
     SLOW,
   );
 });
@@ -269,16 +264,14 @@ out += typeof new Outer().inner;`,
     SLOW,
   );
 
-  // (Review B2) An export presents its own signature, which has no slot for new.target: refused by name.
+  // (Review B2) An export presents its own signature, which has no slot for new.target: a call from outside has none.
   it(
-    "refuses an exported function with a primitive signature that reads new.target, by name",
+    "reads undefined in an exported function with a primitive signature",
     async () => {
-      expect(
-        await refusal("export function f(x: number): number { if (new.target) x = 2; return x + 1; }", {
-          ...options(),
-          fileName: "test.ts",
-        }),
-      ).toContain("an exported function that reads new.target has no slot for it in its export's signature (#7844)");
+      const source = "export function f(x: number): number { if (new.target) x = 2; return x + 1; }";
+      const { binary } = await compile(source, { ...options(), fileName: "test.ts" });
+      const { instance } = await WebAssembly.instantiate(binary, {});
+      expect((instance.exports.f as (x: number) => number)(5)).toBe(6);
     },
     SLOW,
   );

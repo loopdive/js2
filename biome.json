@@ -65,6 +65,12 @@
       }
     }
   },
+  "overrides": [
+    {
+      "include": ["src/stdlib/web/**"],
+      "linter": { "rules": { "style": { "noArguments": "off" } } }
+    }
+  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

@@ -6,12 +6,12 @@
 //
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
 import { nonZeroSegments, pagesOf } from "./memory-image.js";
-import { FIRST_ADDRESS } from "./static-image.js";
 
 /** What a program that has started needs to go on: the start of its memory, and the globals that changed. */
 export interface ProgramState {
