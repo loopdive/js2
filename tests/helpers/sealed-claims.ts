@@ -139,9 +139,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const keep = (maker: SealedConstructor, what: string, value: unknown): void => {
     if (!kept.has(maker)) kept.set(maker, new Map());
     const own = kept.get(maker)!;
-    // (#9454) What is not there yet can come later.
     const before = own.get(what);
-    if (before !== undefined && !Object.is(before, value)) wrong.add(`${maker.layout.name}.${what} changes`);
+    // (#9454) What is not there yet can come later, where the facts say so.
+    const isStored = before === undefined && maker.kept.get(what.slice("prototype.".length))?.types.has("undefined");
+    if (own.has(what) && !isStored && !Object.is(before, value)) wrong.add(`${maker.layout.name}.${what} changes`);
     own.set(what, value);
   };
   /** Whether `value` is the function: the first check that its text holds is its own. */
@@ -192,7 +193,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     const field = maker.layout.fields.find(({ name }) => name === key);
     if (field && !isStoreOnly(node) && !holds(field.type, content))
       wrong.add(`${place(node)}: a field of another type`);
-    if (!field && maker.keptKeys.has(key)) keep(maker, `prototype.${key}`, content);
+    if (!field && maker.kept.has(key)) keep(maker, `prototype.${key}`, content);
   };
   const runtime = {
     calling(index: number): void {
@@ -270,7 +271,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (maker) {
         isDone.add(value);
         checkFields(value, maker, true);
-        for (const key of maker.keptKeys) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
+        for (const key of maker.kept.keys()) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
       }
       return value;
     },
@@ -338,7 +339,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     thrown = error;
   }
   for (const [object, maker] of made) checkFields(object, maker, isDone.has(object));
-  const keptKeys = facts.constructors.reduce((sum, maker) => sum + maker.keptKeys.size, 0);
+  const keptKeys = facts.constructors.reduce((sum, maker) => sum + maker.kept.size, 0);
   const direct = [
     ...new Set(views.flatMap(({ calls }) => [...calls.keys()]).map(({ expression }) => expression.getText())),
   ].sort();
