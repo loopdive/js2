@@ -589,7 +589,12 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"), workflow.indexOf("\n  test262-shard:"));
   const step = merge.slice(
     merge.indexOf("      - name: Classify the IR results by ES edition"),
-    merge.indexOf("      - name: Record separate status and run history"),
+    merge.indexOf("      - name: Build requested IR report including compiler failures"),
+  );
+  // (#9509) The report counts its failures by the editions of this run, so the map is written first.
+  assert.match(
+    merge.slice(merge.indexOf(step) + step.length),
+    /--file-editions ir-editions-raw\/test262-file-editions\.json/,
   );
   assert.match(step, /scripts\/generate-editions\.ts[\s\\]+--results ir-measurement\/results\.jsonl/);
   // The `test262-editions.json` basename is what makes the generator write the two maps beside it.
