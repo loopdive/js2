@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
 const utcOut = (body: string): string =>
@@ -69,13 +69,10 @@ var out = parts.join(",");`,
 );
 
 it(
-  "a call of Date.parse stays an abort",
-  async () => {
-    // Its call is not modelled, so it traps. Since #8150 pins %Date%'s statics as values, the trap is in the
-    // method-call dispatcher rather than at %Date%'s identity row; either way it never answers. (#8297) Date called
-    // as a function answers its string (`issue-8297-prepared-date-strings.test.ts`).
-    await abortsAtRunTime("var t = (function () { return Date.parse('2000'); })();", runnerOptions());
-  },
+  "a call of Date.parse answers the time value of its text, as a method and as a value (#9214)",
+  async () =>
+    agrees(`var parse = Date.parse;
+var out = [Date.parse("2000"), parse("1970-01-01T00:00:01Z"), parse("no date"), parse()].join("|");`),
   SLOW,
 );
 

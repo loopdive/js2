@@ -2,7 +2,7 @@
 import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
-import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { DATE_PARSE_ID, DATE_PARSE_METHOD, DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
@@ -32,7 +32,7 @@ import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from ".
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
-import { dateFieldMethod, dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
+import { dateFieldMethod, dateNow, dateParse, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import { dateToJson } from "./date-to-json.js";
 import { DATE_FIELD_METHODS, DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 /**
@@ -426,6 +426,7 @@ const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
 const dateRungs = (): BuiltinRung[] => [
   identityRung(DATE_NOW_ID, dateNow, { name: BUILTIN_RUNG_NAMES.dateNow, thisless: true }),
   identityRung(DATE_UTC_ID, dateUTC, { name: BUILTIN_RUNG_NAMES.dateUTC, thisless: true }),
+  identityRung(DATE_PARSE_ID, dateParse, { name: DATE_PARSE_METHOD, thisless: true }),
   ...BUILTIN_RUNG_NAMES.dateTime.map((name) =>
     identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), { name }),
   ),
