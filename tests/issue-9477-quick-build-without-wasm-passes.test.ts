@@ -36,6 +36,14 @@ describe("#9477 a quick build", () => {
     expect(await runWasiCommand(source, { compile: { prefer: "quick-build" } })).toEqual(usual);
   });
 
+  it("still counts the property reads it is asked to count", async () => {
+    const source = "const o: any = { a: 1 }; export function read(k: string): number { return o[k]; }";
+    const propertyReadProfiling = { mode: "instrument" } as const;
+    const { binary } = await compile(source, { ir: true, prefer: "quick-build", propertyReadProfiling });
+    const names = WebAssembly.Module.exports(new WebAssembly.Module(binary as BufferSource)).map(({ name }) => name);
+    expect(names).toContain("__js2_pgo_read_count");
+  });
+
   it("still asks its host for the time", async () => {
     const source = "export function now(): number { return Date.now(); }";
     const { binary } = await compile(source, { target: "standalone", ir: true, prefer: "quick-build" });

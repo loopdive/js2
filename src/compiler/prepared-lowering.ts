@@ -87,7 +87,9 @@ export function lowerPreparedProgram(
     optimizes ? lower(shareLocals(passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (onLibrary) return finish(program);
-  const passed = optimizes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
+  // What a caller asked to be told about property reads comes from those passes too.
+  const passes = optimizes || options.propertyReadProfiling !== undefined;
+  const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return toWasiCommand(finish(passed));
   if (!options.hostServices) return finish(passed, startModule);
