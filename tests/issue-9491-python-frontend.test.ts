@@ -12,7 +12,7 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const FIXTURES = ["algorithms", "classes", "numbers"];
+const FIXTURES = ["algorithms", "classes", "exceptions", "numbers"];
 const NODE = `class Node:
     def __init__(self, value: int, next: "Node | None" = None) -> None:
         self.value = value
@@ -136,7 +136,6 @@ it("refuses what it would not run as Python does", () => {
     [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,
     [`${NODE}Node(1).z = 1`]: /Node has no field 'z'/,
     [`x = Node(1)\n${NODE}`]: /Node\(\) may run before 'Node' has a value/,
-    "try:\n    pass\nexcept:\n    pass": /'try' is not supported/,
     "x = 2 ** x": /'x' is not defined/,
     "print(_number_text(1.0))": /the function '_number_text' is not defined/,
     "x = (1": /expected '\)'/,

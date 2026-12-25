@@ -7,6 +7,7 @@ import type {
   ArithmeticOperator,
   ClassDefinition,
   Declaration,
+  ExceptionHandler,
   Expression,
   FunctionDefinition,
   Node,
@@ -46,7 +47,12 @@ class StatementParser extends ExpressionParser {
         value: this.endsLine() ? undefined : this.values(),
         ...at,
       }),
-    raise: (at) => this.simple({ kind: "raise", error: this.expression(), ...at }),
+    raise: (at) => {
+      const error = this.endsLine() ? undefined : this.expression();
+      const cause = error && this.accept("from") ? this.expression() : undefined;
+      return this.simple({ kind: "raise", error, ...(cause && { cause }), ...at });
+    },
+    try: (at) => this.guarded(at),
     global: (at) => {
       const names = [this.name()];
       while (this.accept(",")) names.push(this.name());
@@ -217,6 +223,28 @@ class StatementParser extends ExpressionParser {
         ? this.statements()
         : [];
     return { kind: "if", condition, then, otherwise, ...at };
+  }
+
+  private guarded(at: Node): Statement {
+    const body = this.statements();
+    const handlers: ExceptionHandler[] = [];
+    while (this.at("except")) {
+      const last = handlers.at(-1);
+      if (last && !last.type) refuse("default 'except:' must be last", last);
+      handlers.push(this.handler());
+    }
+    const otherwise = handlers.length && this.accept("else") ? this.statements() : [];
+    const cleanup = this.accept("finally") ? this.statements() : undefined;
+    if (!handlers.length && !cleanup) refuse("expected 'except' or 'finally' block", at);
+    return { kind: "try", body, handlers, otherwise, cleanup, ...at };
+  }
+
+  private handler(): ExceptionHandler {
+    const { position } = this.take();
+    if (this.at("*")) refuse("'except*' is not supported", { position });
+    const type = this.at(":") ? undefined : this.expression();
+    const name = type && this.accept("as") ? this.name() : undefined;
+    return { type, name, body: this.statements(), position };
   }
 
   /** `className`: the class whose method this is. */

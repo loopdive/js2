@@ -50,6 +50,8 @@ export class PythonBody {
   bound: Bound;
   readonly loops: Loop[] = [];
   readonly moduleCalls: ModuleCall[] = [];
+  /** The slot with the exception of each `except` around this place; undefined for a `finally`. */
+  readonly handled: (number | undefined)[] = [];
   /** In `__init__`. */
   readonly initialization: Initialization | undefined;
   private readonly places = new Map<string, Place>();
@@ -83,6 +85,11 @@ export class PythonBody {
   /** Whether a name is a variable here, whatever else it could mean. */
   isVariable(name: string): boolean {
     return this.assignments.has(name) || this.module.assigned.has(name);
+  }
+
+  /** Whether a `global` statement here says that `name` is a variable of the module. */
+  isGlobal(name: string): boolean {
+    return this.globals.has(name);
   }
 
   read(name: string, at: Node): PythonValue {

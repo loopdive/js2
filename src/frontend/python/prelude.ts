@@ -5,8 +5,24 @@
  * program gets one function for each that it uses.
  */
 export const PRELUDE = `
+class Exception:
+    def __init__(self, name: str, message: str) -> None:
+        self._name = name
+        self._message = message
+
+    def __str__(self) -> str:
+        return self._message
+
+    def _get_name(self) -> str:
+        return self._name
+
+    def _report(self) -> str:
+        if self._name == "":
+            return self._message
+        return self._name + ": " + self._message if self._message else self._name
+
 def _overflow() -> None:
-    raise OverflowError("an int beyond 2**53 - 1 is not supported")
+    raise _IntLimit("an int beyond 2**53 - 1 is not supported")
 
 def _division_by_zero() -> None:
     raise ZeroDivisionError("division by zero")

@@ -6,23 +6,16 @@ import { requireBound, requireMembers, requireSignature } from "./annotations.js
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
-import { elementAt, joined, lengthOf, truth, withinLength } from "./containers.js";
+import { elementAt, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { EXCEPTIONS } from "./exceptions.js";
+import { guarded } from "./handlers.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
-import { writeText } from "./runtime-calls.js";
+import { raise } from "./raising.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
 import { isForeignField, targetOf, targetType } from "./targets.js";
-import { textOf } from "./texts.js";
 import { nameOf } from "./typed-subset.js";
 import { F64, I32, isList } from "./types.js";
-
-/**
- * Nothing can catch an exception yet, so each one ends the program, and the last thing in its output is the text of what
- * was raised, then this mark and the length of the text.
- */
-export const RAISED_MARK = "\0";
 
 const NESTED_IMPORT = "an import inside of another statement is not supported";
 
@@ -144,15 +137,8 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, { error, isWhole }) => {
-    const { builder } = body;
-    const raised = raisedError(body, error, isWhole);
-    const { raise } = body.module;
-    if (raise) raise(builder, raised.name, raised.message.id);
-    const thrown = raise ? raised.message : reported(body, raised, error);
-    builder.emitThrow(builder.emitCoerceToExternref(thrown.id));
-    body.bound = undefined;
-  },
+  raise: (body, statement) => raise(body, statement),
+  try: (body, statement) => guarded(body, statement, (nested) => lowerStatements(body, nested, true)),
   break: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'break' outside loop", at);
     innermost.breaks.push(body.bound);
@@ -266,40 +252,4 @@ function forRange(body: PythonBody, statement: StatementOf<"for">, call: Express
     next: (count) => builder.emitBinary("f64.add", count, step.id, F64),
     value: (id) => ({ type: "int", id, range }),
   });
-}
-
-interface RaisedError {
-  readonly name: string;
-  readonly message: PythonValue;
-  /** The message, if it is a constant. */
-  readonly constant?: string;
-}
-
-function raisedError(body: PythonBody, error: Expression, isWhole = false): RaisedError {
-  const [callee, args, keywords] = error.kind === "call" ? [error.callee, error.args, error.keywords] : [error, [], []];
-  if (callee.kind !== "name" || !(isWhole || EXCEPTIONS.has(callee.name)) || isOwnName(body, callee.name))
-    return refuse("only a built-in exception can be raised", error);
-  if (args.length > 1 || keywords.length) refuse("an exception takes one text", error);
-  const { name } = callee;
-  const given = args[0] ?? { kind: "str", value: "", position: error.position };
-  const message = lowerAs(body, given, "str", "the text of an exception");
-  return given.kind === "str" ? { name, message, constant: given.value } : { name, message };
-}
-
-/**
- * Write what tells the host that an exception ends the program, and answer its text: `ValueError: what is wrong`, as
- * Python's own report ends, without the colon if there is no message.
- */
-function reported(body: PythonBody, { name, message, constant }: RaisedError, at: Node): PythonValue {
-  const { builder } = body;
-  const alone = (): IrValueId => builder.emitStringConst(name);
-  const full = (): IrValueId => joined(body, [builder.emitStringConst(`${name}: `), message.id]).id;
-  const known = constant === undefined ? undefined : constant ? `${name}: ${constant}` : name;
-  const text: PythonValue =
-    known === undefined
-      ? body.choose("str", truth(body, message), full, alone)
-      : { type: "str", id: builder.emitStringConst(known) };
-  const length = known === undefined ? lengthOf(body, text, at) : intConstant(body, known.length);
-  writeText(body, joined(body, [text.id, builder.emitStringConst(RAISED_MARK), textOf(body, length, at)]).id);
-  return text;
 }

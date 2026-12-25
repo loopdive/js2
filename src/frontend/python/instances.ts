@@ -31,13 +31,18 @@ function checked(body: PythonBody, value: InstanceValue, failure: string, name: 
   return present(body, value);
 }
 
+/** Whether `type` is a class of the prelude, whose members the program does not have. */
+const isHidden = (body: PythonBody, { module }: InstanceType): boolean => module.isPrelude && body.module !== module;
+
 /** The type of the field, or a refusal: for a value of another type, or for a field that `__init__` does not assign. */
 function fieldOf(
+  body: PythonBody,
   object: PythonValue,
   name: string,
   at: Node,
 ): { readonly instance: InstanceValue; readonly type: ValueType } {
-  if (!isInstanceValue(object)) return refuse(`the attribute '${name}' of ${object.type} is not supported`, at);
+  if (!isInstanceValue(object) || isHidden(body, object.type))
+    return refuse(`the attribute '${name}' of ${object.type} is not supported`, at);
   const type =
     object.type.field(name) ??
     refuse(
@@ -50,14 +55,14 @@ function fieldOf(
 }
 
 export function readField(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
-  const { instance, type } = fieldOf(object, name, at);
+  const { instance, type } = fieldOf(body, object, name, at);
   const owner = checked(body, instance, "_no_attribute", name);
   if (instance.type.isForeign) return body.call(instance.type.accessor("get", name)!, [owner], at)!;
   return body.fromStorage(type, body.builder.emitClassGet(owner.id, name, ownStorage(type)));
 }
 
 export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
-  const { instance, type } = fieldOf(object, name, at);
+  const { instance, type } = fieldOf(body, object, name, at);
   const { isForeign } = instance.type;
   const held = isForeign ? forTypeScript(value, type) : value;
   if (type !== held.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
@@ -76,7 +81,7 @@ export function methodOf(
   at: Node,
 ): { readonly instance: InstanceValue; readonly method: PythonFunction } {
   // None has these too.
-  if (name.startsWith("__")) refuse(`a direct call of ${name} is not supported`, at);
+  if (name.startsWith("__") || isHidden(body, object.type)) refuse(`a direct call of ${name} is not supported`, at);
   const method =
     object.type.method(name) ??
     refuse(`${object.type} has no method '${name}'${object.type.isForeign ? " with types that Python knows" : ""}`, at);
@@ -84,7 +89,7 @@ export function methodOf(
 }
 
 /** `type(…)`; `args` are those of `__init__` without the instance. */
-export function construct(body: PythonBody, type: InstanceType, args: readonly PythonValue[], at: Node): PythonValue {
+export function construct(body: PythonBody, type: InstanceType, args: readonly PythonValue[], at: Node): InstanceValue {
   body.useOfCallee({ module: type.module, name: type.definition.name }, at);
   const initializer = type.method("__init__");
   if (initializer) body.useOfCallee(initializer, at);

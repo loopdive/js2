@@ -47,10 +47,12 @@ export interface ModuleVariable {
 /** Who gives functions, classes and variables their place in the program. */
 export interface ModuleStorage {
   /**
-   * Throw the exception `name` in the way of the program around the Python code; `message` is a string. Without it an
-   * exception ends the program.
+   * Throw an exception in the way of the program around the Python code; its name and its message are strings. Without it
+   * an exception ends the program.
    */
-  readonly raise: ((builder: IrFunctionBuilder, name: string, message: IrValueId) => void) | undefined;
+  readonly raise: ((builder: IrFunctionBuilder, name: IrValueId, message: IrValueId) => void) | undefined;
+  /** The program has a `try`, so exceptions are objects. */
+  readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
   definitionsOf(statement: ImportedNames): readonly Definition[];
   functionRef(signature: FunctionSignature): IrFuncRef;
@@ -145,6 +147,10 @@ export class PythonModule {
 
   get raise(): ModuleStorage["raise"] {
     return this.storage.raise;
+  }
+
+  get canHandle(): boolean {
+    return this.storage.canHandle;
   }
 
   /** Let `__init__` give the fields of `type` their types. */

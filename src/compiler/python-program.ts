@@ -4,7 +4,7 @@
  * programs. The module exports the program's functions of numbers. `runPython` starts one as its host.
  */
 import { emitBinary } from "../emit/binary.js";
-import { RAISED_MARK } from "../frontend/python/lower-statement.js";
+import { RAISED_MARK } from "../frontend/python/exception-values.js";
 import type { FindModule, SourceFile } from "../frontend/python/staged/program.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";

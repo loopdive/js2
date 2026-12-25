@@ -6,6 +6,7 @@ import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
+import { newException, objectOf } from "./exception-values.js";
 import { construct, forTypeScript, isInstanceValue, isSame, methodOf, none, readField } from "./instances.js";
 import type { PythonFunction } from "./module.js";
 import {
@@ -268,6 +269,8 @@ export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonVal
   }
   const call = builtin(name);
   if (call) return call(body, args, at);
+  const exception = newException(body, name, args, at.args[0], at);
+  if (exception) return objectOf(body, exception, at);
   return runtimeCall(body, name, args) ?? refuse(`the function '${name}' is not defined or not supported`, at);
 }
 

@@ -30,7 +30,8 @@ A program does what CPython 3.13 does, or the compiler refuses it with the
 line and the reason. Known differences:
 
 - An `int` is exact up to ±(2^53 − 1). Beyond that it raises `OverflowError`,
-  where Python goes on with a longer integer.
+  where Python goes on with a longer integer. No `except` takes this one, since
+  the program would do something else than in Python; `finally` still runs.
 - Recursion that is too deep is a host error, not `RecursionError`.
 - A list literal has at most 10,000 elements. A chain of many hundred `elif`
   can end the compiler with a stack overflow.
@@ -64,11 +65,22 @@ to an attribute checks it and raises Python's `AttributeError`.
 Supported: `int`, `float`, `bool`, `str`, lists of numbers,
 strings, lists and instances; functions with constant defaults, module variables;
 classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
-`raise` of a built-in exception; f-strings without a format; `print`, `len`,
+`raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
+decorators, exceptions of the program's own, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
+
+## Exceptions
+
+An exception is an instance of a class of the prelude with a name and a text ([#9607](../../../plan/issues/9607-python-exceptions.md)).
+In a program with `try` it is thrown as such, and the start of the program and the functions that the host calls write
+the report of one that nothing handles. A program without `try` writes the report where it raises, which needs no
+handler. `except` asks for the names of the built-in exceptions below the one it names. A value of an exception has its
+text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, and its `repr` are refused. After
+`except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
+
+A file that TypeScript imports can raise exceptions, not handle them yet.
 
 ## Importing a Python file into TypeScript
 

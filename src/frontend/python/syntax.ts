@@ -227,9 +227,20 @@ export type Statement =
         | { readonly kind: "return"; readonly value: Expression | undefined }
         | {
             readonly kind: "raise";
-            readonly error: Expression;
+            /** Without it, the exception that the `except` around it handles. */
+            readonly error: Expression | undefined;
+            /** `raise error from cause` */
+            readonly cause?: Expression;
             /** Any exception, with its text as the whole message: `KeyError` would quote it. */
             readonly isWhole?: boolean;
+          }
+        | {
+            readonly kind: "try";
+            readonly body: readonly Statement[];
+            readonly handlers: readonly ExceptionHandler[];
+            readonly otherwise: readonly Statement[];
+            /** What stands behind `finally`. */
+            readonly cleanup: readonly Statement[] | undefined;
           }
         | { readonly kind: "global"; readonly names: readonly string[] }
         | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
@@ -248,5 +259,13 @@ export type Statement =
         | { readonly kind: "continue" }
         | { readonly kind: "pass" }
       ));
+
+/** `except type as name:` */
+export interface ExceptionHandler extends Node {
+  /** One exception or a tuple; without it, every one. */
+  readonly type: Expression | undefined;
+  readonly name: string | undefined;
+  readonly body: readonly Statement[];
+}
 
 export type StatementOf<K extends Statement["kind"]> = Extract<Statement, { readonly kind: K }>;

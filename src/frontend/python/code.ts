@@ -17,9 +17,11 @@ import { type PythonPosition, refuse } from "./diagnostics.js";
 import { none, present } from "./instances.js";
 import { lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
+import { hasTry } from "./names.js";
 import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
+import { reporting } from "./exception-values.js";
 import type { ImportedNames, Node, Statement } from "./syntax.js";
 import { F64, irTypeOf, isNumeric, type ResultType, sharedStorage, type ValueType } from "./types.js";
 
@@ -72,6 +74,7 @@ export class PythonCode implements ModuleStorage {
   readonly globals: TypedIrProgramGlobal[] = [];
   readonly prelude: PythonModule;
   readonly module: PythonModule;
+  readonly canHandle: boolean;
   private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private classCount = 0;
@@ -84,6 +87,7 @@ export class PythonCode implements ModuleStorage {
     private readonly statements: readonly Statement[],
     private readonly home: CodeHome,
   ) {
+    this.canHandle = !home.raise && hasTry(statements);
     this.prelude = new PythonModule(parsePython(PRELUDE), this, true);
     this.module = new PythonModule(statements, this, false);
   }
@@ -130,7 +134,12 @@ export class PythonCode implements ModuleStorage {
       isPublic &&
       [...parameters, returns].every((type) => type === "None" || isNumeric(type));
     const body = (id: UnitName): IrFunction => this.lowerFunction(signature, id, exported);
-    return this.place(display, definition, { exported, needsLayout: false }, body).ref;
+    if (!exported || !this.canHandle)
+      return this.place(display, definition, { exported, needsLayout: false }, body).ref;
+    const traits = { exported: false, needsLayout: false };
+    const { ref } = this.place(`python.${name}`, definition, traits, (id) => this.lowerFunction(signature, id, false));
+    this.place(name, definition, { ...traits, exported }, (id) => this.lowerExport(signature, ref, id));
+    return ref;
   }
 
   constructorRef(type: InstanceType): IrFuncRef {
@@ -208,7 +217,9 @@ export class PythonCode implements ModuleStorage {
     builder.openBlock();
     home.foreign?.begin?.(builder);
     const body = this.moduleBody(builder);
-    lowerStatements(body, statements, false);
+    const run = (): void => lowerStatements(body, statements, false);
+    if (this.canHandle) reporting(body, { position: { line: 1, column: 1 } }, run);
+    else run();
     this.bound = body.bound ?? this.bound;
     builder.terminate({ kind: "return", values: [] });
     return builder.finish();
@@ -237,6 +248,20 @@ export class PythonCode implements ModuleStorage {
     else if (returns === "None") builder.terminate({ kind: "return", values: [] });
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
     else refuse(`${name}() can end without returning a value of type ${returns}`, definition);
+    return builder.finish();
+  }
+
+  /** What the host calls in place of the function `callee` where an exception is no report yet. */
+  private lowerExport(signature: FunctionSignature, callee: IrFuncRef, id: UnitName): IrFunction {
+    const { definition, parameters, returns } = signature;
+    const builder = this.functionBuilder(id, returns, true);
+    const args = parameters.map((type, index) => builder.addParam(definition.parameters[index]!.name, irTypeOf(type)));
+    builder.openBlock();
+    const type = returns === "None" ? null : irTypeOf(returns);
+    reporting(new PythonBody(builder, this.module, this.prelude), definition, () =>
+      builder.emitEarlyReturn(builder.emitCall(callee, args, type)),
+    );
+    builder.terminate({ kind: "unreachable" });
     return builder.finish();
   }
 

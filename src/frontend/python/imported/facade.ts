@@ -58,6 +58,9 @@ const ADOPTED = "let $adopted: any = null;";
 const UNKNOWNS = "let $some = 0;\nlet $held: any = null;";
 
 const isPublic = (name: string): boolean => !name.startsWith("_");
+/** An exception that Python keeps has no counterpart as a value of TypeScript. */
+const holdsException = (type: ValueType): boolean =>
+  isList(type) ? holdsException(type.element) : isInstance(type) && type.module.isPrelude;
 const isOptional = (annotation: Annotation): boolean =>
   annotation.kind === "optional" || (annotation.kind === "quoted" && isOptional(annotation.type));
 const elementOf = (annotation: Annotation): Annotation | undefined =>
@@ -109,6 +112,7 @@ class FacadeText {
     for (const name of module.assigned) {
       const variable = module.variable(name);
       if (!variable || !isPublic(name) || changedByFunctions.has(name) || !this.code.isBoundAfterStart(name)) continue;
+      if (holdsException(variable.type)) continue;
       const value = this.outward(variable.type, `${this.entries.variable(name)}()`);
       variables.push(`const $_${name}: ${this.typeText(variable.type, undefined)} = ${value};`);
       this.exports.push(name);
@@ -166,7 +170,8 @@ class FacadeText {
     for (const member of taken)
       if (type.knows(member) || type.method(member))
         refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
-    for (const field of type.fieldNames) if (isPublic(field)) members.push(...this.fieldText(type, field));
+    for (const field of type.fieldNames)
+      if (isPublic(field) && !holdsException(type.field(field)!)) members.push(...this.fieldText(type, field));
     for (const method of type.definition.methods) {
       if (method.name === "__str__" || method.name === "__repr__") continue;
       if (isPublic(method.name)) members.push(this.methodText(name, type.method(method.name)!));

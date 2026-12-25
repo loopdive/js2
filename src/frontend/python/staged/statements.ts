@@ -55,7 +55,8 @@ const CONTROL = {
   },
   return: (run, scope, { value }) => ({ kind: "return", value: value ? evaluate(run, scope, value) : NONE }),
   raise: (run, scope, at) => {
-    const { error } = at;
+    const { error, cause } = at;
+    if (!error || cause) return refuse("only 'raise' with an exception alone is supported", at);
     const [callee, args] = error.kind === "call" ? [error.callee, error.args] : [error, []];
     if (callee.kind !== "name" || args.length > 1) return refuse("only a built-in exception can be raised", at);
     const textFor = callee.name === "KeyError" ? reprOf : textOf;
@@ -95,6 +96,7 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
   },
+  try: (_run, _scope, at) => refuse("'try' in a program without types is not supported", at),
   pass: () => {},
   future: () => {},
   declaration: () => {},

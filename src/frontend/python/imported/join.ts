@@ -90,6 +90,7 @@ function placeholderHome(): CodeHome {
     allocations: new AllocSiteRegistry(),
     firstGlobal: 0,
     exportsFunctions: false,
+    raise: () => {},
     unitId: (ordinal) => placeholderUnit(ordinal + 1),
   };
 }
@@ -128,7 +129,7 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     firstGlobal,
     exportsFunctions: false,
     raise: (builder, name, message) => {
-      const args = [builder.emitStringConst(name), message].map((text) => builder.emitCoerceToExternref(text));
+      const args = [name, message].map((text) => builder.emitCoerceToExternref(text));
       builder.emitCall(irUnitFuncRef(raiser), args, raiser.resultTypes[0] ?? null);
     },
     unitId: (ordinal) => unitId(ordinal + 1),
