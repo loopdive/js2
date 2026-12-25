@@ -66,7 +66,7 @@ const varargsMethods = [];`,
   "lib/timers.js": "exports.later = () => queueMicrotask(() => internalBinding('timers'));",
   "lib/cluster.js": "module.exports = require(`internal/cluster/${process.env.NODE_UNIQUE_ID}`);",
   "lib/punycode.js": "process.binding('deprecated');",
-  "lib/wasi.js": "if (process.version !== undefined) exports.WASI = class {};",
+  "lib/wasi.js": "if (process.title !== undefined) exports.WASI = class {};",
   "lib/util.js": "exports.inspector = () => process.features.inspector;",
   "lib/internal/util/comparisons.js": "",
   "lib/internal/process/warning.js": "",
@@ -76,7 +76,7 @@ const observed = { missingModules: [], conditionalModules: [], unverified: [] };
 
 describe("#8549 modules a test needs", () => {
   it("lists what every load needs in evaluation order, across the files it loads", () => {
-    const { missingModules, conditionalModules, program, sources } = graphOf({
+    const { missingModules, conditionalModules, script, sources } = graphOf({
       "main.js": "const common = require('./common');\nconst fs = require('node:fs');\nconst path = require('path');",
       "common/index.js": "const assert = require('assert');\nmodule.exports = { assert };",
     });
@@ -84,13 +84,14 @@ describe("#8549 modules a test needs", () => {
     expect(conditionalModules).toEqual([]);
     expect(sources.map((file) => basename(file))).toEqual(["main.js", "index.js"]);
     // The Prepared path has no CommonJS loader, so the program is one script that brings one (#8802).
-    expect(Object.keys(program.files)).toEqual([program.entryKey]);
+    const { files, entryKey } = script!.whole();
+    expect(Object.keys(files)).toEqual([entryKey]);
   });
 
   it("compiles the files of an ES module graph as they are", () => {
-    const { program } = graphOf({ "main.js": "import './dep.js';", "dep.js": "export {};" });
-    expect(program.files).toEqual({ "./main.js": "import './dep.js';", "./dep.js": "export {};" });
-    expect(program.entryKey).toBe("./main.js");
+    const { linked } = graphOf({ "main.js": "import './dep.js';", "dep.js": "export {};" });
+    expect(linked!.files).toEqual({ "./main.js": "import './dep.js';", "./dep.js": "export {};" });
+    expect(linked!.entryKey).toBe("./main.js");
   });
 
   it("keeps apart a module only a function, a branch or a try needs, and counts an unknown one", () => {
@@ -135,7 +136,7 @@ describe("#8802 Node modules a test gets", () => {
     expect(graph("require('path');\nrequire('node:util');").missingModules).toEqual([]);
     const lacking = ["process", "node:process", "cluster", "punycode", "wasi", "assert"];
     const { missingModules } = graph(lacking.map((name) => `require('${name}');`).join("\n"));
-    expect(missingModules).toEqual(["process", "cluster", "punycode", "wasi", "assert"]);
+    expect(missingModules).toEqual(["cluster", "punycode", "wasi", "assert"]);
   });
 
   it("gives an ES module graph none, in evaluation order", () => {
@@ -175,14 +176,17 @@ describe("#8549 what a clean finish cannot show", () => {
     ["(0, eval)('Promise.reject(1)');", "from a string"],
     ["new Function('Promise.reject(1)')();", "from a string"],
     ["(() => 1).constructor('Promise.reject(1)')();", "from a string"],
+    ["const F = (() => 1).constructor;\nF('Promise.reject(1)')();", "from a string"],
+    ["new ((() => 1)['constructor'])('Promise.reject(1)');", "from a string"],
+    ["const { constructor: F } = () => 1;", "from a string"],
     ["globalThis['eval']('Promise.reject(1)');", "from a string"],
     ["import './main.js';", "links of ES modules"],
     ["export { x } from './main.js';", "links of ES modules"],
-    ["if (typeof process !== 'undefined') process['exitCode'] = 1;", "names that Node defines"],
-    ["if (typeof globalThis.fetch === 'function') throw 1;", "names that Node defines"],
-    ["if (typeof require === 'function') throw 1;", "names that Node defines"],
-    ["if (this === module.exports) throw 1;", "names that Node defines"],
-    ["export {};\nmodule.exports = 1;", "names that Node defines"],
+    ["if (typeof process !== 'undefined') process['exitCode'] = 1;", "which Node defines"],
+    ["if (typeof globalThis.fetch === 'function') throw 1;", "which Node defines"],
+    ["require.resolve('x');", "which Node defines"],
+    ["if (module.paths) throw 1;", "which Node defines"],
+    ["export {};\nmodule.exports = 1;", "which Node defines"],
   ])("%s", (source, reason) => {
     const { unverified } = graphOf({ "main.js": source });
     expect(unverified.join()).toContain(reason);
@@ -205,6 +209,7 @@ describe("#8549 what a clean finish cannot show", () => {
       "main.js": [
         "module.exports = { fetch: 1 };",
         "exports.a = function () { return this.process; };",
+        "if ([].constructor.name !== 'Array') throw new Error('x');",
         "if (1 + 1 !== 2) throw new Error('x');",
       ].join("\n"),
     });
@@ -279,15 +284,12 @@ describe("#8549 against Node", () => {
       "test/n.js": "if (require('path').sep !== '/') throw new Error('x');",
     });
     expect(exitCode).toBe(0);
-    expect(row).toMatchObject({ status: "pass" });
+    expect([row.status, row.reason]).toEqual(["pass", undefined]);
   });
 
-  it("says so where it cannot read what was thrown", { timeout: 120_000 }, async () => {
+  it("says what was thrown", { timeout: 120_000 }, async () => {
     const { row } = await compare("t.js", { "test/t.js": "throw new Error('named');" });
-    expect(row).toMatchObject({
-      status: "fail",
-      reason: "unknown thrown value: the module exports no exception tag",
-    });
+    expect(row).toMatchObject({ status: "fail", reason: "Error: named" });
   });
 });
 

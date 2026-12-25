@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { consoleLibrary } from "../compiler/console-library.js";
+import { consoleLibrary, consoleLibraryAhead } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -44,7 +44,7 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
-import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
+import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
@@ -586,7 +586,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -647,6 +647,8 @@ function present(
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   // (#8759) No source library joins a program on a compiled one.
   if (!options.allowJs || demanded.compiled) return compileWith(demanded);
+  const ahead = consoleLibraryAhead(analyzedAst);
+  if (ahead) return compileWith({ sources: [...demanded.sources, ahead] });
   try {
     return compileWith(demanded, (sites) => {
       const library = consoleLibrary(sites, analyzedAst);

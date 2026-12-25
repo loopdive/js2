@@ -19,20 +19,32 @@ export function slotTestsOf(
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
-  const tests: SlotTest[] = [];
+  return [...decidedComparisons(condition, holds, defs)].flatMap(([comparison, isTrue]) =>
+    testsOfComparison(comparison, isTrue, defs),
+  );
+}
+
+/** The binary operators whose answers are known where `condition` holds, or where it does not, with their answers. */
+export function decidedComparisons(
+  condition: IrValueId,
+  holds: boolean,
+  defs: ReadonlyMap<IrValueId, IrInstr>,
+): ReadonlyMap<IrInstrBinary, boolean> {
+  const comparisons = new Map<IrInstrBinary, boolean>();
   /** Whether each condition holds that decided this one. It grows while it is walked. */
   const decided = new Map([[condition, holds]]);
   for (const [value, isTrue] of decided) {
     const def = defs.get(value);
     if (def?.kind === "unary" && def.op === "i32.eqz") decided.set(def.rand, !isTrue);
-    else if (def?.kind === "binary") tests.push(...testsOfComparison(def, isTrue, defs));
+    else if (def?.kind === "binary" && def.op === "i32.and" && isTrue) decided.set(def.lhs, true).set(def.rhs, true);
+    else if (def?.kind === "binary") comparisons.set(def, isTrue);
     else if (def?.kind === "if") {
       // `a && b` holds where both do, and `a || b` fails where both do.
       const [skipped, last] = isTrue ? [def.elseValue, def.thenValue] : [def.thenValue, def.elseValue];
       if (skipped === def.cond) decided.set(def.cond, isTrue).set(last, isTrue);
     }
   }
-  return tests;
+  return comparisons;
 }
 
 function testsOfComparison(

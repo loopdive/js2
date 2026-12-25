@@ -13,16 +13,15 @@ import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
   mapArray,
-  mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
-  type IrInstrIf,
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { type Computation, F64, I32, NewValues } from "./new-values.js";
+import { rewriteBuffer } from "./rewriting.js";
 
 /** `functions` are all of a program: what its globals can hold follows from what they write. */
 export function narrowIntegers(functions: readonly IrFunction[]): readonly IrFunction[] {
@@ -48,7 +47,7 @@ class IntegerNarrowing {
   apply(): IrFunction {
     const { fn, values } = this;
     const blocks = mapArray(fn.blocks, (block) => {
-      const instrs = this.rewrite(block.instrs);
+      const instrs = rewriteBuffer(block.instrs, this.rewriteInstr);
       const terminator = renameTerminatorOperands(block.terminator, this.rename);
       return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
     });
@@ -59,14 +58,8 @@ class IntegerNarrowing {
     return { ...fn, blocks, slots, valueCount: this.added.valueCount };
   }
 
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const instr of buffer) this.rewriteInstr(mapNestedBuffers(instr, this.rewrite), out);
-    return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
-  };
-
   /** Rewrites one instruction, whose buffers already are. */
-  private rewriteInstr(instr: IrInstr, out: IrInstr[]): void {
+  private readonly rewriteInstr = (instr: IrInstr, out: IrInstr[]): void => {
     const { values, rename } = this;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
     if (values.isLeftOver(instr)) return;
@@ -90,7 +83,7 @@ class IntegerNarrowing {
     } else {
       out.push(renameDirectOperands(instr, rename));
     }
-  }
+  };
 
   /**
    * `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. (#8934) A truth
@@ -134,19 +127,14 @@ class IntegerNarrowing {
   /** `instr` on the words of its operands. */
   private withWords(instr: IrInstr, out: IrInstr[]): IrInstr {
     if (instr.kind === "if") {
-      const [then, thenValue] = this.armWithWord(instr, instr.then, instr.thenValue);
-      const [otherwise, elseValue] = this.armWithWord(instr, instr.else, instr.elseValue);
+      const [then, otherwise] = [[...instr.then], [...instr.else]];
+      const thenValue = this.wordOf(instr.thenValue, instr, then);
+      const elseValue = this.wordOf(instr.elseValue, instr, otherwise);
       return { ...instr, then, thenValue, else: otherwise, elseValue };
     }
     const converted = mapDirectUses(instr, (value) => this.wordOf(value, instr, out));
     const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
     return op && op !== (instr as IrInstrBinary).op ? ({ ...converted, op } as IrInstrBinary) : converted;
-  }
-
-  private armWithWord(instr: IrInstrIf, arm: readonly IrInstr[], value: IrValueId) {
-    const instrs = [...arm];
-    const word = this.wordOf(value, instr, instrs);
-    return [instrs, word] as const;
   }
 
   /** An operand of `user` as a word. A number that is not computed as one is converted here. */
