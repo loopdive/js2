@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { emitBinary, emitBinaryWithSourceMap, encodeInstr, type SourceMapEntry } from "../src/emit/binary.js";
 import { WasmEncoder } from "../src/emit/encoder.js";
 import { createEmptyModule, type Instr, type SourcePos, type WasmModule } from "../src/ir/types.js";
+import { SOURCE_POS } from "../src/wasm/model/instructions.js";
 
 // Encoder unit fixtures, deliberately separate from genuine Prepared-program coverage.
 const EMPTY = { kind: "empty" } as const;
@@ -136,7 +137,8 @@ interface Occurrence {
   functionIndex: number;
   ordinal: number;
   opcode: number;
-  line: number;
+  /** Absent where code begins that comes from no source. */
+  line?: number;
 }
 function verify(binary: Uint8Array, entries: SourceMapEntry[], occurrences: Occurrence[]): void {
   const decoded = decode(binary);
@@ -144,7 +146,7 @@ function verify(binary: Uint8Array, entries: SourceMapEntry[], occurrences: Occu
     const row = decoded.boundaries.filter((x) => x.functionIndex === functionIndex)[ordinal];
     expect(row, `missing occurrence ${functionIndex}/${ordinal}`).toBeDefined();
     expect(row!.opcode).toBe(opcode);
-    return { wasmOffset: row!.offset, sourcePos: pos(line) };
+    return { wasmOffset: row!.offset, sourcePos: line === undefined ? undefined : pos(line) };
   });
   expect(entries).toEqual(expected);
 }
@@ -178,26 +180,27 @@ const nested = (): WasmModule =>
       {
         op: "block",
         blockType: EMPTY,
-        sourcePos: pos(1),
+        [SOURCE_POS]: pos(1),
         body: [
-          { op: "loop", blockType: EMPTY, body: [{ op: "nop", sourcePos: pos(2) }] },
+          { op: "loop", blockType: EMPTY, body: [{ op: "nop", [SOURCE_POS]: pos(2) }] },
           { op: "i32.const", value: 1 },
           {
             op: "if",
             blockType: EMPTY,
-            sourcePos: pos(3),
-            then: [{ op: "nop", sourcePos: pos(4) }],
-            else: [{ op: "nop", sourcePos: pos(5) }],
+            [SOURCE_POS]: pos(3),
+            then: [{ op: "nop", [SOURCE_POS]: pos(4) }],
+            else: [{ op: "nop", [SOURCE_POS]: pos(5) }],
           },
         ],
       },
-      { op: "i32.const", value: 23, sourcePos: pos(6) },
+      { op: "i32.const", value: 23, [SOURCE_POS]: pos(6) },
     ],
     true,
   );
 const nestedOccurrences: Occurrence[] = [
   { functionIndex: 0, ordinal: 0, opcode: 2, line: 1 },
   { functionIndex: 0, ordinal: 2, opcode: 1, line: 2 },
+  { functionIndex: 0, ordinal: 4, opcode: 0x41, line: 1 },
   { functionIndex: 0, ordinal: 5, opcode: 4, line: 3 },
   { functionIndex: 0, ordinal: 6, opcode: 1, line: 4 },
   { functionIndex: 0, ordinal: 8, opcode: 1, line: 5 },
@@ -209,29 +212,32 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
     mapped(nested(), nestedOccurrences, 23);
   });
   it("records shared object and shared array occurrences independently in two functions", () => {
-    const shared: Instr[] = [{ op: "nop", sourcePos: pos(7) }];
+    const shared: Instr[] = [{ op: "nop", [SOURCE_POS]: pos(7) }];
     const body: Instr[] = [
       { op: "block", blockType: EMPTY, body: shared },
       { op: "block", blockType: EMPTY, body: shared },
     ];
     const mod = moduleWith(body);
     mod.functions.push({ name: "second", typeIdx: 0, locals: [], body, exported: false });
-    const occurrences = [0, 1].flatMap((functionIndex) => [
+    // The blocks come from no source, so the second one and the second function end what line 7 covers.
+    const occurrences: Occurrence[] = [0, 1].flatMap((functionIndex) => [
+      ...(functionIndex ? [{ functionIndex, ordinal: 0, opcode: 2 }] : []),
       { functionIndex, ordinal: 1, opcode: 1, line: 7 },
+      { functionIndex, ordinal: 3, opcode: 2 },
       { functionIndex, ordinal: 4, opcode: 1, line: 7 },
     ]);
     const before = shared[0];
     mapped(mod, occurrences, undefined);
     expect(mod.functions[0]!.body).toBe(mod.functions[1]!.body);
     expect(shared[0]).toBe(before);
-    expect(before!.sourcePos).toEqual(pos(7));
+    expect(before![SOURCE_POS]).toEqual(pos(7));
   });
   it("adjusts multi-byte body/code lengths and local groups exactly once, across functions", () => {
     const body: Instr[] = Array.from({ length: 130 }, () => ({ op: "nop" }));
     body.push({
       op: "block",
       blockType: EMPTY,
-      body: [{ op: "local.get", index: 129, sourcePos: pos(8) }, { op: "drop" }],
+      body: [{ op: "local.get", index: 129, [SOURCE_POS]: pos(8) }, { op: "drop" }],
     });
     const mod = moduleWith(body);
     mod.functions[0]!.locals = [
@@ -242,7 +248,7 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
       name: "second",
       typeIdx: 0,
       locals: [],
-      body: [{ op: "nop", sourcePos: pos(9) }],
+      body: [{ op: "nop", [SOURCE_POS]: pos(9) }],
       exported: false,
     });
     const ordinary = emitBinary(mod);
@@ -265,10 +271,10 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
         op: "block",
         blockType: EMPTY,
         body: [
-          { op: "f64.const", value: 123.5, sourcePos: pos(10) },
-          { op: "i32.trunc_sat_f64_s", sourcePos: pos(11) },
+          { op: "f64.const", value: 123.5, [SOURCE_POS]: pos(10) },
+          { op: "i32.trunc_sat_f64_s", [SOURCE_POS]: pos(11) },
           { op: "drop" },
-          { op: "i32.const", value: 16384, sourcePos: pos(12) },
+          { op: "i32.const", value: 16384, [SOURCE_POS]: pos(12) },
           { op: "drop" },
         ],
       },
@@ -288,10 +294,10 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
       {
         op: "try",
         blockType: EMPTY,
-        sourcePos: pos(13),
-        body: [{ op: "nop", sourcePos: pos(14) }],
-        catches: [{ tagIdx: 0, body: [{ op: "nop", sourcePos: pos(15) }] }],
-        catchAll: [{ op: "nop", sourcePos: pos(16) }],
+        [SOURCE_POS]: pos(13),
+        body: [{ op: "nop", [SOURCE_POS]: pos(14) }],
+        catches: [{ tagIdx: 0, body: [{ op: "nop", [SOURCE_POS]: pos(15) }] }],
+        catchAll: [{ op: "nop", [SOURCE_POS]: pos(16) }],
       },
     ]);
     mod.tags.push({ name: "exception", typeIdx: 0 });
@@ -321,7 +327,7 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
             op: "try_table",
             blockType: EMPTY,
             catches: [{ kind: "catch_all", depth: 0 }],
-            body: [{ op: "nop", sourcePos: pos(17) }],
+            body: [{ op: "nop", [SOURCE_POS]: pos(17) }],
           },
         ],
       },
@@ -352,7 +358,7 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
       else if (instr.op === "throw") instr.tagIdx = 0;
       expect(emitBinaryWithSourceMap(mod).binary).toEqual(emitBinary(mod));
       mapped(
-        moduleWith([{ op: "nop", sourcePos: pos(18) }]),
+        moduleWith([{ op: "nop", [SOURCE_POS]: pos(18) }]),
         [{ functionIndex: 0, ordinal: 0, opcode: 1, line: 18 }],
         undefined,
       );
@@ -364,7 +370,7 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
     const emit = map ? emitBinaryWithSourceMap : emitBinary;
     expect(() => emit(moduleWith(body))).toThrow(/cyclic instruction-array graph/);
     mapped(
-      moduleWith([{ op: "nop", sourcePos: pos(19) }]),
+      moduleWith([{ op: "nop", [SOURCE_POS]: pos(19) }]),
       [{ functionIndex: 0, ordinal: 0, opcode: 1, line: 19 }],
       undefined,
     );
@@ -374,7 +380,7 @@ describe("recursive source-map instruction offsets (encoder unit contract)", () 
     const boundaries = decode(binary).boundaries;
     const valid: SourceMapEntry[] = nestedOccurrences.map((o) => ({
       wasmOffset: boundaries.filter((b) => b.functionIndex === o.functionIndex)[o.ordinal]!.offset,
-      sourcePos: pos(o.line),
+      sourcePos: pos(o.line!),
     }));
     verify(binary, valid, nestedOccurrences);
     const corrupted = valid.map((e) => ({ ...e }));

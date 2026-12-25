@@ -209,16 +209,22 @@ export type IrConst =
 // An IrInstr defines zero or one SSA values (`result`). Multi-result support
 // (for destructuring / tuple returns) is deferred to Phase 2.
 //
-// `site` carries source-location info for diagnostics and source maps. It's
-// kept minimal — line/column — and is optional so Phase 1 builders can omit
-// it without the verifier complaining.
+// `site` carries source-location info for diagnostics and source maps: the
+// file, the line from 1 and the column from 0. It is optional so Phase 1
+// builders can omit it without the verifier complaining.
 
 export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly origin?: never }
-  | { readonly line: number; readonly column: number; readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }> }
+  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
+  | {
+      readonly line: number;
+      readonly column: number;
+      readonly file?: never;
+      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
+    }
   | {
       readonly line?: never;
       readonly column?: never;
+      readonly file?: never;
       readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
     };
 

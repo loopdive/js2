@@ -112,6 +112,7 @@ import {
 import { STRING_ARRAY_SHARED_METHODS } from "./array-slice-native.js"; // (#6683)
 import { nestedCapturesForCallee } from "./nested-function-name-scope.js"; // (#6877)
 import { readEnv } from "../env.js";
+import { templateTexts } from "../shared/template-texts.js";
 
 /**
  * (#2176) Type of a value expression for stringification decisions, preferring
@@ -897,20 +898,6 @@ function isStringRawTag(tag: ts.Expression): boolean {
   );
 }
 
-/**
- * Template TRV normalizes CR and CRLF line terminators to LF, including in
- * the raw strings array. TypeScript's `rawText` keeps the source spelling so
- * preserve escape spelling but apply that line-terminator normalization here.
- */
-function normalizeTemplateRawText(rawText: string): string {
-  return rawText.replace(/\r\n?/g, "\n");
-}
-
-/** TypeScript records invalid tagged-template escapes in TokenFlags bit 11. */
-function templateHasInvalidEscape(node: ts.TemplateLiteralLikeNode): boolean {
-  return (((node as unknown as { templateFlags?: number }).templateFlags ?? 0) & (1 << 11)) !== 0;
-}
-
 function pushTemplateStringElem(
   ctx: CodegenContext,
   fctx: FunctionContext,
@@ -1051,25 +1038,7 @@ export function compileTaggedTemplateExpression(
   expr: ts.TaggedTemplateExpression,
 ): ValType | null | typeof VOID_RESULT {
   // Extract string parts (cooked + raw) and substitution expressions from the template
-  const stringParts: (string | undefined)[] = [];
-  const rawParts: string[] = [];
-  const substitutions: ts.Expression[] = [];
-
-  if (ts.isNoSubstitutionTemplateLiteral(expr.template)) {
-    // tag`just a string` — one string part, no substitutions
-    stringParts.push(templateHasInvalidEscape(expr.template) ? undefined : expr.template.text);
-    rawParts.push(normalizeTemplateRawText((expr.template as any).rawText ?? expr.template.text));
-  } else {
-    // TemplateExpression: head + spans
-    const tmpl = expr.template as ts.TemplateExpression;
-    stringParts.push(templateHasInvalidEscape(tmpl.head) ? undefined : tmpl.head.text);
-    rawParts.push(normalizeTemplateRawText((tmpl.head as any).rawText ?? tmpl.head.text));
-    for (const span of tmpl.templateSpans) {
-      substitutions.push(span.expression);
-      stringParts.push(templateHasInvalidEscape(span.literal) ? undefined : span.literal.text);
-      rawParts.push(normalizeTemplateRawText((span.literal as any).rawText ?? span.literal.text));
-    }
-  }
+  const { cooked: stringParts, raw: rawParts, substitutions } = templateTexts(expr.template);
 
   // Build the strings array as a WasmGC template vec (vec + raw field)
   // Per spec, template objects are cached per call site — the same source location

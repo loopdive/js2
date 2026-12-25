@@ -52,8 +52,10 @@ export const UNSPELLED = {
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
+/** Of all names, few start like a number, `NaN` and `Infinity` among them. */
+const STARTS_AS_NUMBER = /^[-0-9IN]/;
 /** The name of a property that a number spells. */
-export const isIndexName = (name: string): boolean => String(Number(name)) === name;
+export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>

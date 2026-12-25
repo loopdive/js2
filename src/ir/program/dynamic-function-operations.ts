@@ -188,7 +188,7 @@ export const callWithVector =
   (fn, object, answer) =>
     callWithList(fn, object)(vector)(answer);
 
-const notConstructor = (b: Builders, instr: IrInstr) =>
+export const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
 
 /** `then` where `value` is a function value, else `otherwise` (without a dispatcher where it holds none). */

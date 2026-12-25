@@ -26,7 +26,6 @@ import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js
 import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
-import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -45,7 +44,7 @@ import type {
 import { assertPreparedSourceMap } from "../program/validation.js";
 import { PositionMap } from "../../position-map.js";
 import { buildIrPlanningIdentityContext, type IrPlanningDiagnosticOwner } from "../planning-identity.js";
-import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
+import { buildIrProgramCallableBindingGraph, entryExportedUnits } from "./program-callable-bindings.js";
 import type { IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
 import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
@@ -79,6 +78,7 @@ import {
   isFunctionDeclarationValue,
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
+import { templateHomes } from "../arrays/template-homes.js";
 import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -1331,21 +1331,6 @@ function sourceInventoryOptions(
   };
 }
 
-/** The units the program's entry exports, by a re-export's target or by a binding of its own. */
-function entryExportedUnits(
-  { terminalUnits }: IrUnitInventory,
-  callables: readonly IrProgramCallableBindingRecord[],
-  { sourceId, exports }: IrModuleInitPlan,
-): ReadonlySet<IrUnitId> {
-  const bindings = new Set(exports.flatMap(({ targetBindingId }) => targetBindingId ?? []));
-  return new Set([
-    ...callables.flatMap((record) =>
-      record.sourceId === sourceId && record.kind === "export-alias" ? record.targetUnitId : [],
-    ),
-    ...terminalUnits.flatMap(({ id }) => (bindings.has(irUnitCallableBindingId(id)) ? id : [])),
-  ]);
-}
-
 /** (#8855) Prepares the program again without the initializers its facts found to have no work. */
 export function prepareIrProgramSources(
   input: IrProgramSourceInput,
@@ -1356,6 +1341,12 @@ export function prepareIrProgramSources(
     if (result.kind !== "idle-initializers") return result;
     for (const source of result.sources) uninitialized.add(source);
   }
+}
+
+type PreparedGlobal = IrProgramSourcePreparation["globals"][number];
+
+function addGlobals(globalById: Map<string, PreparedGlobal>, added: readonly PreparedGlobal[]): void {
+  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
 }
 
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
@@ -1395,7 +1386,7 @@ function prepareInitializedSources(
   const allocations = new AllocSiteRegistry();
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
-  const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
+  const globalById = new Map<string, PreparedGlobal>();
   const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
@@ -1455,7 +1446,7 @@ function prepareInitializedSources(
       },
       identity,
     );
-    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, templateSites } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     const undefinedStores = prepareSourceGlobals(
@@ -1494,6 +1485,7 @@ function prepareInitializedSources(
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
+          templateSites: templateSites.filter((site) => site.getSourceFile() === sourceFile),
         }),
       );
     }
@@ -1504,8 +1496,7 @@ function prepareInitializedSources(
       sourceMapProjector && new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
-    const entryPlan = startup.find((plan) => plan.sourceId === entryId)!;
-    const exportedUnits = entryExportedUnits(inventory, callGraph.records, entryPlan);
+    const exportedUnits = entryExportedUnits(inventory, callGraph.records, startup, entryId);
     if (nativeDelay)
       prepareNativePromiseDelaySourcePlans(input.checker, sourceFiles, inventory, identity, delayPlans, diagnostic);
     const nativeFamily = nativeAsyncFamily
@@ -1532,7 +1523,6 @@ function prepareInitializedSources(
       diagnostic,
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
-    const functionValues = values.filter(isFunctionDeclarationValue);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
@@ -1541,8 +1531,8 @@ function prepareInitializedSources(
       dynamicContracts,
       globalByDeclaration,
     );
-    for (const global of blockFunctionHomes?.globals ?? [])
-      globalById.set(global.binding.globalRef.binding.bindingId, global);
+    const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
+    addGlobals(globalById, [...(blockFunctionHomes?.globals ?? []), ...templates.values()]);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
@@ -1583,8 +1573,9 @@ function prepareInitializedSources(
       exportedUnits,
       closureInvocations,
       closureCallableParameters,
-      functionValues,
+      functionValues: values.filter(isFunctionDeclarationValue),
       blockFunctionHomes,
+      templateHomes: templates,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
       nativeFamily,

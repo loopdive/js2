@@ -80,6 +80,7 @@ export function mayIntroduceGlobal(name: ts.Identifier): boolean {
   if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return false;
   if (ts.isFunctionDeclaration(declaration))
     return !annexBBlockFunctions(name.getSourceFile()).some((fn) => fn.declaration === declaration && !fn.writesVar);
+  if (ts.isClassDeclaration(declaration)) return ts.isSourceFile(declaration.parent);
   let binding: ts.Node = declaration;
   while (ts.isBindingElement(binding) || ts.isArrayBindingPattern(binding) || ts.isObjectBindingPattern(binding))
     binding = binding.parent;
