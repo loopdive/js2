@@ -7,15 +7,15 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { constantArgumentOf } from "./dynamic-member-access.js";
 import { POSITION, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall } from "./dynamic-realm-calls.js";
-import { methodAbort } from "./dynamic-regexp-test.js";
 import { type Arm, I32 } from "./dynamic-value-chains.js";
 import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
 import { substitution } from "./get-substitution.js";
 import { appendText, emptyText } from "./slot-instrs.js";
-import { argumentText, holdsLiteral, substringText } from "./string-operands.js";
+import { argumentString, argumentText, holdsLiteral, substringText } from "./string-operands.js";
 import { positions, stringLength } from "./string-positions.js";
 
 /** ToString(this) and ToString(searchValue), each as a native string and as the carrier the realm's callables take. */
@@ -27,22 +27,15 @@ interface Search {
   readonly instrs: readonly IrInstr[];
 }
 
-/** {@link replaceFirst}'s replacement at the i32 `position`: a native string handed to `insert`, or an abort. */
-type FirstReplacement = (position: IrValueId, insert: (text: IrValueId) => Arm) => Arm;
+/** The replacement of the match at the i32 `position`, into the native string `text`. */
+type Replacement = (position: IrValueId, text: IrValueId) => IrInstr[];
 
-/** {@link replaceEvery}'s replacement of the match at the i32 `position`, into the native string `text`. */
-type EveryReplacement = (position: IrValueId, text: IrValueId) => IrInstr[];
-
-/**
- * The string with its first occurrence of the search string replaced. A string search has no captures, so a template
- * without `$` is its own substitution; one with `$` (`$&`, `$$`, ...) is the run-time abort.
- */
+/** The string with its first occurrence of the search string replaced. */
 export function replaceFirst(b: ObjectStaticBuilders, call: BuiltinCall, method: string, result: IrValueId): IrInstr[] {
   const { instr } = call;
-  const unsupported = methodAbort(b, instr, method);
   const search = searchOf(b, call);
   const splice =
-    (replacement: FirstReplacement): Arm =>
+    (replacement: Replacement): Arm =>
     (r) => {
       const body: IrInstr[] = [];
       const p = positions(b.fresh, body);
@@ -50,64 +43,33 @@ export function replaceFirst(b: ObjectStaticBuilders, call: BuiltinCall, method:
       const position = b.fresh();
       body.push(realmCall("js.object.string-index-of", [search.subject, search.needle, zero], position));
       const found = p.below(p.constant(-1), position);
-      const insert =
-        (inserted: IrValueId): Arm =>
-        (s) => {
-          const halves: IrInstr[] = [];
-          const q = positions(b.fresh, halves);
-          const [end, length] = [q.add(position, q.length(search.needleText)), q.length(search.text)];
-          const [before, after, beforeText, afterText, head, joined] = Array.from({ length: 6 }, b.fresh);
-          return [
-            ...halves,
-            realmCall("js.object.string-substring", [search.subject, zero, position], before),
-            realmCall("js.object.string-substring", [search.subject, end, length], after),
-            b.intrinsic(instr, "js.value.as_string", [before], beforeText),
-            b.intrinsic(instr, "js.value.as_string", [after], afterText),
-            b.concat(beforeText, inserted, head),
-            b.concat(head, afterText, joined),
-            carried(joined, s),
-          ];
-        };
-      return [...body, b.branch(found, replacement(position, insert), (s) => [carried(search.text, s)], r, CARRIER)];
+      const replaced: Arm = (s) => {
+        const halves: IrInstr[] = [];
+        const q = positions(b.fresh, halves);
+        const [end, length] = [q.add(position, q.length(search.needleText)), q.length(search.text)];
+        const [before, after, beforeText, afterText, inserted, head, joined] = Array.from({ length: 7 }, b.fresh);
+        return [
+          ...replacement(position, inserted),
+          ...halves,
+          realmCall("js.object.string-substring", [search.subject, zero, position], before),
+          realmCall("js.object.string-substring", [search.subject, end, length], after),
+          b.intrinsic(instr, "js.value.as_string", [before], beforeText),
+          b.intrinsic(instr, "js.value.as_string", [after], afterText),
+          b.concat(beforeText, inserted, head),
+          b.concat(head, afterText, joined),
+          carried(joined, s),
+        ];
+      };
+      return [...body, b.branch(found, replaced, (s) => [carried(search.text, s)], r, CARRIER)];
     };
-  const templated: Arm = (r) => {
-    const { text, special, instrs } = templateOf(b, call);
-    const refused = unsupported("with a string search and a replacement template that holds '$'");
-    const substitute: FirstReplacement = (_, insert) => (s) => [b.branch(special, refused, insert(text), s, CARRIER)];
-    return [...instrs, ...splice(substitute)(r)];
-  };
-  const functional = (callback: IrValueId): Arm =>
-    splice((position, insert) => (s) => {
-      const answer = b.fresh();
-      return [...calledAnswer(b, instr, method, callback, search)(position, answer), ...insert(answer)(s)];
-    });
-  return [...search.instrs, ...byReplacement(b, call, functional, templated, result)];
+  return [...search.instrs, ...byReplacement(b, call, method, search, splice, result)];
 }
 
 /** The string with every occurrence of the search string replaced; an empty one occurs at every position. */
 export function replaceEvery(b: ObjectStaticBuilders, call: BuiltinCall, method: string, result: IrValueId): IrInstr[] {
-  const { instr } = call;
   const search = searchOf(b, call);
-  const templated: Arm = (r) => {
-    const { template, special, instrs } = templateOf(b, call);
-    const expanded =
-      (position: IrValueId): Arm =>
-      (text) => {
-        const length = b.fresh();
-        const body: IrInstr[] = [stringLength(search.text, length)];
-        const at = positions(b.fresh, body).asNumber(position);
-        const match = { subject: search.subject, length, matched: search.needleText, position: at };
-        return [...body, ...substitution(b, instr, template, match, text)];
-      };
-    const itself: Arm = (text) => [b.intrinsic(instr, "js.value.as_string", [template], text)];
-    const substitute: EveryReplacement = (position, text) => [
-      b.branch(special, expanded(position), itself, text, STRING),
-    ];
-    return [...instrs, ...everyMatch(b, instr, search, substitute)(r)];
-  };
-  const functional = (callback: IrValueId): Arm =>
-    everyMatch(b, instr, search, calledAnswer(b, instr, method, callback, search));
-  return [...search.instrs, ...byReplacement(b, call, functional, templated, result)];
+  const replace = (replacement: Replacement): Arm => everyMatch(b, call.instr, search, replacement);
+  return [...search.instrs, ...byReplacement(b, call, method, search, replace, result)];
 }
 
 /**
@@ -116,7 +78,7 @@ export function replaceEvery(b: ObjectStaticBuilders, call: BuiltinCall, method:
  * string's end finds nothing.
  */
 const everyMatch =
-  (b: ObjectStaticBuilders, instr: IrInstr, search: Search, replacement: EveryReplacement): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, search: Search, replacement: Replacement): Arm =>
   (result) => {
     const output = b.slot("replaceAll result", VALUE);
     const [end, next] = [b.slot("replaceAll last end", POSITION), b.slot("replaceAll next search", POSITION)];
@@ -171,17 +133,37 @@ function searchOf(b: ObjectStaticBuilders, { instr, receiver, args }: BuiltinCal
   return { text, subject, needleText, needle, instrs };
 }
 
-/** ToString(replaceValue) as the native string `text` and the carrier `template`, and whether it holds `$`. */
-function templateOf(b: ObjectStaticBuilders, { instr, args }: BuiltinCall) {
-  const [text, template] = [b.fresh(), b.fresh()];
-  const instrs = [...argumentText(b, instr, args[1], text), carried(text, template)];
+/**
+ * The replacement a string `replaceValue` gives, and the steps before it: GetSubstitution of ToString(replaceValue) for
+ * a match without captures, which is the template itself where it holds no `$`.
+ */
+function templateReplacement(
+  b: ObjectStaticBuilders,
+  { instr, args: [, replaceValue] }: BuiltinCall,
+  search: Search,
+): { readonly instrs: IrInstr[]; readonly replacement: Replacement } {
+  const template = b.fresh();
+  const instrs = argumentString(b, instr, replaceValue, template);
+  const expanded: Replacement = (position, text) => {
+    const length = b.fresh();
+    const body: IrInstr[] = [stringLength(search.text, length)];
+    const at = positions(b.fresh, body).asNumber(position);
+    const match = { subject: search.subject, length, matched: search.needleText, position: at };
+    return [...body, ...substitution(b, instr, template, match, text)];
+  };
+  const itself: Arm = (text) => [b.intrinsic(instr, "js.value.as_string", [template], text)];
+  const known = replaceValue === undefined ? "undefined" : constantArgumentOf(b.definitions, replaceValue);
+  if (known !== undefined) return { instrs, replacement: known.includes("$") ? expanded : (_, text) => itself(text) };
   const special = holdsLiteral(b, instrs, template, "$");
-  return { text, template, special, instrs };
+  return {
+    instrs,
+    replacement: (position, text) => [b.branch(special, (r) => expanded(position, r), itself, text, STRING)],
+  };
 }
 
 /** ToString(Call(`callback`, undefined, « searchString, 𝔽(position), string »)). */
 const calledAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr, method: string, callback: IrValueId, search: Search): EveryReplacement =>
+  (b: ObjectStaticBuilders, instr: IrInstr, method: string, callback: IrValueId, search: Search): Replacement =>
   (position, text) => {
     const body: IrInstr[] = [];
     const number = positions(b.fresh, body).asNumber(position);
@@ -195,17 +177,26 @@ const calledAnswer =
     ];
   };
 
-/** `functional` where the call's replacement is a function, else `templated`. */
+/** `replace` with what the call's replacement gives: a function's answers, else its template's text. */
 function byReplacement(
   b: ObjectStaticBuilders,
-  { instr, args: [, replacement] }: BuiltinCall,
-  functional: (callback: IrValueId) => Arm,
-  templated: Arm,
+  call: BuiltinCall,
+  method: string,
+  search: Search,
+  replace: (replacement: Replacement) => Arm,
   result: IrValueId,
 ): IrInstr[] {
-  if (replacement === undefined) return templated(result);
-  const callable = b.callable(instr, replacement);
-  return callable.known === false
-    ? templated(result)
-    : [...callable.instrs, b.branch(callable.cond, functional(replacement), templated, result, CARRIER)];
+  const {
+    instr,
+    args: [, replaceValue],
+  } = call;
+  const templated: Arm = (r) => {
+    const { instrs, replacement } = templateReplacement(b, call, search);
+    return [...instrs, ...replace(replacement)(r)];
+  };
+  if (replaceValue === undefined) return templated(result);
+  const callable = b.callable(instr, replaceValue);
+  if (callable.known === false) return templated(result);
+  const functional = replace(calledAnswer(b, instr, method, replaceValue, search));
+  return [...callable.instrs, b.branch(callable.cond, functional, templated, result, CARRIER)];
 }
