@@ -8,13 +8,26 @@ let waitedUntil = 0;
 const now = () => Math.max(waitedUntil, requireBuiltin("internal/perf/utils").now());
 
 const immediateInfo = new Uint32Array(3);
+/** What holds the stores of every `AsyncLocalStorage`, where the program has any. */
+const contextFrame = () => requireBuiltin.library.loadedBindings.async_context_frame?.exports;
+/** Enters the program with `part`, which finds the stores that `frame` holds; what comes after it finds none. */
+function enterIn(frame, part) {
+  requireBuiltin.library.enter(() => {
+    contextFrame()?.setContinuationPreservedEmbedderData(frame);
+    try {
+      part();
+    } finally {
+      contextFrame()?.setContinuationPreservedEmbedderData(undefined);
+    }
+  });
+}
+
 let callbacks;
 /** Calls Node's function `name` as an entry into the program; it goes on with the next callback after one that throws. */
 function enter(name, settle) {
   const { runNextTicks } = requireBuiltin("internal/process/task_queues").setupTaskQueue();
   callbacks ??= requireBuiltin("internal/timers").getTimerCallbacks(runNextTicks);
-  const { library } = requireBuiltin;
-  library.enter(() => library.runThrough(() => settle(callbacks[name](now()))));
+  enterIn(undefined, () => requireBuiltin.library.runThrough(() => settle(callbacks[name](now()))));
 }
 
 let timer;
@@ -49,7 +62,7 @@ const isImmediateAwaited = () => immediateInfo[requireBuiltin("internal/timers")
 function runImmediates() {
   immediate = undefined;
   // One at a time, as the program waits for the rest of them; those that come meanwhile have their turn later.
-  for (let count = completions.length; count > 0; count--) requireBuiltin.library.enter(...completions.shift());
+  for (let count = completions.length; count > 0; count--) enterIn(...completions.shift());
   // Those the program does not wait for run too while it waits for something else.
   if (!isKept() && !isImmediateAwaited()) return;
   enter("processImmediate", () => {
@@ -59,13 +72,12 @@ function runImmediates() {
 
 /** Calls `completion` as an entry into the program, once the current one and its queues have ended. */
 function completeIn(frame, completion) {
-  completions.push([completion, frame]);
+  completions.push([frame, completion]);
   awaitImmediates();
 }
 /** `complete` for an operation or a handle that begins now: with the stores that every `AsyncLocalStorage` has now. */
 function completer() {
-  const { async_context_frame } = requireBuiltin.library.loadedBindings;
-  const frame = async_context_frame?.exports.getContinuationPreservedEmbedderData();
+  const frame = contextFrame()?.getContinuationPreservedEmbedderData();
   return (completion) => completeIn(frame, completion);
 }
 
@@ -89,7 +101,7 @@ Object.assign(module.exports, {
     if (isKept() !== wasKept) wait();
   },
   /** A timer that is none of the program's; `callback` runs as an entry into it. */
-  setSystemTimer: (callback, milliseconds) => setTimeout(() => requireBuiltin.library.enter(callback), milliseconds),
+  setSystemTimer: (callback, milliseconds) => setTimeout(() => enterIn(undefined, callback), milliseconds),
   clearSystemTimer: clearTimeout,
   scheduleTimer(milliseconds) {
     expiry = now() + milliseconds;
