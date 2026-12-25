@@ -24,7 +24,6 @@ export function calleeIsUnshadowedGlobal(
   callee = site.expression,
 ): boolean {
   return (
-    !(ts.isCallExpression(site) && site.questionDotToken) &&
     ts.isIdentifier(callee) &&
     callee.text === name &&
     !resolvesToSourceBinding(callee) &&

@@ -57,19 +57,28 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   return edits;
 }
 
-/** The expression in place of `call`, one of the global `eval` or of a value that may be it (`isHeld`). */
+/** Where an indirect text would find the instance or the class as its `this` (#9208 gives it the script's). */
+const inFieldInitializer = (call: ts.CallExpression): boolean =>
+  ts.findAncestor(call, ts.isPropertyDeclaration) !== undefined;
+
+/**
+ * The expression in place of `call`, one of the global `eval` or of a value that may be it (`isHeld`).
+ * An optional call stays where `eval` may be gone: its chain would end there, which no expression in its place does.
+ */
 function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewrite): string | undefined {
   const { facts } = rewrite;
   const callee = globalEvalCallee(call);
   if (!isHeld && !(callee && calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier))) return undefined;
   if (callee && !facts.isBuiltin(callee.evalIdentifier)) return undefined;
+  if (call.questionDotToken && (facts.mayReplaceEval || inFieldInitializer(call))) return undefined;
   const [source, ...ignored] = call.arguments;
   if (!constantTexts(ignored)) return undefined;
   if (!source) return "void 0";
   const run = (constant: string, kind: TextKind): string | undefined => {
     const text = withOwnEvals(constant, facts.mayReplaceEval, false);
     const site = evalTextSite(call, callee?.direct === true, text);
-    if (site && isHeld && rejectsEvalSite(call, site)) return `(0, eval)(${JSON.stringify(text)})`;
+    if (site && (isHeld || call.questionDotToken) && rejectsEvalSite(call, site))
+      return `(0, eval)(${JSON.stringify(text)})`;
     return site && inlinedText(call, site, rewrite, kind);
   };
   const held = constantStringValue(source, (name) => heldText(name, call));
