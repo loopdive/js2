@@ -28,7 +28,7 @@ With #8873 a program that names `Intl` gets all constructors but `Segmenter`, wi
 | --- | --- |
 | `Segmenter` | 79 |
 | Other languages (de, es, ja, ko, pl, pt, zh-Hant, en-IN and single others) | 60 |
-| `getCalendars`, `getWeekInfo` and the other methods of `Locale` | 40 |
+| `getCalendars`, `getWeekInfo` and the other methods of `Locale` (#9517) | 40 |
 | Calendars other than `gregory` | 20 |
 | Temporal objects in `DateTimeFormat` and `DurationFormat` | 65 |
 
@@ -41,7 +41,7 @@ And without a file of their own: `toLocaleString`, `localeCompare` and `toLocale
 2. **Languages.** `third_party/formatjs/import-data.mjs` takes them already. A program gets the languages whose tags its source spells, English
    always, and more by an option of the compiler. The patterns of dates are 300 KB for a language: pack them first.
 3. **`Segmenter`** on packed tables of the Unicode properties, beside `src/stdlib/intl`. FormatJS builds large regular expressions instead.
-4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles.
+4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles: done with #9517.
 5. **Agreement** of `Number.prototype.toLocaleString` and the others: they call the library where the program has it.
 
 6. **Two differences to node in `DateTimeFormat`**, allowed by ECMA-402 but unexpected: `formatRange` with `{ month: "long", day: "numeric" }`
