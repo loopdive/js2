@@ -33,6 +33,7 @@
 // This file does NOT fix any compiler bug — pure tooling, same acceptance
 // bar as the acorn/marked/clsx harnesses.
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

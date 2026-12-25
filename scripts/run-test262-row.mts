@@ -20,6 +20,7 @@
  * Requires network access to raw.githubusercontent.com. Pass --sha <sha> to
  * pin a different revision (defaults to the submodule commit recorded below).
  */
+import "./lib/direct-path.mjs";
 import { compile } from "../src/index.js";
 import { parseMeta, wrapTest } from "../tests/test262-runner.js";
 
