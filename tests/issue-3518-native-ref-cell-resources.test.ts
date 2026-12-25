@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { declaredTypesKey } from "../src/backend/wasmgc/resources/native-resource-declarations.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
@@ -127,7 +128,7 @@ describe("issued scalar mutable-cell ownership", () => {
     expect(plan.gaps).toEqual([]);
     expect(plan.refCellAllocations).toHaveLength(expected.length);
     plan.refCellAllocations.forEach((row, index) => {
-      const occurrence = plan.demands.occurrences[row.occurrence]!,
+      const occurrence = occurrenceAt(plan.demands, row.occurrence)!,
         region = plan.demands.buffers[occurrence.bufferIndex]!;
       expect(occurrence.instruction).toBe(expected[index]!.instruction);
       expect(region.view).toBe(expected[index]!.view);

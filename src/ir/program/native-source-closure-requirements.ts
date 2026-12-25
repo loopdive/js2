@@ -10,6 +10,7 @@ import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import {
+  occurrenceEntries,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueDemands,
@@ -151,10 +152,8 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
     }
   }
   const index = indexNativeStringValueOwners(demands);
-  for (const [position, occurrence] of demands.occurrences.entries()) {
-    const buffer = demands.buffers[occurrence.bufferIndex];
-    if (!buffer || buffer.instructions[occurrence.instructionIndex] !== occurrence.instruction)
-      invalid("detached occurrence coordinate");
+  for (const [position, occurrence] of occurrenceEntries(demands)) {
+    const buffer = demands.buffers[occurrence.bufferIndex]!;
     const instruction = occurrence.instruction;
     if (instruction.resultType) type(instruction.resultType, buffer.ownerUnitId);
     if (instruction.kind !== "closure.new") continue;
@@ -216,6 +215,16 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   };
 }
 
+/** Whether the projection calls the closure dispatcher. */
+function invokesClosure(demands: NativeStringValueDemands): boolean {
+  for (const [, { bufferIndex, instruction }] of occurrenceEntries(demands)) {
+    if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") continue;
+    const { binding } = instruction.target;
+    if (binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined) return true;
+  }
+  return false;
+}
+
 /**
  * Derived once from the prepared program and frozen whole: the demands borrow the frozen program, and the derived
  * rows are frozen in place here, so no later step can make the requirements disagree with the program they came
@@ -229,12 +238,7 @@ export function planNativeSourceClosureRequirements(
   const data = calculate(demands);
   if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
     // (#8591) A program without a closure of its own may still call through the dispatcher, which throws its TypeError.
-    const invokes = demands.occurrences.some(({ bufferIndex, instruction }) => {
-      if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") return false;
-      const binding = instruction.target.binding;
-      return binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined;
-    });
-    if (!invokes) return undefined;
+    if (!invokesClosure(demands)) return undefined;
   }
   return Object.freeze({ ...freezePreparedIrRuntimeValue(data), demands });
 }

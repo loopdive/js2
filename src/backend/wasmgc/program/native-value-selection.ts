@@ -3,6 +3,8 @@ import { closureInvocationKind } from "../../../ir/core/closure-invocation-calla
 import type { IrInstr } from "../../../ir/core/nodes.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import {
+  occurrenceEntries,
+  occurrenceBuffer,
   nativeStringsReachCarrier,
   type NativeStringValueDemands,
 } from "../../../ir/program/native-string-value-demands.js";
@@ -60,7 +62,7 @@ function needsNumbers(instruction: IrInstr): boolean {
 
 /** Whether the demand at `occurrence` is one of the projection, which is what a backend lowers. */
 export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
-  demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
+  occurrenceBuffer(demands, occurrence).view === "projection";
 
 /** `invokes`: the program has requirements of invocation, which it can have without calling a closure itself. */
 export function selectNativeValueResources(
@@ -69,9 +71,9 @@ export function selectNativeValueResources(
   invokes: boolean,
   realm: Pick<NativeRealmDescription, "features" | "intrinsics"> = { features: [], intrinsics: [] },
 ): NativeValueSelection {
-  const executable = demands.occurrences
-    .filter((_, occurrence) => isProjected(demands, occurrence))
-    .map((row) => row.instruction);
+  const executable: IrInstr[] = [];
+  for (const [occurrence, row] of occurrenceEntries(demands))
+    if (isProjected(demands, occurrence)) executable.push(row.instruction);
   const performs = (kind: "string.eq" | "string.len") => executable.some((instruction) => instruction.kind === kind);
   const calls = invokes || executable.some(callsClosure);
   const generatorFrames = demandsGeneratorFrames(demands);

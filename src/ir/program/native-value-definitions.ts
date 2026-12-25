@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type {
-  NativeStringValueBuffer,
-  NativeStringValueDemands,
-  NativeStringValueOwnerIndex,
-  NativeStringValueView,
+import {
+  occurrenceAt,
+  type NativeStringValueBuffer,
+  type NativeStringValueDemands,
+  type NativeStringValueOwnerIndex,
+  type NativeStringValueView,
 } from "./native-string-value-demands.js";
 
 export interface NativeValueOccurrence {
@@ -41,7 +42,7 @@ export function indexNativeValueDefinitions(
 ) {
   const definitions = new Map<IrValueId, NativeValueOccurrence>();
   for (const occurrence of index.occurrences.get(unit)!) {
-    const row = demands.occurrences[occurrence]!;
+    const row = occurrenceAt(demands, occurrence)!;
     const region = demands.buffers[row.bufferIndex]!;
     if (region.view !== view || !nativeValueBufferSelected(index, region, representation)) continue;
     if (row.instruction.result === null) continue;

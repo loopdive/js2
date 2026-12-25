@@ -19,6 +19,10 @@ import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarati
 import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
+  occurrenceAt,
+  occurrenceEntries,
+  occurrenceBuffer,
+  borrowsSameObjects,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueDemands,
@@ -67,8 +71,7 @@ const batchDeclaration = declaration("js.string.concat.many");
 const stdoutDeclaration = declaration(NATIVE_STDOUT_APPEND_FEATURE);
 
 function locate(demands: NativeStringValueDemands, occurrence: number, detail: string): PreparedIrProgramFailure {
-  const row = demands.occurrences[occurrence];
-  const id = row && demands.buffers[row.bufferIndex]?.ownerUnitId;
+  const id = occurrenceBuffer(demands, occurrence)?.ownerUnitId;
   const program = demands.program;
   const unit = program.inventory.allUnits.find((candidate) => candidate.id === id);
   const derived = program.derivedUnits.find((candidate) => candidate.id === id);
@@ -118,28 +121,7 @@ function checkCensus(demands: NativeStringValueDemands): void {
       fail(`missing or extra original/derived owner: ${error.message}`);
     throw error;
   }
-  if (
-    demands.allocations !== demands.program.allocations ||
-    current.owners.some(
-      (row, index) =>
-        row.programFunction !== demands.owners[index]?.programFunction ||
-        row.projectedFunction !== demands.owners[index]?.projectedFunction,
-    ) ||
-    current.buffers.some((row, index) => row.instructions !== demands.buffers[index]?.instructions) ||
-    current.occurrences.some((row, index) => row.instruction !== demands.occurrences[index]?.instruction) ||
-    current.literals.some((row, index) => {
-      const old = demands.literals[index];
-      return (
-        row.kind === "string.const" &&
-        (old?.kind !== "string.const" ||
-          (row.allocation.metadataRow.present &&
-            (!old.allocation.metadataRow.present ||
-              row.allocation.metadataRow.value !== old.allocation.metadataRow.value)) ||
-          (row.allocation.encoding.present &&
-            (!old.allocation.encoding.present || row.allocation.encoding.value !== old.allocation.encoding.value)))
-      );
-    })
-  )
+  if (demands.allocations !== demands.program.allocations || !borrowsSameObjects(current, demands))
     fail("detached borrowed instruction, owner or allocation evidence");
 }
 
@@ -183,8 +165,7 @@ function selectUse(
   occurrence: number,
   valueTypes: () => ReadonlyMap<IrValueId, IrType>,
 ): NativeStringOutputUse | PreparedIrProgramFailure | undefined {
-  const row = demands.occurrences[occurrence]!;
-  const instruction = row.instruction;
+  const { instruction } = occurrenceAt(demands, occurrence)!;
   if (instruction.kind === "string.concat") {
     if ((instruction.concatMode ?? "immutable") !== "immutable")
       return locate(demands, occurrence, "owned string concatenation has no immutable output resource join");
@@ -232,7 +213,7 @@ function selectUse(
 }
 
 function coordinate(demands: NativeStringValueDemands, occurrence: number, view: string, runtime = false): string {
-  const row = demands.occurrences[occurrence]!;
+  const row = occurrenceAt(demands, occurrence)!;
   const buffer = demands.buffers[row.bufferIndex]!;
   return JSON.stringify([
     buffer.ownerUnitId,
@@ -249,13 +230,10 @@ function reconcileViews(
   selections: ReadonlyMap<number, NativeStringOutputUse>,
 ): void {
   const byCoordinate = new Map(
-    [...selections.keys()].map((index) => [
-      coordinate(demands, index, demands.buffers[demands.occurrences[index]!.bufferIndex]!.view),
-      index,
-    ]),
+    [...selections.keys()].map((index) => [coordinate(demands, index, occurrenceBuffer(demands, index).view), index]),
   );
   for (const [index, use] of selections) {
-    const buffer = demands.buffers[demands.occurrences[index]!.bufferIndex]!;
+    const buffer = occurrenceBuffer(demands, index);
     const peerKey =
       buffer.root.kind === "async-runtime"
         ? coordinate(demands, index, "projection", true)
@@ -268,8 +246,8 @@ function reconcileViews(
       (peer.kind === "batched-concat" && (use.kind !== "batched-concat" || peer.arity !== use.arity))
     )
       fail("output occurrence differs across prepared views");
-    const instruction = demands.occurrences[index]!.instruction;
-    const peerInstruction = demands.occurrences[peerIndex!]!.instruction;
+    const { instruction } = occurrenceAt(demands, index)!;
+    const { instruction: peerInstruction } = occurrenceAt(demands, peerIndex!)!;
     if (
       buffer.view === "projection" &&
       instruction.kind === "string.concat" &&
@@ -284,8 +262,8 @@ function reconcileViews(
       return semantic;
     };
     same(
-      stripAttachment(demands.occurrences[index]!.instruction),
-      stripAttachment(demands.occurrences[peerIndex!]!.instruction),
+      stripAttachment(instruction),
+      stripAttachment(peerInstruction),
       "output instruction differs across prepared views",
     );
   }
@@ -305,7 +283,7 @@ function calculate(
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
   const index = indexNativeStringValueOwners(demands);
-  for (const [position, occurrence] of demands.occurrences.entries()) {
+  for (const [position, occurrence] of occurrenceEntries(demands)) {
     const buffer = demands.buffers[occurrence.bufferIndex]!;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
@@ -315,7 +293,7 @@ function calculate(
   }
   reconcileViews(demands, selections);
   const uses = [...selections.values()].filter((use) => {
-    const buffer = demands.buffers[demands.occurrences[use.occurrence]!.bufferIndex]!;
+    const buffer = occurrenceBuffer(demands, use.occurrence);
     return buffer.view === "projection" && buffer.root.kind !== "async-plan";
   });
   const batchArities = [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];

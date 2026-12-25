@@ -6,6 +6,7 @@
  * join an authenticated row; anything that joins nothing refuses.
  */
 
+import { isProjected } from "../backend/wasmgc/program/native-value-selection.js";
 import { rowsByKey } from "../shared/contracts/rows-by-key.js";
 import type {
   EmittedPreparedIrProgram,
@@ -384,10 +385,7 @@ function literalUsesJoin(
   const demands = collectNativeStringValueDemands(program, projection);
   const literals = new Map(
     demands.literals.flatMap((demand, index) =>
-      demand.kind === "string.const" &&
-      demands.buffers[demands.occurrences[demand.occurrence]!.bufferIndex]!.view === "projection"
-        ? [[index, demand] as const]
-        : [],
+      demand.kind === "string.const" && isProjected(demands, demand.occurrence) ? [[index, demand] as const] : [],
     ),
   );
   const uses = setup.resources.literalUses;

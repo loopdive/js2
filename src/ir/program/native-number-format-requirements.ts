@@ -13,6 +13,7 @@ import {
 import { numberFormatEntries } from "./formatter-support.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
+  occurrenceEntries,
   collectNativeStringValueDemands,
   forEachChildBuffer,
   type NativeStringValueBuffer,
@@ -142,13 +143,12 @@ export function deriveNativeNumberFormatRequirements(
   assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
   const calls: NativeNumberFormatCallUse[] = [];
   const entryOf = numberFormatEntries(program.inventory);
-  for (const occurrence of census.occurrences) {
+  for (const [, occurrence] of occurrenceEntries(census)) {
     const instruction = occurrence.instruction;
     if (instruction.kind !== "call") continue;
     const declaration = entryOf(instruction.target);
     if (!declaration) continue;
-    const buffer = census.buffers[occurrence.bufferIndex];
-    if (!buffer) fail("formatter call has no buffer coordinate");
+    const buffer = census.buffers[occurrence.bufferIndex]!;
     if (
       preparedIrDataMismatch(instruction.target, declaration.ref) !== undefined ||
       instruction.args.length !== declaration.params.length ||

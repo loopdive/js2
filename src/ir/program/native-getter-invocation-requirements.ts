@@ -10,7 +10,11 @@ import {
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { objectResultIsBoolean, proveObjectGetterReturns } from "./native-object-result-values.js";
-import { indexNativeStringValueOwners, type NativeStringValueOwnerIndex } from "./native-string-value-demands.js";
+import {
+  occurrenceAt,
+  indexNativeStringValueOwners,
+  type NativeStringValueOwnerIndex,
+} from "./native-string-value-demands.js";
 
 /** A semantic getter use is separate from the source .call/.apply ABI population. */
 export interface NativeGetterInvocationUse {
@@ -35,8 +39,8 @@ function reconcileOccurrence(
   occurrence: number,
   ownerUnitId: IrUnitId,
 ) {
-  const left = source.demands.occurrences[occurrence],
-    right = access.demands.occurrences[occurrence];
+  const left = occurrenceAt(source.demands, occurrence),
+    right = occurrenceAt(access.demands, occurrence);
   const sourceBuffer = left && source.demands.buffers[left.bufferIndex];
   const accessBuffer = right && access.demands.buffers[right.bufferIndex];
   if (

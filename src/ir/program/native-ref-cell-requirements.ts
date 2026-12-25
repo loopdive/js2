@@ -5,7 +5,11 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import { indexNativeStringValueOwners, type NativeStringValueDemands } from "./native-string-value-demands.js";
+import {
+  occurrenceEntries,
+  indexNativeStringValueOwners,
+  type NativeStringValueDemands,
+} from "./native-string-value-demands.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
@@ -85,10 +89,8 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       fn.closureSubtype?.captureFieldTypes.forEach((type) => visitType(type, owner.unitId));
     }
   const index = indexNativeStringValueOwners(demands);
-  for (const [position, occurrence] of demands.occurrences.entries()) {
-    const region = demands.buffers[occurrence.bufferIndex];
-    if (!region || region.instructions[occurrence.instructionIndex] !== occurrence.instruction)
-      invalid("detached instruction occurrence");
+  for (const [position, occurrence] of occurrenceEntries(demands)) {
+    const region = demands.buffers[occurrence.bufferIndex]!;
     const instruction = occurrence.instruction;
     if (instruction.resultType) visitType(instruction.resultType, region.ownerUnitId);
     if (instruction.kind !== "refcell.new") continue;

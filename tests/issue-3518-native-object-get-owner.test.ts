@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
@@ -915,11 +916,15 @@ describe("issued internal ordinary Get ownership", () => {
         expect(requireNativeObjectGetReservations(f.tx, f.get, f.dependencies)).toBe(f.get);
         const demand = f.access.getters[0]!;
         const index = kind === "descriptor" ? demand.definitionOccurrence : demand.allocationOccurrence;
-        const occurrence = f.access.demands.occurrences[index]!,
+        const occurrence = occurrenceAt(f.access.demands, index)!,
           instruction = occurrence.instruction;
         if (kind === "instruction identity") {
-          const buffer = f.access.demands.buffers[occurrence.bufferIndex]!;
-          (buffer.instructions as unknown[])[occurrence.instructionIndex] = structuredClone(instruction);
+          const { instructions, ownerUnitId } = f.access.demands.buffers[occurrence.bufferIndex]!;
+          const { projectedFunction } = f.access.demands.owners.find(({ unitId }) => unitId === ownerUnitId)!;
+          const block = projectedFunction.blocks.find(({ instrs }) => instrs === instructions)!;
+          Object.assign(block, {
+            instrs: instructions.with(occurrence.instructionIndex, structuredClone(instruction)),
+          });
         } else if (instruction.kind === "call") {
           const args = [...instruction.args];
           args[2] = args[1]!;
