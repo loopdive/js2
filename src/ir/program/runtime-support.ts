@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { bufferFields, isBufferList, type BufferValue } from "../core/instruction-fields.js";
-import { forEachNestedBuffer, type AllocSiteId, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachNestedBuffer, namedFunction, type AllocSiteId, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrSupportRefType, IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -301,7 +301,7 @@ export function irNumberFormatDemandOwners(
       active.add(buffer);
       dense(buffer, "executable instructions", (instr) => {
         if (!instr) invalidSupport("missing executable instruction");
-        const ref = instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
+        const ref = namedFunction(instr);
         if (ref && entryOf(ref)) {
           if (instr.kind !== "call") invalidSupport("formatter support requires a direct canonical call");
           demanded = true;

@@ -59,3 +59,12 @@ and program). What is left is the boxing of numbers and booleans in arguments an
 
 Found by the tests: a `var` of a function's name has its own symbol in the checker although it writes the same binding,
 so `var f = …; function f() {}` needs a check of its own (`declaresVarNamed`).
+
+`namedFunction` (`src/ir/core/nodes.ts`) answers which function an instruction names. It replaces the same expression in
+nine places, among them the checks of a program's references, which now see the target of a closure call as well.
+
+## Review
+
+A reviewer with fresh context compared about 170 programs with Node on both backends and found no wrong answer that this
+change causes. Fixed from the notes: the checks that skipped the new target, a second copy of the closure call in
+`from-ast.ts`, the test of a function's own call written twice, a needless lookup, and two comments.

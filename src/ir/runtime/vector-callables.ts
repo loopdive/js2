@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction, type IrValueId, type IrInstr } from "../core/nodes.js";
+import { forEachInstrDeep, namedFunction, type IrFunction, type IrValueId, type IrInstr } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import {
@@ -191,8 +191,7 @@ export function collectVectorCallableDemands(functions: readonly IrFunction[]): 
         for (const root of body)
           forEachInstrDeep(root, (instr) => {
             const position = ordinal++;
-            const ref =
-              instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
+            const ref = namedFunction(instr);
             if (!ref) return;
             if (declarationOfSymbol(ref, "runtime"))
               throw new IrVectorCallableError(fn.unitId, "vector callable requires its exact intrinsic binding");

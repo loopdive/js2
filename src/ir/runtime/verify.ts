@@ -36,7 +36,14 @@ import type {
 } from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
-import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
+import {
+  collectTerminatorUses,
+  directUses,
+  entryUses,
+  forEachInstrDeep,
+  forEachNestedBuffer,
+  namedFunction,
+} from "../core/nodes.js";
 import { asVal, irTypeEquals, irVal } from "../core/types.js";
 import { isFrameViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
@@ -258,15 +265,7 @@ function verifySymbolicReferences(func: IrFunction, errors: IrVerifyError[]): vo
   for (const block of func.blocks) {
     for (const instr of block.instrs) {
       forEachInstrDeep(instr, (nested) => {
-        let site: string;
-        let ref: unknown;
-        if (nested.kind === "call") {
-          site = "call target";
-          ref = nested.target;
-        } else if (nested.kind === "closure.new") {
-          site = "closure.new liftedFunc";
-          ref = nested.liftedFunc;
-        } else if (nested.kind === "global.get" || nested.kind === "global.set") {
+        if (nested.kind === "global.get" || nested.kind === "global.set") {
           const problem = irGlobalReferenceProblem(nested.target);
           if (problem !== null) {
             errors.push({
@@ -351,11 +350,12 @@ function verifySymbolicReferences(func: IrFunction, errors: IrVerifyError[]): vo
             });
           }
           return;
-        } else {
-          return;
         }
-        const problem = callableReferenceProblem(ref);
+        const named = namedFunction(nested);
+        if (!named && nested.kind !== "call") return;
+        const problem = callableReferenceProblem(named);
         if (problem !== null) {
+          const site = `${nested.kind} ${nested.kind === "closure.new" ? "liftedFunc" : "target"}`;
           errors.push({ message: `${site} ${problem}`, func: func.name, block: block.id as number });
         }
       });

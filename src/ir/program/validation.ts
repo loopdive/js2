@@ -21,7 +21,7 @@ import { irCallableBindingKey, irUnitCallableBindingId } from "../core/callable-
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { irTypeBindingKey } from "../core/type-binding-keys.js";
 import { irBindingKey } from "../core/declared-types.js";
-import { forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
+import { forEachInstrDeep, forEachNestedBuffer, namedFunction } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
@@ -432,12 +432,13 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     for (const buffer of buffers)
       for (const root of buffer)
         forEachInstrDeep(root, (instruction) => {
-          if (instruction.kind === "call" && !calls.has(irCallableBindingKey(instruction.target.binding)))
+          const named = namedFunction(instruction);
+          if (named && !calls.has(irCallableBindingKey(named.binding)))
             invalid(
-              `body ${fn.unitId} calls an undeclared callable ${irCallableBindingKey(instruction.target.binding)}`,
+              instruction.kind === "closure.new"
+                ? `body ${fn.unitId} captures an undeclared callable`
+                : `body ${fn.unitId} calls an undeclared callable ${irCallableBindingKey(named.binding)}`,
             );
-          if (instruction.kind === "closure.new" && !calls.has(irCallableBindingKey(instruction.liftedFunc.binding)))
-            invalid(`body ${fn.unitId} captures an undeclared callable`);
           if (
             (instruction.kind === "global.get" || instruction.kind === "global.set") &&
             !globals.has(irGlobalBindingKey(instruction.target.binding))

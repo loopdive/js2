@@ -7,10 +7,10 @@
  * The literals one call can reach share their calls' form, so they are decided together, with everything else those
  * calls' other callees are called by.
  */
-import { readsOwnCall } from "../../shared/body-references-own-this.js";
 import type { KnownClosure } from "../../shared/known-closures.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { ignoresItsCall } from "./constant-callees.js";
 import { isNumber, objectsOf, onlyHolds } from "../analysis/object-flow/known.js";
 import { takesConstantType } from "./number-parameters.js";
 
@@ -89,13 +89,10 @@ function plainLiterals(source: ts.SourceFile): ReadonlySet<Literal> {
   return found;
 }
 
-const isPlain = ({ name, asteriskToken, modifiers, type, parameters, body }: Literal): boolean =>
-  !name &&
-  !asteriskToken &&
-  !modifiers?.length &&
-  !type &&
-  parameters.every(
-    ({ name, initializer, dotDotDotToken, questionToken, type }) =>
-      ts.isIdentifier(name) && !initializer && !dotDotDotToken && !questionToken && !type,
+const isPlain = (fn: Literal): boolean =>
+  !fn.name &&
+  !fn.type &&
+  fn.parameters.every(
+    ({ name, initializer, questionToken, type }) => ts.isIdentifier(name) && !initializer && !questionToken && !type,
   ) &&
-  !readsOwnCall([body]);
+  ignoresItsCall(fn);

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irCallableBindingKey } from "../core/callable-bindings.js";
-import { forEachInstrDeep } from "../core/nodes.js";
+import { forEachInstrDeep, namedFunction } from "../core/nodes.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { programRuntimeCallables } from "./formatter-support.js";
@@ -57,12 +57,7 @@ export function prepareIrProgramRuntimeCallables(
       for (const root of buffer)
         forEachInstrDeep(root, (instruction) => {
           if (failure) return;
-          const ref =
-            instruction.kind === "call"
-              ? instruction.target
-              : instruction.kind === "closure.new"
-                ? instruction.liftedFunc
-                : undefined;
+          const ref = namedFunction(instruction);
           const declaration = ref && callableOf(ref);
           if (declaration) {
             declarations.set(irCallableBindingKey(declaration.ref.binding), declaration);

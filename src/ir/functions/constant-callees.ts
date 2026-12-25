@@ -8,12 +8,11 @@
 import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-writes.js";
 import { readsOwnCall } from "../../shared/body-references-own-this.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
-import type { VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import { declaresVarNamed } from "../analysis/ast-scope.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { hasSpreadArgument } from "./counted-arguments.js";
-import { enclosingFunctionBody } from "./function-declaration-values.js";
+import { enclosingFunction, enclosingFunctionBody } from "./function-declaration-values.js";
 
 export type ConstantFunction = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
 
@@ -23,10 +22,11 @@ const functions = new WeakMap<ts.Declaration, ConstantFunction | null>();
 export function constantCallee(call: ts.CallExpression, checker: ts.TypeChecker): ConstantFunction | undefined {
   const { expression } = call;
   if (!ts.isIdentifier(expression) || ts.isOptionalChain(call) || hasSpreadArgument(call)) return undefined;
-  const declaration = identifierValueSymbol(checker, expression)?.valueDeclaration;
-  if (!declaration) return undefined;
-  let held = functions.get(declaration);
-  if (held === undefined) functions.set(declaration, (held = heldFunction(declaration, checker) ?? null));
+  const binding = identifierValueSymbol(checker, expression);
+  if (binding?.declarations?.length !== 1) return undefined;
+  const [declaration] = binding.declarations;
+  let held = functions.get(declaration!);
+  if (held === undefined) functions.set(declaration!, (held = heldFunction(declaration!, checker) ?? null));
   return held ?? undefined;
 }
 
@@ -35,10 +35,9 @@ function heldFunction(declaration: ts.Declaration, checker: ts.TypeChecker): Con
   const fn = declaredFunction(declaration);
   if (!fn || hasDynamicScope(declaration.getSourceFile()) || !ignoresItsCall(fn)) return undefined;
   const name = (declaration as ts.FunctionDeclaration | ts.VariableDeclaration).name as ts.Identifier;
-  const declarations = identifierValueSymbol(checker, name)?.declarations;
-  if (declarations?.length !== 1 || preparedBindingRewritten(checker, name)) return undefined;
-  const owner = enclosingFunctionBody(declaration)!.parent as VarScope;
-  return declaresVarNamed(owner, name.text) ? undefined : fn;
+  const isStoredInto =
+    preparedBindingRewritten(checker, name) || declaresVarNamed(enclosingFunction(declaration)!, name.text);
+  return isStoredInto ? undefined : fn;
 }
 
 function declaredFunction(declaration: ts.Declaration): ConstantFunction | undefined {
@@ -50,14 +49,14 @@ function declaredFunction(declaration: ts.Declaration): ConstantFunction | undef
   if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return undefined;
   const { initializer, parent } = declaration;
   const holds = initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer));
-  const isLocal = enclosingFunctionBody(declaration) !== undefined;
+  const isLocal = enclosingFunction(declaration) !== undefined;
   return holds && isLocal && ts.isVariableDeclarationList(parent) && isConstantDeclarationList(parent)
     ? initializer
     : undefined;
 }
 
 /** It runs to its end in the call, and reads neither its receiver nor how many arguments it got. */
-const ignoresItsCall = (fn: ConstantFunction): boolean =>
+export const ignoresItsCall = (fn: ConstantFunction): boolean =>
   !fn.asteriskToken &&
   !fn.modifiers?.length &&
   !fn.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&

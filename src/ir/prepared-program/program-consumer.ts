@@ -136,6 +136,7 @@ import { irCallableBindingKey } from "../callable-bindings.js";
 import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
+import { namedFunction } from "../core/nodes.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
@@ -340,8 +341,8 @@ export function acceptPreparedIrProgram(
       }
     };
     forEachPreparedIrInstruction(fn, (instruction) => {
-      if (instruction.kind === "call") check(instruction.target, "calls");
-      else if (instruction.kind === "closure.new") check(instruction.liftedFunc, "captures");
+      const named = namedFunction(instruction);
+      if (named) check(named, instruction.kind === "closure.new" ? "captures" : "calls");
     });
     if (missing !== undefined) {
       return locatedFailure(program, fn.unitId, {

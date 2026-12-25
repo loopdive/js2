@@ -2159,6 +2159,12 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
   for (const buffer of nestedBuffers(instr)) for (const sub of buffer) forEachInstrDeep(sub, visit);
 }
 
+/** The function whose code `instr` names: it calls it, or makes a closure of it. */
+export function namedFunction(instr: IrInstr): IrFuncRef | undefined {
+  if (instr.kind === "call" || instr.kind === "closure.call") return instr.target;
+  return instr.kind === "closure.new" ? instr.liftedFunc : undefined;
+}
+
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
 export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
   const mapped = values.map((value) => map(value));

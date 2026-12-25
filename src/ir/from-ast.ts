@@ -7540,6 +7540,7 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
+  target?: IrFuncRef,
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
@@ -7549,7 +7550,7 @@ function lowerClosureCall(
   // its default; only a typed signature's f64 default suffix bounds the count from below.
   const dynamicContract = isDynamicClosureSignature(signature);
   const defaultParamStart = dynamicContract ? 0 : (signature.defaultParamStart ?? signature.params.length);
-  if (expandedArgExprs.length < defaultParamStart || expandedArgExprs.length > signature.params.length) {
+  if (expandedArgExprs.length < defaultParamStart || (!target && expandedArgExprs.length > signature.params.length)) {
     demoteToLegacy("call-arity-unsupported", `ir/from-ast: closure call arity mismatch in ${cx.funcName}`);
   }
   const args: IrValueId[] = [];
@@ -7575,12 +7576,15 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
-  if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+  // A known `target` looks neither at arguments it has no parameter for nor at how many it got.
+  if (target) for (const extra of expandedArgExprs.slice(signature.params.length)) lowerDiscardedExpression(extra, cx);
+  else if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
   return cx.builder.emitClosureCall(
     functionObjects.knownCallee(callee, signature, cx.builder),
     args,
     signature.returnType,
+    target,
   );
 }
 
@@ -7592,15 +7596,8 @@ function lowerConstantCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | u
   const unitId = fn && cx.identityContext?.unitIdByDeclaration.get(fn);
   if (!signature || !unitId || !isDynamicClosureSignature(signature)) return undefined;
   const callee = lowerExpr(expr.expression, cx, irDynamic());
-  const args = signature.params.map((_, i) => {
-    const argument = expr.arguments[i];
-    if (!argument) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-    return argumentInCarrier(lowerExpr(argument, cx, irDynamic()), argument, irDynamic(), cx);
-  });
-  for (const extra of expr.arguments.slice(signature.params.length)) lowerDiscardedExpression(extra, cx);
   const target = irUnitFuncRef({ unitId, name: (expr.expression as ts.Identifier).text });
-  const closure = functionObjects.knownCallee(callee, signature, cx.builder);
-  return cx.builder.emitClosureCall(closure, args, signature.returnType, target)!;
+  return lowerClosureCall(callee, signature, expr.arguments, cx, false, target)!;
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {

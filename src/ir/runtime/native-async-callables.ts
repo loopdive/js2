@@ -9,7 +9,14 @@ import {
   IR_ASYNC_STRING_CONCAT_5_FN,
 } from "../core/async-callables.js";
 import { irCallableBindingKey, irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
+import {
+  forEachInstrDeep,
+  namedFunction,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrCall,
+  type IrValueId,
+} from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -240,8 +247,7 @@ export function collectNativeAsyncCallableDemands(
         for (const root of body)
           forEachInstrDeep(root, (instr) => {
             const position = ordinal++;
-            const ref =
-              instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
+            const ref = namedFunction(instr);
             const contract = ref && irNativeAsyncCallableDeclaration(ref);
             if (!contract) return;
             if (instr.kind !== "call")
