@@ -147,8 +147,10 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
       { asker: "internal/fs/utils", word: "URL" },
       { asker: "internal/socketaddress" },
       { asker: "internal/worker" },
+      { asker: "_http_client" },
     ],
   ],
+  ["net", [{ asker: "net", word: "cluster" }]],
   ["internal/repl/history", [{ asker: "repl" }, { asker: "internal/readline/interface", word: "onHistoryFileLoaded" }]],
 ]);
 
@@ -156,6 +158,8 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   // No other process started it.
   ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
+  // It asks for the servers of a cluster only where the program has one.
+  ["net", ["cluster = require('cluster')", "cluster = { isPrimary: true }"]],
   // js2 has one platform (`runtime/process.js`), and `win32` has 900 lines.
   ["path", ["module.exports = isWindows ? win32 : posix", "module.exports = posix"]],
   // Its lines are in memory, and only a REPL keeps them in a file.

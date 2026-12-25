@@ -70,7 +70,7 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["diagnostics_channel", ["internal/process/task_queues"]],
   // `AsyncContextFrame.enabled`
   ["internal/async_local_storage/async_context_frame", ["internal/options"]],
-  ["net", ["cluster", "dns"]],
+  ["net", ["dns"]],
   ["dgram", ["cluster", "dns"]],
   ["internal/readline/interface", ["internal/readline/emitKeypressEvents"]],
   // It warns when it loads.
@@ -100,7 +100,13 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ["timers", [{ name: "timers/promises", members: ["promises", "promisify"] }]],
   // Its functions that wait take a signal, and listen to it.
   ["timers/promises", [{ name: "internal/event_target", members: ["signal"] }]],
-  ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
+  [
+    "net",
+    [
+      { name: "cluster", members: ["cluster"] },
+      { name: "internal/blocklist", members: ["BlockList", "blockList"] },
+    ],
+  ],
   [
     "util",
     [

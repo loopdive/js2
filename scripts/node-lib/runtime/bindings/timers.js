@@ -4,6 +4,7 @@
 // a `setTimeout` of js2 (`src/stdlib/timers`), which also waits only while something counts.
 // Spelled like this js2 sees which of its libraries the program needs.
 const setTimeout = globalThis.setTimeout;
+const setImmediate = globalThis.setImmediate;
 const clearTimeout = globalThis.clearTimeout;
 /** Without a host that tells the time, `Date.now()` stands still: what was waited for has passed all the same. */
 let waitedUntil = 0;
@@ -38,6 +39,7 @@ let expiry = Infinity;
 let isAwaited = false;
 /** What `handle_wrap.js` keeps the program waiting for. */
 const activeHandles = new Set();
+let onHandles;
 /** Whether the program goes on whatever the timers are, so that also those it does not wait for become due. */
 const isKept = () => isAwaited || activeHandles.size > 0;
 function wait() {
@@ -61,7 +63,8 @@ function expire() {
 const completions = [];
 let immediate;
 function awaitImmediates() {
-  immediate ??= setTimeout(runImmediates, 0);
+  // Not a timeout of 0, for which a host waits a whole millisecond.
+  immediate ??= setImmediate(runImmediates);
 }
 /** The number of immediates that the program waits for lies there, `kRefCount` of a file that not every program has. */
 const REF_COUNT = 1;
@@ -106,6 +109,12 @@ Object.assign(module.exports, {
     if (isActive) activeHandles.add(handle);
     else activeHandles.delete(handle);
     if (isKept() !== wasKept) wait();
+    onHandles?.(activeHandles.size > 0);
+  },
+  /** Calls `callback` now and after each change with whether the program waits for any handle. */
+  watchHandles(callback) {
+    onHandles = callback;
+    callback(activeHandles.size > 0);
   },
   /** A timer that is none of the program's; `callback` runs as an entry into it. */
   setSystemTimer: (callback, milliseconds) => setTimeout(() => enterIn(undefined, callback), milliseconds),
