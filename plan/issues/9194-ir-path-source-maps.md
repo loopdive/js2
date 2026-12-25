@@ -85,3 +85,10 @@ terminator its `site` for the annotated IR text. A compile with a source map tur
 - With a map the in-process Binaryen module is not used, because it has no map interface: only the `wasm-opt` program.
   Where that is missing, the build stays unoptimized with the usual warning.
 - Runtime functions have no place. A file the compiler adds (libraries, the value bridge) is not in `sources`.
+
+## Review (fresh context, 2026-12-25)
+
+First verdict "not met", for one bug: a file name with a colon (`C:/p/m.js`) lost the whole map where wasm-opt's output
+goes through WAT text. Fixed: wasm-opt sees the files by index. Also fixed: no test for that route, a place past the
+end of the file for appended startup code, and a misleading warning without the `wasm-opt` program. Rebutted: the
+changed message in `issue-3527` ("hole") is already on main, where that test fails.

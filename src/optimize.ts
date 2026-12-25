@@ -534,7 +534,9 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
     sourceMap: options.sourceMap?.text,
     warning:
       cliValidationWarning ??
-      "wasm-opt not available: install the 'binaryen' npm package or add wasm-opt to PATH. Skipping optimization.",
+      (options.sourceMap
+        ? "wasm-opt not available: a build with a source map needs the wasm-opt program on PATH. Skipping optimization."
+        : "wasm-opt not available: install the 'binaryen' npm package or add wasm-opt to PATH. Skipping optimization."),
   };
 }
 
@@ -829,6 +831,13 @@ function sourceMapArgs({ sourceMap }: WasmOptCli, { input, output }: { input?: s
   ];
 }
 
+/** Files go by their index: positions in WAT text are `file:line:column`, where a name with a colon gets lost. */
+function writeSourceMap(n: NodeImports, path: string, text: string): void {
+  const map = JSON.parse(text) as SourceMapV3;
+  const sources = map.sources.map((_, index) => String(index));
+  n.writeFileSync(`${path}.map`, JSON.stringify({ ...map, sources, sourcesContent: [] }));
+}
+
 /**
  * The module `path` and its source map. Binaryen marks the code of an inlined runtime function as code without a
  * source; here it belongs to the code before it in its function, as everywhere (`encodePositionedInstrs`).
@@ -840,10 +849,11 @@ function readOptimized({ n, sourceMap }: WasmOptCli, path: string): Pick<Optimiz
     wasmOffset: body.byteOffset - binary.byteOffset,
     sourcePos: undefined,
   }));
+  const original = JSON.parse(sourceMap.text) as SourceMapV3;
   const map = JSON.parse(n.readFileSync(`${path}.map`, "utf-8")) as SourceMapV3;
-  const mapped = sourceMapEntries(map).filter(({ sourcePos }) => sourcePos);
-  const contents = sourceContents(JSON.parse(sourceMap.text) as SourceMapV3);
-  return { binary, sourceMap: JSON.stringify(generateSourceMap([...starts, ...mapped], contents)) };
+  const sources = map.sources.map((index) => original.sources[Number(index)]!);
+  const mapped = sourceMapEntries({ ...map, sources }).filter(({ sourcePos }) => sourcePos);
+  return { binary, sourceMap: JSON.stringify(generateSourceMap([...starts, ...mapped], sourceContents(original))) };
 }
 
 /**
@@ -969,7 +979,7 @@ function optimizeWithSystemBinary(
 
   try {
     n.writeFileSync(inputPath, binary);
-    if (options.sourceMap) n.writeFileSync(`${inputPath}.map`, options.sourceMap.text);
+    if (options.sourceMap) writeSourceMap(n, inputPath, options.sourceMap.text);
 
     // #1580: js2wasm emits constructs from a broad set of post-MVP proposals:
     // saturating float-to-int (nontrapping-float-to-int), array.copy / array.fill

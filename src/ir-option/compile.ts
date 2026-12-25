@@ -156,14 +156,22 @@ function definedProgram(files: IrPathProgram["files"], define: CompileOptions["d
   };
 }
 
-/** The source map of the JavaScript form, for the user's files. */
+/** The source map of the JavaScript form, for the user's files. Code a file got appended has no place in them. */
 function userSourceMap(json: string, files: IrPathProgram["files"], locate: DefinedProgram["locate"]): string {
+  const ends = new Map(
+    Object.entries(files).map(([name, text]) => [
+      name,
+      ts.getLineAndCharacterOfPosition({ text } as ts.SourceFileLike, text.length),
+    ]),
+  );
   const map = relocateSourceMap(
     JSON.parse(json) as SourceMapV3,
     ({ file, line, column }) => {
       if (isBridgeFile(file)) return undefined;
       const place = locate({ file, line: line + 1, column: column + 1 });
-      return { file: place.file, line: place.line - 1, column: place.column - 1 };
+      const position = { file: place.file, line: place.line - 1, column: place.column - 1 };
+      const end = ends.get(place.file);
+      return end?.line === position.line && end.character === position.column ? undefined : position;
     },
     new Map(Object.entries(files)),
   );
