@@ -29,9 +29,9 @@ messaging host on WASI this is a large part of what is left after #9450.
 
 | Module | Change |
 |---|---|
-| `src/ir/program/dynamic-typed-array-elements.ts` | `copyElements` and `copyThroughClone` first ask `js.object.typed-array-copy` (#9450); the byte views that copied equal types one byte at a time are gone |
+| `src/ir/program/dynamic-typed-array-elements.ts` | `copyBytes` asks `js.object.typed-array-copy` (#9450); `copyElements` and `copyTypedArray` (for `set`) try it first, `copyWithin` needs nothing else. The byte views that copied equal types one byte at a time are gone |
 | `src/runtime/wasmgc/values/realm-typed-array-copy.ts` | one more kind of end: the count of a clone, for which the arrays may overlap in any way |
-| `src/ir/program/dynamic-typed-array-resize.ts` | `copyWithin` asks itself whether its buffer is detached; the byte views threw that error before |
+| `src/ir/program/dynamic-typed-array-resize.ts` | the test for a detached buffer moves to `copyWithin`, for every program; the byte views threw that error before |
 
 - **Reused:** the operation of #9450, for both backends.
 - **`slice` into the receiver's own buffer** (a species of the program) copies byte by byte upwards by the standard, so a
@@ -47,13 +47,19 @@ messaging host on WASI this is a large part of what is left after #9450.
 | | WasmGC before | after | linear before | after | node |
 |---|---|---|---|---|---|
 | `set` | 1,776 | 1.7 | 2,936 | 1.8 | 1.7 |
-| `slice` | 875 | 33 | 1,429 | 2.9 | 8.8 |
-| `new Uint8Array(a)` | 2,887 | 27 | 2,917 | 2.7 | 8.4 |
+| `slice` | 875 | 21 | 1,429 | 2.9 | 8.8 |
+| `new Uint8Array(a)` | 2,887 | 20 | 2,917 | 2.7 | 8.4 |
 | `copyWithin` | 2,782 | 1.5 | 2,883 | 1.3 | 1.1 |
 | `set`, 16 bytes | 0.95 | 0.71 | 0.97 | 0.43 | 0.10 |
-| `set` of bytes into doubles | 2,018 | 1,448 | 3,335 | 1,842 | 14 |
+| `set` of bytes into doubles | 2,018 | 987 | 3,335 | 988 | 14 |
 
-A program with all of them is 1.1 kB (WasmGC) or 2.7 kB (linear) smaller.
+A program with all of them is 1.7 kB (WasmGC) or 3.6 kB (linear) smaller.
+
+## Review
+
+A review with fresh context (2026-12-25) compared random overlaps, species, resized and shared buffers, BigInt and NaN
+bits with node on both backends and found no difference that comes from this change. Its simplifications are in: the
+constructor needs no clone, and `copyWithin` no loop behind the copy.
 
 ## Limits
 

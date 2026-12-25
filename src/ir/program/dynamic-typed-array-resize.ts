@@ -24,7 +24,7 @@ export function withinLength(b: ObjectStaticBuilders, instr: IrInstr, object: Ir
 
 /**
  * copyWithin's move (§23.2.3.6 steps 12-14) of the elements from `from` up to `last` of `object` to `to` by `move`:
- * the TypeError where it is out of bounds, else the elements whose source and target both lie within its length now.
+ * the elements whose source and target both lie within its length now.
  */
 export function moveWithin(
   b: ObjectStaticBuilders,
@@ -33,11 +33,10 @@ export function moveWithin(
   { from, last, to }: { readonly from: IrValueId; readonly last: IrValueId; readonly to: IrValueId },
   move: (last: IrValueId) => IrInstr[],
 ): IrInstr[] {
-  if (!b.program.objects.resizableBuffers) return [...requireInBounds(b, object), ...move(last)];
+  if (!b.program.objects.resizableBuffers) return move(last);
   const [length, room, targetEnd, end, some] = Array.from({ length: 5 }, b.fresh);
   const source = withinLength(b, instr, object, last);
   return [
-    ...requireInBounds(b, object),
     ...source.instrs,
     arrayLength(object, length),
     { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },

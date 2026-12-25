@@ -19,7 +19,6 @@ import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-
 import {
   allocated,
   copyElements,
-  copyThroughClone,
   fromBuffer,
   realmElementOf,
   setTypedArrayElement,
@@ -92,7 +91,7 @@ function fromObject(
       realmCall("js.object.typed-array-count", [source], count),
       ...allocated(count)(element)(r),
       numberConst(0, zero),
-      ...copyThroughClone(b, instr, "constructor copy", source, [zero, count], r, zero),
+      ...copyElements(b, instr, "constructor copy", source, [zero, count], r, zero),
     ];
   };
   const other = branded(b, source, REALM_BRAND.typedArray, typed, iterate);

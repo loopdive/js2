@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
+import { watCallTargets } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -112,7 +112,6 @@ it(
       const source = `var a = new Uint8Array(4), b = new Uint8Array(4), out = ${call};`;
       const { wat, errors } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(errors.filter((error) => error.severity !== "warning")).toEqual([]);
-      expect(watFunctionNames(wat!).some((name) => name.includes("typed-array-copy"))).toBe(true);
       expect(watCallTargets(wat!, wat!).some((name) => name.includes("typed-array-copy"))).toBe(true);
     }
   },

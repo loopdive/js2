@@ -77,19 +77,20 @@ export function setTypedArrayElement(
 
 /**
  * Each element of `source` from `from` below `to`, Get then Set on the TypedArray `target` at its index less `from`
- * plus `at`, in order: the copy of the constructor's array-like source, of slice and filter, and (#8120) of set's.
+ * plus `at`, in order: the copy of the constructors, of slice and filter, and (#8120) of set's array-like. (#9475) Any
+ * `source` may turn out to be a TypedArray, so the bytes are tried first.
  */
 export function copyElements(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   name: string,
   source: IrValueId,
-  [from, to]: readonly [IrValueId, IrValueId],
+  range: readonly [IrValueId, IrValueId],
   target: IrValueId,
   at: IrValueId,
 ): IrInstr[] {
-  const shift = b.fresh();
-  const oneByOne = indexLoop(b, name, from, to, (index) => {
+  const [shift, copied] = [b.fresh(), b.fresh()];
+  const oneByOne = indexLoop(b, name, ...range, (index) => {
     const [value, written] = [b.fresh(), b.fresh()];
     return [
       ...getIndex(b, source, index, value),
@@ -98,28 +99,31 @@ export function copyElements(
     ];
   });
   return [
-    { kind: "binary", op: "f64.sub", lhs: at, rhs: from, result: shift, resultType: F64 },
-    ...unlessCopiedAtOnce(b, [source, from, to], [target, shift], "count", oneByOne),
+    { kind: "binary", op: "f64.sub", lhs: at, rhs: range[0], result: shift, resultType: F64 },
+    ...copyBytes(b, "count", source, range, target, shift, copied),
+    statementIf(copied, [], oneByOne),
   ];
 }
 
 /**
- * (#9475) One copy of the bytes, which keeps each element's bit pattern (a NaN's payload), where `source` and `target`
- * are TypedArrays of one element type, and `otherwise` where that is not what `otherwise` does.
+ * (#9475) The elements of `source` in the range as one copy of bytes to their index plus `shift` in `target`, which
+ * keeps the bits of a NaN. `copied` is 0, with nothing done, where the two are no TypedArrays of one element type, one
+ * of them has not all of the places, there are none, or a `count` begins inside the source and would read what it wrote.
  */
-function unlessCopiedAtOnce(
+export function copyBytes(
   b: ObjectStaticBuilders,
-  [source, from, to]: readonly [IrValueId, IrValueId, IrValueId],
-  [target, shift]: readonly [IrValueId, IrValueId],
   end: "count" | "count of a clone",
-  otherwise: IrInstr[],
+  source: IrValueId,
+  [from, to]: readonly [IrValueId, IrValueId],
+  target: IrValueId,
+  shift: IrValueId,
+  copied: IrValueId,
 ): IrInstr[] {
-  const [zero, kindOfEnd, copied] = [b.fresh(), b.fresh(), b.fresh()];
+  const [zero, kindOfEnd] = [b.fresh(), b.fresh()];
   return [
     numberConst(0, zero),
     i32Const(TYPED_ARRAY_COPY_END[end], kindOfEnd),
     realmCall("js.object.typed-array-copy", [target, source, shift, zero, from, to, kindOfEnd], copied),
-    statementIf(copied, [], otherwise),
   ];
 }
 
@@ -134,30 +138,31 @@ export function whereAny(b: ObjectStaticBuilders, count: IrValueId, steps: IrIns
 }
 
 /**
- * (#8120) {@link copyElements} of the TypedArray `source` as if through a new TypedArray that takes the range first,
- * because `source` and `target` may share a buffer: SetTypedArrayFromTypedArray's clone of the source (§23.2.3.26.1)
- * and copyWithin's overlapping move (§23.2.3.6). One copy of the bytes needs no clone. No program code runs between the
- * two copies, so the clone is unobservable. Both arrays hold every element of the ranges.
+ * (#8120) SetTypedArrayFromTypedArray (§23.2.3.26.1): the first `count` elements of the TypedArray `source` to `at` in
+ * `target`. Both have all of these places, and may share a buffer. Other element types go through a clone of the source,
+ * which no program code can observe.
  */
-export function copyThroughClone(
+export function copyTypedArray(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  name: string,
   source: IrValueId,
-  [from, to]: readonly [IrValueId, IrValueId],
+  count: IrValueId,
   target: IrValueId,
   at: IrValueId,
 ): IrInstr[] {
-  const [shift, count, clone, zero] = Array.from({ length: 4 }, b.fresh);
+  const [zero, clone, copied] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    { kind: "binary", op: "f64.sub", lhs: at, rhs: from, result: shift, resultType: F64 },
-    ...unlessCopiedAtOnce(b, [source, from, to], [target, shift], "count of a clone", [
-      { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: count, resultType: F64 },
-      ...ofSameType(b, source, allocated(count))(clone),
-      numberConst(0, zero),
-      ...copyElements(b, instr, `${name} clone index`, source, [from, to], clone, zero),
-      ...copyElements(b, instr, name, clone, [zero, count], target, at),
-    ]),
+    numberConst(0, zero),
+    ...copyBytes(b, "count of a clone", source, [zero, count], target, at, copied),
+    statementIf(
+      copied,
+      [],
+      [
+        ...ofSameType(b, source, allocated(count))(clone),
+        ...copyElements(b, instr, "set clone index", source, [zero, count], clone, zero),
+        ...copyElements(b, instr, "set index", clone, [zero, count], target, at),
+      ],
+    ),
   ];
 }
 
