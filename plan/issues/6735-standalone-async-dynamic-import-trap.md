@@ -1,10 +1,11 @@
 ---
 id: 6735
 title: "standalone: `import()` inside an async function body is a hard compile error — jest-util/jest-config, eslint, stylelint, jsdom stop at it; lower it as a rejection"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-09-28
-updated: 2026-09-29
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -188,3 +189,6 @@ rows fail on `main` and pass with #6301's code reverted.
 
 **Re-land.** Re-apply #6301 after #6761 lands, and check both rows pass.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6735.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `f1f5d906ee` (2026-09-29); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

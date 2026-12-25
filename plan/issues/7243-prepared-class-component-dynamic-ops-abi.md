@@ -1,10 +1,11 @@
 ---
 id: 7243
 title: "IR prepared class components cannot carry the dynamic carrier ops (`box`, `__ir_dyn_call_box`, `dyn.construct`): members demote at `late-preparation-unsupported`"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-05
-updated: 2026-11-05
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -216,3 +217,7 @@ test's class-member case now asserts the IR route.
   They need that first.
 - Accessors (`D_set_name`), constructors and field initializers keep #7242's
   refusal; accessors are the Shepherd's in-flight getter area.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6452be2568` (2026-11-05); the test262 file it names passes in the standalone baseline of 2026-12-25.

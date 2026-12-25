@@ -1,9 +1,10 @@
 ---
 id: 2925
 title: "Direct-eval scope reification (JS-host): per-function tiering + $Frame name-map"
-status: backlog
+status: wont-fix
+completed: 2026-12-25
 created: 2026-07-02
-updated: 2026-07-02
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -106,3 +107,7 @@ externref`) and the host shim (`src/runtime-eval.ts`).
 Depends on #2864 (`$Frame`). The `$EnvRecord`/name-map is the shared substrate
 for standalone direct eval (#2929) and `with`/Proxy (#1355) — see roadmap §7.
 Umbrella: #1584. Goal: `runtime-eval`.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
