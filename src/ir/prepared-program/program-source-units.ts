@@ -211,7 +211,9 @@ function lowerUnitOnce(
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
     const declarations = imported
       ? [symbol?.valueDeclaration]
-      : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
+      : shorthand
+        ? [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])]
+        : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
     // A lib declaration can hide a script lexical even when its own declaration has a source symbol.
     const scriptLexical = () => {
       if (
@@ -234,7 +236,6 @@ function lowerUnitOnce(
     };
     const global =
       lowering.blockFunctionVars?.resolve(node, symbol) ??
-      (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       scriptLexical();
     if (!global) return undefined;

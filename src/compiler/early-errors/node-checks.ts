@@ -625,8 +625,8 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
         }
       }
     }
-    // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError
-    if (!ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
+    // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError; `for await (async of ...)` is none
+    if (!node.awaitModifier && !ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
       if (node.initializer.text === "async") {
         ctx.addError(node.initializer, "'async' is not allowed as a left-hand side identifier in for-of");
       }
