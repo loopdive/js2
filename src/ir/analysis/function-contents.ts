@@ -39,6 +39,11 @@ class Contents implements FunctionContents {
 
   equals(other: Contents): boolean {
     return (
+      this.callables.length === other.callables.length &&
+      this.callables.every(({ ref, region, ordinal }, index) => {
+        const use = other.callables[index]!;
+        return ref === use.ref && region === use.region && ordinal === use.ordinal;
+      }) &&
       this.#kinds.size === other.#kinds.size &&
       [...this.#kinds].every(([kind, instrs]) => {
         const others = other.ofKind(kind);

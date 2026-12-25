@@ -10,6 +10,7 @@ import {
 } from "../core/async-callables.js";
 import { irCallableBindingKey, irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { functionContents } from "../analysis/function-contents.js";
@@ -181,13 +182,6 @@ export interface IrNativeAsyncCallableDemand {
   }[];
 }
 
-function buffers(fn: IrFunction): readonly { readonly region: string; readonly body: readonly IrInstr[] }[] {
-  return [
-    ...fn.blocks.map((block, index) => ({ region: `block:${index}`, body: block.instrs })),
-    ...(fn.asyncPlan?.states.map((state) => ({ region: `state:${state.id}`, body: state.body })) ?? []),
-  ];
-}
-
 /** SSA types come from definitions, including semantic resume values and nested state bodies. */
 export function nativeAsyncCallableValueTypes(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
   const types = new Map<IrValueId, IrType>();
@@ -203,11 +197,9 @@ export function nativeAsyncCallableValueTypes(fn: IrFunction): ReadonlyMap<IrVal
     block.blockArgs.forEach((value, index) => {
       if (block.blockArgTypes[index]) note(value, block.blockArgTypes[index]!);
     });
-  for (const { body } of buffers(fn))
-    for (const root of body)
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null && instr.resultType) note(instr.result, instr.resultType);
-      });
+  forEachBodyInstruction(fn, (instr) => {
+    if (instr.result !== null && instr.resultType) note(instr.result, instr.resultType);
+  });
   return types;
 }
 
