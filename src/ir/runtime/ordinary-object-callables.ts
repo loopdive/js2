@@ -185,17 +185,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-array-buffer": declaration("js.object.create-array-buffer", [FLAGS], [EXTERNAL]),
   "js.object.create-data-view": declaration("js.object.create-data-view", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
-  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
-  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, BOOLEAN, I32], [FLAGS]),
+  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, BOOLEAN, I32], []),
   // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
   "js.object.data-view-get-bigint": declaration(
     "js.object.data-view-get-bigint",
-    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL, FLAGS, BOOLEAN, I32],
     [EXTERNAL],
   ),
   "js.object.data-view-set-bigint": declaration(
     "js.object.data-view-set-bigint",
-    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [EXTERNAL, FLAGS, EXTERNAL, BOOLEAN, I32],
     [],
   ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
@@ -644,6 +644,16 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
+  // (#8920) The environment's time (`host-time.ts`).
+  "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
+  "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
+  "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  // (#9168) What a program exchanges with its page (`page-abi.ts`).
+  "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
+  "js.object.text-address": declaration("js.object.text-address", [EXTERNAL], [FLAGS]),
+  "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),
+  "js.object.text-to-mailbox": declaration("js.object.text-to-mailbox", [EXTERNAL], []),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

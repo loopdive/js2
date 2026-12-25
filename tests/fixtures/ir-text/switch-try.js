@@ -14,7 +14,7 @@ function classify(code) { //| func @classify(%0: externref code) -> externref {
                           //|     %3: i32 = const i32 0
                           //|     slot.write %3 $__switch_number_key
                           //|     %4: externref = slot.read $__switch_number_value
-                          //|     %5: i32 = intrinsic js.value.is_number (%4)
+                          //|     %5: bool = intrinsic js.value.is_number (%4)
                           //|     if.stmt %5
                           //|     then {
                           //|       %6: externref = slot.read $__switch_number_value
@@ -51,21 +51,21 @@ function classify(code) { //| func @classify(%0: externref code) -> externref {
     text += "!";          //|   } finallyBody {
                           //|     %18: externref = slot.read $text
                           //|     %19: string = string.const "!"
-                          //|     %20: i32 = intrinsic js.value.is_string (%18)
+                          //|     %20: bool = intrinsic js.value.is_string (%18)
                           //|     %21: string = if %20
                           //|     then {
                           //|       %22: string = intrinsic js.value.as_string (%18)
                           //|     } else {
-                          //|       %23: i32 = intrinsic js.value.is_number (%18)
+                          //|       %23: bool = intrinsic js.value.is_number (%18)
                           //|       %24: string = if %23
                           //|       then {
                           //|         %25: f64 = intrinsic js.number.unbox (%18)
                           //|         %26: string = call @async.number.to-string (%25)
                           //|       } else {
-                          //|         %27: i32 = intrinsic js.value.is_boolean (%18)
+                          //|         %27: bool = intrinsic js.value.is_boolean (%18)
                           //|         %28: string = if %27
                           //|         then {
-                          //|           %29: i32 = intrinsic js.value.to_boolean (%18)
+                          //|           %29: bool = intrinsic js.value.to_boolean (%18)
                           //|           %30: string = if %29
                           //|           then {
                           //|             %31: string = string.const "true"
@@ -73,7 +73,7 @@ function classify(code) { //| func @classify(%0: externref code) -> externref {
                           //|             %32: string = string.const "false"
                           //|           } thenValue=%31 elseValue=%32
                           //|         } else {
-                          //|           %33: i32 = intrinsic js.extern.is_undefined (%18)
+                          //|           %33: bool = intrinsic js.extern.is_undefined (%18)
                           //|           %34: string = if %33
                           //|           then {
                           //|             %35: string = string.const "undefined"

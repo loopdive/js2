@@ -22,6 +22,7 @@ import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
+import { separateWrittenDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -328,7 +329,7 @@ function getLibSource(name: string): string | undefined {
   return undefined;
 }
 
-/** (#9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
+/** (#9168, #9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
 export function isDomDeclaration(declaration: ts.Node): boolean {
   const { fileName, text } = declaration.getSourceFile();
   const dom = getLibSource("lib.dom.d.ts") ?? "";
@@ -1217,7 +1218,7 @@ export function analyzeMultiSource(
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
         const goal = moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion;
-        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
+        return separateWrittenDefaultExport(parseUserSource(name, userContent, goal, true, multiFileScriptKind(name)));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;

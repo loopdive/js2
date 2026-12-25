@@ -7,66 +7,58 @@
  *   when running its text as a separate sloppy Script, in the program's one global scope, is what PerformEval does
  *   with it: the call sits in global code of a sloppy Script under no scope that binds names of its own, and the
  *   text is a valid Script that declares nothing and writes no identifier.
- * - `lexical-block-eval`: a discarded global eval instantiates fresh block functions without publishing a var.
  * - `completion-eval`: a standalone Script returns its final expression, switch completion or proven undefined.
- * - `activation-eval` (#7363): an ordinary function runs a verified text with its current parameter values. The
- *   evaluation instantiates its own functions before statements and preserves caller values until an assignment
- *   or Annex B copy executes. Callees originating outside this evaluation can observe its frame and are refused.
- * - `lexical-eval` (#7363): a called Script block supplies a fresh lexical environment when external references
- *   resolve to the original script and the caller's variable environment cannot be observed.
  * - `function` (#7487): a call or `new` of the global `Function` whose arguments are all string literals. Its source
  *   is the one function declaration CreateDynamicFunction parses (§20.2.1.1.1), named
  *   `__js2wasm_dynamic_function_<N>` so that it binds no name user code can see; it is declaration-only, so startup
  *   runs nothing of it. (#8907) A site whose texts are only known as candidates (`known-function-texts.ts`) has one
  *   such source per text, each with the arguments it was made of (`pieces`), and compares them when it runs.
  *
- *   (#9132) A `function` site stands in any source of the program, every other kind in the entry.
+ * These are the texts that `inline-eval-text.ts` cannot write into their caller.
+ * (#9132) A `function` site stands in any source of the program, every other kind in the entry.
  *
  * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js` beside the file of the site; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
+import {
+  calleeIsUnshadowedGlobal,
+  discardsValue,
+  isValidEvalSite,
+  type LiteralEvalSite,
+  literalEvalSite,
+  rejectsEvalSite,
+} from "./literal-eval-site.js";
 import { localEvalVar, type LocalEvalVar } from "./local-eval-var.js";
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
-import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
-import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
-import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import {
   bindsOrEvaluates,
-  completesWithUndefined,
-  evalTextCertainlyThrows,
-  foldedEvalStaticSyntaxError,
-  hasHtmlLikeComment,
   hasScriptOnlyEarlyError,
   parseEvalSource,
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
+import { completesWithUndefined } from "./eval-completion.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
-import { isStrictContext } from "../../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { freshWithStore } from "./fresh-with-store.js";
+import { propertiesBeside, storesNone } from "./function-text-scope.js";
 import {
-  DYNAMIC_FUNCTION_PREFIX,
   type FunctionSite,
-  calleeIsUnshadowedGlobal,
   functionSiteTexts,
   functionTextsOf,
   isSeparateScript,
   rejectsLiteralFunctionText,
   reservedPrefixIdentifier,
-  usesReservedDynamicFunctionPrefix,
 } from "./function-site-texts.js";
-import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
 import { ownSources } from "../realm-library/program-parts.js";
-import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writes.js";
+import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { namesBeforeScript, resolvesBelowScript } from "../analysis/ast-scope.js";
-import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
 import { provenBlockPublication } from "./block-publication.js";
 import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -75,18 +67,7 @@ import type { IrProgramSourceInput } from "../prepared-program/program-source.js
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 
-export type LiteralDynamicCodeKind =
-  | "eval"
-  | "completion-eval"
-  | "activation-eval"
-  | "lexical-eval"
-  | "global-var-eval"
-  | "lexical-block-eval"
-  | "function";
-
-function isCallerEval(kind: LiteralDynamicCodeKind): boolean {
-  return kind === "activation-eval" || kind === "lexical-eval";
-}
+export type LiteralDynamicCodeKind = "eval" | "completion-eval" | "global-var-eval" | "function";
 
 /** A qualifying site, its kind, and the program script that holds its text. */
 export interface LiteralDynamicCodeSource {
@@ -125,15 +106,6 @@ export interface LiteralDynamicCodeReceipt {
   readonly completionSources: ReadonlySet<ts.SourceFile>;
   /** Actual global variable binding names introduced by each verified sloppy eval. */
   readonly publishingEvalSources: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>;
-  /** Called sources whose block functions have only their fresh lexical bindings. */
-  readonly lexicalBlockEvalSources: ReadonlySet<ts.SourceFile>;
-  /** Callers whose only statement runs a verified text with no receiver observation. */
-  readonly isolatedEvalOwners: ReadonlySet<ts.Node>;
-  /** Each eval site, disjoint from `evalCalls`, whose text is a function called with its caller's parameters. */
-  readonly callerEvalFunctions: ReadonlyMap<
-    ts.CallExpression,
-    { readonly source: ts.SourceFile; readonly inputs: readonly ts.Identifier[] }
-  >;
   readonly dependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 }
 
@@ -145,10 +117,7 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
       | "guardedSites"
       | "knownFunctionSites"
       | "typeErrorEvalSites"
-      | "isolatedEvalOwners"
-      | "callerEvalFunctions"
       | "completionSources"
-      | "lexicalBlockEvalSources"
       | "publishingEvalSources"
       | "localEvalVars"
       | "privateEvalSites"
@@ -181,17 +150,11 @@ function declarationEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>, 
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && !held.has(node)) {
       const site = literalEvalSite(node);
-      if (site?.direct && !site.mayThrow && !hasScriptOnlyEarlyError(site.script.sourceFile)) {
+      if (site?.direct && isValidEvalSite(site)) {
         const fresh = localEvalVar(node, site.script.sourceFile);
         if (fresh) localEvalVars.set(node, fresh);
       }
-      if (
-        discardsValue(node) &&
-        site &&
-        !site.mayThrow &&
-        !ts.isExternalModule(site.script.sourceFile) &&
-        !hasScriptOnlyEarlyError(site.script.sourceFile)
-      ) {
+      if (discardsValue(node) && site && isValidEvalSite(site) && !ts.isExternalModule(site.script.sourceFile)) {
         const outcome = privateDeclarations(site.script);
         if (outcome && (outcome === "tdz" || runsInGlobalCode(node, true))) sites.set(node, outcome);
       }
@@ -287,14 +250,25 @@ export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: 
 export function literalDynamicCodeTexts(
   fileName: string,
   text: string,
-  allowActivation = false,
+  allowPublication = false,
   others: readonly ts.SourceFile[] = [],
 ): readonly LiteralDynamicCodeText[] {
   const entrySites =
     text.includes("eval") || text.includes("Function")
-      ? qualifyingSites(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), allowActivation)
+      ? qualifyingSites(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), allowPublication)
       : [];
   return [...entrySites, ...functionSitesBeside(entrySites, others)].map(({ site: _site, ...text }) => text);
+}
+
+/** The literal `Function` texts of `file`, parsed, with the reference that each of their sites calls. */
+export function literalFunctionTexts(file: ts.SourceFile): readonly { callee: ts.Expression; source: ts.SourceFile }[] {
+  if (!file.text.includes("Function")) return [];
+  return qualifyingSites(file, true)
+    .filter(({ kind }) => kind === "function")
+    .map(({ site, name, text }) => ({
+      callee: literalSiteCallee(site),
+      source: ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS),
+    }));
 }
 
 /** (#9132) The `Function` sites of the `others`, numbered on from the entry's; by file name, so every asker counts alike. */
@@ -332,20 +306,20 @@ function needsStandaloneGlobalEval(
 
 /**
  * Pair the analyzed program's qualifying sites with the `added` scripts, some of its texts: a site whose text
- * did not join has no row. `allowActivation` is the one `literalDynamicCodeTexts` found them with, so both number
+ * did not join has no row. `allowPublication` is the one `literalDynamicCodeTexts` found them with, so both number
  * the same sites.
  */
 export function pairLiteralDynamicCodeSources(
   entry: ts.SourceFile,
   sourceFiles: readonly ts.SourceFile[],
   added: readonly LiteralDynamicCodeText[],
-  allowActivation = false,
+  allowPublication = false,
 ): readonly LiteralDynamicCodeSource[] {
   const invalid = (detail: string): never => {
     throw new PreparedIrProgramInvariantError("invalid-prepared-data", `literal dynamic code pairing: ${detail}`);
   };
   const names = new Set(added.map(({ name }) => name));
-  const entrySites = qualifyingSites(entry, allowActivation);
+  const entrySites = qualifyingSites(entry, allowPublication);
   const others = sourcesBesideEntry(sourceFiles, entry, ({ fileName }) => names.has(fileName));
   const sites = new Map([...entrySites, ...functionSitesBeside(entrySites, others)].map((site) => [site.name, site]));
   const byName = new Map(sourceFiles.map((source) => [source.fileName, source]));
@@ -363,6 +337,7 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
     input.sourceFiles,
     input.entrySource,
     standalone && input.entrySourceGoal === "script",
+    standalone && input.entrySourceGoal !== undefined,
   );
   return standalone ? { ...receipt, guardedSites: new Set() } : receipt;
 }
@@ -372,32 +347,23 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
  * whose text is the site's, no source occurs twice, and a site does only with candidate texts. Returns each related eval call's and function site's
  * source, every related source and the called ones among them (an eval's: its call site runs it), and each source's
  * dependency on the source of its site: the inventory orders a source after its dependencies, so that source
- * is planned and lowered before the texts it runs, whatever the names sort to.
+ * is planned and lowered before the texts it runs, whatever the names sort to. `rejectsInvalidTexts`: the goal of the
+ * entry is known, so an invalid text throws its SyntaxError where it would run.
  */
 export function verifyLiteralDynamicCodeSources(
   rows: readonly LiteralDynamicCodeSource[] | undefined,
   sourceFiles: readonly ts.SourceFile[],
   entry: ts.SourceFile,
-  allowActivation = false,
+  allowPublication = false,
+  rejectsInvalidTexts = allowPublication,
 ): LiteralDynamicCodeReceipt {
-  const isolated =
-    allowActivation &&
-    !!rows?.length &&
-    rows.every((row) => isCallerEval(row.kind)) &&
-    sourceFiles.length === rows.length + 1 &&
-    sourceFiles.includes(entry);
-  const standaloneGlobalEval = allowActivation && needsStandaloneGlobalEval(rows ?? [], entry);
+  const standaloneGlobalEval = allowPublication && needsStandaloneGlobalEval(rows ?? [], entry);
   const allowStringBindings =
-    allowActivation && sourceFiles.length === (rows?.length ?? 0) + 1 && sourceFiles.includes(entry);
-  const entrySites = qualifyingSites(entry, isolated, standaloneGlobalEval, allowActivation, allowStringBindings);
+    allowPublication && sourceFiles.length === (rows?.length ?? 0) + 1 && sourceFiles.includes(entry);
+  const entrySites = qualifyingSites(entry, allowPublication, standaloneGlobalEval, allowStringBindings);
   const texts = new Set(rows?.map(({ source }) => source));
   const others = sourcesBesideEntry(sourceFiles, entry, (source) => texts.has(source));
   const qualifying = [...entrySites, ...(rows?.length ? functionSitesBeside(entrySites, others) : [])];
-  if (isolated && qualifying.length !== rows!.length)
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "the caller eval receipt must hold every closed eval source",
-    );
   const sites = new Set<ts.Node>();
   const evalCalls = new Map<ts.CallExpression, ts.SourceFile>();
   const functionSites = new Map<FunctionSite, ts.SourceFile>();
@@ -406,9 +372,6 @@ export function verifyLiteralDynamicCodeSources(
   const calledSources = new Set<ts.SourceFile>();
   const completionSources = new Set<ts.SourceFile>();
   const publishingEvalSources = new Map<ts.SourceFile, ReadonlySet<string>>();
-  const lexicalBlockEvalSources = new Set<ts.SourceFile>();
-  const isolatedEvalOwners = new Set<ts.Node>();
-  const callerEvalFunctions = new Map<ts.CallExpression, { source: ts.SourceFile; inputs: readonly ts.Identifier[] }>();
   for (const { site, kind, source } of rows ?? []) {
     const refused = (detail: string): never => {
       throw new PreparedIrProgramInvariantError(
@@ -428,17 +391,8 @@ export function verifyLiteralDynamicCodeSources(
     const expected = ofSite.find(({ text }) => text === source.text);
     if (!expected) refused("the source text is not the site's text");
     if (kind !== "function") {
-      const owner = isCallerEval(kind) ? isolatedEvalOwner(site as ts.CallExpression) : undefined;
-      if (owner) isolatedEvalOwners.add(owner);
-      if (kind === "activation-eval" && owner?.parameters.length)
-        callerEvalFunctions.set(site as ts.CallExpression, {
-          source,
-          inputs: owner.parameters.map((p) => p.name as ts.Identifier),
-        });
-      else {
-        evalCalls.set(site as ts.CallExpression, source);
-        calledSources.add(source);
-      }
+      evalCalls.set(site as ts.CallExpression, source);
+      calledSources.add(source);
       if (kind === "global-var-eval") {
         const names = publishingEvalNames(source);
         if (!names)
@@ -448,7 +402,6 @@ export function verifyLiteralDynamicCodeSources(
           );
         publishingEvalSources.set(source, names);
       }
-      if (kind === "lexical-block-eval") lexicalBlockEvalSources.add(source);
       if (kind === "completion-eval") completionSources.add(source);
     } else if (expected!.pieces)
       knownFunctionSites.set(site, [...(knownFunctionSites.get(site) ?? []), { pieces: expected!.pieces, source }]);
@@ -459,15 +412,12 @@ export function verifyLiteralDynamicCodeSources(
     functionSites,
     knownFunctionSites,
     sources,
-    typeErrorEvalSites: allowActivation ? blockedGlobalFunctions(entry) : new Set(),
+    typeErrorEvalSites: allowPublication ? blockedGlobalFunctions(entry) : new Set(),
     calledSources,
     completionSources,
-    lexicalBlockEvalSources,
     publishingEvalSources,
-    isolatedEvalOwners,
-    callerEvalFunctions,
-    ...declarationEvalSites(entry, sites, allowActivation),
-    ...(allowActivation
+    ...declarationEvalSites(entry, sites, allowPublication),
+    ...(rejectsInvalidTexts
       ? syntaxErrorSites(entry, allowStringBindings)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
     dependencies: new Map((rows ?? []).map(({ site, source }) => [source, [site.getSourceFile()]])),
@@ -493,18 +443,16 @@ export function literalDynamicCodeSiteRefusal(
   sources: readonly ts.SourceFile[],
   checker?: ts.TypeChecker,
 ): IrUnsupportedError | undefined {
-  // An escaped sloppy receiver is a route to the global object. The Function binding can
-  // still be stable if no code in the program, including the literal bodies, can write that key.
-  const receiverMayWriteFunction =
-    literalFunctionSites(code).length > 0 &&
-    contracts.ambientThisMayBeGlobal &&
-    (!checker || mayWriteGlobalKey(checker, sources, "Function", literalDynamicCodeCallees(code)));
+  // An escaped sloppy receiver is a route to the global object. The binding can still be stable
+  // if no code in the program, including the literal bodies, can write that key.
+  const mayWrite = (key: "eval" | "Function"): boolean =>
+    !checker || mayWriteGlobalKey(checker, sources, key, literalDynamicCodeCallees(code));
   const proven = code.publishingEvalSources?.size
     ? provenBlockPublication(soleStartupScript(code, sources), code, contracts.resolver.isPristineBuiltinGlobal)
     : undefined;
   const kinds = [
-    ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
-    ["function", literalFunctionSites(code), receiverMayWriteFunction],
+    ["eval", "eval", literalEvalSites(code)],
+    ["function", "Function", literalFunctionSites(code)],
   ] as const;
   // (#7980) A site that is the program's first evaluation reads the built-in whatever later code writes. The startup
   // script is found only when a receiver may write.
@@ -513,7 +461,8 @@ export function literalDynamicCodeSiteRefusal(
     site === proven?.site ||
     (site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
       readsBeforeAnyCode(name));
-  for (const [kind, sites, receiverMayWrite] of kinds)
+  for (const [kind, key, sites] of kinds) {
+    const receiverMayWrite = sites.length > 0 && contracts.ambientThisMayBeGlobal && mayWrite(key);
     for (const site of sites) {
       const name = literalSiteCallee(site);
       const body = kind === "eval" && ts.isCallExpression(site) && code.evalCalls.get(site);
@@ -521,22 +470,9 @@ export function literalDynamicCodeSiteRefusal(
       const fresh = body && ts.isCallExpression(site) && freshWithStore(site, body, bindsOrEvaluates);
       if (fresh && (ownSources(sources).length !== 2 || soleStartupScript(code, sources) !== site.getSourceFile()))
         return siteRefusal(NOT_PRISTINE.eval);
-      if (
-        target &&
-        (contracts.resolver.unboundGlobalName?.(target) !== "absent" ||
-          !checker ||
-          mayWriteGlobalKey(checker, sources, "eval", literalDynamicCodeCallees(code)))
-      )
+      if (target && (contracts.resolver.unboundGlobalName?.(target) !== "absent" || mayWrite("eval")))
         return siteRefusal("compound eval requires an unresolvable reference");
-      // A receiver can escape without any operation capable of replacing eval.
-      // Keep the independent pristine-binding check below and reject unknown dynamic code.
-      const local = kind === "eval" && ts.isCallExpression(site) && code.localEvalVars?.has(site);
-      const written =
-        !target &&
-        !fresh &&
-        receiverMayWrite &&
-        !firstEvaluation(site, name) &&
-        (!local || !checker || mayWriteGlobalKey(checker, sources, "eval", literalDynamicCodeCallees(code)));
+      const written = !target && !fresh && receiverMayWrite && !firstEvaluation(site, name);
       const pristine = ts.isIdentifier(name) && contracts.resolver.isPristineBuiltinGlobal?.(name) === true;
       if (
         kind === "function" &&
@@ -552,6 +488,7 @@ export function literalDynamicCodeSiteRefusal(
       }
       if (written || !pristine) return siteRefusal(NOT_PRISTINE[kind]);
     }
+  }
   if (
     code.publishingEvalSources?.size &&
     (!checker ||
@@ -566,11 +503,6 @@ export function literalDynamicCodeSiteRefusal(
       ))
   )
     return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");
-  if (
-    code.lexicalBlockEvalSources?.size &&
-    mayObserveUnmodelledEvalRealm(sources, code.lexicalBlockEvalSources, contracts.scriptVarProperties?.names)
-  )
-    return siteRefusal("eval lexical declarations: unmodelled global object observation (#7363)");
   return undefined;
 }
 
@@ -579,11 +511,7 @@ function soleStartupScript(
   code: LiteralDynamicCodeSites,
   sources: readonly ts.SourceFile[],
 ): ts.SourceFile | undefined {
-  const texts = new Set<ts.SourceFile>([
-    ...code.evalCalls.values(),
-    ...functionSources(code),
-    ...[...(code.callerEvalFunctions?.values() ?? [])].map((call) => call.source),
-  ]);
+  const texts = new Set<ts.SourceFile>([...code.evalCalls.values(), ...functionSources(code)]);
   const startup = ownSources(sources).filter((source) => !texts.has(source));
   return startup.length === 1 ? startup[0] : undefined;
 }
@@ -622,7 +550,6 @@ export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.Cal
     ...code.evalCalls.keys(),
     ...(code.privateEvalSites?.keys() ?? []),
     ...(code.localEvalVars?.keys() ?? []),
-    ...(code.callerEvalFunctions?.keys() ?? []),
     ...(code.syntaxErrorEvalSites ?? []),
     ...(code.typeErrorEvalSites ?? []),
   ];
@@ -666,7 +593,7 @@ function syntaxErrorSites(
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const site = literalEvalSite(node);
-      if (site && (rejectsEvalSite(node, site) || globalLexicalConflict(node, site))) evalSites.add(node);
+      if (site && rejectsEvalSite(node, site)) evalSites.add(node);
     }
     if (
       (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
@@ -679,29 +606,6 @@ function syntaxErrorSites(
   return { syntaxErrorEvalSites: evalSites, syntaxErrorFunctionSites: functionSites };
 }
 
-/**
- * Whether the call is a literal eval site whose text PerformEval certainly rejects before running anything of it
- * (`evalTextCertainlyThrows`, a proof; the sibling kinds refuse on the looser `mayThrow`, which it implies).
- */
-export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
-  const site = literalEvalSite(call);
-  return !!site && rejectsEvalSite(call, site);
-}
-
-function rejectsEvalSite(call: ts.CallExpression, site: LiteralEvalSite): boolean {
-  // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
-  // This is a Script syntax error even when declaration instantiation would fail.
-  return (
-    evalTextCertainlyThrows(call, site.direct, site.script) ||
-    site.script.sourceFile.statements.some(
-      (statement) =>
-        ts.isVariableStatement(statement) &&
-        (statement.declarationList.declarations.length === 0 ||
-          !!statement.declarationList.declarations.hasTrailingComma),
-    )
-  );
-}
-
 function siteRefusal(gap: string): IrUnsupportedError {
   return new IrUnsupportedError(
     "literal-eval-site-unsupported",
@@ -710,47 +614,18 @@ function siteRefusal(gap: string): IrUnsupportedError {
   );
 }
 
-/**
- * The expression's value is discarded: through parentheses, it is the expression of an expression statement, the
- * operand of `void`, the left operand of a comma, or the right operand of a comma or an arm of a conditional whose own
- * value is discarded. from-ast lowers each of these in statement position (`lowerDiscardedExpression`), which a site
- * needs: its call returns nothing (A5 gives it a value). A for head's expressions are values, and so is each clause of
- * an incrementor's comma list (`lowerForUpdateExpr` splits it before `lowerDiscardedExpression` could see the comma).
- */
-function discardsValue(expression: ts.Expression): boolean {
-  let node = expression;
-  while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
-  const parent = node.parent;
-  if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return true;
-  if (ts.isBinaryExpression(parent) && isCommaExpression(parent))
-    return !incrementorClause(parent) && (parent.left === node || discardsValue(parent));
-  return ts.isConditionalExpression(parent) && parent.condition !== node && discardsValue(parent);
-}
-
-/** The comma is the for incrementor or, through unparenthesized commas, one of its clauses. */
-function incrementorClause(comma: ts.BinaryExpression): boolean {
-  let node: ts.Expression = comma;
-  while (ts.isBinaryExpression(node.parent) && isCommaExpression(node.parent)) node = node.parent;
-  return ts.isForStatement(node.parent) && node.parent.incrementor === node;
-}
-
 function qualifyingSites(
   file: ts.SourceFile,
-  allowActivation: boolean,
-  standaloneGlobalEval = allowActivation,
-  allowLexicalBlockEval = allowActivation,
-  allowStringBindings = allowActivation,
+  allowPublication: boolean,
+  standaloneGlobalEval = allowPublication,
+  allowStringBindings = allowPublication,
 ): readonly QualifyingSite[] {
   const sites: QualifyingSite[] = [];
-  const candidates: ts.CallExpression[] = [];
   const counts = {
     eval: 0,
     "completion-eval": 0,
     function: 0,
     "global-var-eval": 0,
-    "lexical-block-eval": 0,
-    "activation-eval": 0,
-    "lexical-eval": 0,
   };
   const add = (
     site: QualifyingSite["site"],
@@ -762,60 +637,26 @@ function qualifyingSites(
     const name = literalDynamicCodeFileName(kind, counts[kind]++, file.fileName);
     sites.push({ site, kind, name, text, ...(pieces && { pieces }) });
   };
+  const storesProperty = allowStringBindings ? propertiesBeside(file) : storesNone;
   const addFunctions = (site: QualifyingSite["site"]) => {
-    for (const { text, pieces } of functionSiteTexts(site, counts.function, allowStringBindings))
+    for (const { text, pieces } of functionSiteTexts(site, counts.function, allowStringBindings, storesProperty))
       add(site, "function", text, pieces);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const evalText = literalEvalText(node, standaloneGlobalEval, allowLexicalBlockEval);
+      const evalText = literalEvalText(node, standaloneGlobalEval, allowPublication);
       if (evalText !== undefined) add(node, discardsValue(node) ? "eval" : "completion-eval", evalText);
-      if (allowLexicalBlockEval && evalText === undefined) {
-        const lexical = globalDeclarationEvalText(node) ?? strictDeclarationEvalText(node);
-        if (lexical !== undefined) add(node, "lexical-block-eval", lexical);
-        else add(node, "global-var-eval", globalDeclarationEvalText(node, true));
-      }
-      const [arg] = node.arguments;
-      if (allowActivation && arg && node.arguments.length === 1 && calleeIsUnshadowedGlobal(node, "eval")) {
-        if (constantStringValue(arg) !== undefined) candidates.push(node);
-      }
+      else if (allowPublication) add(node, "global-var-eval", publishingEvalText(node));
     }
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) addFunctions(node);
     ts.forEachChild(node, visit);
   };
   visit(file);
-  if (sites.length || !candidates.length) return sites;
-  // Only fully held eval sources may be discounted by the closed-program global write proof.
-  const closed = new Set<ts.Node>(candidates.map((site) => site.expression));
-  for (const [index, site] of candidates.entries()) {
-    const body = isolatedActivationEvalText(site, closed, index);
-    if (body === undefined) return [];
-    add(site, body.kind, body.text);
-  }
   return sites;
 }
 
-/**
- * EvalDeclarationInstantiation rejects ordinary var and function declarations
- * that collide with the Script lexical environment before evaluating the body.
- * Do not erase the outer binding in the dead-binding pass. Its presence is what
- * causes the throw. Annex B block functions only cancel publication.
- */
-function globalLexicalConflict(call: ts.CallExpression, site: LiteralEvalSite): boolean {
-  if (
-    site.script.evalIsStrict ||
-    !site.names.varNames.size ||
-    !runsInGlobalCode(call, true) ||
-    ts.isExternalModule(site.script.sourceFile)
-  )
-    return false;
-  return scriptGlobalLexicalNames(call.getSourceFile()).some(
-    (name) => !isAmbientDeclaration(name) && site.names.varNames.has(name.text),
-  );
-}
-
-/** A discarded global eval with a fresh lexical environment and proven declaration effects. */
-function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
+/** The text of a discarded global eval whose declarations are published on the global object (`publishingEvalNames`). */
+function publishingEvalText(site: ts.CallExpression): string | undefined {
   const parsed = literalEvalSite(site);
   // Indirect eval never inherits strictness. A strict caller is compatible
   // with the called Script when the eval text has its own strict directive.
@@ -826,122 +667,21 @@ function globalDeclarationEvalText(site: ts.CallExpression, publishing = false):
     parsed.text.startsWith("#!")
   )
     return;
-  if (!publishing && parsed.direct && parsed.script.evalIsStrict && parsed.names.varNames.size)
-    return strictGlobalVarText(site.getSourceFile(), parsed);
-  const { text, script, names } = parsed;
+  const { text, script } = parsed;
+  const { sourceFile } = script;
   if (
-    globalLexicalConflict(site, parsed) ||
-    (!publishing && (!names.blockFunctionNames.size || names.varNames.size > 0)) ||
-    ts.isExternalModule(script.sourceFile) ||
-    hasScriptOnlyEarlyError(script.sourceFile) ||
+    ts.isExternalModule(sourceFile) ||
+    hasScriptOnlyEarlyError(sourceFile) ||
     parsed.mayThrow ||
-    reservedPrefixIdentifier(script.sourceFile, undefined) ||
-    (publishing ? script.evalIsStrict || !publishingEvalNames(script.sourceFile) : !hasOnlyLexicalEvalBindings(script))
+    reservedPrefixIdentifier(sourceFile, undefined) ||
+    script.evalIsStrict ||
+    !publishingEvalNames(sourceFile)
   )
     return;
   // Preserve the eval's var scope so its direct functions are inventory units. An empty
   // block keeps a declarations-only text a called Script in the startup plan. Its
   // completion is unobservable because this relation only admits discarded calls.
-  if (publishing && script.sourceFile.statements.some(ts.isFunctionDeclaration)) return text + "\n{}";
-  return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + text + "\n}";
-}
-
-/**
- * A strict direct eval at Script scope can keep its private vars in a fresh
- * activation. The only other bindings the expression may use are the entry
- * Script's own vars. No caller locals, implicit arguments, receiver, dynamic
- * lookup or observable completion cross this boundary.
- */
-function strictGlobalVarText(entry: ts.SourceFile, { script, text, mayThrow }: LiteralEvalSite): string | undefined {
-  const { sourceFile, statements } = script;
-  if (
-    mayThrow ||
-    ts.isExternalModule(entry) ||
-    ts.isExternalModule(sourceFile) ||
-    hasScriptOnlyEarlyError(sourceFile) ||
-    reservedPrefixIdentifier(sourceFile, undefined)
-  )
-    return;
-  const names = new Set<string>();
-  const plainVar = (s: ts.Statement): s is ts.VariableStatement =>
-    ts.isVariableStatement(s) && !s.modifiers && !(s.declarationList.flags & ts.NodeFlags.BlockScoped);
-  for (const scope of [entry.statements, statements]) {
-    for (const s of scope)
-      if (plainVar(s)) {
-        for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) names.add(d.name.text);
-      }
-  }
-  names.delete("arguments");
-  names.delete("eval");
-  const supported = (expr: ts.Expression): boolean => {
-    if (ts.isIdentifier(expr)) return names.has(expr.text);
-    if (ts.isNumericLiteral(expr) || ts.isStringLiteral(expr)) return true;
-    if (ts.isParenthesizedExpression(expr)) return supported(expr.expression);
-    return ts.isBinaryExpression(expr) && supported(expr.left) && supported(expr.right);
-  };
-  for (const statement of statements) {
-    if (ts.isExpressionStatement(statement) && supported(statement.expression)) continue;
-    if (
-      !plainVar(statement) ||
-      !statement.declarationList.declarations.every(
-        (d) =>
-          ts.isIdentifier(d.name) && names.has(d.name.text) && !d.type && (!d.initializer || supported(d.initializer)),
-      )
-    )
-      return;
-  }
-  return '(function(){ "use strict";\n' + text + "\n})();";
-}
-
-/** EvalDeclarationInstantiation in an otherwise unobservable fresh sloppy function activation (#7363). */
-function isolatedActivationEvalText(
-  site: ts.CallExpression,
-  closedSites: ReadonlySet<ts.Node>,
-  index: number,
-): Pick<LiteralDynamicCodeText, "kind" | "text"> | undefined {
-  const owner = isolatedEvalOwner(site);
-  const parsed = owner && literalEvalSite(site);
-  if (!owner || !parsed) return;
-  const { script, names: declared } = parsed;
-  const formalNames = owner.parameters.map((p) => (p.name as ts.Identifier).text);
-  // A HashbangComment is valid only at offset zero. The nested Script or function
-  // block keeps its comment and line endings when the original text moves.
-  const text = parsed.text.startsWith("#!") ? "//" + parsed.text.slice(2) : parsed.text;
-  if (
-    script.evalIsStrict ||
-    ts.isExternalModule(script.sourceFile) ||
-    hasScriptOnlyEarlyError(script.sourceFile) ||
-    parsed.mayThrow
-  )
-    return;
-  if (
-    !hasIsolatedEvalBindings(
-      site,
-      script.sourceFile,
-      [...declared.varNames, ...declared.blockFunctionNames],
-      formalNames,
-      closedSites,
-    )
-  ) {
-    if (declared.varNames.size) return;
-    const block = lexicalEvalBlockText(site, formalNames, script.sourceFile, closedSites);
-    return block === undefined ? undefined : { kind: "lexical-eval", text: block };
-  }
-  if (formalNames.length) {
-    if (usesReservedDynamicFunctionPrefix(site.getSourceFile())) return;
-    const slots = formalNames.map((_, i) => DYNAMIC_FUNCTION_PREFIX + "slot_" + i);
-    // EvalDeclarationInstantiation initializes function declarations before the first statement.
-    // Other existing caller bindings retain their value until an executed var initializer or Annex B copy.
-    const instantiated = new Set(
-      script.sourceFile.statements.filter(ts.isFunctionDeclaration).map((fn) => fn.name?.text),
-    );
-    const init = formalNames.flatMap((name, i) => (instantiated.has(name) ? [] : [`var ${name} = ${slots[i]};`]));
-    return {
-      kind: "activation-eval",
-      text: `function ${DYNAMIC_FUNCTION_PREFIX}eval_${index}(${slots.join(",")}) {\n${init.join("\n")}\n${text}\n}`,
-    };
-  }
-  return { kind: "activation-eval", text: `(function(){\n${text}\n})();` };
+  return sourceFile.statements.some(ts.isFunctionDeclaration) ? text + "\n{}" : `{\n${text}\n}`;
 }
 
 /** A discarded compound assignment reads its reference before any conversion or write.
@@ -1070,34 +810,6 @@ function literalEvalText(
   return evalScriptText(site, needsCompletion, standalone && site.direct && !needsCompletion ? call : undefined);
 }
 
-/** A literal eval site of the realm's `eval`: its one constant text parsed as PerformEval parses it at the site. */
-interface LiteralEvalSite {
-  readonly direct: boolean;
-  readonly source: ts.Expression;
-  readonly text: string;
-  readonly script: ParsedEvalScript;
-  readonly names: FoldedEvalDeclarationNames;
-  /** The refusal check (`foldedEvalStaticSyntaxError`): every parse diagnostic and every early error it finds counts. */
-  readonly mayThrow: boolean;
-}
-
-/**
- * The call as a literal eval site: it calls the unshadowed global `eval` with one constant text that holds no
- * HTML-like comment (its TypeScript parse is not the Script the spec parses). A direct eval inherits its caller's
- * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it.
- */
-function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | undefined {
-  const shape = exactGlobalEvalCall(call);
-  if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
-  const text = constantStringValue(shape.source);
-  if (text === undefined || hasHtmlLikeComment(text)) return undefined;
-  const inheritedStrict = shape.direct && isStrictContext(call);
-  const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
-  const names = foldedEvalDeclarationNames(script.sourceFile);
-  const mayThrow = foldedEvalStaticSyntaxError(call, shape.direct, script, names, undefined) !== undefined;
-  return { direct: shape.direct, source: shape.source, text, script, names, mayThrow };
-}
-
 /** Global Script code outside scopes that introduce their own bindings. */
 function runsInGlobalCode(call: ts.CallExpression, allowStrict: boolean): boolean {
   let node: ts.Node = call.parent;
@@ -1140,9 +852,10 @@ function evalScriptText(
   caller?: ts.CallExpression,
 ): string | undefined {
   const { sourceFile, statements } = script;
+  const reachesOut = bindsOrEvaluates(sourceFile) && !(caller && freshWithStore(caller, sourceFile, bindsOrEvaluates));
   if (
     mayThrow ||
-    !isSeparateScript(sourceFile, undefined, caller) ||
+    !isSeparateScript(sourceFile, reachesOut) ||
     ts.isExternalModule(sourceFile) ||
     names.varNames.size !== 0 ||
     names.blockFunctionNames.size !== 0 ||
@@ -1162,59 +875,6 @@ function evalScriptText(
   return sourceFile.text + "\n;void 0;";
 }
 
-/**
- * Strict direct eval creates a fresh variable environment, including at a
- * function call site. A discarded declaration-only body with no observable
- * inputs can run in a fresh strict activation. Retain the actual declarations
- * and keep the normal eval identity, source receipt and realm mutation checks.
- */
-function strictDeclarationEvalText(call: ts.CallExpression): string | undefined {
-  const site = literalEvalSite(call);
-  if (
-    !site?.direct ||
-    !site.script.evalIsStrict ||
-    !site.names.varNames.size ||
-    !discardsValue(call) ||
-    site.mayThrow ||
-    site.text.startsWith("#!") ||
-    ts.isExternalModule(site.script.sourceFile) ||
-    hasScriptOnlyEarlyError(site.script.sourceFile) ||
-    reservedPrefixIdentifier(site.script.sourceFile, undefined)
-  )
-    return;
-  if (!site.script.statements.every(isIsolatedDeclaration)) return;
-  return '(function(){ "use strict";\n' + site.text + "\n})();";
-}
-
-function isIsolatedDeclaration(statement: ts.Statement): boolean {
-  if (ts.isExpressionStatement(statement)) return ts.isStringLiteral(statement.expression);
-  if (ts.isVariableStatement(statement))
-    return (
-      !statement.modifiers &&
-      !(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
-      statement.declarationList.declarations.every(
-        (d) => ts.isIdentifier(d.name) && !d.type && (!d.initializer || ts.isNumericLiteral(d.initializer)),
-      )
-    );
-  if (
-    !ts.isFunctionDeclaration(statement) ||
-    !statement.name ||
-    statement.modifiers ||
-    statement.asteriskToken ||
-    !statement.body ||
-    statement.type ||
-    statement.typeParameters ||
-    !statement.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.type && !p.dotDotDotToken)
-  )
-    return false;
-  return statement.body.statements.every(
-    (s) =>
-      ts.isReturnStatement(s) &&
-      !!s.expression &&
-      ts.isIdentifier(s.expression) &&
-      statement.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === (s.expression as ts.Identifier).text),
-  );
-}
 /** (#8280) EvalDeclarationInstantiation checks all function names before installing
  * any var or function. A global constant is non-configurable and non-writable.
  * Direct eval needs a global variable environment. Indirect eval always uses

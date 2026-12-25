@@ -6,7 +6,7 @@ import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agrees = async (source: string) => {
   expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
@@ -88,49 +88,31 @@ describe("#7980 literal dynamic-code admission", () => {
     await agrees(`${write}if (Function("return this;") !== undefined) throw 1;`);
   }, 30000);
 
-  it.each([
-    ["a function's `prototype`", "function f(){} f.prototype = globalThis; f.prototype.Function = function(){}; "],
-    [
-      "a setter on a function's prototype",
-      "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = String; ",
-    ],
-  ])(
-    "stops at a write of Function through %s",
-    async (_label, setup) => {
-      await abortsAtRunTime(setup + 'Function("return this;");', runnerOptions(), undefined, (source) =>
-        runInNewContext(source, constants.DONT_CONTEXTIFY),
-      );
-    },
-    30000,
-  );
+  it("runs a Function site after a write of Function through a setter on a function's prototype as node does", async () => {
+    const write = "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = String; ";
+    await agrees(`${write}if (Function("return this;") !== "return this;") throw 1;`);
+  }, 30000);
+
+  it("stops at a write of Function through a function's `prototype`", async () => {
+    const write = "function f(){} f.prototype = globalThis; f.prototype.Function = function(){}; ";
+    await abortsAtRunTime(`${write}Function("return this;");`, runnerOptions(), undefined, (source) =>
+      runInNewContext(source, constants.DONT_CONTEXTIFY),
+    );
+  }, 30000);
 
   it.each([
-    [
-      "a store to the published binding",
-      'eval("{ function f() { return 1; } } f = 7;"); if (f !== 7) throw 2;',
-      "unmodelled binding",
-    ],
+    ["a store to the published binding", 'eval("{ function f() { return 1; } } f = 7;"); if (f !== 7) throw 2;'],
     [
       "a store past an if clause's implicit block",
       'eval("if (true) function f() { return 1; } f = 4;"); if (f !== 4) throw 2;',
-      "unmodelled binding",
     ],
     [
-      // B.3.5: `var f` would be an early error beside a pattern parameter, so f is not hoisted; a publishing eval
-      // has no rule for a block function that stays lexical.
+      // B.3.5: `var f` would be an early error beside a pattern parameter, so f is not hoisted.
       "a block function a destructuring catch parameter keeps lexical, in a publishing eval",
       'eval("{ function g() {} } try { throw {}; } catch ({ f }) {{ function f() { return 1; } }}");' +
         'if (typeof f !== "undefined") throw 1;',
-      "eval statement has no eval provider",
     ],
-  ])(
-    "refuses %s before lowering",
-    async (_label, source, reason) => {
-      expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
-      expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(reason);
-    },
-    30000,
-  );
+  ])("runs %s as node does", (_label, source) => agrees(source), 30000);
 
   it.each([
     ["with an initializer", 'eval("try { throw 5; } catch (f) { var f = 2; }"); if (f !== undefined) throw 1;'],
