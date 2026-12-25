@@ -7,8 +7,8 @@ import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
 
-/** The clocks and the page, each under a name of its own. */
-const CLOCK_AND_PAGE_INTENTS: ReadonlyMap<string, ImportIntent> = new Map<string, ImportIntent>([
+/** The imports that one name says everything about: the clocks, the timer and the page. */
+const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
   ["Date_new", { type: "date_new" }],
   ["__date_now", { type: "date_now" }],
   [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
@@ -49,9 +49,9 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name === "number_toPrecision") return { type: "builtin", name };
   if (name === "number_toExponential") return { type: "builtin", name };
 
-  // Date
-  const clockOrPage = CLOCK_AND_PAGE_INTENTS.get(name);
-  if (clockOrPage) return clockOrPage;
+  // Date, clock, timers and the page
+  const service = HOST_SERVICES.get(name);
+  if (service) return service;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 
   // Extern classes — check mod.externClasses
