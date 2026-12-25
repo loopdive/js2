@@ -11,6 +11,7 @@ import {
   emptyArray,
   lengthOfArrayLike,
   presentElement,
+  speciesElement,
 } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
@@ -106,7 +107,11 @@ function flattenInto(
           opens,
           BOOLEAN,
         ),
-        statementIf(opens, enter(element, from, after, at), appendAt(b, next, target, element)),
+        statementIf(
+          opens,
+          enter(element, from, after, at),
+          appendAt(b, next, target, element, speciesElement(b, instr)),
+        ),
       ];
     };
     return [
@@ -181,7 +186,7 @@ function flattenInto(
 const flatMapped: Iteration = (b, instr, v, length, result) => {
   const isArray = b.fresh();
   const next = b.slot("flatMap result index", INDEX);
-  const append = (value: IrValueId): IrInstr[] => appendAt(b, next, result, value);
+  const append = (value: IrValueId): IrInstr[] => appendAt(b, next, result, value, speciesElement(b, instr));
   const appendElements = (source: IrValueId): IrInstr[] => {
     const count = b.fresh();
     return [

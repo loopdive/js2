@@ -45,7 +45,7 @@ forwarders of 57 bytes, so no body exists twice.
 | `object-flow/evaluation.ts` | the symbol of a name that is read or written is kept for the life of the `Evaluation`; the names of functions and classes are still asked for where they are made |
 | `object-flow/objects.ts` | `isIndexName` converts only names that start like a number |
 | `program/data.ts` | an enumerable property of a copy is assigned; `Object.freeze` locks it |
-| `native-string-output-requirements.ts`, `native-number-format-requirements.ts`, `native-object-access-requirements.ts` | the three checks, and the identities that `metadataIdentityChecks` records for one of them, run with `JS2WASM_VALIDATE_PREPARED=1`, as #7380 decided for self-checks |
+| `native-string-output-requirements.ts`, `native-number-format-requirements.ts`, `native-object-access-requirements.ts` | the three checks run with `JS2WASM_VALIDATE_PREPARED=1`, as #7380 decided for self-checks |
 
 Acceptance: equal module bytes on the proving programs.
 

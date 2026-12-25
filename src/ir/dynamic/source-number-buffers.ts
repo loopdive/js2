@@ -20,13 +20,14 @@ import {
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
 import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
-import { type ArrayFill, fillStatement, isOnlyConstructed, referencesTo } from "../arrays/typed-array-uses.js";
+import { type ArrayFill, fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import {
   BUFFER_LAYOUTS,
@@ -48,6 +49,8 @@ export interface NumberBufferAccess {
   readonly missing: "undefined" | number;
   /** (#8993) Holds the property "undefined" of the array, if the key may be missing and a store may have made it. */
   readonly property?: IrNumberBuffer;
+  /** (#9148) The access stores a value that may be a missing element, which that property holds as it is. */
+  readonly storesMissing?: boolean;
 }
 
 export interface NumberBufferFill extends ArrayFill {
@@ -67,6 +70,8 @@ export interface SourceNumberBuffers {
   readonly mayHoldNonFinite: (array: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
+  /** (#8993) The access may read or store the property "undefined" of a buffer. */
+  readonly mayNameProperty: (access: ts.ElementAccessExpression) => boolean;
   /** How a member of a buffer is read or stored. */
   readonly accessOf: (
     member: ts.ElementAccessExpression | ts.PropertyAccessExpression,
@@ -82,6 +87,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   answersUndefined: () => false,
   mayHoldNonFinite: () => true,
   tellsMissingApart: () => false,
+  mayNameProperty: () => false,
   accessOf: () => undefined,
   fillOf: () => undefined,
 };
@@ -92,6 +98,8 @@ export interface NumberBufferProgram extends MissingNumbers {
   readonly solved: FixpointQuestions;
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
   readonly isNumber: (value: ts.Expression) => boolean;
+  /** The value is a number, or the `undefined` of a missing element. */
+  readonly isNumberOrMissing: (value: ts.Expression) => boolean;
   /** ToNumber is all that is applied to the element. */
   readonly isReadAsNumber: (element: ts.ElementAccessExpression) => boolean;
   /** The prototypes of arrays are what the realm made them: their elements, their iterator and their `length`. */
@@ -122,7 +130,7 @@ const MAX_TABLE_LENGTH = 2 ** 12;
 
 export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberBuffers {
   const { sourceFiles, oracle, solved, isPristineGlobal, isNumber, isReadAsNumber, prototypesArePristine } = program;
-  const { mayBeMissing, mayBeNaN } = program;
+  const { mayBeMissing, mayBeNaN, isNumberOrMissing } = program;
   const described = new Map<ts.VariableDeclaration, IrNumberBuffer | undefined>();
 
   /** The declaration `array` names, if it allocates a buffer, whatever is done with it. */
@@ -188,17 +196,15 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (fn && !ts.isClassStaticBlockDeclaration(fn) && suspends(fn)) return false;
     if (ts.isOptionalChain(access) || (ts.isExpression(access) && isDeleteOperand(access))) return false;
     if (ts.isPropertyAccessExpression(access)) return isProvenMember(access, allocator);
-    if (!ts.isElementAccessExpression(access) || access.expression !== name || !isNumber(access.argumentExpression))
-      return false;
+    if (!ts.isElementAccessExpression(access) || access.expression !== name) return false;
+    if (!isNumberOrMissing(access.argumentExpression)) return false;
     if (isStoreTarget(access) && (allocator === undefined || !storesNumber(access))) return false;
     if (!mayBeMissing(access.argumentExpression)) return true;
     return keepsMembers(allocator) && (!property.isNamedBy(access) || isProvenProperty(access));
   };
-  /** (#8993) The key is NaN only where it is missing. The property holds what is stored as it is: a number or NaN. */
-  const isProvenProperty = (access: ts.ElementAccessExpression): boolean => {
-    if (mayBeNaN(access.argumentExpression) || answersUndefined(access)) return false;
-    return !isPlainAssignmentTarget(access) || isNumber(storedValue(access)!);
-  };
+  /** (#8993) The property holds what is stored as it is: a number or `undefined`. */
+  const isProvenProperty = (access: ts.ElementAccessExpression): boolean =>
+    !isPlainAssignmentTarget(access) || isNumberOrMissing(storedValue(access)!);
   const mayHoldNonFinite = (array: ts.Expression): boolean => {
     const declaration = declarationOf(array);
     const buffer = declaration && described.get(declaration);
@@ -262,13 +268,15 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     answersUndefined,
     mayHoldNonFinite,
     tellsMissingApart,
+    mayNameProperty: property.isNamedBy,
     accessOf: (member) => {
       const buffer = bufferOf(member.expression);
       if (!buffer) return undefined;
       if (!ts.isElementAccessExpression(member)) return { buffer, missing: NaN };
-      if (answersUndefined(member)) return { buffer, missing: "undefined" };
-      if (property.isNamedBy(member)) return { buffer, missing: NaN, property: propertyBuffer(buffer) };
-      return { buffer, missing: missingMarker(member) ?? NaN };
+      const missing = answersUndefined(member) ? "undefined" : (missingMarker(member) ?? NaN);
+      if (!property.isNamedBy(member)) return { buffer, missing };
+      const storesMissing = isPlainAssignmentTarget(member) && mayBeMissing(storedValue(member)!);
+      return { buffer, missing, property: propertyBuffer(buffer), storesMissing };
     },
     fillOf: (call) => {
       const fill = fillStatement(call);

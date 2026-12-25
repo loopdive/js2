@@ -78,6 +78,12 @@ export function buildDescriptorDefineDefinition(
   };
 }
 
+/** `js.object.define-element-data(object, key, value, word)`: DefinePropertyOrThrow of a data property. */
+export const buildDefineElementDataDefinition = (d: ObjectStaticOperands): SourceObjectDefinition => ({
+  locals: [],
+  body: [get(0), get(1), get(2), get(3), call(d.defineData), { op: "drop" }],
+});
+
 /**
  * `js.object.descriptors-define(object, properties)`: ObjectDefineProperties (§20.1.2.3.1). Every own enumerable
  * property of `properties` is read and converted (in own-key order) before the first define, so a TypeError in a later
