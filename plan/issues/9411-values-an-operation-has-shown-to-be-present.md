@@ -60,3 +60,9 @@ benchmarks with both changes.
   `OrderedCollection` wait for it. With a trap in place of that path in the text of the module, deltablue took 168 µs instead of 194.
 - Tried without gain: the slow paths of `at` and `size` in functions of their own (281 against 283), and `br_on_cast` for the test
   and the cast.
+
+## Review (2026-12-25, fresh context)
+
+No wrong result found. Handwritten programs with branches, loops, `try`/`catch`/`finally`, optional chains, `switch`, compound stores,
+generators, closures that change the variable, and arrays that become null agree with node, and so do the random programs of the review
+of #9410. Nothing to change in the code: the test is written once, and each helper has a use.

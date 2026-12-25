@@ -1402,7 +1402,9 @@ export function lowerFunctionAstToIr(
   // A reassigned parameter reads through a slot, seeded from its SSA value before any user-body instruction. Selection
   // admits scalar, string and dynamic ones only, so every accepted type has an exact slot.
   // (#9115) One whose type the facts give is taken out of its carrier here once.
-  for (const storeParameter of pendingParameters) storeParameter();
+  // (#9410) An entry hands its parameters on as they come: its body stores them.
+  const sealed = options.resolver?.sealedBodiesOf?.(fn)?.shared;
+  if (!sealed) for (const storeParameter of pendingParameters) storeParameter();
 
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
@@ -1527,7 +1529,6 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  const sealed = options.resolver?.sealedBodiesOf?.(fn)?.shared;
   if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, initializerCode(cx));
   const bindEntry = (): void =>
     lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
@@ -15864,23 +15865,31 @@ function lowerSealedDeclaration(
   options: ExactClosureLoweringOptions,
 ): void {
   const { builder, returnType } = cx;
-  const lifted = identity as IrLiftedFunctionArtifactIdentity;
-  recordLiftedUnitProvenance(lifted, cx);
-  cx.lifted.push(liftSealedBody(lifted, fn, signature, cx, options));
-  recordSourceMapDerived(cx, lifted, fn);
+  addSealedBody(identity as IrLiftedFunctionArtifactIdentity, fn, signature, cx, options);
   const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
-  const value = callFromEntry(builder, irUnitFuncRef(lifted), signature, args, readThis);
+  const value = callFromEntry(builder, irUnitFuncRef(identity), signature, args, readThis);
   builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
 }
 
 /** (#9117) The bodies of `fn` that only direct calls run. */
 function liftBodiesApart(fn: ts.Node, cx: LowerCtx, exact?: ExactClosureLoweringOptions): void {
   for (const { identity, signature, sites } of cx.resolver?.sealedBodiesOf?.(fn)?.apart ?? []) {
-    recordLiftedUnitProvenance(identity, cx);
     const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
-    cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn as SealedFunction, signature, inner, exact)));
-    recordSourceMapDerived(cx, identity, fn);
+    addSealedBody(identity, fn as SealedFunction, signature, inner, exact);
   }
+}
+
+/** Lifts a body whose unit is derived from that of `fn`. */
+function addSealedBody(
+  identity: IrLiftedFunctionArtifactIdentity,
+  fn: SealedFunction,
+  signature: SealedSignature,
+  cx: LowerCtx,
+  exact?: ExactClosureLoweringOptions,
+): void {
+  recordLiftedUnitProvenance(identity, cx);
+  cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact)));
+  recordSourceMapDerived(cx, identity, fn);
 }
 
 /** (#9045) The code of the function object: the dynamic contract of `signature`, in front of the body. */

@@ -74,6 +74,17 @@ describe("#9410 direct calls of function declarations", { timeout: 120_000 }, ()
       ["o.scaled", "p.count", "p.keep", "p.scaled", "q.keep", "scaled.call", "this.count"],
     ));
 
+  it.each([
+    ["a declaration", "P.prototype.f = f; function f(n, o) { o = first; return o.x + n; }"],
+    ["an expression", "P.prototype.f = function (n, o) { o = first; return o.x + n; };"],
+  ])("copy the body of %s that stores an instance in its parameter", (_, method) =>
+    checkCalls(
+      `function P(x) { this.x = x; } ${method} var first = new P(1);
+      function test() { return first.f(2, first) + first.f.call(first, 3, new P(9)); }`,
+      ["first.f", "first.f.call"],
+    ),
+  );
+
   it("throw from a declaration that direct and other calls run", () =>
     checkCalls(
       `function P(x) { this.x = x; } function fail(n) { if (n > this.x) throw new TypeError("big" + n); return n; }

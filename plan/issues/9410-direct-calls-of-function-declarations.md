@@ -87,3 +87,15 @@ box was shared, so the minimum says more:
 
 - Tried first: the unit kept its own code beside the typed body. crypto grew from 462635 to 518536 bytes without being faster.
 - Strict tail calls keep their depth: 200000 calls that alternate between entries and bodies return.
+
+## Review (2026-12-25, fresh context)
+
+- **Fixed: an invalid module.** `function k(x, y) { y = first; return y.x + x; }` as a method: the inliner copied the slot of `y` without
+  the reference type it names (`typeRef`), and the module failed to validate. Function expressions had the fault before; this change
+  brought it to declarations. `inline-small.ts` keeps the type now, and both forms have a test.
+- **Fixed: dead code in the entry.** The unit of a declaration put its written parameters in slots that nothing read.
+- **Fixed: duplication.** The steps that lift a derived body stood in `lowerSealedDeclaration` and `liftBodiesApart`; `addSealedBody` has them.
+- **Rebutted:** both size allowances are needed. Both gates fail without them; the code needs the lowering context and the private
+  functions of `from-ast.ts`, and each hook in `lowerFunctionAstToIr` is one line.
+- Handwritten and random programs agree with node, except where the compiler refuses or aborts. The aborts in random programs
+  (properties of the global object through a sloppy `this`) are the same on the base.
