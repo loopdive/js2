@@ -9,8 +9,12 @@
  * the type of `t` while it looks for that of `a[i]`. It then gives up and answers `any` for both, where
  * `a[i] = a[i] + 1` has the type `number`. So a local that starts with something read out of such an array is declared to
  * be a number if every value it takes is one, computed from literals and from locals and arrays that hold nothing else.
+ *
+ * (#9377) `new Array(n).fill(0)` has the type `any[]`, whatever is stored into it, so the same proof declares the local
+ * that holds it.
  */
 import { bindingOf, namesakesOf } from "../ir/analysis/ast-scope.js";
+import { isFilledArray } from "../shared/filled-arrays.js";
 import { yieldsOperandOrSum, yieldsRight } from "../ir/analysis/carrier-expression.js";
 import {
   isBitwiseOperator,
@@ -26,9 +30,7 @@ import {
   storedValue,
 } from "../shared/binding-writes.js";
 import { forEachChild, ts } from "../ts-api.js";
-import { declarePrimitives, isParsedAsJs, type Primitive } from "./js-variable-split.js";
-
-const NUMBER: ReadonlySet<Primitive> = new Set(["number"]);
+import { declareType, isParsedAsJs } from "./js-variable-split.js";
 
 /** Methods that store all of their arguments into the array, and hand it to no other code. */
 const STORING_METHODS: ReadonlySet<string> = new Set(["push", "unshift", "fill"]);
@@ -57,14 +59,19 @@ export function declareElementLocals(file: ts.SourceFile): void {
   if (!isParsedAsJs(file)) return;
   const locals: Untyped[] = [];
   const visit = (node: ts.Node): void => {
-    if (isUntyped(node) && readsArray(node.initializer)) locals.push(node);
+    if (isUntyped(node) && (isAnyArray(node) || readsArray(node.initializer))) locals.push(node);
     forEachChild(node, visit);
   };
   visit(file);
   if (locals.length === 0 || hasDynamicScope(file)) return;
   const others = new Set<Untyped>();
-  for (const local of locals.filter((candidate) => holdsNumbers(candidate, others))) declarePrimitives(local, NUMBER);
+  for (const local of locals.filter((candidate) => holdsNumbers(candidate, others)))
+    declareType(local, elementsOf(local) ? "number[]" : "number");
 }
+
+/** TypeScript finds the type of an array literal's elements, but not of those a call stores. */
+const isAnyArray = (variable: Untyped): boolean =>
+  elementsOf(variable) !== undefined && !ts.isArrayLiteralExpression(skipOuterExpressions(variable.initializer));
 
 function isUntyped(node: ts.Node | undefined): node is Untyped {
   return (
@@ -83,16 +90,27 @@ function readsArray(value: ts.Node): boolean {
   return forEachChild(value, readsArray) === true;
 }
 
-/** The local variable `value` names, if it starts as an array literal. */
+/** The local variable `value` names, if it starts as an array whose elements are in sight. */
 function arrayOf(value: ts.Expression): Untyped | undefined {
   const name = skipOuterExpressions(value);
   const binding = ts.isIdentifier(name) ? bindingOf(name) : undefined;
-  return isUntyped(binding) && literalOf(binding) ? binding : undefined;
+  return isUntyped(binding) && elementsOf(binding) ? binding : undefined;
 }
 
-function literalOf({ initializer }: Untyped): ts.ArrayLiteralExpression | undefined {
-  const value = skipOuterExpressions(initializer);
-  return ts.isArrayLiteralExpression(value) ? value : undefined;
+/** What the elements of an array are at first, and what the methods called on it right away store into it. */
+const elementsOf = ({ initializer }: Untyped): readonly ts.Expression[] | undefined => elementsIn(initializer);
+
+function elementsIn(value: ts.Expression): readonly ts.Expression[] | undefined {
+  const node = skipOuterExpressions(value);
+  if (ts.isArrayLiteralExpression(node)) return node.elements;
+  if (isFilledArray(node)) return bindingOf(node.expression) === undefined ? [] : undefined;
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || ts.isOptionalChain(node))
+    return undefined;
+  const { name, expression: array } = node.expression;
+  // `fill()` stores `undefined`.
+  const isKnown = ANSWERS_ITSELF.has(name.text) && (name.text !== "fill" || node.arguments.length > 0);
+  const elements = isKnown ? elementsIn(array) : undefined;
+  return elements && [...elements, ...(name.text === "fill" ? node.arguments : [])];
 }
 
 /** Every value `local` ever holds is a number. `others` are the variables known to hold something else. */
@@ -110,7 +128,7 @@ function holdsNumbers(local: Untyped, others: Set<Untyped>): boolean {
     if (ts.isNumericLiteral(node)) return true;
     if (ts.isIdentifier(node)) {
       const binding = bindingOf(node);
-      return isUntyped(binding) ? !literalOf(binding) && onlyHoldsNumbers(binding) : isDeclaredNumber(binding);
+      return isUntyped(binding) ? !elementsOf(binding) && onlyHoldsNumbers(binding) : isDeclaredNumber(binding);
     }
     if (ts.isElementAccessExpression(node)) {
       const array = arrayOf(node.expression);
@@ -146,10 +164,10 @@ function storedIn(variable: Untyped): readonly ts.Expression[] | undefined {
   const uses = namesakesOf(variable.name)?.filter(
     (use) => use !== variable.name && !isNonReferenceName(use) && bindingOf(use) === variable,
   );
-  const literal = literalOf(variable);
-  const stored = uses?.map(literal ? storedByMember : storedByName);
+  const elements = elementsOf(variable);
+  const stored = uses?.map(elements ? storedByMember : storedByName);
   if (!stored || stored.includes(undefined)) return undefined;
-  return [...(literal ? literal.elements : [variable.initializer]), ...stored.flatMap((values) => values!)];
+  return [...(elements ?? [variable.initializer]), ...stored.flatMap((values) => values!)];
 }
 
 /** What a use of a variable stores into it. */
