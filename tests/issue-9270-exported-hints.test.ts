@@ -5,6 +5,7 @@ import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js"
 import { ts } from "../src/ts-api.js";
 
 type Files = Readonly<Record<string, string>>;
+type Graphs = Readonly<Record<string, Files>>;
 type Target = "standalone" | "linear";
 
 async function built(files: Files, target: Target) {
@@ -52,20 +53,29 @@ const PROGRAMS: Readonly<Record<string, readonly [string, string]>> = {
   this: ["f(this: void, x: number): number { return x; }", "f(4)"],
 };
 
-/** A function of numbers in another module, and the exports of the entry module. */
-const EXPORTED: Readonly<Record<string, readonly [string, string, string]>> = {
-  "a name": ["export function f(x: number): number { return x + 1; }", "export { f as g } from './m';", "g"],
-  "an import": [
-    "export function f(x: number): number { return x + 1; }",
-    "import { f } from './m'; export { f };",
-    "f",
-  ],
-  "a star": ["export function f(x: number): number { return x + 1; }", "export * from './m';", "f"],
-  "the default": [
-    "export default function f(x: number): number { return x + 1; }",
-    "export { default } from './m';",
-    "default",
-  ],
+const FIB = "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }";
+
+/** The ways a function of numbers gets from its module to the exports of the entry module. */
+const EXPORTED: Graphs = {
+  "a name": { "m.ts": `export ${FIB}`, "entry.ts": "export { fib } from './m';" },
+  "an import": { "m.ts": `export ${FIB}`, "entry.ts": "import { fib } from './m'; export { fib };" },
+  "a star": { "m.ts": `export ${FIB}`, "entry.ts": "export * from './m';" },
+  "a default function": { "m.ts": `export default ${FIB}`, "entry.ts": "export { default as fib } from './m';" },
+  "a default value": { "m.ts": `${FIB} export default fib;`, "entry.ts": "export { default as fib } from './m';" },
+  "a list of names": { "m.ts": `${FIB} export { fib as f };`, "entry.ts": "export { f as fib } from './m';" },
+  "two modules": { "a.ts": `export ${FIB}`, "m.ts": "export { fib } from './a';", "entry.ts": "export * from './m';" },
+};
+
+const M = "export function f(x: number): number { return x + 1; }";
+
+/** Exports of the type of a function, beside `g`. */
+const TYPES_ONLY: Graphs = {
+  "an imported type": { "m.ts": M, "entry.ts": "import type { f } from './m'; export { f };" },
+  "an import of a type": { "m.ts": M, "entry.ts": "import { type f } from './m'; export { f };" },
+  "an export of types": { "m.ts": M, "entry.ts": "export type { f } from './m';" },
+  "an export of a type": { "m.ts": M, "entry.ts": "export { type f } from './m';" },
+  "a star of types": { "m.ts": M, "entry.ts": "export type * from './m';" },
+  "a type through a star": { "a.ts": M, "m.ts": "export type { f } from './a';", "entry.ts": "export * from './m';" },
 };
 
 describe.each(["standalone", "linear"] as const)("#9270 exported functions (%s)", (target) => {
@@ -75,20 +85,26 @@ describe.each(["standalone", "linear"] as const)("#9270 exported functions (%s)"
     expect(exports.run!()).toBe(await inNode(source));
   });
 
-  it.each(Object.entries(EXPORTED))("%s of another module needs no dynamic value", async (_name, [m, entry, name]) => {
-    const { exports, size } = await built({ "m.ts": m, "entry.ts": entry }, target);
-    expect(exports[name]!(4)).toBe(5);
-    expect(size).toBeLessThan(200);
-  });
-
-  it("a recursive function another module calls needs no dynamic value", async () => {
-    const files = {
-      "m.ts": "export function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }",
-      "entry.ts": "export { fib } from './m';",
-    };
+  it.each(Object.entries(EXPORTED))("%s: a function of numbers needs no dynamic value", async (_name, files) => {
     const { exports, size } = await built(files, target);
     expect(exports.fib!(20)).toBe(6765);
     expect(size).toBeLessThan(400);
+  });
+
+  it.each(Object.entries(TYPES_ONLY))("%s is no function for the host", async (_name, files) => {
+    const entry = `${files["entry.ts"]} export function g(x: number): number { return x; }`;
+    const { exports } = await built({ ...files, "entry.ts": entry }, target);
+    expect([exports.f, exports.g!(3)]).toEqual([undefined, 3]);
+  });
+
+  it("names that a source could hold, and one that is no identifier", async () => {
+    const files = {
+      "m.ts": M,
+      "entry.ts":
+        "const host$f0 = 5; export { f as 'a-b' } from './m'; export default function (x: number): number { return x + host$f0; } export function g<T>(x: number): number { return x; }",
+    };
+    const { exports } = await built(files, target);
+    expect([exports["a-b"]!(1), exports.default!(1), exports.g!(1)]).toEqual([2, 6, 1]);
   });
 
   it("a wrong argument to a function the module also exports from elsewhere", async () => {

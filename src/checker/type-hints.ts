@@ -9,7 +9,7 @@ import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostEntries } from "./host-functions.js";
-import { keyOf, replaceChild, SourceEdits } from "./source-edits.js";
+import { replaceChild, SourceEdits } from "./source-edits.js";
 
 /**
  * `program` without its hints and with the conversions of its fixed-width types (#8930), and an error at each place that

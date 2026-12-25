@@ -25,6 +25,7 @@ import {
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
+import type { ProvenDeclaration } from "../../shared/proven-types.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
@@ -66,12 +67,15 @@ export const takesProvenType = ({ parent, name, type }: ts.ParameterDeclaration)
 
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-/** The parameters of `sources`, all files of the program, that only ever hold a number. `calls` are theirs. */
-export function numberParameters(
+/**
+ * The parameters of `sources`, all files of the program, that only ever hold a number, and (#9270) the functions that
+ * only ever answer one. `calls` are theirs.
+ */
+export function provenNumbers(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   calls: CallsInSight,
-): readonly ts.ParameterDeclaration[] {
+): readonly ProvenDeclaration["declaration"][] {
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
   const isBuiltinConstructor = pristineBuiltinGlobal(checker, sources);
   const solved = leastFixpointOfQuestions();
@@ -206,7 +210,11 @@ export function numberParameters(
       !onlyStores(parameter.name as ts.Identifier, isNumber)
     );
   });
-  return [...calls.keys()].flatMap((fn) =>
-    (fn as NamedFunction).parameters.filter((parameter) => !parameterMayBeOther(parameter)),
-  );
+  // A function that only throws answers nothing.
+  const answersOnlyNumbers = (fn: NamedFunction): boolean =>
+    !fn.type && !resultMayBeOther(fn) && returnedExpressions(fn)!.length > 0;
+  return ([...calls.keys()] as NamedFunction[]).flatMap((fn) => [
+    ...fn.parameters.filter((parameter) => !parameterMayBeOther(parameter)),
+    ...(answersOnlyNumbers(fn) ? [fn] : []),
+  ]);
 }

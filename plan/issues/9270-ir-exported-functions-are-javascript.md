@@ -36,12 +36,14 @@ functions compile when their annotations are deleted.
 
 - `src/checker/host-functions.ts`: every exported function loses its types. The list of functions that keep them goes,
   and in `type-hints.ts` the rules that only served it (kept annotations, kept module-level type declarations).
-- A function of numbers and Booleans still gets its typed entry `f$host`, now also when it comes from another module by
+- A function of numbers and Booleans still gets its typed entry for the host, now also when it comes from another module by
   name, by `import` and `export`, or by `export *`, when it is the default export, and when it has two names. So no
   function that a host can call today becomes a function value.
 - `src/ir/functions/calls-in-sight.ts` (#9065): an exported function is closed when no export of the entry stands for
-  it. That replaces "is declared in another module than the entry", and makes `export * from` and
-  `export default function f` provable, so functions behind an entry stay as fast as with trusted types.
+  it, and no module object (`import * as m`). That replaces "is declared in another module than the entry". Names that
+  modules only pass on (`export { f }`, `export default f`, `export *`) no longer count as uses.
+- `src/ir/functions/number-parameters.ts` knows already which functions only answer numbers, across modules, and now says
+  so. With both, functions behind an entry stay as fast as with trusted types.
 - `src/frontend/function-export-signature.ts`: a number with a default value is no number for the host. The module
   asked for an f64 there while the function had no such type: `export function f(x = 3)` was refused in JavaScript too.
 
@@ -51,6 +53,10 @@ bytes. Quality: one rule for all exported functions, fewer special cases in `typ
 ## Result
 
 `tests/issue-9270-exported-hints.test.ts`: 16 kinds of parameters, with right and wrong values, on both backends.
+`fib` exported in five ways through one or two modules: 90 bytes standalone and 124 linear (82 and 116 before).
+
+A review with fresh context found two regressions of the first version, exports of types only and slower functions behind
+two modules, and also clashes with generated names, string export names and unused type parameters. All have tests now.
 
 Not covered, and refused at compile time as before, in plain JavaScript as well:
 
@@ -59,5 +65,10 @@ Not covered, and refused at compile time as before, in plain JavaScript as well:
 - Enums (#9018).
 
 A host cannot call an exported function with a string or an object: the module exports it as a function value (#7829), as
-it does for JavaScript. Another module of the program that imports a function of numbers from the entry module gets the
-entry for the host, so a wrong value there is still refused.
+it does for JavaScript.
+
+Another module of the program that imports a function of numbers from the entry module (an import cycle) gets the entry
+for the host. A wrong argument there is refused, and a wrong result is converted to the declared type.
+
+A function of numbers stays dynamic inside, and so gets bigger, where its module is also exported as an object
+(`export * as m`) or where it is another module's `export default function` without a name.

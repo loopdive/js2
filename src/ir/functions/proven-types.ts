@@ -14,7 +14,7 @@ import { isNumber, type Known } from "../analysis/object-flow/known.js";
 import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
-import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
+import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
 export function provenTypes(
@@ -24,12 +24,11 @@ export function provenTypes(
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
-  const parameters = numberParameters(checker, sources, calls);
-  const proven: ProvenDeclaration[] = parameters.map((declaration) => ({ declaration, type: "number" }));
-  const numbers: ReadonlySet<ts.Node> = new Set(parameters);
+  const numbers: ReadonlySet<ProvenDeclaration["declaration"]> = new Set(provenNumbers(checker, sources, calls));
+  const proven: ProvenDeclaration[] = [...numbers].map((declaration) => ({ declaration, type: "number" }));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
-  const [source, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
-  if (!source || others.length > 0) return proven;
+  const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
+  if (others.length > 0) return proven;
   const types = knownTypes(source, checker, (node) =>
     ts.isParameter(node) && (numbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined,
   );
