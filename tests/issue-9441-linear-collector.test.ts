@@ -62,6 +62,41 @@ describe("#9441 what a program keeps", () => {
     expect([newest!(0), second!(0)]).toEqual([2, 1]);
     expect(memory.buffer.byteLength).toBeLessThan(limit * MEGABYTE);
   });
+
+  it("is not what only a cache refers to", () => {
+    const { remember, waste, forgotten } = run("linear", (tx) => {
+      const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
+      const fields = [{ name: "last", type: nullable(zeros), mutable: true }];
+      const cache = tx.reserveType("cache", { kind: "struct", name: "cache", role: "cache", fields }).typeIndex;
+      const site = tx.reserveGlobal("site", "site", nullable(cache), false);
+      const wasted = tx.reserveGlobal("wasted", "wasted", nullable(zeros), true);
+      const read: NeutralInstr = { op: "global.get", index: 0 };
+      const newZeros: NeutralInstr[] = [INPUT, { op: "sequence.new_default", type: zeros }];
+      const fill = reserveBodies(tx, {
+        remember: [
+          ...[...newZeros, { op: "global.set", index: 1 } as const],
+          ...[
+            read,
+            { op: "global.get", index: 1 } as const,
+            { op: "record.set", type: cache, field: 0 } as const,
+            INPUT,
+          ],
+        ],
+        waste: [...newZeros, { op: "global.set", index: 1 }, INPUT],
+        forgotten: [read, { op: "record.get", type: cache, field: 0 }, { op: "object.is_null" }],
+      });
+      tx.freezeReservations();
+      tx.fillGlobal(site, [
+        { op: "object.null", type: zeros },
+        { op: "record.new", type: cache },
+      ]);
+      tx.fillGlobal(wasted, [{ op: "object.null", type: zeros }]);
+      fill();
+    });
+    remember!(1);
+    for (let i = 0; i < 20; i++) waste!(MEGABYTE);
+    expect(forgotten!(0)).toBe(1);
+  });
 });
 
 describe("#9441 the collector is left out", () => {
@@ -121,6 +156,45 @@ describe("#9441 the collector is left out", () => {
     for (let i = 0; i < 50; i++) expect(() => called!(1)).toThrow(WebAssembly.Exception);
     expect(called!(0)).toBe(0);
     expect(memory.buffer.byteLength).toBe(size);
+  });
+
+  /** The record of the first call was at the address where the second one puts its numbers. */
+  it("and no block of the last call holds a new record", () => {
+    const { first, second } = run("linear", (tx) => {
+      const box = reserveRecord(tx, "box", [I32, I32]);
+      const numbers = tx.reserveType("numbers", {
+        kind: "array",
+        name: "numbers",
+        element: I32,
+        mutable: true,
+      }).typeIndex;
+      const makeBox: NeutralInstr[] = [
+        ...[constant(8), constant(9), { op: "record.new", type: box, isTemporary: true } as const],
+        ...[{ op: "record.get", type: box, field: 0 } as const, { op: "drop" } as const],
+      ];
+      const make = tx.reserveFunction("make", "make", { params: [I32], results: [I32] });
+      const called: NeutralInstr[] = [INPUT, { op: "call", funcIdx: make.handle }, { op: "drop" }];
+      const all: NeutralInstr = { op: "local.get", index: 1 };
+      const element = (index: number): NeutralInstr[] => [
+        ...[all, constant(index), { op: "sequence.get", type: numbers } as const],
+      ];
+      const newNumbers: NeutralInstr[] = [INPUT, constant(4), { op: "sequence.new", type: numbers }];
+      const fill = reserveBodies(
+        tx,
+        {
+          first: [...called, INPUT],
+          second: [
+            ...[...newNumbers, { op: "local.set", index: 1 } as const, ...called],
+            ...[0, 1, 2, 3].flatMap((index) => [...element(index), ...(index ? [{ op: "i32.add" } as const] : [])]),
+          ],
+        },
+        [nullable(numbers)],
+      );
+      tx.freezeReservations();
+      tx.fillFunction(make, { locals: [], body: [...makeBox, INPUT] });
+      fill();
+    });
+    expect([first!(1), second!(5)]).toEqual([1, 20]);
   });
 });
 

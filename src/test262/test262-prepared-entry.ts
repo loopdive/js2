@@ -53,6 +53,8 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { programPerformanceReport } from "../compiler/program-performance-report.js";
+import type { PerformanceReport } from "../ir/text/performance-report.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -77,6 +79,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** (#8635) The sources are a library, or a program on one. */
+  readonly sharesRealm?: true;
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -362,6 +366,7 @@ interface ResultRecord {
   readonly abortBodies?: readonly AbortBodyRow[];
   readonly abortSites?: readonly AbortSiteRow[];
   readonly unsupportedCode?: readonly UnsupportedCode[];
+  readonly performanceReport?: PerformanceReport;
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
 function current(result: CompileResult): ResultRecord | undefined {
@@ -419,6 +424,10 @@ export function requiredPreparedAbortSites(result: CompileResult): readonly Abor
 /** (#9021) The places of a program compiled with `unsupportedCode: "throw"` that throw because they are not supported. */
 export function requiredPreparedUnsupportedCode(result: CompileResult): readonly UnsupportedCode[] | undefined {
   return current(result)?.unsupportedCode;
+}
+/** (#9476) The report of a program compiled with `performanceReport: true`. */
+export function requiredPreparedPerformanceReport(result: CompileResult): PerformanceReport | undefined {
+  return current(result)?.performanceReport;
 }
 /** Only the shared compiler's real syntax/early branch can supply this observation. */
 export function requiredPreparedFrontendFailure(result: CompileResult): RequiredPreparedFrontendFailure | undefined {
@@ -622,7 +631,12 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
+        ...(standalone &&
+          standaloneSourceAnalysis({
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+          })),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -709,7 +723,9 @@ function presentWithTexts(
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources);
     joins(libraries);
-    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programFiles = libraries.length
+      ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
+      : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
@@ -936,6 +952,12 @@ function presentAnalyzed(
           abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
         }
       : {}),
+    ...(outcome.program.sourceFunctions && {
+      performanceReport: programPerformanceReport(outcome.program.sourceFunctions, exactFiles, located, {
+        emission: outcome.emission,
+        binary: result.binary,
+      }),
+    }),
     ...(throws && {
       unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
     }),

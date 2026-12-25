@@ -1,0 +1,236 @@
+// The rows of the benchmark page: every section as programs of the same shape, whatever file CI publishes for it.
+//
+// A program is { name, note, source, lanes }. A lane is one way to run it: a row of benchmark-speed-data.js, sometimes
+// with `size` or `trend`, its runs [{ time, speed }] from the oldest to the newest. Speeds are relative to the section's
+// baseline (V8, except in the eval section).
+import { groupBy, median, medians, relative, SERIES } from "./benchmark-speed-data.js";
+
+async function fetchText(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
+/** Rows as programs, each with its builds as lanes. */
+const programsOf = (rows) => [...groupBy(rows, ({ program }) => program)].map(([name, lanes]) => ({ name, lanes }));
+
+const fastestFirst = (programs) =>
+  [...programs].sort((left, right) => warmest(right) - warmest(left) || left.name.localeCompare(right.name));
+const warmest = ({ lanes }) => Math.max(...lanes.map(({ warm }) => warm ?? 0));
+
+/** The runs in which a program has a speed. */
+const trendOf = (runs, time, speedIn) =>
+  runs.flatMap((run) => {
+    const speed = speedIn(run);
+    return speed ? [{ time: Date.parse(time(run)), speed }] : [];
+  });
+
+const STRATEGIES = { WasmGC: "gc-native", "Linear memory": "linear-memory" };
+
+/**
+ * How the speed of one build of a micro benchmark changed. Only runs that name their compiler path count: the older ones
+ * measured another compiler. Runs come from different machines, so each is compared with V8 in the same run.
+ */
+export const microTrend = (history, name, build) =>
+  trendOf(
+    history.filter(({ compilerPaths }) => compilerPaths?.["gc-native"]),
+    ({ timestamp }) => timestamp,
+    ({ benchmarks }) => relative(benchmarks[name]?.js, benchmarks[name]?.[STRATEGIES[build]]),
+  );
+
+const SUITES = { string: "Strings", array: "Arrays", mixed: "Whole algorithms", dom: "Web page (DOM)" };
+const SUITE_FILES = { string: "strings", array: "arrays", mixed: "mixed", dom: "dom" };
+
+/** The source of one program in the text of its suite's file. */
+export function suiteProgram(suiteText, name) {
+  const start = suiteText.indexOf(`name: "${name}"`);
+  return /source:\s*`([\s\S]*?)`/.exec(suiteText.slice(start))[1].trim();
+}
+
+function micro([latest, history]) {
+  const programs = programsOf(SERIES.small.rows(latest)).map(({ name: program, lanes }) => {
+    const [suite, name] = program.split(" / ");
+    const id = `${suite}/${name}`;
+    return {
+      name,
+      suite,
+      lanes: lanes.map((lane) => ({ ...lane, trend: microTrend(history, id, lane.build) })),
+      source: async () => suiteProgram(await fetchText(`./suites/${SUITE_FILES[suite]}.ts`), id),
+    };
+  });
+  const groups = groupBy(programs, ({ suite }) => suite);
+  return Object.entries(SUITES).map(([suite, title]) => ({ title, programs: fastestFirst(groups.get(suite) ?? []) }));
+}
+
+const NPM_CALLS = {
+  acorn: "Parses its own source text",
+  clsx: "Joins class names",
+  cookie: "Reads a cookie header",
+  marked: "Renders a piece of Markdown",
+  redux: "Creates a store and changes it",
+  uuid: "Checks an id",
+};
+const NPM_LANES = { WasmGC: "standalone", "Linear memory": "linear" };
+
+function npm([rows, { runs }]) {
+  const trend = ({ program, build }) =>
+    trendOf(
+      runs,
+      ({ generatedAt }) => generatedAt,
+      ({ packages }) => packages[program]?.[NPM_LANES[build]]?.dynamic,
+    );
+  const programs = programsOf(SERIES.npm.rows(rows)).map(({ name, lanes }) => ({
+    name,
+    note: NPM_CALLS[name],
+    lanes: lanes.map((lane) => ({ ...lane, trend: trend(lane) })),
+  }));
+  return [{ programs: fastestFirst(programs) }];
+}
+
+/** The published file is the last run, and holds the runs before it. */
+export function octane([data]) {
+  const runs = [...(data.history ?? []), data];
+  const speedOf = (name) => (run) => {
+    const program = run.programs.find((candidate) => candidate.name === name);
+    return relative(program?.jsUs, program?.wasmUs);
+  };
+  const programs = programsOf(SERIES.octane.rows(data)).map(({ name, lanes }) => ({
+    name,
+    lanes: lanes.map((lane) => ({ ...lane, trend: trendOf(runs, ({ generatedAt }) => generatedAt, speedOf(name)) })),
+  }));
+  return [{ programs: fastestFirst(programs) }];
+}
+
+/** The part of a program that is timed, without its imports, settings and playground card. */
+export function measuredPart(source) {
+  const scaffolding =
+    /^import .*\n|^export const benchmark = \{[\s\S]*?^\};\n|^export function main\(\)[\s\S]*?^\}\n?/gm;
+  return source.replace(scaffolding, "").trim();
+}
+
+const measuredCode = async (url) => measuredPart(await fetchText(url));
+
+const KERNELS = {
+  fib: ["fib(30)", "Recursive calls"],
+  loop: ["Sum of 1 million integers", "A loop without allocation"],
+  array: ["Array of 10,000 numbers", "Fill it, then add it up"],
+  string: ["Text of 1,000 pieces", "Append in a loop"],
+};
+
+function kernels([cold, warm]) {
+  const lane = (rows, id) => {
+    const row = rows.find(({ path }) => path.endsWith(`/${id}.ts`));
+    return relative(row?.jsUs, row?.wasmUs);
+  };
+  const programs = Object.entries(KERNELS).map(([id, [name, note]]) => ({
+    name,
+    note,
+    lanes: [{ build: "WasmGC", cold: lane(cold, id), warm: lane(warm, id) }],
+    source: () => measuredCode(`../examples/benchmarks/${id}.ts`),
+  }));
+  return [{ programs: fastestFirst(programs) }];
+}
+
+const WASMTIME = {
+  fib: ["Fibonacci loop", "Integer addition in a tight loop"],
+  "fib-recursive": ["Fibonacci recursion", "The cost of a function call"],
+  "array-sum": ["Array fill and sum", "Indexed writes and reads"],
+  "string-hash": ["String build and hash", "Append, then read each character"],
+};
+const RUNTIMES = [
+  ["AOT (js2)", "wasmUs", "AOT compiled"],
+  ["Interpreter", "javyUs", "Interpreter"],
+  ["Engine", "starlingMonkeyUs", "Engine"],
+];
+
+function wasmtime([rows, sizes]) {
+  const time = (id, scenario) => rows.find((row) => row.name === id && row.scenario === scenario) ?? {};
+  const programs = Object.entries(WASMTIME).map(([id, [name, note]]) => ({
+    name,
+    note,
+    lanes: RUNTIMES.map(([build, key, sizeName]) => ({
+      build,
+      cold: relative(time(id, "cold").jsUs, time(id, "cold")[key]),
+      warm: relative(time(id, "warm").jsUs, time(id, "warm")[key]),
+      size: sizes.find(({ path, name: runtime }) => path === id && runtime === sizeName)?.label,
+    })),
+    source: () => measuredCode(`./competitive/programs/${id}.js`),
+  }));
+  return [{ programs }];
+}
+
+const EVAL_ENGINES = {
+  "QuickJS-NG": "QuickJS",
+  "Bytecode interpreter": "js2 interpreter",
+  "AOT side module": "js2 compiler",
+};
+
+/** QuickJS is the baseline here: V8's own eval is not part of this measurement. */
+function dynamicCode([{ benchmarks }]) {
+  const time = (name, scenario) => benchmarks.find((row) => row.name === name && row.scenario === scenario).value;
+  const speed = (engine, scenario) => relative(time("QuickJS-NG", scenario), time(engine, scenario));
+  const programs = Object.entries(EVAL_ENGINES).map(([engine, name]) => ({
+    name,
+    lanes: [
+      {
+        cold: speed(engine, "cold process"),
+        warm: speed(engine, "hot eval"),
+        prepared: speed(engine, "hot prepared"),
+      },
+    ],
+  }));
+  return [{ programs }];
+}
+
+const RESULTS = "./results/";
+
+/** Every section: the files CI publishes, and how they become groups of programs. */
+const SECTIONS = {
+  acorn: { files: [SERIES.acorn.file], groups: ([data]) => [{ programs: programsOf(SERIES.acorn.rows(data)) }] },
+  octane: { files: ["octane.json"], groups: octane },
+  npm: { files: ["npm-compat-perf.json", "npm-compat-history.json"], groups: npm },
+  "small-programs": { files: ["latest.json", "history.json"], groups: micro },
+  kernels: {
+    files: ["playground-benchmark-sidebar-no-jit.json", "playground-benchmark-sidebar.json"],
+    groups: kernels,
+  },
+  wasmtime: {
+    files: ["wasm-host-wasmtime-hot-runtime.json", "wasm-host-wasmtime-module-size-per-test.json"],
+    groups: wasmtime,
+  },
+  eval: { files: ["runtime-eval-engines.json"], groups: dynamicCode },
+};
+
+const loaded = new Map();
+
+/** The groups of a section, or null while CI has not published its file. */
+export function loadSection(name) {
+  if (!loaded.has(name)) loaded.set(name, load(SECTIONS[name]));
+  return loaded.get(name);
+}
+
+async function load({ files, groups }) {
+  const responses = await Promise.all(files.map((file) => fetch(RESULTS + file, { cache: "no-store" })));
+  if (responses.some(({ status }) => status === 404)) return null;
+  const failed = responses.find(({ ok }) => !ok);
+  if (failed) throw new Error(`HTTP ${failed.status}`);
+  return groups(await Promise.all(responses.map((response) => response.json())));
+}
+
+/** The median program of a section, one lane per build. */
+export async function medianLanes(name) {
+  const groups = await loadSection(name);
+  const lanes = groups?.flatMap(({ programs }) => programs.flatMap((program) => program.lanes)) ?? [];
+  return medians(lanes).map((lane) => ({
+    ...lane,
+    trend: medianTrend(lanes.filter(({ build }) => build === lane.build).map(({ trend }) => trend ?? [])),
+  }));
+}
+
+/** The median program of each run. Runs with fewer than half of the programs are left out. */
+function medianTrend(trends) {
+  return [...groupBy(trends.flat(), ({ time }) => time)]
+    .filter(([, points]) => points.length * 2 >= trends.length)
+    .map(([time, points]) => ({ time, speed: median(points.map((point) => point.speed)) }))
+    .sort((left, right) => left.time - right.time);
+}

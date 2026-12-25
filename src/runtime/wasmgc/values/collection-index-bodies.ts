@@ -51,7 +51,7 @@ export interface IndexedCollection {
   readonly size: NeutralInstr[];
   /** Whether its strings are hashed whole. */
   readonly whole: NeutralInstr[];
-  /** The number of entries ever appended. */
+  /** The number of entries the vectors have, live or removed. */
   readonly used: NeutralInstr[];
   setTable(value: NeutralInstr[]): NeutralInstr[];
   setFilled(value: NeutralInstr[]): NeutralInstr[];

@@ -20,6 +20,7 @@ import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-l
 import type { StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
+import type { WeakRecords } from "./weak-records.js";
 
 type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
@@ -62,6 +63,7 @@ export class Collector {
   readonly #roots: readonly ModuleVariable[];
   readonly #blocks: TypeSwitch;
   readonly #static: Pick<StaticImage, "start" | "end">;
+  readonly #caches: WeakRecords;
   /** The globals of a program with a call that can collect: where the heap begins, and up to where it may grow. */
   #heap: { readonly base: number; readonly limit: number } | undefined;
 
@@ -72,6 +74,7 @@ export class Collector {
     allocator: BumpAllocator,
     globals: readonly ModuleVariable[],
     image: Pick<StaticImage, "start" | "end">,
+    caches: WeakRecords,
   ) {
     this.#sink = sink;
     this.#types = types;
@@ -80,6 +83,7 @@ export class Collector {
     this.#roots = globals.filter(({ type }) => types.isReference(type));
     this.#blocks = new TypeSwitch(types);
     this.#static = image;
+    this.#caches = caches;
   }
 
   /** The globals that change when the static data ends at `staticEnd` instead, and what they start with then. */
@@ -194,14 +198,15 @@ export class Collector {
       ...blockEnd(),
     ]);
   }
-  /** `[] -> []`: the references of the block of `type` in `address` move. */
+  /** `[] -> []`: the references of the block of `type` in `address` move. A cache loses them. */
   #references(type: number, address: number, shift: number): Instr[] {
     if (this.#types.definition(type).kind === "array") return this.#elements(type, address, shift);
+    if (this.#types.role(type) === "cache") return this.#caches.empty(type, address);
     return this.#layouts
-      .record(type)
-      .references.flatMap(({ type: field, place }) => [
-        ...[get(address), get(address), ...load(place)],
-        ...[...this.#moved(field, shift), ...store(place)],
+      .references(type)
+      .flatMap(({ type: field, at }) => [
+        ...[get(address), get(address), ...load(at)],
+        ...[...this.#moved(field, shift), ...store(at)],
       ]);
   }
   #elements(type: number, address: number, shift: number): Instr[] {

@@ -23,7 +23,8 @@ const missUnless: NeutralInstr[] = [{ op: "i32.eqz" }, miss];
 /**
  * `js.object.typed-array-copy(target, source, targetBase, sourceBase, start, end, kindOfEnd) -> done`. The loop copies
  * elements one after the other, so a target that begins inside the source would read what it wrote: that is no copy.
- * Neither is one with a place that either array has not, or that is no integer.
+ * Neither is one with a place that either array has not, or that is no integer. (#9475) A copy through a clone of the
+ * source reads all of it first, as one copy of memory does.
  */
 export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definition {
   const { target, source, size, targetByte, sourceByte, bytes } = LOCALS;
@@ -120,6 +121,10 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           ...data(target),
           ...data(source),
           { op: "object.same" },
+          { op: "i32.and" },
+          get(KIND_OF_END),
+          i32(TYPED_ARRAY_COPY_END["count of a clone"]),
+          { op: "i32.ne" },
           { op: "i32.and" },
           miss,
           ...data(target),

@@ -39,6 +39,8 @@ import {
   buildBuiltinFunctionParentStep,
   entryLink,
   linksEntries,
+  ordinaryObject,
+  unresolvedLink,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -230,6 +232,59 @@ export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionProt
   };
 }
 
+/**
+ * Answers 0 without looking up the key where only ordinary objects lie between `start` and a known end, and all of them
+ * know their keys. Falls through otherwise, also where `prototype` is an ordinary object: the walk could meet it.
+ */
+function answerForOrdinaryPath(
+  d: Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx">,
+  { start, prototype, link }: Readonly<Record<"start" | "prototype" | "link", number>>,
+): NeutralInstr[] {
+  const empty = { kind: "empty" } as const;
+  const isOrdinary = (local: number): NeutralInstr[] => [
+    { op: "local.get", index: local },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
+  ];
+  const nextObject: NeutralInstr[] = [
+    ...ordinaryObject(d, link),
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
+  ];
+  return [
+    { op: "local.get", index: start },
+    { op: "local.set", index: link },
+    {
+      op: "block",
+      blockType: empty,
+      body: [
+        ...isOrdinary(prototype),
+        { op: "br_if", depth: 0 },
+        {
+          op: "loop",
+          blockType: empty,
+          body: [
+            ...isOrdinary(link),
+            { op: "i32.eqz" },
+            { op: "br_if", depth: 1 },
+            ...abortWhereMarked(d.objectTypeIdx, ordinaryObject(d, link), BUILTIN_IDENTITY_ONLY_FLAG, [
+              { op: "br", depth: 2 },
+            ]),
+            ...unresolvedLink(d, link),
+            { op: "br_if", depth: 1 },
+            ...nextObject,
+            { op: "object.is_null" },
+            { op: "if", blockType: empty, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+            ...nextObject,
+            { op: "value.from_object" },
+            { op: "local.set", index: link },
+            { op: "br", depth: 0 },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
  * (#8108) An identity-only object's own key is its real property (a constructor's `@@species`): only a miss there is
@@ -257,6 +312,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
     body: [
       { op: "local.get", index: write },
       { op: "if", blockType: { kind: "empty" }, then: marked(BUILTIN_FIXED_FLAG) },
+      ...answerForOrdinaryPath(d, { start: cursor, prototype, link: next }),
       {
         op: "loop",
         blockType: { kind: "empty" },
@@ -325,6 +381,7 @@ type SourceObjectSetOperands = Pick<
   | "bag"
   | "isExtensible"
   | "nonExtensibleObjects"
+  | "freezesBuiltIns"
   | "unmodelled"
 > &
   StorageLookupOperands &
@@ -332,13 +389,14 @@ type SourceObjectSetOperands = Pick<
 /**
  * A found property of an OrdinarySet whose value is local 2 and whose receiver is local 3: (#7354 O1) an accessor
  * without a setter answers false, (#7354 O2) one with a setter calls it and answers true; a read-only data property
- * answers false, and a writable one goes on.
+ * answers false, and one with an attribute of `allowed` goes on.
  */
 function refuseUnlessWritable(
   d: Pick<SourceObjectSetOperands, "entryTypeIdx"> & AccessorCallOperands,
   entry: number,
   setter: number,
   vector: number,
+  allowed: number = flags.writable,
 ): NeutralInstr[] {
   const entryFlag = (flag: number): NeutralInstr[] => [
     { op: "local.get", index: entry },
@@ -366,7 +424,7 @@ function refuseUnlessWritable(
         { op: "return" },
       ],
     },
-    ...entryFlag(flags.writable),
+    ...entryFlag(allowed),
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
@@ -420,6 +478,10 @@ export function buildSourceObjectSetDefinition(
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const requireWritable = refuseUnlessWritable(d, entry, setter, vector);
+  // (#9262) What a frozen prototype holds, `toString` say, does not keep the receiver from having its own.
+  const mayOverride = d.freezesBuiltIns
+    ? refuseUnlessWritable(d, entry, setter, vector, flags.writable | flags.frozenBuiltIn)
+    : requireWritable;
   // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
   // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
   const ordinaryDefine = (word: number): NeutralInstr[] => [
@@ -476,7 +538,7 @@ export function buildSourceObjectSetDefinition(
     storage,
     entry,
     vector + 1,
-    lookupWritable(d, status, entry, requireWritable),
+    lookupWritable(d, status, entry, mayOverride),
   );
   return {
     locals: [

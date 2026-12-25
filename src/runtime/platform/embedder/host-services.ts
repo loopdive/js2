@@ -24,7 +24,7 @@ import {
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { ifEmpty, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
+import { localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import {
   askedPosition,
   START_UP,
