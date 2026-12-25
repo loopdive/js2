@@ -57,6 +57,7 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "tag.test":
     case "buffer.get":
     case "buffer.set":
+    case "buffer.matches":
     case "dyn.truthy":
     case "dyn.typeof":
     case "if.stmt":

@@ -159,7 +159,8 @@ const UNIT_KINDS = new Set([
   "synthetic-support",
 ]);
 
-function lineStarts(original: string): number[] {
+/** Where each line of a source text begins, as TypeScript counts lines. */
+export function lineStarts(original: string): number[] {
   const starts = [0];
   for (let i = 0; i < original.length; i++) {
     const code = original.charCodeAt(i);

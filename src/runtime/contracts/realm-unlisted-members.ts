@@ -55,7 +55,6 @@ const symbolMethod =
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
-  "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [
     method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
@@ -76,7 +75,7 @@ export const UNLISTED_MEMBER_ROWS: readonly NativeRealmIntrinsic[] = Object.valu
 /** The constructors whose rows, with their prototypes', list every own key once the members above are added. */
 const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
-  ...["Promise", "RegExp", "Set", "String", "Symbol", "TypedArray"],
+  ...["Promise", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "TypedArray"],
   ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],

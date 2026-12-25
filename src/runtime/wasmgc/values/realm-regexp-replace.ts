@@ -15,7 +15,7 @@
 import { REGEXP_GLOBAL_ANSWER } from "../../../shared/contracts/regexp-global-answer.js";
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
 import type { LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
   i32Const as int,
@@ -23,10 +23,10 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  isHeldObject,
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { objectFlags } from "./ordinary-object-descriptor-common.js";
-import { asEq } from "./prototype-receiver-bodies.js";
 import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
@@ -385,9 +385,7 @@ export function regExpGlobalBody(d: {
     : [];
   const prototype: NeutralInstr[] = d.guard
     ? [
-        ...asEq(get(0)),
-        ...asEq({ op: "global.get", index: d.guard.prototype }),
-        { op: "object.same" },
+        ...isHeldObject([get(0)], [{ op: "global.get", index: d.guard.prototype }]),
         {
           op: "if",
           blockType: { kind: "empty" },

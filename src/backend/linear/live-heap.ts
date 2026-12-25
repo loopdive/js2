@@ -68,8 +68,17 @@ export class LiveHeap {
     if (!this.#types.isReference(element)) return;
     const { elements, elementSize } = this.#layouts.sequence(type);
     const isValue = this.#types.isValue(element);
-    for (let offset = elements.offset; offset < size; offset += elementSize) this.#follow(address + offset, isValue);
+    const isCache = this.#types.role(type) === "cache";
+    for (let at = address + elements.offset; at < address + size; at += elementSize)
+      if (isCache) this.#forget(at, isValue);
+      else this.#follow(at, isValue);
   }
+
+  #forget(at: number, isValue: boolean): void {
+    if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
+    else this.#copy.setInt32(at, 0, true);
+  }
+
   /** Copy what the reference at `at` leads to. That may replace the copy by a larger one. */
   #follow(at: number, isValue: boolean): void {
     if (isValue) {
@@ -113,14 +122,9 @@ export class LiveHeap {
   #fields(type: number): readonly Reference[] {
     let references = this.#references.get(type);
     if (!references) {
-      const { fields } = this.#layouts.record(type);
-      references = this.#types
-        .record(type)
-        .fields.flatMap(({ type: field }, index) =>
-          this.#types.isReference(field)
-            ? [{ offset: fields[index]!.offset, isValue: this.#types.isValue(field) }]
-            : [],
-        );
+      references = this.#layouts
+        .references(type)
+        .map(({ type: field, at }) => ({ offset: at.offset, isValue: this.#types.isValue(field) }));
       this.#references.set(type, references);
     }
     return references;

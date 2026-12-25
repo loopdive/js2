@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
@@ -110,13 +110,7 @@ var out = trace;
 );
 
 it(
-  "refuses a miss that could hide an unpopulated built-in even when the answer is discarded",
-  () =>
-    abortsAtRunTime(
-      'var out = ""; var object = {}; "__proto__" in object;',
-      runnerOptions(),
-      "property presence can depend on unpopulated realm properties",
-      freshRealmOut,
-    ),
+  "finds the inherited __proto__, also where the answer is discarded",
+  () => agrees('var object = {}; "__proto__" in object; var out = "" + ("__proto__" in object);'),
   300_000,
 );

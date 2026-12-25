@@ -65,6 +65,15 @@ with (Promise.resolve()) { out += constructor.name; } with (Object.create(null))
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
+it.each([
+  `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`,
+  `var g = globalThis; g.toString = function () { return "mine"; }; var out = toString();`,
+])(
+  "(#9254) a name the program puts on the global object is read from there: %s",
+  (shadowed) => agreesWithNode(shadowed, true, runnerOptions()),
+  SLOW,
+);
+
 // `agreesWithNode` runs node's side as a function body, where a `var` makes no property.
 it(
   "a script's var of such a name is a property of the global object's own",
@@ -91,7 +100,7 @@ it("importing or exporting under such a name holds no more than another name doe
   expect(holds(`import { a } from "./u.js"; export const x = [a, toString];`)).toBe(true);
 });
 
-it("a name another module declares is not bound here, but one a direct eval may see is", () => {
+it("a name another module declares is not bound here; beside a direct eval the global object is asked", () => {
   const read = (other: string) => {
     const files = { "./entry.ts": `import "./other.js"; hidden;`, "./other.ts": other };
     const ast = analyzeMultiSource(files, "./entry.ts");
@@ -100,5 +109,5 @@ it("a name another module declares is not bound here, but one a direct eval may 
     return unboundProgramGlobal(ast.checker, ast.sourceFiles, new Set())(expression as ts.Identifier);
   };
   expect(read(`const hidden = 1; export const x = hidden;`)).toBe("absent");
-  expect(read(`const hidden = 1; export const x = eval("hidden");`)).toBe(undefined);
+  expect(read(`const hidden = 1; export const x = eval("hidden");`)).toBe("global-object");
 });

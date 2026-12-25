@@ -1,55 +1,3 @@
-// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * #3418 — pre-parse dead-binding elision for host-free targets.
- *
- * A top-level `var`/`let`/`const` statement whose every declarator binds a
- * plain identifier to a side-effect-free initializer, and whose names are
- * never mentioned again anywhere in the program — not as an identifier, not
- * as a property name, not as a string/template chunk — is unobservable: no
- * call edge can ever reach the functions inside its initializer. Eliding it
- * before the parser means the unified import collector
- * (`src/codegen/declarations/import-collector.ts`) never even *requests* the
- * host imports referenced by those never-invoked bodies, so no import-index
- * shifting or post-hoc import-section surgery is needed (the exact
- * late-import hazard class of #2043/#1787 is structurally avoided).
- *
- * Motivating case: the test262 literal-harness runtime shim
- * (`scripts/test262-fyi-runtime.js`) prepends
- *
- *   var print = function (value) { console.log(value); };
- *   var $262 = { ..., detachArrayBuffer: function (b) { structuredClone(...) } };
- *
- * to every non-`raw` test. `console.log` / `structuredClone` become `env`
- * imports for EVERY standalone compile even though the vast majority of tests
- * never mention `print` or `$262`, and the #2961 standalone gate then rejects
- * the whole module as host-dependent (~29.8k official rows). With this pass,
- * shim-only tests compile to genuinely host-free binaries; tests that DO use
- * `print`/`$262` keep the bindings and stay honestly host-dependent.
- *
- * The transform is applied uniformly to all standalone/wasi compiles (the
- * caller gates on target — host `gc`/`linear` lanes stay byte-identical). It
- * is deliberately position-preserving: every elided statement is replaced by
- * `;` followed by same-length whitespace (newlines kept), so all downstream
- * positions — diagnostics, source maps, the harness body-line offset — are
- * untouched and the PositionMap is the identity.
- *
- * Conservativeness ladder (any doubt → keep):
- *  - only top-level, non-exported, non-declare variable statements;
- *  - initializers restricted to a small pure grammar (function/arrow
- *    expressions, literals, `undefined`/`globalThis`/`NaN`/`Infinity`,
- *    object/array literals of pure values without spread/shorthand/computed
- *    keys, `!`/`void` of pure, `-`/`+`/`~` of a pure primitive, parens/type
- *    casts of pure);
- *  - a "mention" is ANY identifier occurrence of the exact name (this
- *    includes property accesses `a.print` — the member name is an
- *    Identifier node — and shadowing declarations), plus any string literal
- *    or template chunk whose cooked text equals the name (blocks
- *    `globalThis["print"]`-style dynamic lookups);
- *  - mentions inside currently-elided statements don't count; the drop set
- *    is computed to a fixpoint so a live statement's mentions always revive
- *    everything it references.
- */
-import { constantStringValue } from "./shared/literal-string-value.js";
 import { forEachChild, ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
@@ -359,6 +307,22 @@ export interface LiteralDynamicTexts {
   readonly eval: (argument: ts.Expression) => string | undefined;
   /** (#8141) The texts a `Function` site's arguments parse as. */
   readonly function: (site: ts.CallExpression | ts.NewExpression) => readonly string[] | undefined;
+  /** (#9230) The texts that a call of another callee runs where that holds a function constructor. */
+  readonly heldConstructor?: (site: ts.CallExpression | ts.NewExpression) => readonly string[];
+}
+
+/** The texts that a call runs whose callee is no name of `eval` or `Function`. */
+function textsOfOtherCall(
+  site: ts.CallExpression | ts.NewExpression,
+  callee: ts.Expression,
+  literalTexts: LiteralDynamicTexts,
+): readonly string[] {
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "evalScript")
+    return literalTexts.heldConstructor?.(site) ?? [];
+  // (#9193) The test262 host runs the text as a further Script, whose declarations may repeat a program's name.
+  const source = site.arguments?.[0];
+  const text = source && literalTexts.eval(source);
+  return text === undefined ? [] : [text];
 }
 
 const stringLiteralTexts: LiteralDynamicTexts = {
@@ -582,6 +546,9 @@ export function elideDeadTopLevelBindings(
           if (texts === undefined) unknownDynamicCodePositions.push(node.getStart(sf));
           else for (const text of texts) recordLiteralDynamicSource(text, node.getStart(sf));
         }
+      } else {
+        for (const text of textsOfOtherCall(node, callee, literalTexts))
+          recordLiteralDynamicSource(text, node.getStart(sf));
       }
     }
     if (ts.isIdentifier(node)) {

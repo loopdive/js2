@@ -4,7 +4,7 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -43,7 +43,6 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
-  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -1340,9 +1339,16 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let encodingModule = mod;
+  let startedWhileCompiling = false;
   try {
     if (input.preparedStartup)
-      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
+      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
+        mod,
+        targetProfile,
+        options,
+        relocatableObject,
+        library !== undefined,
+      ));
   } catch (e) {
     return emitFailed(e);
   }
@@ -1522,6 +1528,7 @@ function finalizePipelineModule(
     wit: witOutput,
     hasMain: mod.exports.some((e) => e.name === "main" && e.desc.kind === "func"),
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
+    startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
     exportBoundaryPolicies,
     adapterManifest,

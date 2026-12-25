@@ -374,7 +374,10 @@ export function fillDescriptorDependencies(f: ReturnType<typeof builtinFunctionF
   fillNativeSymbolCarrierResources(f.tx, f.symbols);
   fillNativeObjectLookupResources(f.tx, f.lookup);
   fillNativeObjectStorageResources(f.tx, f.storage);
-  fillNativeObjectSameValueResources(f.tx, f.sameValue);
+  fillNativeObjectSameValueResources(f.tx, f.sameValue, {
+    ordinary: f.layouts.object,
+    closure: f.closures.root,
+  });
   fillNativeErrorResources(f.tx, f.errors);
 }
 

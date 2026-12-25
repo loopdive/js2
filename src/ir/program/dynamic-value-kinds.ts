@@ -271,6 +271,8 @@ export interface ProgramObjects {
   readonly holdsIterators?: true;
   /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
+  /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
+  readonly storesIntoIterators?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -285,7 +287,7 @@ export interface ProgramObjects {
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
    * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
-   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target, a proxy's or (#9097) a bound function's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
@@ -368,12 +370,6 @@ export interface ProgramObjects {
    * may not be the one it was made with.
    */
   readonly setsPrototypeOf: boolean;
-  /**
-   * (#9372) Object.prototype may own another `__proto__` than the realm's accessor: the source defines a member by the
-   * key or by one it does not spell (`Object.defineProperty(Object.prototype, "__proto__", d)`), or deletes one by the
-   * key, after which a write makes a data property.
-   */
-  readonly redefinesRootProto?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
@@ -384,6 +380,10 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
+  readonly isCommand?: true;
+  /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
+  readonly yieldsToHost?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }
@@ -403,8 +403,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
- * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
+ * `Promise`, whose resolving functions the program calls as values, or (#8347) may build an argument list from an array-like
  * (`argumentLists`), which the dispatcher's list loop reads through the caller, (#8361) makes a lazy iterator, whose
  * `next` only the caller runs, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]] and (#8254) a revocation
  * function.
@@ -416,7 +415,6 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   holdsDisposableStacks(objects.realmFamilies) ||
-  objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.realmFamilies.has("lazyIterator") ||
   objects.argumentLists === true;
@@ -482,6 +480,10 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
+  readonly guardsKeys?: boolean;
+  /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */
+  readonly freezesBuiltIns?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -546,6 +548,9 @@ export const reachesIteratorPrototype = (program: LegalizationProgram): boolean 
 /** (#8397) Whether a call of the program may reach %Iterator%, which the realm holds with %IteratorPrototype%. */
 export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
   program.objects.reachesIterator === true && holdsIteratorPrototype(program);
+/** (#9249) Whether a store of the program may run a setter of %IteratorPrototype%. */
+export const reachesIteratorSetters = (program: LegalizationProgram): boolean =>
+  program.objects.storesIntoIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's: the name is a binding of its own. Such a
  * program holds no Symbol value, so its objects convert as in any program without Symbols (#8880). What still asks this
@@ -605,7 +610,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
  * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
- * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
+ * access boxes the externref it holds without one) and (#9209) a new promise, (L0a) the carrier the realm's
+ * `js.object.get` or a promise's result answered, (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
@@ -636,12 +642,14 @@ export function carrierKindOf(
   if (
     feature === "js.object.create-default" ||
     feature === "js.object.create-null" ||
-    feature === "js.object.create-error"
+    feature === "js.object.create-error" ||
+    feature === "js.object.create-promise"
   )
     return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.promise-result" ||
     feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||

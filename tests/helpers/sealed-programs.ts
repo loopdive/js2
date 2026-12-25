@@ -3,10 +3,14 @@
  * (#8948) Runs a program whose sealed constructors have structs, and compares its answer with the JS engine's. Without
  * structs the same program is what it was before, which the tests of those features cover.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
-import { compile } from "../../src/test262/test262-prepared-entry.js";
+import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
 
 /** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
@@ -21,16 +25,20 @@ const structs = {
   makers: [] as string[],
   /** (#9508) What is known at each `instanceof`, by its text. */
   tests: {} as Record<string, string>,
+  hasArrays: false,
 };
 const { sealedFacts } = facts;
-vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
-  const real = sealedFacts(source, known);
+vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
+  const real = sealedFacts(known);
   if (structs.claims === "none") return { ...real, constructors: [] };
+  // A program that would get few structs gets none (`sealed-program.ts`).
+  const makers = real.areWorthStructs ? real.constructors : [];
   const [literals, functions] = [true, false].map((ofLiterals) =>
-    real.constructors.filter(({ isLiteral }) => isLiteral === ofLiterals),
+    makers.filter(({ isLiteral }) => isLiteral === ofLiterals),
   );
   structs.names = functions!.map(({ layout }) => layout.name).sort();
   structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();
+  structs.hasArrays = real.arrays.exist;
   if (structs.claims === "no-calls") {
     const [ofClasses, ofFunctions] = [true, false].map((isClass) =>
       [...real.constructions].filter(([, { maker }]) => ts.isClassLike(maker.layout.declaration) === isClass),
@@ -76,16 +84,22 @@ const READER = `
 var __text;
 export function unit(i: number): number { if (i === 0) __text = String(test()); return i < __text.length ? __text.charCodeAt(i) : -1; }`;
 
-async function compiled(source: string, claims: Claims, emitWat = false) {
+type Compiled = Awaited<ReturnType<typeof compile>>;
+
+async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>): Promise<Compiled> {
   structs.claims = claims;
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
   structs.tests = {};
-  const result = await compile(source + READER, { ...OPTIONS, emitWat } as never);
+  structs.hasArrays = false;
+  const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
   return result;
 }
+
+const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
+  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, emitWat } as never));
 
 export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
   (await compiled(source, claims)).binary;
@@ -116,6 +130,9 @@ async function answerIn(binary: Uint8Array): Promise<string> {
   return answer;
 }
 
+/** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
+export const hadArrays = (): boolean => structs.hasArrays;
+
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
   return { answer: await answerOf(source, claims), sealed: structs.names };
@@ -132,6 +149,34 @@ export async function check(source: string, sealed: readonly string[]): Promise<
 export async function checkLiterals(source: string, literals: readonly string[]): Promise<void> {
   expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
   expect(structs.literals).toEqual([...literals].sort());
+}
+
+/**
+ * (#9165) The same for modules by file name, of which `main.mjs` exports `test`. A typed entry stands before them, so
+ * each of them is a module that others import.
+ */
+export async function checkModules(
+  modules: Readonly<Record<string, string>>,
+  sealed: readonly string[],
+): Promise<void> {
+  const files = { ...modules, "entry.ts": `import { test } from "./main.mjs";${READER}` };
+  const { fileName: _, inferModuleStrictArguments: _script, ...options } = OPTIONS;
+  const { binary } = await compiledWith("real", () => compileMulti(files, "entry.ts", options as never));
+  expect({ answer: await answerIn(binary), sealed: structs.names }).toEqual({
+    answer: await engineAnswerOfModules(modules),
+    sealed,
+  });
+}
+
+async function engineAnswerOfModules(modules: Readonly<Record<string, string>>): Promise<string> {
+  const directory = mkdtempSync(join(tmpdir(), "js2-modules-"));
+  try {
+    for (const [name, text] of Object.entries(modules)) writeFileSync(join(directory, name), text);
+    const { test } = await import(/* @vite-ignore */ pathToFileURL(join(directory, "main.mjs")).href);
+    return String(test());
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
 }
 
 /** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */

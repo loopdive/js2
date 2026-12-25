@@ -5,11 +5,7 @@
  * built-in the program cannot call that way ends in an abort with a name (#8501).
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import {
-  MATH_METHOD_LENGTHS,
-  MATH_METHODS_CALLED_AS_VALUES,
-  NUMERIC_MATH_METHODS,
-} from "../src/shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../src/shared/contracts/math-methods.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -70,13 +66,10 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
       "returned",
     ));
 
-  // A limit (#8543): a call through a value answers the built-ins whose names the source spells.
   it.each([
-    ["called at once", `Math["flo" + "or"](1.5);`],
-    ["passed on", `[1.5].map(Math["ce" + "il"]);`],
-  ])("aborts by name where the source does not spell the method's name: %s", async (_, call) =>
-    expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call}`)).toBe(ABORT),
-  );
+    ["called at once", `var out = "" + Math[["flo", "or"].join("")](1.5);`],
+    ["passed on", `var out = [1.5].map(Math[["ce", "il"].join("")]).join();`],
+  ])("calls a method whose name the source does not spell: %s", (_, call) => agreesWithNode(`${UNKNOWN_KEY}${call}`));
 
   it("calls JSON.stringify beside the read", () =>
     agreesWithNode(`${UNKNOWN_KEY}var out = JSON.stringify([1, { a: "b" }]);`));
@@ -84,10 +77,9 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
   it("calls such a method where the source spells its name elsewhere", () =>
     agreesWithNode(`${UNKNOWN_KEY}var h = Math.floor; var out = "" + Math["flo" + "or"](1.5);`));
 
-  it("leaves out the Math methods without a form this path can write", () => {
+  it("calls every Math method through its value", () => {
     const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
-    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
-    expect(without.sort().join(" ")).toBe("f16round");
+    expect(Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name))).toEqual([]);
   });
 });
 

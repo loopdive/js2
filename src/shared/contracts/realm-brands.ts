@@ -48,6 +48,8 @@ export const REALM_BRAND = {
   generatorFunction: bit(20),
   /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
   sharedArrayBuffer: bit(21),
+  /** (#9315) `harden` has frozen the object and all it leads to, or `lockdown` has. No slot, but every kind can have it. */
+  hardened: bit(22),
   /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
   arrayIterator: numbered(1),
   /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
@@ -77,6 +79,10 @@ export const REALM_BRAND = {
   rawJson: numbered(17),
   /** (#8898) An AsyncDisposableStack's [[AsyncDisposableState]] and [[DisposeCapability]], in the same carrier. */
   asyncDisposableStack: numbered(18),
+  /** (#9317) The `prototype` of a class that extends %Function%, whose [[Prototype]] is %Function.prototype%. */
+  functionHeir: numbered(19),
+  /** (#9190) An object that the realm made, no function. Only a program with `js.object.finds-built-in` has the brand. */
+  builtIn: numbered(20),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
 /** The brand an object has where it has any of `brands`. Only bits can be tested together. */

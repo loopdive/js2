@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9480: a proven array that nothing changes is its elements alone, and answers like any other array. */
 import { describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { IR_CLASS_SHAPE_CELL, type IrClassShape, irVal, type IrValueId, irVec } from "../src/ir/nodes.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
@@ -114,6 +115,16 @@ const PROGRAMS: readonly [name: string, body: string, claims: Claims][] = [
     { int32: ["[4, 5]", "[i, 1]"] },
   ],
   [
+    "instances of classes",
+    `class Shape { constructor(name) { this.name = name; } area() { return 0; } }
+      class Square extends Shape { constructor(s) { super("square"); this.s = s; } area() { return this.s * this.s; } }
+      class Holder { constructor(all) { this.all = all; } } class Drawing extends Holder { constructor(all) { super(all); this.sizes = [1, 2]; } }
+      function result() { var square = new Square(3), shape = new Shape("none"), d = new Drawing([square, shape, null]), s = d.all.length + (d.all[2] === null) + (d.all[3] === undefined);
+        for (var i = 0; i < 2; i++) { var x = d.all[i]; x.name += i; s += d.all[i].name + d.all[i].area() * d.sizes[i] + (d.all[i] instanceof Square) + (x === d.all[i]); }
+        return s + thrown(function () { return d.all[2].name; }); }`,
+    { fixed: ["[square, shape, null]"], int32: ["[1, 2]"] },
+  ],
+  [
     "a length that only the second array has",
     `function N() { this.a = [1]; } N.prototype.size = function () { return this.a.length; };
         function result() { var n = new N(), s = n.size(); n.a[4000000000] = 2; s += " " + n.size(); n.a.push(3); s += " " + n.size(); n.a.length = 1e7; s += " " + n.size(); n.a[-1] = 5; n.a.length = 0; return s + " " + n.size() + n.a[-1]; }`,
@@ -121,9 +132,9 @@ const PROGRAMS: readonly [name: string, body: string, claims: Claims][] = [
   ],
 ];
 
-/** The functions of the program under names of their own, so that no two programs share a place where arrays meet. */
+/** The functions and classes of the program under names of their own, so that no two programs share a place where arrays meet. */
 function renamed(program: string, id: number): string {
-  const names = [...program.matchAll(/function\*? (\w+)/g)].map(([, name]) => name);
+  const names = [...program.matchAll(/(?:function\*?|class) (\w+)/g)].map(([, name]) => name);
   return program.replace(new RegExp(`(?<![.\\w])(${[...new Set(names)].join("|")})\\b`, "g"), `$1_${id}`);
 }
 
@@ -153,6 +164,31 @@ describe("#9480 arrays without a header", { timeout: 240_000 }, () => {
     expect(answer).toBe(engineAnswerOf(source));
     expect(text).toMatch(/array\.new_fixed \S+ 3/);
     expect(text.match(/struct\.new /g)?.length).toBe(1);
+  });
+
+  it("reads fields and calls methods of class instances in such an array directly", async () => {
+    const source = `${POINT} class Box { constructor(v) { this.v = v; } twice() { return this.v * 2; } }
+      class Row { constructor() { this.boxes = [new Box(3), new Box(4)]; } }
+      function total(row) { var sum = 0; for (var i = 0; i < 2; i++) sum += row.boxes[i].v + row.boxes[i].twice(); return sum; }
+      var row = new Row(); function test() { return total(row); }`;
+    const { answer, text } = await answerAndTextOf(source, "total");
+    expect(answer).toBe(engineAnswerOf(source));
+    // The elements of the array twice; its field, `v`, and `v` in the method.
+    expect(text.match(/array\.get /g)?.length).toBe(2);
+    expect(text.match(/struct\.get /g)?.length).toBe(3);
+  });
+
+  it("answers on linear memory", async () => {
+    const source = `class Box { constructor(v) { this.v = v; } twice() { return this.v * 2; } }
+      class Row { constructor(k) { this.boxes = [new Box(3), new Box(4), null]; this.sizes = [5, 6]; this.parts = [0.5, 1]; this.more = k ? [1, 2] : null; } }
+      function sum(row) { var s = row.boxes[2] === null ? 100 : 0; for (var i = 0; i < 2; i++) s += row.boxes[i].v + row.boxes[i].twice() * row.sizes[i] + row.parts[i];
+        return s + (row.more === null ? 1000 : row.more[1]) + (row.sizes[9] === undefined ? 10000 : 0); }
+      export function run() { var s = 0; for (var i = 0; i < 1000; i++) s += sum(new Row(i % 2)); return s; }`;
+    const options = { target: "linear", optimizeLevel: 0 } as never;
+    const built = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), options);
+    if (!built.ok) throw new Error(`${built.stage}: ${built.error}`);
+    const { exports } = (await WebAssembly.instantiate(built.binary as BufferSource, {})).instance;
+    expect((exports.run as () => number)()).toBe(new Function(`${source.replace("export ", "")}\nreturn run();`)());
   });
 
   it.each(PROGRAMS)("knows the arrays of %s", (_, body, claims) =>

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_BRAND_BASE, BUILTIN_BRAND_COUNT, builtinBrandOffsetOf } from "../../contracts/builtin-brands.js";
 
 export interface PrototypeBrandOffsetResources {
@@ -48,12 +48,6 @@ export type PrototypeBrandRecipe = Generator<
   PrototypeBrandResponse
 >;
 const ENTRY_VALUE = 1;
-/** (#7844) The object or null in the dynamic `value` as a reference `object.same` compares. */
-export const asEq = (value: NeutralInstr): NeutralInstr[] => [
-  value,
-  { op: "value.to_object" },
-  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
-];
 const OBJ_OFF = builtinBrandOffsetOf("Object")!;
 const ARR_OFF = builtinBrandOffsetOf("Array")!;
 const FUN_OFF = builtinBrandOffsetOf("Function")!;

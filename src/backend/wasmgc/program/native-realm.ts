@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import { objectModes } from "./realm-object-modes.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-literals.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
@@ -53,11 +54,7 @@ import {
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -452,20 +449,11 @@ function beginRealm(
     ),
     ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
   };
-  const uses = (...features: readonly string[]) =>
-    requirements.description.features.some((feature) => features.includes(feature));
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
     {
       ...builtinRows,
-      ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
-      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
-        ? { completeOwnKeys: true as const }
-        : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
-        ? { nonExtensibleObjects: true as const }
-        : {}),
-      ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...objectModes(requirements.description.features),
     },
     {
       arguments: substrate.arguments,
@@ -891,6 +879,7 @@ function reserveKernelResources(
     ...(generators ? { generator: generators.carrier } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
+    ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),
@@ -1152,7 +1141,10 @@ export function fillNativeRealmResources(
     fillNativeObjectLookupResources(tx, k.lookup);
     fillNativeObjectStorageResources(tx, k.storage);
     if (k.wrappers) fillNativeRealmWrappers(tx, k.wrappers);
-    fillNativeObjectSameValueResources(tx, k.sameValue);
+    fillNativeObjectSameValueResources(tx, k.sameValue, {
+      ordinary: k.layouts.object,
+      closure: k.descriptorDependencies.closures.root,
+    });
     fillNativeObjectDescriptorResources(tx, k.descriptors, k.kernel.exception);
     fillNativeBuiltinFunctionResources(tx, k.kernel);
     if (k.arrays)
@@ -1166,6 +1158,7 @@ export function fillNativeRealmResources(
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        arrays: k.arrays,
         bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
         storage: k.storage,
@@ -1315,6 +1308,7 @@ export function requireCompletedNativeRuntimeSlots(
       ? {
           constructible,
           closureLayout: intrinsicIndex("js.object.has-source-closure-layout"),
+          isOrdinary: intrinsicIndex("js.object.is-ordinary-carrier"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(

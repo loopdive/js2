@@ -32,7 +32,10 @@ const GOAL = "Leave it out: a file with an import or export is a module, any oth
 
 export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
   ir: "read",
+  guardKeys: "forwarded",
+  freezeBuiltIns: "forwarded",
   target: "forwarded",
+  environment: "forwarded",
   fileName: "read",
   define: "read",
   platform: "forwarded",
@@ -45,7 +48,6 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   wit: refused(undefined, false),
   link: refused(),
   deferTopLevelInit: "forwarded",
-  environment: refused(),
   exceptionKindExport: refused(undefined, false),
   hostServices: refused(INTERNAL),
   jsStringBuiltins: "read",
@@ -88,6 +90,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   prefer: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
+  performanceReport: "read",
   omitFunctionSource: "forwarded",
   utf8Storage: refused(undefined, false),
   sourceMap: "forwarded",

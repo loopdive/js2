@@ -37,7 +37,8 @@ import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { iteratorFromMethod, recordOf, selfIterator, type RecordRead } from "./dynamic-iterator-protocol.js";
-import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { keyPathReaches, unmodelledKeyPath } from "./unmodelled-keys.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -321,8 +322,11 @@ export function symbolMethodOf(
   const reaching =
     (prototype: string, holder: string): Arm =>
     (r) => {
-      const walk = keyPathReaches(b, object, prototype, key);
-      return [...walk.instrs, b.branch(walk.precedes, inherited(holder), modelled, r, CARRIER)];
+      const precedes = b.fresh();
+      return [
+        ...keyPathReaches(b, object, prototype, key, precedes),
+        b.branch(precedes, inherited(holder), modelled, r, CARRIER),
+      ];
     };
   const generator = GENERATOR_ROOTS.filter(
     ({ family, symbols }) =>

@@ -21,7 +21,7 @@ export interface Places {
   readonly newTargets: ReadonlySet<ts.Node>;
 }
 
-export function placesIn(code: ts.Node): Places {
+export function placesIn(...codes: readonly ts.Node[]): Places {
   const accesses: Access[] = [];
   const constructions: ts.NewExpression[] = [];
   const literals: ts.ObjectLiteralExpression[] = [];
@@ -42,6 +42,6 @@ export function placesIn(code: ts.Node): Places {
       newTargets.add(functionAround(node)!);
     api.forEachChild(node, visit);
   };
-  visit(code);
+  codes.forEach(visit);
   return { accesses, constructions, literals, calls, addends, instanceTests, newTargets };
 }

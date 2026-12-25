@@ -106,6 +106,7 @@ const IR_INSTR_FIELDS = {
   "vec.new_fixed": { operands: ["elements"] },
   "buffer.get": { operands: ["index"] },
   "buffer.set": { operands: ["index", "newValue"] },
+  "buffer.matches": { operands: ["index", "value"] },
   "forof.vec": { operands: ["vec"], buffers: ["body"] },
   "coerce.to_externref": value,
   "coerce.from_externref": value,

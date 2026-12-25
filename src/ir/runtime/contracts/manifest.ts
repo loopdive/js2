@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { SYSTEM_CONTRACTS, type SystemContract } from "../../../shared/contracts/system-calls.js";
 import type {
   RuntimeBackend,
   RuntimeTarget,
@@ -97,6 +98,7 @@ export const PURE_MATH_RUNTIME_PROVIDER_IDS = Object.freeze([
   "selfhost.math.cosh",
   "selfhost.math.exp",
   "selfhost.math.expm1",
+  "selfhost.math.f16round",
   "selfhost.math.log",
   "selfhost.math.log10",
   "selfhost.math.log1p",
@@ -466,7 +468,7 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
-export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
+const OBJECT_FEATURES = Object.freeze([
   "js.object.create-default",
   "js.object.create-arguments",
   "js.object.bind-argument",
@@ -545,6 +547,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-copy",
   "js.object.typed-array-out-of-bounds",
+  "js.object.typed-array-read-number",
+  "js.object.typed-array-write-number",
   "js.object.typed-array-set-converted",
   "js.object.uint8-array-decoded-length",
   "js.object.uint8-array-decode",
@@ -566,6 +570,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.same-value",
   "js.object.get-prototype-of",
   "js.object.set-prototype-link",
+  "js.object.link-function-prototype",
   "js.object.link-constructor-heritage",
   "js.object.descriptor-define",
   "js.object.define-element-data",
@@ -607,6 +612,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.string-char-code-at",
+  "js.object.string-is-flat",
+  "js.object.string-flatten",
+  "js.object.flat-string-unit",
   "js.object.string-last-index-of",
   "js.object.string-substring",
   "js.object.string-starts-with",
@@ -629,6 +637,13 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-array",
   "js.object.create-range-error",
   "js.object.unheld",
+  "js.object.finds-built-in",
+  "js.object.built-ins",
+  "js.object.built-in-keys",
+  "js.object.built-in-link",
+  "js.object.freeze-built-ins",
+  "js.object.harden-mark",
+  "js.object.may-override",
   "js.object.create-regexp",
   "js.object.shared-regexp",
   "js.object.construct-regexp",
@@ -652,6 +667,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-float",
   "js.object.escape",
   "js.object.unescape",
+  "js.object.string-normalized-below",
   "js.object.encode-uri",
   "js.object.encode-uri-component",
   "js.object.decode-uri",
@@ -676,6 +692,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-collection",
   "js.object.collection-find",
   "js.object.collection-next",
+  "js.object.collection-after",
   "js.object.collection-entry",
   "js.object.collection-put",
   "js.object.collection-remove",
@@ -737,12 +754,20 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.clock-now",
   "js.object.agent-now",
   "js.object.agent-wait",
+  "js.object.agent-rest",
   "js.object.page-exchange",
   "js.object.text-address",
   "js.object.text-from-mailbox",
   "js.object.text-to-mailbox",
+  "js.object.host-flush",
+  "js.object.host-exit",
+  "js.object.host-status",
 ] as const);
-export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
+export type OrdinaryObjectRuntimeFeature = (typeof OBJECT_FEATURES)[number] | SystemContract;
+export const ORDINARY_OBJECT_RUNTIME_FEATURES: readonly OrdinaryObjectRuntimeFeature[] = Object.freeze([
+  ...OBJECT_FEATURES,
+  ...SYSTEM_CONTRACTS,
+]);
 /**
  * (#7574, #7710, #8005) The realm's own-key lists, each a fresh realm array of an object's own keys, by the contract
  * that makes it: the built-in that calls it and the keys it lists: every string key or (#8644) every Symbol key
@@ -772,7 +797,7 @@ export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undef
   OWN_KEY_LIST_CONTRACTS.find(
     (contract) => OWN_KEY_LISTS[contract].owner === owner && OWN_KEY_LISTS[contract].method === method,
   );
-export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
+const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-arguments",
   "native.js.object.bind-argument",
@@ -851,6 +876,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.typed-array-byte-offset",
   "native.js.object.typed-array-copy",
   "native.js.object.typed-array-out-of-bounds",
+  "native.js.object.typed-array-read-number",
+  "native.js.object.typed-array-write-number",
   "native.js.object.typed-array-set-converted",
   "native.js.object.uint8-array-decoded-length",
   "native.js.object.uint8-array-decode",
@@ -872,6 +899,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.same-value",
   "native.js.object.get-prototype-of",
   "native.js.object.set-prototype-link",
+  "native.js.object.link-function-prototype",
   "native.js.object.link-constructor-heritage",
   "native.js.object.descriptor-define",
   "native.js.object.define-element-data",
@@ -913,6 +941,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-split",
   "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
+  "native.js.object.string-is-flat",
+  "native.js.object.string-flatten",
+  "native.js.object.flat-string-unit",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
   "native.js.object.string-starts-with",
@@ -935,6 +966,13 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-array",
   "native.js.object.create-range-error",
   "native.js.object.unheld",
+  "native.js.object.finds-built-in",
+  "native.js.object.built-ins",
+  "native.js.object.built-in-keys",
+  "native.js.object.built-in-link",
+  "native.js.object.freeze-built-ins",
+  "native.js.object.harden-mark",
+  "native.js.object.may-override",
   "native.js.object.create-regexp",
   "native.js.object.shared-regexp",
   "native.js.object.construct-regexp",
@@ -958,6 +996,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.parse-float",
   "native.js.object.escape",
   "native.js.object.unescape",
+  "native.js.object.string-normalized-below",
   "native.js.object.encode-uri",
   "native.js.object.encode-uri-component",
   "native.js.object.decode-uri",
@@ -982,6 +1021,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-collection",
   "native.js.object.collection-find",
   "native.js.object.collection-next",
+  "native.js.object.collection-after",
   "native.js.object.collection-entry",
   "native.js.object.collection-put",
   "native.js.object.collection-remove",
@@ -1043,12 +1083,20 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.clock-now",
   "native.js.object.agent-now",
   "native.js.object.agent-wait",
+  "native.js.object.agent-rest",
   "native.js.object.page-exchange",
   "native.js.object.text-address",
   "native.js.object.text-from-mailbox",
   "native.js.object.text-to-mailbox",
+  "native.js.object.host-flush",
+  "native.js.object.host-exit",
+  "native.js.object.host-status",
 ] as const);
-export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
+export type OrdinaryObjectRuntimeProviderId = (typeof OBJECT_PROVIDER_IDS)[number] | `native.${SystemContract}`;
+export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS: readonly OrdinaryObjectRuntimeProviderId[] = Object.freeze([
+  ...OBJECT_PROVIDER_IDS,
+  ...SYSTEM_CONTRACTS.map((contract) => `native.${contract}` as const),
+]);
 
 /** The two existing numeric remainder recipes; not an open symbol family. */
 export const NUMBER_REMAINDER_RUNTIME_FEATURES = Object.freeze([

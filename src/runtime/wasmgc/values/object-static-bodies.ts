@@ -220,13 +220,16 @@ export function buildOwnDescriptorDefinition(
   };
 }
 
-/** The kernel's SameValue and the held receivers whose own keys the integrity walk cannot see all of. */
+/** The held receivers whose own keys the integrity walk cannot see all of. */
 interface OwnKeyCompleteness {
-  readonly sameValue: FuncHandle;
   readonly partialReceivers: readonly PartialOwnKeyReceiver[];
 }
 
-type IntegrityOperands = OwnKeyWalkOperands & OwnKeyCompleteness;
+type IntegrityOperands = OwnKeyWalkOperands &
+  OwnKeyCompleteness & {
+    /** (#9262) Where the program freezes the built-ins: whether the object is one of them (`isFrozenBuiltIn`). */
+    readonly isFrozenBuiltIn?: readonly NeutralInstr[];
+  };
 
 const INTEGRITY_OBJECT = 0;
 const INTEGRITY_FROZEN = 1;
@@ -252,6 +255,12 @@ const attributesAboveLevel = (): NeutralInstr[] => [
   { op: "i32.and" },
 ];
 
+/** A frozen built-in has every level, also where the realm does not know all of its own keys. */
+const returnAtFrozenBuiltIn = ({ isFrozenBuiltIn }: IntegrityOperands): NeutralInstr[] =>
+  isFrozenBuiltIn
+    ? [...isFrozenBuiltIn, { op: "if", blockType: { kind: "empty" }, then: [n(1), { op: "return" }] }]
+    : [];
+
 /** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
 export function buildTestIntegrityDefinition(
   d: IntegrityOperands & { readonly isExtensible: FuncHandle },
@@ -261,10 +270,11 @@ export function buildTestIntegrityDefinition(
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
+      ...returnAtFrozenBuiltIn(d),
       ...object,
       call(d.isExtensible),
       returnFalse,
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, object),
+      ...abortAtPartialReceivers(d.partialReceivers, object),
       ...eachOwnKey(d, object, INTEGRITY_KEYS, [...attributesAboveLevel(), returnFalse]),
       n(1),
     ],
@@ -310,7 +320,8 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
+      ...returnAtFrozenBuiltIn(d),
+      ...abortAtPartialReceivers(d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
       { op: "drop" },

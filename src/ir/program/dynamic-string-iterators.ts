@@ -23,8 +23,9 @@ const STRING_SOURCE: IterationSource = {
     const instrs: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [string], text)];
     const p = positions(b.fresh, instrs);
     const at = p.integer(index);
-    const width = codePointWidth(b, instrs, string, at);
-    return { instrs, position: index, found: p.below(at, p.length(text)), end: p.asNumber(p.add(at, width)) };
+    const width = codePointWidth(b, instrs, text, at);
+    const found = p.below(at, p.length(text));
+    return { instrs, position: index, found, past: { index: p.asNumber(p.add(at, width)), instrs: [] } };
   },
   value: (b, _instr, string, position, end) => (r) => {
     const instrs: IrInstr[] = [];

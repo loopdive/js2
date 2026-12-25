@@ -31,7 +31,7 @@ export function reserveNumberBuffers(
   const buffers = new Map<string, IrNumberBuffer>();
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
-      if (instr.kind === "buffer.get" || instr.kind === "buffer.set") buffers.set(instr.buffer.id, instr.buffer);
+      if ("buffer" in instr) buffers.set(instr.buffer.id, instr.buffer);
     });
   const scope = `physical:${role === "library" ? "library-" : ""}number-buffer`;
   const arrays = new Map<string, TypeReservation>();

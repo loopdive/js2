@@ -49,6 +49,7 @@ import {
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { irTypeIsBoolean } from "../core/types.js";
 import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
@@ -62,6 +63,7 @@ import {
 } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
+import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
@@ -96,8 +98,7 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
   };
 }
 
-export interface FunctionObjectLoweringHost {
-  readonly builder: IrFunctionBuilder;
+export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
@@ -434,6 +435,12 @@ export function functionObjectDynamicValue(
   );
 }
 
+/** (#9173) The callee of a call that reaches only functions of `signature`, each of which was made with it. */
+export function knownCallee(value: IrValueId, signature: IrClosureSignature, builder: IrFunctionBuilder): IrValueId {
+  const { kind } = builder.typeOf(value);
+  return kind === "closure" || kind === "callable" ? value : builder.emitCallableOf(value, signature);
+}
+
 /**
  * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
  * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.
@@ -488,6 +495,17 @@ export function storedCarrierValue(value: IrValueId, source: ts.Expression, cx: 
     ? concreteIntoDynamic(value, source, cx)
     : cx.boxConcrete(value, type, source);
   return boxed ?? value;
+}
+
+/**
+ * Whether `+` boxes operands that `binaryOperandsAdmissible` has no family for: (#9097) a function beside a dynamic
+ * value, whose ToPrimitive is its text; (#9045) a Boolean that the checker does not know, which a sealed field or a
+ * direct call's result can be.
+ */
+export function additionTakesCarrier(lt: IrType, rt: IrType, host: FunctionObjectLoweringHost): boolean {
+  if (host.sealedSites && asVal(lt) && asVal(rt)) return irTypeIsBoolean(lt) || irTypeIsBoolean(rt);
+  const kinds = [lt.kind, rt.kind];
+  return onPreparedDynamicLane(host) && kinds.includes("dynamic") && kinds.includes("closure");
 }
 
 /** `value` on the carrier ({@link storedCarrierValue}), or `null` where it has none: the caller refuses by name. */
@@ -640,9 +658,9 @@ export function dynamicMemberRead(
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const { argumentExpression } = access;
-  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
-  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
+  const { argumentExpression: source } = access;
+  const key = functionObjectDynamicValue(cx.lowerExpression(source), source, cx);
+  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : guardedMemberRead(receiver, source, key, cx);
 }
 
 export function lowerFunctionObjectMemberCall(

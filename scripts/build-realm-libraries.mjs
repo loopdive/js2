@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7172) Writes the realm libraries that the compiler ships as JavaScript texts, `src/stdlib/generated/`: the modules of
-// `src/stdlib/console` and `src/stdlib/timers` without types, imports, exports and comments. `--check` only says whether the files are current.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// the folders in `LIBRARIES` without types, imports, exports and comments. `--check` only says whether the files are current.
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { format, resolveConfig } from "prettier";
 import ts from "typescript";
+import { writeGenerated } from "./lib/generated-library.mjs";
 
 const STDLIB = fileURLToPath(new URL("../src/stdlib/", import.meta.url));
 
@@ -49,7 +49,42 @@ const LIBRARIES = {
       ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
     ],
   },
-  timers: { TIMERS: ["index"] },
+  timers: {
+    TIMERS: ["index"],
+    PERFORMANCE: ["performance"],
+    TIME_ORIGIN: ["time-origin"],
+    MICROTASKS: ["microtasks"],
+  },
+  encoding: {
+    TEXT_DECODER: ["utf8", "decoder"],
+    TEXT_ENCODER: ["utf8", "encoder"],
+  },
+  web: {
+    WEB_VALUES: ["values"],
+    WEB_URLS: ["percent-encoding", "domain", "url-host", "url-record", "search-params", "url"],
+    WEB_UTF8: ["../encoding/utf8", "utf8-text"],
+    WEB_HEADERS: ["headers"],
+    WEB_EXCEPTION: ["dom-exception"],
+    WEB_BASE64: ["base64"],
+    WEB_EVENTS: ["events"],
+    WEB_ABORT: ["abort"],
+    WEB_STREAMS: ["streams"],
+    WEB_BLOBS: ["blob"],
+    WEB_FORMS: ["form-data"],
+    WEB_CRYPTO: ["digests", "crypto"],
+    WEB_MESSAGES: ["body", "request", "response"],
+  },
+  lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },
+  system: {
+    MEMORY: ["memory"],
+    TEXT: ["../encoding/utf8", "text-coding"],
+    STREAMS: ["streams"],
+    FILES: ["files"],
+    ENVIRONMENT: ["environment"],
+    ENDING: ["ending"],
+    OUTPUT: ["output"],
+    INPUT: ["input"],
+  },
 };
 
 /**
@@ -59,7 +94,7 @@ const LIBRARIES = {
 const checkable = (text) =>
   text.replace(/= \[\]/g, "= Array()").replace(/(: |return )undefined(?=[,;])/g, "$1Array()[0]");
 
-async function generatedFile(library, parts) {
+function generatedFile(library, parts) {
   const constants = Object.entries(parts).map(([name, modules]) => {
     const linked = modules.map((module) => linkedModule(`${library}/${module}`)).join("");
     return `export const ${name} = ${JSON.stringify(name.startsWith("ORDINARY_") ? checkable(linked) : linked)};\n`;
@@ -67,23 +102,8 @@ async function generatedFile(library, parts) {
   const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Generated from src/stdlib/${library} by scripts/build-realm-libraries.mjs. Do not edit.
 ${constants.join("")}`;
-  const path = join(STDLIB, "generated", `${library}-library.ts`);
-  return { path, text: await format(text, { ...(await resolveConfig(path)), filepath: path }) };
+  return { path: join(STDLIB, "generated", `${library}-library.ts`), text };
 }
 
-const files = await Promise.all(Object.entries(LIBRARIES).map((entry) => generatedFile(...entry)));
-const read = (path) => {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-};
-const stale = files.filter(({ path, text }) => read(path) !== text);
-if (process.argv.includes("--check")) {
-  for (const { path } of stale) console.error(`${path} is not current: run node scripts/build-realm-libraries.mjs`);
-  if (stale.length > 0) process.exitCode = 1;
-} else {
-  mkdirSync(join(STDLIB, "generated"), { recursive: true });
-  for (const { path, text } of stale) writeFileSync(path, text);
-}
+const files = Object.entries(LIBRARIES).map((entry) => generatedFile(...entry));
+await writeGenerated(files, "scripts/build-realm-libraries.mjs");

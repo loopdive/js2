@@ -124,7 +124,7 @@ js2wasm add.ts -O2
 A higher level is not always faster: on 20 test programs `-O4` made modules about 40%
 larger than `-O3`, and on average they ran slower. To trade size for speed, use `--prefer`.
 
-### `--prefer <fast|compact>`
+### `--prefer <fast|compact|quick-build>`
 
 What to prefer where speed costs size; `--prefer=<p>` also works. Without it the
 build keeps a balance.
@@ -133,6 +133,7 @@ build keeps a balance.
 |-------|-------------|
 | `fast` | Copies more small functions into their callers. Larger and usually faster. |
 | `compact` | Runs `wasm-opt -Oz` in place of the `-O` level. Smaller and slower. |
+| `quick-build` | Leaves the optimizers out. Builds faster, for a program that runs once. |
 
 The choice never changes what the program computes. With the `compile()` API it is
 `{ prefer: "fast" }`, which also turns `optimize` on unless that is `false`.
@@ -188,8 +189,8 @@ also for `compileMulti`, `compileFiles` and `compileProject`.
 Where a request needs something the IR path does not support yet, it stops with an
 error that names it, the place in the source and `--no-ir`. That holds for:
 
-- `--target wasi` and the options in the list below;
-- a program that uses timers, `performance` or `process`, unless a `typeof` test guards the use;
+- the options in the list below;
+- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
   they come from Node's own library, which takes about 80 seconds to compile;
@@ -199,6 +200,18 @@ error that names it, the place in the source and `--no-ir`. That holds for:
 With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
 that code throws when it is reached, and that export is left out. An option the IR path
 lacks stays an error.
+
+Timers, `queueMicrotask` and `performance.now()` work on the IR path. Without `--target
+wasi` a waiting program returns to its host, so the page stays usable, and imports two
+functions of `env`: `__monotonic_now()` answers a time in milliseconds that never goes
+back, and `__wake_after(ms)` asks to call the export `__js2b_resume` once after that
+time, instead of what it asked for before, or never where `ms` is `Infinity`.
+`buildCompiledImports` has both; give it the instance by `imports.setInstance(instance)`.
+An error that no code catches, in a timer or in a rejected promise, is thrown there and not
+to whoever called the program. After an error in its start a program gets no further calls.
+`unref()` is without effect on the host, which cannot tell whether other work is left: a
+timer with it fires only while the program has others that wait. A script with timers is
+compiled as a module.
 
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
@@ -217,8 +230,8 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `--target wasi`, `--wit`, `--link`, `--utf8-storage` and `.cts`
-  files. `--target linear` has no input or output.
+- It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files. `--target linear`
+  has no input or output.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
@@ -237,7 +250,73 @@ What it does not do yet:
 - `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
   direct path.
 - `eval` and `new Function` throw, also with a literal text.
-- `Date.now()` and `new Date()` answer 0, as on the direct path without WASI.
+- `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
+  other encodings with a `RangeError`, as the standard does for unknown ones.
+- `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
+- With `--target wasi` it has the part of `process` and `node:fs` that commands use for
+  input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of
+  Node. A program with timers or input is larger there: 300 to 850 KB.
+
+With `--target wasi` both paths make a command. It runs the modules, then the exported
+`main` if that takes no arguments and returns nothing or a promise of nothing. On the IR
+path `console.error` and `console.warn` write to the error stream. An error that nothing
+catches, also one in a timer or in a rejected promise, is printed there and ends the
+command with status 1. An exported function that a host calls first runs the modules and
+`main` before it. A top-level `await` that nothing can end gives status 13, as in
+Node.
+
+### `--guard-keys`
+
+`object[key]` finds only what the program stored. With a key that the source does not
+spell, it never gives `__proto__`, `constructor`, `prototype` or a member of a built-in,
+but `undefined`, and a store under `"__proto__"` makes an ordinary property. So data
+such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
+program shares (prototype pollution). It always compiles on the IR path; from JavaScript: `{ guardKeys: true }`.
+
+- A key is spelled where a text stands in the brackets, or the name of a `const`, also an
+  imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
+  always. A `let`, a member of an `enum` or of a namespace import (`N.K`),
+  a default import and `const A = B` spell nothing.
+- In a called method `object[key]()`, `key` may also be a parameter, where every call of its function passes a
+  text: `first("toUpperCase")` for `function first(name) { return (s) => s[name](); }`. The function must
+  be a declaration that is only ever called by its name, and must not be exported.
+- An index, a Symbol, the own `length` and `name` of the program's functions, and methods of
+  its own classes and prototypes work as always.
+- A store under `"prototype"` of any function, also one without a prototype, fails: a
+  TypeError in strict code.
+- A program that picks a built-in by a computed name stops working: `list[method]()`,
+  `Math[name]`, `globalThis[name]`, `error[name]` for `name`, also for what the program itself put on a built-in.
+- `Reflect.get`, `Reflect.set`, `Object.assign` and the other functions of the language are
+  not guarded, nor is code that names a built-in: `Array.prototype.x = 1` still works.
+
+```bash
+js2wasm main.js --guard-keys
+```
+
+### `--freeze-built-ins`
+
+Freezes the built-ins before the program's own code runs: `Array.prototype`, `Object.prototype`,
+`Function`, `Math`, `Promise`, the iterators' prototypes and all others. No code of the program, a
+package it uses included, can then change what all its code shares. A write fails as on any frozen
+object: a TypeError in strict code, nothing in sloppy code. It always compiles on the IR path; from JavaScript:
+`{ freezeBuiltIns: true }`.
+
+- An object may still have its own property of a built-in's name: `o.toString = f`, `this.name = "MyError"`
+  in a subclass of Error. With `Object.freeze(Object.prototype)` in JavaScript, both would fail.
+- A program that extends or replaces a built-in stops working: a polyfill, `Array.prototype.last = …`.
+- The global object takes new properties, but the built-ins on it cannot be replaced or deleted.
+  Its prototype can be replaced, which adds or hides names that it inherits.
+- The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
+- The globals that the program itself adds, and the objects that its modules share, are not frozen.
+
+It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
+
+A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
+[`lockdown` and `harden`](hardened-javascript.md).
+
+```bash
+js2wasm main.js --freeze-built-ins --guard-keys
+```
 
 ### `--js-string-builtins`
 
@@ -256,6 +335,34 @@ It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs
 Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
+
+### `--native`
+
+Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+
+```bash
+js2wasm app.js --native
+./app
+```
+
+It compiles on the IR path for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
+or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+nothing: arguments, environment, standard input, files and timers work as in a WASI command
+([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
+directories.
+
+- Linux and macOS. It is tested on Linux x86-64.
+- The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
+  uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
+  `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
+  stops with an error that says so.
+- Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
+  bundler.
+- An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
+  `catch` sees. Output that was not written yet is lost.
+- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
+  `--package-linking`.
+- A program that prints objects has about 1.7 MB and takes about a minute to build.
 
 ### `--utf8-storage`
 
@@ -296,6 +403,17 @@ By default the cache goes to the nearest ancestor's
 to the OS user cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux,
 `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows) under
 `js2wasm/npm-modules`. It is never written next to your source files.
+
+With `--ir` the directory also keeps the optimized functions of a build, and
+later builds link them instead of making them again. The output is the same.
+
+With `--ir -O0`, a build for development, a program that prints objects is
+linked to a console library that is compiled once. The first such build takes
+about a minute longer, and later ones about half the time of a build without
+the cache. The module has about 2 MB, or 3 MB where the program picks
+built-ins by names made at run time (`Math[name]()`), and there is no `.wat`.
+A program that does not fit on the library is compiled as without the cache,
+and a warning says why.
 
 ### `--host-bridge <auto|always|off>`
 
@@ -439,10 +557,35 @@ js2wasm src/main.ts --ts7
 Print the compiler-owned provider/capability report for the input and write no
 artifacts. The `explain` subcommand is the same thing.
 
+The performance report follows: the functions of the program that decide at run
+time what the compiler could not prove, with the line, the work, the reason and,
+where one is known, a fix. The order is an estimate from the source. In a large
+program it often misses where the time goes; `--cpu-profile` orders by time.
+
 ### `--explain-json`
 
 Print that report as stable, schema-versioned JSON. `js2wasm explain <input.ts>
---json` is equivalent.
+--json` is equivalent. The performance report is in its field `performance`,
+which has a `schemaVersion` of its own.
+
+### `--no-performance-report`
+
+Leave out the performance report. By default every compile writes it to
+`<name>.performance.json`; the module is the same with and without it.
+
+### `--cpu-profile <file>`
+
+Order the performance report by the time of a real run:
+
+```bash
+js2wasm app.ts --no-optimize -o out          # keeps the names of the functions
+node --cpu-prof --cpu-prof-name=app.cpuprofile run.mjs   # loads out/app.wasm
+js2wasm explain app.ts --cpu-profile app.cpuprofile
+```
+
+The time of a compiler helper counts for the function that called it. V8 counts
+a function that it inlines for the one around it; to see each by itself, add
+`--wasm-inlining-budget=0 --wasm-inlining-max-size=0` to `node`.
 
 ### `-v, --verbose`
 
