@@ -1,46 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { accesses, escaped } from "../../../wasm/model/movable-code.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
-
-export function escaped(arm: NeutralInstr[]): boolean {
-  const depths = new Map<NeutralInstr[], number>([[arm, 0]]);
-  const pending = [arm];
-  while (pending.length) {
-    const ops = pending.pop()!;
-    const depth = depths.get(ops)!;
-    for (const op of ops) {
-      switch (op.op) {
-        case "br":
-        case "br_if":
-        case "br_on_non_null":
-          if (op.depth >= depth) return true;
-          break;
-        case "br_table":
-          if (op.defaultDepth >= depth || op.targets.some((target) => target >= depth)) return true;
-          break;
-        case "return":
-        case "return_call":
-        case "function.tail_call":
-        case "try_table":
-        case "rethrow":
-          return true;
-      }
-      walkChildren(op, (child) => {
-        if ((depths.get(child) ?? Infinity) > depth + 1) {
-          depths.set(child, depth + 1);
-          pending.push(child);
-        }
-      });
-    }
-  }
-  return false;
-}
 
 // A nested write cannot initialize a sibling or enclosing continuation here.
 // A straight-line write kills the incoming value on every following path.
@@ -56,19 +23,6 @@ function readsIncoming(body: NeutralInstr[], local: number): boolean {
     }
   }
   return false;
-}
-
-export function accesses(body: NeutralInstr[]) {
-  const used = new Set<number>();
-  const written = new Set<number>();
-  let size = 0;
-  walkInstructionDag(body, (op) => {
-    size++;
-    if (!isLocalAccess(op)) return;
-    used.add(op.index);
-    if (op.op !== "local.get") written.add(op.index);
-  });
-  return { used, written, size };
 }
 
 /** Move only the miss arm of the authenticated cursor operation. The hit and

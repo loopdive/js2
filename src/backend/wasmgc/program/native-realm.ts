@@ -1478,7 +1478,6 @@ export function requireCompletedNativeRuntimeSlots(
               getters: new Set(tx.physicalIndices(k.kernel.entries.map(({ getter }) => getter))),
             },
           }),
-        i31Difference: number?.dynamicValues?.i31Difference && tx.physicalIndex(number.dynamicValues.i31Difference),
         isNumber: tx.physicalIndex(values.functions.isNumber),
         boxNumber: tx.physicalIndex(values.functions.boxNumber),
         unboxNumber: tx.physicalIndex(values.functions.unboxNumber),

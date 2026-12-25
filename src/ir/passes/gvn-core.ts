@@ -132,7 +132,7 @@ function keyOf(instr: IrInstr): string | null {
 /**
  * A question about the kind of a value, and a conversion that emits nothing: a local for the answer costs as much, and
  * the passes behind the lowering look for them in front of the branch that asks (`number-regions.ts`,
- * `method-region.ts`, `bound-groups.ts`, `cold-branches.ts`).
+ * `method-region.ts`, `bound-groups.ts`).
  */
 const staysAtItsUse = (instr: IrInstr): boolean => instr.kind === "coerce.to_externref" || asksKind(instr);
 

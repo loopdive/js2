@@ -14,14 +14,13 @@ import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
-import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
+import { outlineFailureArms, outlineTypeErrorThrows } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition } from "./retype-module.js";
 import { keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
-import { registeredI31Difference } from "./number-projection.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
@@ -68,13 +67,10 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
         liftInvocationContext(closed, targetProfile),
         training,
         (fused, onProject) =>
-          outlineRelationalMissArms(
-            specializeNumberRegions(
-              mod,
-              outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
-              onProject,
-            ),
-            registeredI31Difference(mod.types),
+          specializeNumberRegions(
+            mod,
+            outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+            onProject,
           ),
         compactRecordParentCache,
         targetProfile,

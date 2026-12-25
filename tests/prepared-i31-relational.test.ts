@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { outlineRelationalMissArms } from "../src/backend/wasmgc/program/cold-branches.js";
-import type { ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
-import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
 
 const subject = `
 function compare(a, b) {
@@ -61,60 +57,3 @@ it("compares signed i31 Numbers and leaves other operands to the ordered JS conv
   for (const [i, expression] of cases.entries())
     expect((exports["run" + i] as () => number)(), expression).toBe(runInNewContext(subject + "\n" + expression));
 }, 60_000);
-
-it("shares only identical misses with private scratch and ordinary control flow", () => {
-  const carrier: ValType = { kind: "anyref" };
-  const i32: ValType = { kind: "i32" };
-  const blockType = { kind: "val" as const, type: i32 };
-  const mod = neutralModule();
-  mod.types.push({ kind: "func", params: [carrier, carrier], results: [i32] });
-  const read = (index: number): PlainInstr => ({ op: "local.get", index });
-  const set = (index: number): PlainInstr => ({ op: "local.set", index });
-  const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
-  const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
-  const drop: NeutralInstr = { op: "drop" };
-  const nop: NeutralInstr = { op: "nop" };
-  const cold = () => [...Array<NeutralInstr>(80).fill(nop), read(0), set(3), read(3), drop, read(1), drop, constant(1)];
-  const site = (miss = cold()): NeutralInstr[] => [
-    read(0),
-    read(1),
-    call(0),
-    set(2),
-    read(2),
-    constant(-0x80000000),
-    { op: "i32.ne" },
-    { op: "if", blockType, then: [read(2), constant(0), { op: "i32.lt_s" }], else: miss },
-  ];
-  const caller = (body: NeutralInstr[]) => ({
-    name: "method",
-    typeIdx: 0,
-    exported: false,
-    locals: [
-      { name: "delta", type: i32 },
-      { name: "scratch", type: carrier },
-    ],
-    body,
-  });
-  const outside = [...site(), read(3), drop];
-  const escaping = site([constant(0), { op: "br", depth: 0 }, ...cold()]);
-  const reordered = site([read(3), drop, ...cold()]);
-  const handler: NeutralInstr[] = [{ op: "try_table", blockType, body: site(), catches: [] }];
-  const different = site([...cold().slice(0, -1), constant(2)]);
-  const sharedMiss = cold();
-  const shared = [...site(sharedMiss), drop, ...site(sharedMiss)];
-  mod.functions.push(
-    { name: "probe", typeIdx: 0, exported: false, locals: [], body: [constant(0)] },
-    ...[site(), site(), outside, escaping, reordered, handler, different, shared].map(caller),
-  );
-  const split = outlineRelationalMissArms(mod, 0);
-  expect(split.functions).toHaveLength(mod.functions.length + 1);
-  expect(split.functions.at(-1)!.name).toBe("__module_cold_chunk_relational_1");
-  expect(split.types[split.functions.at(-1)!.typeIdx]).toEqual(mod.types[0]);
-  const sharedCall = [read(0), read(1), call(mod.functions.length)];
-  for (const index of [1, 2]) {
-    const branch = split.functions[index]!.body.at(-1)!;
-    expect(branch.op === "if" && branch.else).toEqual(sharedCall);
-  }
-  expect(split.functions.slice(3, -1)).toEqual(mod.functions.slice(3));
-  expect(outlineRelationalMissArms(mod, undefined)).toBe(mod);
-});

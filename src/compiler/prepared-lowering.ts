@@ -21,6 +21,7 @@ import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { shareArms } from "../wasm/physical/shared-arms.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
@@ -89,9 +90,12 @@ export function lowerPreparedProgram(
   };
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
-  // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
+  // (#8757, #9564) Behind every pass: one may add locals or repeat code, or ask whether a local is written once. The
+  // profiles name this form.
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
-    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+    optimizes
+      ? lower(shareLocals(shareArms(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed)), start)
+      : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (onLibrary) return { module: finish(program), started: false };
   // What a caller asked to be told about property reads comes from those passes too.

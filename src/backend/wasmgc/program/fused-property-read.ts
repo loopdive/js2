@@ -31,7 +31,6 @@ import { outlineBackwardArrayScans } from "./outline-backward-array-scan.js";
 import { outlineCursorSliceMisses, outlineScannerDispatchMisses } from "./outline-cursor-slice-miss.js";
 import { specializeScopeScanGuards } from "./scope-scan-guards.js";
 import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
-import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
 import { specializeArrayMethodReads } from "./array-method-reads.js";
@@ -506,7 +505,7 @@ export function fusePropertyReads<
     const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    return specializeArrayMethodReads(outlineBuiltinArms(inlined, builtinIdentity), layout, helper);
+    return specializeArrayMethodReads(inlined, layout, helper);
   };
   const projectKeys = (m: M) =>
     layout && inlineHeat?.size ? liveDataKeys(inlineSites(m), layout.propEntry, layout.hashedString) : inlineSites(m);
