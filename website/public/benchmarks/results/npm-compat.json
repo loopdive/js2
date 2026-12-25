@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-25T17:10:41.054Z",
+  "generatedAt": "2026-12-25T18:54:03.854Z",
   "measuredRange": {
-    "oldest": "2026-12-25T16:06:04.750Z",
-    "newest": "2026-12-25T17:09:50.435Z"
+    "oldest": "2026-12-25T16:52:00.981Z",
+    "newest": "2026-12-25T18:53:07.342Z"
   },
   "correctness": {
     "definition": {
@@ -13,8 +13,8 @@
     "oracle": "native Node executing the same pinned package, computed at run time; never read from a committed pin",
     "counts": {
       "verified": 4,
-      "divergent": 20,
-      "unverified": 0
+      "divergent": 19,
+      "unverified": 1
     },
     "verified": [
       "clsx",
@@ -37,14 +37,15 @@
       "moment",
       "prettier",
       "react",
-      "react-dom",
       "redux",
       "stylelint",
       "three",
       "typescript",
       "uuid"
     ],
-    "unverified": []
+    "unverified": [
+      "react-dom"
+    ]
   },
   "esEditions": {
     "method": "Newest ECMAScript edition required by the package's own module graph, from its published entry module. Syntax is classified from the grammar; library surface is derived from TypeScript's lib.es<year>.*.d.ts declarations. Bare prototype-method reads (`x.flat()`) cannot be attributed without types, so they are reported as evidence but never raise the edition.",
@@ -148,9 +149,31 @@
   "refresh": {
     "status": "partial",
     "stalePackages": [
-      "react-dom"
+      "acorn",
+      "axios",
+      "clsx",
+      "cookie",
+      "eslint",
+      "hono",
+      "jest",
+      "jsdom",
+      "lit",
+      "lodash",
+      "lodash-es",
+      "marked",
+      "moment",
+      "prettier",
+      "react",
+      "redux",
+      "styled-components",
+      "stylelint",
+      "tailwindcss",
+      "three",
+      "typescript",
+      "uuid",
+      "webpack"
     ],
-    "freshCount": 23,
+    "freshCount": 1,
     "totalCount": 24
   },
   "packages": [
@@ -851,7 +874,12 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096
+      "weeklyDownloads": 275892096,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:56:43.848Z"
+      }
     },
     {
       "name": "typescript",
@@ -2546,7 +2574,12 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863
+      "weeklyDownloads": 250686863,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:09:50.435Z"
+      }
     },
     {
       "name": "acorn",
@@ -3019,7 +3052,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 240886853
+      "weeklyDownloads": 240886853,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:54:50.462Z"
+      }
     },
     {
       "name": "cookie",
@@ -3471,7 +3509,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452
+      "weeklyDownloads": 173435452,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:52:47.397Z"
+      }
     },
     {
       "name": "lodash",
@@ -3950,7 +3993,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858
+      "weeklyDownloads": 164859858,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:57:20.439Z"
+      }
     },
     {
       "name": "react",
@@ -5230,7 +5278,12 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688
+      "weeklyDownloads": 162687688,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:59:15.457Z"
+      }
     },
     {
       "name": "eslint",
@@ -5636,7 +5689,12 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132
+      "weeklyDownloads": 152308132,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:54:11.254Z"
+      }
     },
     {
       "name": "react-dom",
@@ -5646,11 +5704,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 2164325,
+        "durationMs": 168864,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 2,
-        "binaryBytes": 100131555,
+        "binaryBytes": 0,
         "categories": {
           "compiler-diagnostic": {
             "count": 2,
@@ -5673,106 +5731,106 @@
             "file": "node_modules/.pnpm/react@19.2.6/node_modules/react/cjs/react.development.js"
           }
         ],
-        "error": null
+        "error": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
       },
       "validation": {
         "validates": false,
-        "firstError": "Unsupported new expression for class: ErrorEvent"
+        "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
       },
       "capabilities": {
         "nodeFs": false
       },
       "tests": {
         "kind": "upstream-suite",
-        "status": "measured",
-        "reason": null,
+        "status": "blocked",
+        "reason": "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm",
         "passed": 0,
-        "total": 345,
+        "total": 0,
         "passRatePct": 0,
         "admitted": 1923,
         "upstreamTestsSeen": 2003,
         "harnessIncompatible": 984,
         "unavailableInfra": 0,
-        "implementationInvalidTests": 382,
-        "implementationError": null,
+        "implementationInvalidTests": 727,
+        "implementationError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler.",
         "server": {
           "passed": 0,
-          "total": 79,
+          "total": 0,
           "passRatePct": 0,
           "admitted": 115,
           "selected": 115,
           "upstreamTestsSeen": 115,
           "harnessIncompatible": 36,
-          "implementationInvalidTests": 0,
+          "implementationInvalidTests": 79,
           "compile": {
-            "success": true,
-            "durationMs": 108401,
-            "binaryBytes": 21182264,
-            "invalidBatches": 0
+            "success": false,
+            "durationMs": 93363,
+            "binaryBytes": 0,
+            "invalidBatches": 115
           },
           "validation": {
-            "validates": true,
-            "firstError": null
+            "validates": false,
+            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
           }
         },
         "fizz": {
           "passed": 0,
-          "total": 14,
+          "total": 0,
           "passRatePct": 0,
           "admitted": 60,
           "selected": 60,
           "upstreamTestsSeen": 60,
           "harnessIncompatible": 46,
-          "implementationInvalidTests": 0,
+          "implementationInvalidTests": 14,
           "compile": {
             "success": false,
-            "durationMs": 395134,
-            "binaryBytes": 19316929,
-            "invalidBatches": 7
+            "durationMs": 57490,
+            "binaryBytes": 0,
+            "invalidBatches": 60
           },
           "validation": {
             "validates": false,
-            "firstError": "Unsupported new expression for class: ErrorEvent"
+            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
           }
         },
         "nodeFizz": {
           "passed": 0,
-          "total": 17,
+          "total": 0,
           "passRatePct": 0,
           "admitted": 35,
           "selected": 35,
           "upstreamTestsSeen": 35,
           "harnessIncompatible": 18,
-          "implementationInvalidTests": 0,
+          "implementationInvalidTests": 17,
           "compile": {
             "success": false,
-            "durationMs": 139021,
-            "binaryBytes": 7914063,
-            "invalidBatches": 2
+            "durationMs": 34071,
+            "binaryBytes": 0,
+            "invalidBatches": 35
           },
           "validation": {
             "validates": false,
-            "firstError": "async shape not supported: this suspension point (await / for-await) sits inside a `try` whose overall body shape the async engine cannot drive yet, and the synchronous fallback would SILENTLY drop awaited rejections (execution would continue past a rejected await; catch/finally would not run). Restructure toward canonical awaits — top-level `await p` / `const x = await p` / `return await p` statements, try/catch(/finally) without awaits in loops/conditions inside the try — or hoist the await out of the try (#3587)"
+            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
           }
         },
         "edgeFizz": {
           "passed": 0,
-          "total": 2,
+          "total": 0,
           "passRatePct": 0,
           "admitted": 2,
           "selected": 2,
           "upstreamTestsSeen": 2,
           "harnessIncompatible": 0,
-          "implementationInvalidTests": 0,
+          "implementationInvalidTests": 2,
           "compile": {
-            "success": true,
-            "durationMs": 26959,
-            "binaryBytes": 1258026,
-            "invalidBatches": 0
+            "success": false,
+            "durationMs": 1507,
+            "binaryBytes": 0,
+            "invalidBatches": 2
           },
           "validation": {
-            "validates": true,
-            "firstError": null
+            "validates": false,
+            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
           }
         },
         "sourceIssue": 3982
@@ -5787,13 +5845,12 @@
         "files": [
           {
             "path": "packages/react-dom/src/__tests__/CSSPropertyOperations-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -5811,220 +5868,217 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/CSSPropertyOperations-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/DOMPropertyOperations-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 44,
-            "error": "host-import: standalone binary retained 4 host import(s): env.Event_new:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/DOMPropertyOperations-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/InvalidEventListeners-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 4 host import(s): env.MouseEvent_new:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/InvalidEventListeners-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactBrowserEventEmitter-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 9,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactBrowserEventEmitter-test.js"
@@ -6055,13 +6109,12 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactClassComponentPropResolutionFizz-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactClassComponentPropResolutionFizz-test.js"
@@ -6134,49 +6187,42 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactComponentLifeCycle-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 12,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6197,16 +6243,22 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6228,10 +6280,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 23,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "skipped"
@@ -6339,16 +6390,16 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6358,57 +6409,54 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponentDOMMinimalism-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactCompositeComponentDOMMinimalism-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponentNestedState-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactCompositeComponentNestedState-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponentState-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 5,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6490,37 +6538,36 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMAttribute-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 6,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6539,106 +6586,18 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 74,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "skipped"
@@ -6648,6 +6607,21 @@
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6683,6 +6657,78 @@
                 "status": "skipped"
               },
               {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
                 "status": "skipped"
               },
               {
@@ -6755,37 +6801,31 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6800,13 +6840,13 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
-              },
-              {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6866,10 +6906,16 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6881,37 +6927,37 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6993,19 +7039,18 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMComponentTree-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "host-import: standalone binary retained 5 host import(s): env.MouseEvent_new:function, env.Event_new:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -7429,10 +7474,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFiber-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 31,
-            "error": "host-import: standalone binary retained 4 host import(s): env.MouseEvent_new:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "skipped"
@@ -7531,19 +7575,19 @@
                 "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMFiber-test.js"
@@ -7634,34 +7678,33 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFizzForm-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 11,
-            "error": "host-import: standalone binary retained 5 host import(s): env.Event_new:function, env.FormData_new:function, env.FormData_append:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -7670,19 +7713,19 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMFizzForm-test.js"
@@ -8922,10 +8965,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFragmentRefs-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 6 host import(s): env.MouseEvent_new:function, env.IntersectionObserver_new:function, env.IntersectionObserverEntry_get_target:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -8934,7 +8976,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9108,26 +9150,24 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMIframe-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 4 host import(s): env.Event_initEvent:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMIframe-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMInReactServer-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMInReactServer-test.js"
@@ -9497,16 +9537,15 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMInvalidARIAHook-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9666,73 +9705,69 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMLegacyFloat-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMLegacyFloat-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMNativeEventHeuristic-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 6,
-            "error": "host-import: standalone binary retained 4 host import(s): env.Event_initEvent:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMNativeEventHeuristic-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMNestedEvents-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMNestedEvents-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMOption-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 6,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9741,28 +9776,28 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9772,10 +9807,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMRoot-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 9,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9796,7 +9830,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9811,31 +9845,31 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9863,48 +9897,45 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMSVG-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 4,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMSVG-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMSafariMicrotaskBug-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 4 host import(s): env.MouseEvent_new:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMSafariMicrotaskBug-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMSelect-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 29,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "skipped"
@@ -10054,16 +10085,16 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10112,28 +10143,27 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationHooks-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 5,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationHooks-test.js"
@@ -10165,194 +10195,192 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationReconnecting-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 54,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationReconnecting-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationRefs-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 4,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationRefs-test.js"
@@ -10374,56 +10402,54 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationUntrustedURL-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationUntrustedURL-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationUserInteraction-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 9,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10675,25 +10701,24 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMTextComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10712,64 +10737,39 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMTextarea-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 32,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "skipped"
               },
               {
-                "status": "harness-incompatible"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "skipped"
@@ -10787,6 +10787,12 @@
                 "status": "harness-incompatible"
               },
               {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
                 "status": "harness-incompatible"
               },
               {
@@ -10796,7 +10802,10 @@
                 "status": "skipped"
               },
               {
-                "status": "harness-incompatible"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10820,28 +10829,43 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10960,22 +10984,18 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactFunctionComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 7,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10984,7 +11004,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -10993,53 +11016,52 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactFunctionComponent-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactIdentity-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 10,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -11049,10 +11071,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactLegacyCompositeComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11094,10 +11115,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -11185,10 +11206,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactLegacyUpdates-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11254,7 +11274,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -11309,29 +11329,27 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMockedComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMockedComponent-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMountDestruction-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -11395,10 +11413,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChildReconcile-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 29,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "skipped"
@@ -11455,93 +11472,91 @@
                 "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChildReconcile-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChildText-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChildText-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactRenderDocument-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 8,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactRenderDocument-test.js"
@@ -11664,16 +11679,15 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactTestUtilsActUnmockedScheduler-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 4 host import(s): env.MouseEvent_new:function, env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -11791,10 +11805,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/refs-destruction-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11806,53 +11819,52 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/refs-destruction-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/refs-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 10,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/refs-test.js"
@@ -11871,19 +11883,18 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/validateDOMNesting-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 2,
-            "error": "host-import: standalone binary retained 3 host import(s): env.FormData_new:function, env.PerformanceEntry_get_duration:function, env.Event_get_type:function",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/validateDOMNesting-test.js"
@@ -11891,17 +11902,15 @@
         ],
         "summary": {
           "pass": 0,
-          "fail": 477,
+          "fail": 0,
           "compile_error": 0,
-          "skip": 278,
+          "skip": 755,
           "total": 755
         }
       },
       "correctness": {
-        "status": "divergent",
-        "passed": 0,
-        "total": 345,
-        "reason": "345 of 345 operations diverged from native node"
+        "status": "unverified",
+        "reason": "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm"
       },
       "perf": {
         "sampleOp": "react-dom package import + text.length",
@@ -11915,30 +11924,30 @@
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 54343.135560999996,
-            "preparedCompileDurationMs": 54308.620987,
-            "binaryBytes": 5500492,
+            "compileDurationMs": 63091.724926999996,
+            "preparedCompileDurationMs": 63048.115587,
+            "binaryBytes": 5516298,
             "optimizationLevel": 0,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O1 skipped: needs at least 33003 ms, 31753 ms available",
+            "optimizationLevelReason": "-O1 skipped: needs at least 33098 ms, 21789 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 137512 ms, 19051 ms available"
+                "detail": "needs at least 137907 ms, 13073 ms available"
               },
               {
                 "level": 2,
                 "outcome": "skipped",
-                "detail": "needs at least 82507 ms, 19051 ms available"
+                "detail": "needs at least 82744 ms, 13073 ms available"
               },
               {
                 "level": 1,
                 "outcome": "skipped",
-                "detail": "needs at least 33003 ms, 31753 ms available"
+                "detail": "needs at least 33098 ms, 21789 ms available"
               }
             ],
-            "rawBinaryBytes": 5500492,
+            "rawBinaryBytes": 5516298,
             "optimizeDurationMs": 0
           },
           "standaloneDynamic": {
@@ -11947,39 +11956,39 @@
             "inputMode": "runtime-dynamic",
             "diagnostic": "RuntimeError: unreachable",
             "optimizationRequested": true,
-            "optimizationVerified": true,
+            "optimizationVerified": false,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 62886.73225999999,
-            "preparedCompileDurationMs": 51333.361977,
-            "binaryBytes": 4781126,
-            "optimizationLevel": 1,
+            "compileDurationMs": 62446.42580599999,
+            "preparedCompileDurationMs": 62400.678036000005,
+            "binaryBytes": 5516403,
+            "optimizationLevel": 0,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O2 skipped: needs at least 82509 ms, 20864 ms available",
+            "optimizationLevelReason": "-O1 skipped: needs at least 33098 ms, 22575 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 137515 ms, 20864 ms available"
+                "detail": "needs at least 137910 ms, 13545 ms available"
               },
               {
                 "level": 2,
                 "outcome": "skipped",
-                "detail": "needs at least 82509 ms, 20864 ms available"
+                "detail": "needs at least 82746 ms, 13545 ms available"
               },
               {
                 "level": 1,
-                "outcome": "optimized",
-                "durationMs": 11518
+                "outcome": "skipped",
+                "detail": "needs at least 33098 ms, 22575 ms available"
               }
             ],
-            "rawBinaryBytes": 5500597,
-            "optimizeDurationMs": 11519
+            "rawBinaryBytes": 5516403,
+            "optimizeDurationMs": 0
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T16:06:04.750Z",
+      "measuredAt": "2026-12-25T18:53:07.342Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -12139,12 +12148,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-25T16:06:04.750Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",
@@ -12555,7 +12559,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232
+      "weeklyDownloads": 117242232,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:58:09.803Z"
+      }
     },
     {
       "name": "tailwindcss",
@@ -13175,7 +13184,12 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768
+      "weeklyDownloads": 117155768,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:07:17.359Z"
+      }
     },
     {
       "name": "axios",
@@ -15376,7 +15390,12 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408
+      "weeklyDownloads": 112353408,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:02:18.959Z"
+      }
     },
     {
       "name": "clsx",
@@ -15752,7 +15771,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549
+      "weeklyDownloads": 104930549,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:52:00.981Z"
+      }
     },
     {
       "name": "jsdom",
@@ -16237,7 +16261,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829
+      "weeklyDownloads": 89317829,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:58:35.634Z"
+      }
     },
     {
       "name": "marked",
@@ -16733,7 +16762,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 60496071
+      "weeklyDownloads": 60496071,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:54:05.618Z"
+      }
     },
     {
       "name": "webpack",
@@ -17665,7 +17699,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769
+      "weeklyDownloads": 55617769,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:56:33.064Z"
+      }
     },
     {
       "name": "hono",
@@ -19973,7 +20012,12 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258
+      "weeklyDownloads": 53123258,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:54:13.737Z"
+      }
     },
     {
       "name": "jest",
@@ -23186,7 +23230,12 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732
+      "weeklyDownloads": 46631732,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:07:50.652Z"
+      }
     },
     {
       "name": "lodash-es",
@@ -23659,7 +23708,12 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984
+      "weeklyDownloads": 42294984,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:55:34.979Z"
+      }
     },
     {
       "name": "redux",
@@ -24434,7 +24488,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956
+      "weeklyDownloads": 40344956,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:01:48.136Z"
+      }
     },
     {
       "name": "moment",
@@ -25599,7 +25658,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671
+      "weeklyDownloads": 34294671,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:02:16.742Z"
+      }
     },
     {
       "name": "three",
@@ -27176,7 +27240,12 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515
+      "weeklyDownloads": 12487515,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:06:07.839Z"
+      }
     },
     {
       "name": "styled-components",
@@ -27775,7 +27844,12 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759
+      "weeklyDownloads": 11029759,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T16:59:09.929Z"
+      }
     },
     {
       "name": "stylelint",
@@ -30107,7 +30181,12 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988
+      "weeklyDownloads": 10427988,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:04:15.021Z"
+      }
     },
     {
       "name": "lit",
@@ -32439,7 +32518,12 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692
+      "weeklyDownloads": 6829692,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T17:07:12.168Z"
+      }
     }
   ]
 }

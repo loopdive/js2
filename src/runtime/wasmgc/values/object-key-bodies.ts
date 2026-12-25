@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NAME_HASH } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { whileLoopInstrs } from "./emit-idioms.js";
@@ -119,8 +120,6 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
     nativeFirst,
     strFlattenIdx,
   } = resources;
-  const FNV_OFFSET = 0x811c9dc5 | 0;
-  const FNV_PRIME = 0x01000193;
   return [
     // (#2866) keyAny = any.convert_extern(key). A Symbol key hashes by its i32
     // identity id (consistent with `__key_equals`'s id-compare); a string key
@@ -228,20 +227,20 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        { op: "i32.const", value: FNV_OFFSET },
+        { op: "i32.const", value: NAME_HASH.offset },
         { op: "local.get", index: 2 },
         { op: "local.get", index: 4 },
         { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.xor" },
-        { op: "i32.const", value: FNV_PRIME },
+        { op: "i32.const", value: NAME_HASH.prime },
         { op: "i32.mul" },
         { op: "i32.const", value: 0x7fffffff },
         { op: "i32.and" },
         { op: "return" },
       ],
     },
-    // h = FNV_OFFSET ; i = 0
-    { op: "i32.const", value: FNV_OFFSET },
+    // h = NAME_HASH.offset ; i = 0
+    { op: "i32.const", value: NAME_HASH.offset },
     { op: "local.set", index: 6 },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: 5 },
@@ -258,7 +257,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
             { op: "local.get", index: 3 },
             { op: "i32.ge_u" },
             { op: "br_if", depth: 1 },
-            // h = (h ^ data[off + i]) * FNV_PRIME
+            // h = (h ^ data[off + i]) * NAME_HASH.prime
             { op: "local.get", index: 6 },
             { op: "local.get", index: 2 },
             { op: "local.get", index: 4 },
@@ -266,7 +265,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
             { op: "i32.add" },
             { op: "sequence.get_unsigned", type: strDataTypeIdx },
             { op: "i32.xor" },
-            { op: "i32.const", value: FNV_PRIME },
+            { op: "i32.const", value: NAME_HASH.prime },
             { op: "i32.mul" },
             { op: "local.set", index: 6 },
             // i++
@@ -296,7 +295,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
               { op: "local.get", index: 6 },
               { op: "i32.const", value: 0x7fffffff },
               { op: "i32.and" },
-              { op: "i32.const", value: -0x80000000 },
+              { op: "i32.const", value: NAME_HASH.computed },
               { op: "i32.or" },
               { op: "record.set", type: hashedStrTypeIdx, field: HASHED_STRING_HASH_FIELD },
             ],

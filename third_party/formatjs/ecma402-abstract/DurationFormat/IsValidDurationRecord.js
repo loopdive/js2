@@ -1,0 +1,34 @@
+import { arraySome, bigIntFrom, mathAbs, numberIsFinite } from "#packages/ecma262-abstract/intrinsics.js";
+import { TABLE_1 } from "#packages/ecma402-abstract/DurationFormat/constants.js";
+import { DurationRecordSign } from "#packages/ecma402-abstract/DurationFormat/DurationRecordSign.js";
+export function IsValidDurationRecord(record) {
+	const sign = DurationRecordSign(record);
+	// ECMA-402 §13.5.5 steps1–2: private fields do not consult Array iterators.
+	// https://tc39.es/ecma402/#sec-isvalidduration
+	for (let index = 0; index < TABLE_1.length; index++) {
+		const key = TABLE_1[index];
+		const v = record[key];
+		if (!numberIsFinite(v)) return false;
+		if (v < 0 && sign > 0) {
+			return false;
+		}
+		if (v > 0 && sign < 0) {
+			return false;
+		}
+	}
+	// IsValidDuration bounds calendar units and exact normalized seconds.
+	// ECMA-402 §13.5.5 IsValidDuration, steps 3–8.
+	// https://tc39.es/ecma402/#sec-isvalidduration
+	if (arraySome([
+		"years",
+		"months",
+		"weeks"
+	], (unit) => mathAbs(record[unit]) >= 2 ** 32)) {
+		return false;
+	}
+	// Scaling integral Number values with BigInt avoids rounding at 2**53 seconds.
+	const billion = bigIntFrom(1e9);
+	const normalizedNanoseconds = bigIntFrom(record.days) * bigIntFrom(86400) * billion + bigIntFrom(record.hours) * bigIntFrom(3600) * billion + bigIntFrom(record.minutes) * bigIntFrom(60) * billion + bigIntFrom(record.seconds) * billion + bigIntFrom(record.milliseconds) * bigIntFrom(1e6) + bigIntFrom(record.microseconds) * bigIntFrom(1e3) + bigIntFrom(record.nanoseconds);
+	const limit = bigIntFrom(2 ** 53) * billion;
+	return normalizedNanoseconds > -limit && normalizedNanoseconds < limit;
+}

@@ -15,7 +15,7 @@ import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import { lowerCreateRealmCall } from "../realm/realm-entry.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
-import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import { ts } from "../../ts-api.js";
 
 /** An argument as a carrier. */

@@ -1,8 +1,8 @@
 // (#7013) Standalone lane for the npm upstream unit suites.
 //
 // Every upstream suite measures its package in this lane: the generated test
-// module compiles with `target: "standalone"`, pure WasmGC, instantiated with an
-// EMPTY import object. The JS-host lane (`target: "gc"`, a host import object,
+// module compiles with `target: "standalone"`, pure WasmGC, instantiated with
+// nothing but the embedder's clock. The JS-host lane (`target: "gc"`, a host import object,
 // `wrapExports`) left main with #8057; `JS2WASM_UPSTREAM_TARGET` accepts only
 // `standalone` (or nothing) and rejects `gc` / `js-host`.
 //
@@ -23,11 +23,11 @@
 //   Wasm-owned jobs. There is no host event loop behind a standalone module, so
 //   a test that waits on a real timer or host I/O stays pending and is
 //   reported as such — that is a genuine standalone gap, not harness noise.
-// - The compiled package code gets NO host imports. A binary that still
-//   declares any import is recorded as a `host-import` compile failure with the
-//   import names, never instantiated with stubs.
+// - The compiled package code gets NO host imports except the embedder's clock
+//   (`clock@1`, #9195), which a program that asks the time declares. A binary
+//   that declares any other import is recorded as a `host-import` compile
+//   failure with the import names, never instantiated with stubs.
 
-import "../../scripts/lib/direct-path.mjs";
 import { realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { dirname, relative } from "node:path";
@@ -53,10 +53,17 @@ export function assertStandaloneUpstreamLane(env = process.env) {
 /**
  * Compiler options that select the standalone lane. Spread AFTER a lane's own
  * options so a package adapter cannot silently change the deployment tier.
- * `runtimeEvalProvider: false` matches the npm-compat standalone perf lanes: a
- * zero-import module has no host eval provider to call.
+ * `ir: true` is the compiler path js2 uses by default (#9177), so the suites measure what a user gets, and
+ * `hostBridge: "off"` leaves only the numeric test boundary below as exports. `define` answers the one build-time
+ * question packages ask as their own test runners do; js2 has the option for it, as bundlers do, because a standalone
+ * module has no `process`.
  */
-export const STANDALONE_COMPILE_OVERRIDES = Object.freeze({ target: "standalone", runtimeEvalProvider: false });
+export const STANDALONE_COMPILE_OVERRIDES = Object.freeze({
+  target: "standalone",
+  ir: true,
+  hostBridge: "off",
+  define: Object.freeze({ "process.env.NODE_ENV": '"test"' }),
+});
 
 /**
  * Source for the numeric standalone test boundary.
@@ -195,6 +202,11 @@ function trapFrames(thrown) {
   return frames.length > 0 ? ` @ ${frames.join(" < ")}` : "";
 }
 
+/** (#9195) What every embedder of a standalone program provides: the capability `clock@1`. */
+const EMBEDDER = Object.freeze({ env: Object.freeze({ __date_now: () => Date.now() }) });
+/** Imports that are no finding: the exception tag that linked modules share, and the clock. */
+const PROVIDED = new Set(["env.__exn:tag", "env.__date_now:function"]);
+
 /**
  * Host imports a standalone module retained, as `module.name:kind`.
  *
@@ -202,14 +214,13 @@ function trapFrames(thrown) {
  * several Wasm modules: the consumer imports each provider's exports under the
  * provider's `js2wasm:npm:*` namespace, and every module shares one exception
  * tag (`env.__exn`). Those are Wasm-to-Wasm links supplied by the linker, not
- * host capabilities, so they are not counted. Anything else is.
+ * host capabilities, so they are not counted, and neither is the embedder's clock. Anything else is.
  */
 function standaloneHostImports(module, linkNamespaces) {
   return WebAssembly.Module.imports(module)
-    .filter(
-      ({ module: ns, name, kind }) => !linkNamespaces.has(ns) && !(ns === "env" && name === "__exn" && kind === "tag"),
-    )
-    .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`);
+    .filter(({ module: ns }) => !linkNamespaces.has(ns))
+    .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`)
+    .filter((entry) => !PROVIDED.has(entry));
 }
 
 export class StandaloneHostImportError extends Error {
@@ -224,9 +235,9 @@ export class StandaloneHostImportError extends Error {
 }
 
 /**
- * Validate and instantiate a standalone compile result with an EMPTY host
- * import object. Throws `StandaloneHostImportError` when the consumer or any
- * linked provider declares a host import.
+ * Validate and instantiate a standalone compile result with the embedder's
+ * clock as its only host import. Throws `StandaloneHostImportError` when the consumer or any
+ * linked provider declares another one.
  */
 export async function instantiateStandaloneResult(result) {
   const providers = result.linkedModules ?? [];
@@ -239,9 +250,9 @@ export async function instantiateStandaloneResult(result) {
   if (providers.length > 0) {
     // Loaded lazily: the JS-host runner imports this module without the compiler.
     const { instantiateLinkedProject } = await import("../../src/index.ts");
-    return (await instantiateLinkedProject(result, {})).instance;
+    return (await instantiateLinkedProject(result, EMBEDDER)).instance;
   }
-  return (await WebAssembly.instantiate(result.binary, {})).instance;
+  return (await WebAssembly.instantiate(result.binary, EMBEDDER)).instance;
 }
 
 /** Run every queued native Promise job; `false` when the queue never went quiet. */

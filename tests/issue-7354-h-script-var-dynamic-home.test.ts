@@ -407,13 +407,14 @@ describe("#7354 H — legalizeDynamicGlobals", () => {
     binding: { globalRef: ref(name), type: type as never },
     identity: { storageOwnerUnitId: unit(owner) },
   });
+  const storedBy = ({ identity }: ReturnType<typeof global>) => identity.storageOwnerUnitId;
   const f64 = { kind: "val", val: { kind: "f64" } };
   const marker = { kind: "const", value: { kind: "f64", value: 1 }, result: 0, resultType: f64 } as unknown as IrInstr;
 
   it("returns the program unchanged without a dynamic global", () => {
     const functions = [fn("init", [marker])];
     const globals = [global("n", f64, "init")];
-    const out = legalizeDynamicGlobals(functions, globals);
+    const out = legalizeDynamicGlobals(functions, globals, storedBy);
     expect(out.functions).toBe(functions);
     expect(out.globals).toBe(globals);
   });
@@ -426,7 +427,7 @@ describe("#7354 H — legalizeDynamicGlobals", () => {
       global("n", f64, "init"),
       global("b", { kind: "dynamic" }, "init"),
     ];
-    const out = legalizeDynamicGlobals([init, other], globals);
+    const out = legalizeDynamicGlobals([init, other], globals, storedBy);
     expect(out.functions[1]).toBe(other);
     const instrs = out.functions[0]!.blocks[0]!.instrs;
     expect(instrs.map((instr) => instr.kind)).toEqual(["intrinsic", "global.set", "global.set", "const"]);

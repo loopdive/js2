@@ -12,15 +12,15 @@ function numberDirective(value: unknown): string {
   return typeof value === "symbol" ? "NaN" : numberText(Number(value));
 }
 
-/** What `%i` writes. */
+/** What `%i` writes. A name called directly would keep the function off the global object of a compiled library (#9263). */
 function integerDirective(value: unknown): string {
   if (typeof value === "bigint") return `${value}n`;
-  return typeof value === "symbol" ? "NaN" : numberText(parseInt(value as string));
+  return typeof value === "symbol" ? "NaN" : numberText(globalThis.parseInt(value as string));
 }
 
 /** What `%f` writes. */
 function floatDirective(value: unknown): string {
-  return typeof value === "symbol" ? "NaN" : numberText(parseFloat(value as string));
+  return typeof value === "symbol" ? "NaN" : numberText(globalThis.parseFloat(value as string));
 }
 
 /** What `%j` writes. */

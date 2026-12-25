@@ -124,7 +124,10 @@ function* fillDefinitionPhases(f: StringDefineFixture): Generator<string, void> 
   yield "native booleans";
   fillNativeBigIntResources(f.tx, f.bigints);
   yield "native bigints";
-  fillNativeObjectSameValueResources(f.tx, f.sameValue);
+  fillNativeObjectSameValueResources(f.tx, f.sameValue, {
+    ordinary: f.storageDependencies.lookupDependencies.layouts.object,
+    closure: f.closures.root,
+  });
   yield "native SameValue";
   fillNativeErrorResources(f.tx, f.errors);
   yield "native errors";
