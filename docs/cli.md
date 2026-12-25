@@ -299,8 +299,12 @@ Strict host-free check: reject any `env` import that is not on the allowlist
 
 ### `--allow-host-imports`
 
-Debug-only escape hatch that turns the strict host-free check off for a WASI build, for
-temporarily mixing host and WASI imports while migrating a program.
+Write the module although it needs a Node module that no one provides. Without this flag a program
+that uses, for example, `node:crypto` is an error and nothing is written. With it, your own
+JavaScript code has to provide the imports the command lists.
+
+It also turns the strict host-free check off for a WASI build, for temporarily mixing host and
+WASI imports while migrating a program.
 
 ## Define / mode flags
 

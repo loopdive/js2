@@ -344,6 +344,14 @@ describe("#8802 js2's bindings", () => {
     }
   });
 
+  it("answers for the system what `process` names, and nothing it cannot know", () => {
+    const os = binding("os");
+    const [type, version, release, machine] = os.getOSInformation({});
+    expect([type, version, release, machine]).toEqual(["Linux", "", "", "x86_64"]);
+    expect([os.isBigEndian, os.getAvailableParallelism(), os.getCPUs()]).toEqual([false, 1, undefined]);
+    expect(binding("credentials").getTempDir()).toBe("/tmp");
+  });
+
   it("leaves array indices out of own keys", () => {
     const { getOwnNonIndexProperties, constants } = binding("util");
     const list = Object.assign([1, 2], { x: 1, "01": 1, "4294967295": 1 });
