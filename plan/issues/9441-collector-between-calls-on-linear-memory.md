@@ -18,7 +18,7 @@ es_edition: multi
 goal: performance
 parent: 8529
 related: [8513, 8531, 9183, 9205, 9352]
-depends_on: [8513, 9205, 9352]
+depends_on: [8513]
 assignee: "ttraenkler/claude-memory-release"
 origin: "Project lead, 2026-12-25: free memory by proof at compile time, and build a collector in only where a program needs one."
 ---
