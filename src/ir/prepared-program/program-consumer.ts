@@ -1416,11 +1416,8 @@ function materializePhysicalProgram(
   const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
     callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
   );
-  const copies =
-    realmInventory && record.nativeRealm
-      ? realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed)
-      : undefined;
-  if (copies) module.realmCopies = copies;
+  if (realmInventory && record.nativeRealm)
+    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);
