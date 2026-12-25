@@ -466,6 +466,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "startsWith",
   "endsWith",
   "at",
+  "normalize",
   "repeat",
   "isWellFormed",
   "toWellFormed",
