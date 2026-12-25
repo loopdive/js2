@@ -39,4 +39,4 @@ Quality: no new row and no second list of names. Accepted when the new row of th
 
 ## Result
 
-The program answers as in Node, and TypeScript 5.9.3 starts again.
+The program answers as in Node (last row of `tests/issue-9162-global-number-predicates-as-values.test.ts`), and TypeScript 5.9.3 starts again.
