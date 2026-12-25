@@ -10,7 +10,7 @@ import type { IrType } from "../core/types.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { onStringKey } from "./string-own-properties.js";
+import { byLiteral } from "./string-operands.js";
 
 /** `read` of the string `key` on `object`, or `absent` where it would find what the language put there. */
 export function readsOwnProgram(
@@ -49,6 +49,7 @@ export function writesOwnProgram(
     const empty = b.fresh();
     return [realmCall("js.object.create-null", [], empty), ...define(empty)(r)];
   };
-  const other: Arm = refuse ? (r) => onStringKey(b, instr, key, "prototype", refuse, write, r, resultType) : write;
-  return (r) => onStringKey(b, instr, key, "__proto__", own, other, r, resultType);
+  const cases: [string, Arm][] = [["__proto__", own]];
+  if (refuse) cases.push(["prototype", refuse]);
+  return byLiteral(b, instr, key, cases, write, resultType);
 }

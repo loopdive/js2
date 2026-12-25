@@ -23,6 +23,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "../lowering/reference-forms.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
+import { boxedString } from "./boxed-constants.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { SHARED_MEMBER_ACCESS } from "../program/dynamic-shared-member-access.js";
 import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
@@ -97,8 +98,7 @@ interface SuperKey {
 function superKey(access: SuperProperty, { builder: b, operand, resolver }: SuperReferenceHost): SuperKey {
   const held = { get: SHARED_OBJECT_OPERATION.helperOf("get"), set: SHARED_OBJECT_OPERATION.helperOf("set") };
   const text = literalFieldName(access);
-  if (text !== undefined)
-    return { propertyKey: () => b.emitBox(b.emitStringConst(text), irDynamic(JS_TAG_IDS.String)), ...held };
+  if (text !== undefined) return { propertyKey: () => boxedString(b, text), ...held };
   const computed = (access as ts.ElementAccessExpression).argumentExpression;
   const name = operand(computed);
   const propertyKey = () => b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name], irDynamic())!;
