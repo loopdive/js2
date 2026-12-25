@@ -24,7 +24,7 @@ import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
 } from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
-import { bindExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
+import { bindExportDefinition, isExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
@@ -74,6 +74,7 @@ import {
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
   buildSourceObjectUnheldDefinition,
+  unheldKeyHashes,
   buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
@@ -126,7 +127,11 @@ import {
   buildUriEncodeDefinition,
   URI_MALFORMED,
 } from "../../../runtime/wasmgc/values/uri-bodies.js";
-import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  builtinTypeError,
+  builtinUndefined,
+  readBuiltinRealmGlobal,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
@@ -371,7 +376,7 @@ function objectStaticOperands(
     push: d.push,
     vectorTypeIdx: d.vectorTypeIdx,
     vectorArrayTypeIdx: d.vectorArrayTypeIdx,
-    undefinedValue: [{ op: "global.get", index: d.undefinedGlobal }, { op: "value.from_object" }],
+    undefinedValue: builtinUndefined(d),
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
   };
@@ -851,7 +856,6 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
       const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = stringLayout(tx, kernel);
-      const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
       return buildStringPrimitiveIndexDefinition(
         {
           anyStrTypeIdx,
@@ -860,7 +864,7 @@ const ROWS = {
           flattenIdx: flatten.flatten.handle,
           indexIdx: kernel.functions.arrayIndex.handle,
         },
-        [{ op: "global.get", index: undefinedGlobal }, { op: "value.from_object" }],
+        builtinUndefined(nativeBuiltinFunctionOperands(tx, kernel)),
       );
     },
   },
@@ -938,6 +942,10 @@ const ROWS = {
         findOwn: kernel.functions.findOwn.handle,
         defineAccessor: descriptors.defineAccessor.handle,
       }),
+  },
+  "js.object.is-export": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel, layouts }) => isExportDefinition(layouts.propEntry.typeIndex, kernel.functions.findOwn.handle),
   },
   "js.object.read-parameter": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -1189,8 +1197,7 @@ const ROWS = {
     body: (dependencies, tx) => {
       const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
-      const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
-      return buildSourceObjectUnheldDefinition(operands, {
+      return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, kernel), unheldKeyHashes(unheld), {
         error: unheld.error.map(key),
         boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({

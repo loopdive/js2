@@ -949,6 +949,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
   scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
+  /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
+  templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.
@@ -1045,6 +1047,7 @@ export interface IrFromAstResolver
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties
   createsFunctionValues?(): boolean; // (#8004) a call through a value has a dispatcher (`ProgramObjects.functions`)
+  changesPrototypes?(): boolean; // (#9189) a [[Prototype]] may change (`ProgramObjects.setsPrototypeOf`)
   iteratesByProtocol?(): boolean; // (#8109) a dynamic for-of and array pattern run `dynamic-iteration.ts`'s steps
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-program-facts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;

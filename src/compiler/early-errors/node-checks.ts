@@ -8,6 +8,7 @@
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
+import { importPhase, isImportExpression } from "../../shared/import-calls.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
@@ -1475,36 +1476,21 @@ on([ts.SyntaxKind.BreakStatement], (ctx, node) => {
   }
 });
 
-// ── import.X meta-property validation — covers Stage 3 proposals + unknown names ──
-// ES spec (§13.3.10): the only standardized `import.<name>` meta-property is
-// `import.meta`. The Stage 3 proposals add `import.source(...)` (source-phase
-// imports) and `import.defer(...)` (import-defer). Any other meta-property
-// name like `import.UNKNOWN` is a SyntaxError.
-//
-// Test262 has ~190 negative tests under
-// `language/expressions/dynamic-import/syntax/invalid/` covering bare
-// `import.source`, `import.source.X`, `import.UNKNOWN(...)`, `typeof
-// import.source`, etc. The sharded test runner compiles with
-// `skipSemanticDiagnostics: true`, suppressing TS's own diagnostics for these
-// shapes, so the SyntaxError must be emitted by this syntactic pass (#1512).
-//
-// We catch the MetaProperty node itself, which fires for every position the
-// meta-property appears in (call target, bare expression, typeof operand,
-// PropertyAccessExpression base, etc.). The earlier call-only check (#1315)
-// is subsumed by this. The walk runs over the whole AST including
-// unreferenced bodies so we catch dead-code constructs too.
+// ── import.X meta-property validation ──────────────────────────
+// §13.3.12: `import.meta` is the only meta-property of `import`. `import.source` and `import.defer` are the start of an
+// ImportCall (§13.3.10) and nothing else: `typeof import.source` and `import.UNKNOWN()` are SyntaxErrors. The runner
+// compiles without TypeScript's own diagnostics for these shapes (#1512).
 on([ts.SyntaxKind.MetaProperty], (ctx, node) => {
-  if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text !== "meta") {
-    const name = node.name.text;
-    if (name === "defer" || name === "source") {
-      ctx.addError(
-        node,
-        `SyntaxError: import.${name}(...) is not supported (Stage 3 proposal — import-defer / source-phase-imports)`,
-      );
-    } else {
-      ctx.addError(node, `SyntaxError: 'import.${name}' is not a valid meta-property; only 'import.meta' is allowed`);
-    }
-  }
+  if (!ts.isMetaProperty(node) || node.keywordToken !== ts.SyntaxKind.ImportKeyword || node.name.text === "meta")
+    return;
+  if (isImportExpression(node.parent) && node.parent.expression === node) return;
+  const { text } = node.name;
+  ctx.addError(
+    node,
+    text === "defer" || text === "source"
+      ? `SyntaxError: 'import.${text}' is only valid as a call`
+      : `SyntaxError: 'import.${text}' is not a valid meta-property; only 'import.meta' is allowed`,
+  );
 });
 
 // ── new import() — always a SyntaxError ────────────────────────
@@ -1698,7 +1684,7 @@ on(
 // ES spec: ImportCall is not a valid LeftHandSideExpression for assignment.
 // e.g., import('x')++, import('x') = 1, ++import('x')
 on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+  if (isImportExpression(node)) {
     const parent = node.parent;
     if (parent) {
       // import()++ or import()--
@@ -1820,66 +1806,22 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
 // This is checked at the source file level.
 
 // ── import() argument validation ──────────────────────────────
-// ES spec: ImportCall takes exactly one AssignmentExpression (plus an
-// optional second options argument per the import-attributes proposal).
-// import() with 0 args, spread args, or 3+ args is a SyntaxError.
+// §13.3.10: an ImportCall of any phase takes a specifier and, optionally, options (#1512).
 on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-    if (node.arguments.length === 0) {
-      ctx.addError(node, "import() requires at least one argument");
-    }
-    // ES spec / import-attributes proposal: at most 2 arguments (specifier,
-    // options). 3+ args is a SyntaxError — covered by the test262
-    // `not-extensible-args` negative tests (#1512).
-    if (node.arguments.length > 2) {
-      ctx.addError(node, "import() takes at most two arguments (specifier and options)");
-    }
-    for (const arg of node.arguments) {
-      if (ts.isSpreadElement(arg)) {
-        ctx.addError(arg, "import() does not allow spread arguments");
-      }
-    }
-  }
-});
-
-// Same arg-count / spread restrictions for the Stage 3 `import.source(...)` and
-// `import.defer(...)` calls. The meta-property itself is already rejected as a
-// SyntaxError above, but test262 has negative tests that combine the bare
-// proposal with extra args or spread, e.g. `import.source('a', {}, '')`. Emit
-// an additional error so the test still fails parse phase even if the prior
-// meta-property diagnostic is later relaxed for the proposal. (#1512)
-on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (
-    ts.isCallExpression(node) &&
-    ts.isMetaProperty(node.expression) &&
-    node.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
-    (node.expression.name.text === "source" || node.expression.name.text === "defer")
-  ) {
-    const name = node.expression.name.text;
-    if (node.arguments.length === 0) {
-      ctx.addError(node, `import.${name}() requires at least one argument`);
-    }
-    if (node.arguments.length > 2) {
-      ctx.addError(node, `import.${name}() takes at most two arguments`);
-    }
-    for (const arg of node.arguments) {
-      if (ts.isSpreadElement(arg)) {
-        ctx.addError(arg, `import.${name}() does not allow spread arguments`);
-      }
-    }
-  }
+  if (!isImportExpression(node)) return;
+  const phase = importPhase(node);
+  const name = phase === "evaluation" ? "import" : `import.${phase}`;
+  if (node.arguments.length === 0) ctx.addError(node, `${name}() requires at least one argument`);
+  if (node.arguments.length > 2) ctx.addError(node, `${name}() takes at most two arguments (specifier and options)`);
+  for (const arg of node.arguments)
+    if (ts.isSpreadElement(arg)) ctx.addError(arg, `${name}() does not allow spread arguments`);
 });
 
 // ── Escaped 'import' keyword in dynamic import() ──────────────
-// im\u0070ort('x') — escaped form of import keyword is not valid
+// im\u0070ort('x') — escaped form of import keyword is not valid, nor (#9323) of the phase after it
 on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-    const start = node.getStart(ctx.sourceFile);
-    const rawText = ctx.sourceFile.text.substring(start, start + 15);
-    if (rawText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
+  if (isImportExpression(node) && node.expression.getText(ctx.sourceFile).includes("\\u"))
+    ctx.addError(node, "Keyword must not contain escaped characters");
 });
 
 // ── VoidExpression / TypeOfExpression with empty operand ─────────

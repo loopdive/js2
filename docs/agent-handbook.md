@@ -391,7 +391,7 @@ passes (#6486 P3e, run 35178155322).
   complete list, not a historical one.** `shouldSkip` skips exactly:
   - `_FIXTURE.js` helper files
   - `HANGING_TESTS` (an explicit per-path set — compiler hangs)
-  - `language/import/import-defer/` (proposal, no harness)
+  - `language/import/import-defer/` (proposal, no harness), off the IR path only (#9306)
   - anything `classifyTestScope` calls a **proposal**, unless `TEST262_INCLUDE_PROPOSALS=1`
   - one **feature** skip only: `IsHTMLDDA`. (`top-level-await` was listed here
     until 2026-08-15 but is NOT skipped — `shouldSkip` has no such branch;

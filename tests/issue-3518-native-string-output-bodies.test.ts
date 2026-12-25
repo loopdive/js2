@@ -103,6 +103,7 @@ function issuedModule(emptyIdentity: boolean) {
     strDataTypeIdx: l.nativeStrDataTypeIdx,
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
+    hashedStrTypeIdx: l.hashedStrTypeIdx,
   };
   const strRef: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
   const concat = tx.reserveFunction("output:concat", "__str_concat", { params: [strRef, strRef], results: [strRef] });
@@ -421,7 +422,13 @@ describe("real canonical string-output execution", () => {
 });
 
 describe("builder detachment and legacy bounded registration", () => {
-  const layout: StringConcatLayout = { strTypeIdx: 2, strDataTypeIdx: 0, anyStrTypeIdx: 1, consStrTypeIdx: 3 };
+  const layout: StringConcatLayout = {
+    strTypeIdx: 2,
+    strDataTypeIdx: 0,
+    anyStrTypeIdx: 1,
+    consStrTypeIdx: 3,
+    hashedStrTypeIdx: -1,
+  };
   const literal = (): Instr[] => [
     { op: "block", blockType: { kind: "empty" }, body: [{ op: "global.get", index: 9 }] },
   ];

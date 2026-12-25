@@ -26,7 +26,6 @@ import {
   prepareOrdinaryObjectAccessResolver,
   type OrdinaryObjectAccess,
 } from "../../frontend/builtins/prepare-ordinary-object-access.js";
-import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { ts } from "../../ts-api.js";
 import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
@@ -41,7 +40,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { numberCompoundBinaryOperator } from "../analysis/operand-admissibility.js";
+import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
@@ -54,6 +53,7 @@ import {
   type IrScriptVarHome,
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
+import { bigIntValues } from "./bigint-values.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
@@ -307,11 +307,12 @@ function provenanceWith(
   });
   const isTypedString = (receiver: ts.Expression): boolean =>
     (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
-  // (#8378) Whether an operand of a numeric operator may be a BigInt: the dynamic value may be one, whatever number the
-  // checker infers for it (`a * b` of untyped operands is a number to it), unless a library declares it a number.
+  // (#8378) Whether an operand may be a BigInt: the dynamic value may, whatever number the checker infers (`a * b` of
+  // untyped operands is one to it), unless a library declares it a number or (#9179) the program shows that it is none.
   const keepsMethods = holdsBigInts && !sourceFiles.some(mayReplaceMethod);
   const mayBeBigInt = (operand: ts.Expression): boolean =>
     holdsBigInts &&
+    mayMakeBigInt(operand) &&
     !libraryNumber(checker, globals, skipOuterExpressions(operand), carries, keepsMethods) &&
     valueCarries(operand, "may-carry");
   // Whether a numeric operator over these operands may answer a BigInt. Over a BigInt and a Number it throws, which
@@ -342,7 +343,7 @@ function provenanceWith(
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (answersNumber(node)) return false;
-    if (ts.isPrefixUnaryExpression(node)) return prefixCarries(node);
+    if (ts.isPrefixUnaryExpression(node)) return isToNumericPrefixOperator(node.operator) && mayBeBigInt(node.operand);
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
@@ -370,22 +371,18 @@ function provenanceWith(
         return true;
     }
   };
-  // `!v` is a Boolean and `+v` a number; (#8378) `-v`, `~v`, `++v` and `--v` are of the operand's numeric type.
-  const prefixCarries = ({ operator, operand }: ts.PrefixUnaryExpression): boolean =>
-    operator !== ts.SyntaxKind.ExclamationToken && operator !== ts.SyntaxKind.PlusToken && mayBeBigInt(operand);
   // (#8378) A numeric operator answers a BigInt where its operands may be one; any other operator's answer is what the
   // checker types it.
-  const operatorCarries = (node: ts.BinaryExpression): boolean => {
-    const binary = numberCompoundBinaryOperator(node.operatorToken.kind) ?? node.operatorToken.kind;
-    return Object.hasOwn(NUMERIC_OPERATORS, ts.tokenToString(binary) ?? "")
+  const operatorCarries = (node: ts.BinaryExpression): boolean =>
+    isToNumericOperator(appliedOperator(node.operatorToken.kind))
       ? mayAnswerBigInt(node.left, node.right)
       : typedDynamic(node);
-  };
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
     return writes?.some(alwaysCarries) ? undefined : writes;
   };
+  const mayMakeBigInt = bigIntValues({ oracle: typeOracle, otherWrites, solved });
   const numberVectors =
     provenVectors ??
     sourceNumberVectors(

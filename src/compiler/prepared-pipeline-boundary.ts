@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isLiteralDynamicCodeFile } from "../ir/eval/literal-dynamic-code.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { ts } from "../ts-api.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
@@ -7,6 +8,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import type { PreparedIrPipelinePresentationResult } from "./ir-program-presentation.js";
 import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { detectEarlyErrors, validateSafeMode, validateHardenedMode } from "./validation.js";
+import { importPhaseErrors } from "./import-phase-refusal.js";
 import { failResult } from "./output.js";
 import { preparedBackendTarget, requestedCompileTarget } from "../target-profile.js";
 
@@ -29,7 +31,8 @@ export function sourceEarlyErrors(sf: ts.SourceFile, options: CompileOptions): C
   // (#8373) A realm library is a Module, whatever the program's goal.
   if (isLibrarySource(sf)) return detectEarlyErrors(sf, { moduleGoal: true });
   return detectEarlyErrors(sf, {
-    moduleGoal: options.inferModuleStrictArguments === true,
+    // (#9265) A literal `Function` text is a Script beside a Module entry too.
+    moduleGoal: options.inferModuleStrictArguments === true && !isLiteralDynamicCodeFile(sf),
     scriptGoal: options.scriptGoal === true,
     scriptTopLevel: options.inferModuleStrictArguments === false,
   });
@@ -114,6 +117,14 @@ export function createPreparedFrontendBoundary() {
     return undefined;
   }
 
+  /** {@link validatePipelineSource} for the ordinary route, (#9323) which lacks what the Prepared one compiles. */
+  function validateOrdinarySource(input: PipelineInput): CompileResult | undefined {
+    const failure = validatePipelineSource(input);
+    if (failure) return failure;
+    const errors = input.userSourceFiles.flatMap(importPhaseErrors);
+    return errors.length > 0 ? failResult([...input.errors, ...errors]) : undefined;
+  }
+
   function rememberSyntax(
     result: PreparedIrPipelinePresentationResult,
     diagnostics: Pick<MultiTypedAST, "syntacticDiagnostics" | "sourceFiles">,
@@ -146,7 +157,13 @@ export function createPreparedFrontendBoundary() {
   function observe(result: PreparedIrPipelinePresentationResult): PreparedFrontendRejectionObservation | undefined {
     return preparedFrontendRejections.get(result);
   }
-  return Object.freeze({ validate: validatePipelineSource, syntax: rememberSyntax, early: carryEarly, observe });
+  return Object.freeze({
+    validate: validatePipelineSource,
+    validateOrdinary: validateOrdinarySource,
+    syntax: rememberSyntax,
+    early: carryEarly,
+    observe,
+  });
 }
 
 /** Source policy and backend projection share one requested-output profile. */

@@ -14,6 +14,7 @@ import {
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
+import { templateBindings } from "../arrays/template-homes.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
 import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { importsName } from "./module-declares.js";
@@ -117,6 +118,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, for their new var bindings (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
+  /** (#8955) The source's tagged templates, whose homes come last (`templateBindings`). */
+  readonly templateSites?: readonly ts.TaggedTemplateExpression[];
 }
 
 export interface LegacyModuleInitStaticEntry {
@@ -321,6 +324,16 @@ function defaultExportHome(
 ): IrBindingId | null {
   const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
   return declaration && ts.isClassDeclaration(declaration) ? (homes.get(declaration) ?? null) : null;
+}
+
+/** The homes of the script's Annex B block functions, after those of its function values. */
+function blockFunctionHomes(
+  { sourceFile, scriptVarModel, blockFunctions = [], scriptVarProperty }: BuildIrModuleInitPlanInput,
+  sourceId: IrSourceId,
+  declarationValues: Parameters<typeof blockFunctionFirstOrdinal>[1],
+): IrModuleInitBindingIntent[] {
+  const firstOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
+  return blockFunctionBindings(sourceFile, sourceId, blockFunctions, firstOrdinal, scriptVarProperty);
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */
@@ -578,11 +591,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ),
   );
   bindings.push(...valueBindings);
-  const { blockFunctions = [], scriptVarProperty } = input;
-  const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
-  bindings.push(
-    ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
-  );
+  bindings.push(...blockFunctionHomes(input, sourceId, declarationValues));
+  bindings.push(...templateBindings(sourceFile, sourceId, input.templateSites ?? [], bindings));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.

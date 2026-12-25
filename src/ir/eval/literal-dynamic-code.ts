@@ -232,7 +232,7 @@ function privateDeclarations(script: ParsedEvalScript): "empty" | "tdz" | false 
 }
 
 /** Whether `file` is the source of such a text (`literalDynamicCodeFileName`). */
-export const isLiteralDynamicCodeFile = ({ fileName }: ts.SourceFile): boolean =>
+export const isLiteralDynamicCodeFile = ({ fileName }: Pick<ts.SourceFile, "fileName">): boolean =>
   /(?:^|\/)<[a-z-]+:\d+>\.js$/.test(fileName);
 
 /**

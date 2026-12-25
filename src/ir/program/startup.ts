@@ -15,7 +15,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const";
+/** (#8955) A template home is initialized when its site first runs. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "template";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -108,12 +109,14 @@ export interface IrModuleInitPlan {
   /**
    * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
    * beside it, those of them a bare name reads from the object, since code may write them, and (#8213) the global
-   * functions whose property it leaves out (`realm/global-function-values.ts`); absent: none.
+   * functions whose property it leaves out or (#9347) does not let code change (`realm/global-function-values.ts`);
+   * absent: none.
    */
   readonly globalNames?: {
     readonly stored: readonly string[];
     readonly live: readonly string[];
     readonly unseeded: readonly string[];
+    readonly pinned: readonly string[];
   };
   /** (#8862) The source owns a global of the dynamic value, which a module-init sets to `undefined` first (`instantiatingUnit`). */
   readonly storesUndefined?: true;

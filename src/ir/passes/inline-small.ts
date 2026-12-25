@@ -19,8 +19,9 @@
 //     become structured branches first (`analysis/inline-cfg.ts`).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
 //   - Callee body ≤ N instructions, both arms of structured branches included
-//     and constants not: a constant becomes an operand (N = 10 by default).
-//     The size budget below does count them.
+//     and constants not: a constant, boxed or not, becomes an operand (N = 10 by
+//     default). (#9114) Nor is an `if` counted that only calls for the
+//     general operation where a number test failed. The size budget below does count them.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -98,6 +99,7 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
+import { isNumberBox } from "../analysis/number-homes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
@@ -458,20 +460,37 @@ function inlineBody(
     return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
   if (!body) return;
+  const isFree = freeOperations();
   let operations = 0;
-  let constants = 0;
+  let size = 0;
   let supported = true;
   let hasPredicate = false;
   for (const instr of body.instrs) {
     forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "const") constants++;
-      else operations++;
+      size++;
+      if (!isFree(nested)) operations++;
       supported &&= inlineInstructionSupported(nested);
       hasPredicate ||= isIntegerPredicate(nested);
     });
     if (!supported || operations > limit) return;
   }
-  return { ...body, operations, size: operations + constants, hasPredicate };
+  return { ...body, operations, size, hasPredicate };
+}
+
+/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or as the choice between numbers and a call. */
+function freeOperations(): (instr: IrInstr) => boolean {
+  const constants = new Set<IrValueId>();
+  const numberTests = new Set<IrValueId>();
+  return (instr) => {
+    if (instr.kind === "const" || (isNumberBox(instr) && constants.has(instr.args[0]!))) {
+      constants.add(instr.result!);
+      return true;
+    }
+    if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
+    return (
+      instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"
+    );
+  };
 }
 
 /** The body of a function of one block that returns one value. */

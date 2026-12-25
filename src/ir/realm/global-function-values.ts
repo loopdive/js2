@@ -20,17 +20,22 @@ export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
   return !call || !ts.isCallExpression(call) || exactGlobalEvalCall(call)?.evalIdentifier !== expr;
 }
 
-/**
- * The global functions the realm must not seed, so that an access of their key aborts by name: a source declares the
- * name at its top level, whose value the property does not hold, or a direct call of it keeps the built-in's own plan
- * although code may write or delete the property. A direct call of `eval` checks that at its own site
- * (`eval/literal-dynamic-code.ts`).
- */
-export function unseededGlobalFunctions(
+/** The global functions whose property and bare name could disagree (`IrModuleInitPlan.globalNames`). */
+export interface DetachedGlobalFunctions {
+  /** A source declares the name at its top level, whose value the property would not hold: an access of it aborts. */
+  readonly unseeded: readonly string[];
+  /**
+   * A call that spells the name keeps the built-in's own plan although code may write or delete the property: that write
+   * aborts. A direct call of `eval` checks this at its own site (`eval/literal-dynamic-code.ts`).
+   */
+  readonly pinned: readonly string[];
+}
+
+export function detachedGlobalFunctions(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
-): readonly string[] {
+): DetachedGlobalFunctions {
   const called = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && GLOBAL_FUNCTION_IDS.has(node.text) && node.text !== "eval")
@@ -39,9 +44,13 @@ export function unseededGlobalFunctions(
   };
   sourceFiles.forEach(visit);
   const declared = new Set(sourceFiles.flatMap((file) => scriptGlobalDeclarations(file).names));
-  return [...GLOBAL_FUNCTION_IDS.keys()].filter(
-    (name) => declared.has(name) || (called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites)),
-  );
+  const names = [...GLOBAL_FUNCTION_IDS.keys()];
+  return {
+    unseeded: names.filter((name) => declared.has(name)),
+    pinned: names.filter(
+      (name) => !declared.has(name) && called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
+    ),
+  };
 }
 
 /**
@@ -52,7 +61,9 @@ export function liveGlobalFunctionNames(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
 ): (name: ts.Identifier) => boolean {
-  const unseeded = new Set(unseededGlobalFunctions(checker, sourceFiles, new Set()));
+  // A pinned name is no more live than an unseeded one: code may write its property, which aborts only at that write.
+  const { unseeded: declared, pinned } = detachedGlobalFunctions(checker, sourceFiles, new Set());
+  const unseeded = new Set([...declared, ...pinned]);
   // The checker resolves a script's own `let parseInt` to the library's function.
   const hidden = new Set(sourceFiles.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
   return (name) =>

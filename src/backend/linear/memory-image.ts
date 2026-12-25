@@ -3,7 +3,7 @@
 
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 
-const PAGE_SIZE = 1 << 16;
+export const PAGE_SIZE = 1 << 16;
 /** More zeros than another segment's header has bytes. */
 const SPLITTING_ZEROS = 64;
 

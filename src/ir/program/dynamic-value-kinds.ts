@@ -277,8 +277,8 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and (#9040)
-   * those that a parameter in one of the two places may hold. (#9028)
+   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
@@ -354,8 +354,19 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
-  /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
+  /** (#9240) The program holds a module namespace object, whose exports a define may not change (`allowsChange`). */
+  readonly moduleNamespaces?: true;
+  /**
+   * (#8211) Object's or Reflect's `setPrototypeOf`, or (#9372) a write of `__proto__`, may run: an object's [[Prototype]]
+   * may not be the one it was made with.
+   */
   readonly setsPrototypeOf: boolean;
+  /**
+   * (#9372) Object.prototype may own another `__proto__` than the realm's accessor: the source defines a member by the
+   * key or by one it does not spell (`Object.defineProperty(Object.prototype, "__proto__", d)`), or deletes one by the
+   * key, after which a write makes a data property.
+   */
+  readonly redefinesRootProto?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
@@ -364,6 +375,8 @@ export interface ProgramObjects {
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
   readonly schedulesAgents?: true;
+  /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
+  readonly tracksRejections?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }
@@ -613,6 +626,7 @@ export function carrierKindOf(
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
+    feature === "js.object.date-part-text" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||

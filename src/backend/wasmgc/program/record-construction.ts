@@ -11,6 +11,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { SHARED_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import {
   isTailCall,
   isLocalAccess,
@@ -575,7 +576,8 @@ export function specializeConstructors(
         if (
           edge &&
           (terminal || edge.args.length === 1) &&
-          canMoveConstruction(f.body, ops, i, end, fallback, terminal)
+          canMoveConstruction(f.body, ops, i, end, fallback, terminal) &&
+          !forcesMiss()
         ) {
           const helper = handler(edge.bridge, edge.args.length, !terminal);
           if (helper !== undefined) {
