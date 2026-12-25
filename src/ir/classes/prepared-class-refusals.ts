@@ -30,7 +30,7 @@ import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-v
 import { classHeritage, isClassDefinition, isErasedField } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
-import { exportsClass, readsAfterDefinition, symbolReads } from "./class-binding-reads.js";
+import { bindingReadsUnder, declaredClassReads, exportsClass, readsAfterDefinition } from "./class-binding-reads.js";
 import { type DynamicImports, importingParts } from "../modules/dynamic-imports.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import {
@@ -101,10 +101,10 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   const sources = partOf([...program.identity.sourceFileBySourceId.values()], file);
   const alone = sources.length === 1;
   for (const node of classes) {
-    const reads = bindingReads(program, node);
+    const written = bindingWritten(program, node);
     const exported = exportsClass(program.checker, node);
-    if (reads === undefined && alone && !exported) continue;
-    const refusal = classRefusal(program, sources, node, reads ?? { reads: [], written: false }, exported);
+    if (written === undefined && alone && !exported) continue;
+    const refusal = classRefusal(program, sources, node, written ?? false, exported);
     if (refusal) return { node, refusal };
   }
   return undefined;
@@ -114,7 +114,7 @@ function classRefusal(
   program: ClassValueProgram,
   sources: readonly ts.SourceFile[],
   node: ts.ClassLikeDeclaration,
-  reads: ClassBindingReads,
+  written: boolean,
   exported: boolean,
 ): ClassRefusal | undefined {
   const name = className(node);
@@ -139,13 +139,10 @@ function classRefusal(
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
-  if (reads.written) return unsupported("has a binding the program writes (#7842)");
+  if (written) return unsupported("has a binding the program writes (#7842)");
   // A read outside a declaration tests its binding: (#8825) the home of a top-level one has a TDZ slot
   // (`readBeforeDefinition`), (#8925) the entry of its block makes any other's (`entry-lexicals.ts`).
-  const named =
-    topLevel || !node.name
-      ? []
-      : symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
+  const named = topLevel || !node.name ? [] : bindingReadsUnder(program.checker, node.name, node);
   const early = named.find((read) => !readsAfterDefinition(read, node));
   if (early)
     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
@@ -158,19 +155,11 @@ function classRefusal(
 }
 
 /**
- * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
- * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
- * top-level declaration without units, which evaluates nothing observable; (#8329) a nested one is a value).
+ * Does the program write the binding of a class's value: a declaration's, or the one a class expression initializes?
+ * Undefined: the class takes no part in the value path (an unread top-level declaration without units, which evaluates
+ * nothing observable; (#8329) a nested one is a value).
  */
-interface ClassBindingReads {
-  readonly reads: readonly ts.Node[];
-  readonly written: boolean;
-}
-
-function bindingReads(
-  { checker, identity }: ClassValueProgram,
-  node: ts.ClassLikeDeclaration,
-): ClassBindingReads | undefined {
+function bindingWritten({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): boolean | undefined {
   const site = ts.isClassExpression(node) ? outermostParenthesized(node) : undefined;
   const name = ts.isClassDeclaration(node)
     ? node.name
@@ -180,22 +169,18 @@ function bindingReads(
         ts.isIdentifier(site.parent.name)
       ? site.parent.name
       : undefined;
-  if (!name) return site ? { reads: [site], written: false } : unitsOnly(identity, node);
-  const reads = symbolReads(checker, checker.getSymbolAtLocation(name), name.getSourceFile(), name);
-  if (ts.isClassDeclaration(node) && reads.length === 0) return unitsOnly(identity, node);
-  return { reads, written: preparedBindingRewritten(checker, name) };
+  if (!name) return site ? false : unitsOnly(identity, node);
+  if (ts.isClassDeclaration(node) && declaredClassReads(checker, node).length === 0) return unitsOnly(identity, node);
+  return preparedBindingRewritten(checker, name);
 }
 
 /** A class nothing reads takes part where its units are lowered or (#8329) it is nested, whose definition makes a value. */
-const unitsOnly = (
-  identity: IrPlanningIdentityContext,
-  node: ts.ClassLikeDeclaration,
-): ClassBindingReads | undefined =>
+const unitsOnly = (identity: IrPlanningIdentityContext, node: ts.ClassLikeDeclaration): false | undefined =>
   node.members.some(isClassMemberDeclaration) ||
   identity.classInitializersByDeclaration.has(node) ||
   classHeritage(node) ||
   !ts.isSourceFile(node.parent)
-    ? { reads: [], written: false }
+    ? false
     : undefined;
 
 /** A member the value path does not define yet; a TypeScript signature, index signature or erased field defines nothing. */
