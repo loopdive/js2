@@ -1066,6 +1066,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
     ...(k.joinStack?.globals ?? []),
+    ...(buffers?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -1163,6 +1164,7 @@ export function fillNativeRealmResources(
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
         bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
+        storage: k.storage,
         values: pack.strings.number!.values,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);

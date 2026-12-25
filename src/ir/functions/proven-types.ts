@@ -1,20 +1,28 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9065) The parameters and results without an annotation that only ever hold a number, or only a string.
+ * (#9065) The parameters and results without an annotation that only ever hold a number, or only a string, or (#9091,
+ * `typed-array-flow.ts`) typed arrays of one type.
  *
- * Two proofs answer. `number-parameters.ts` knows where a missing element may pass for NaN, and follows calls from module
- * to module. The object flow (`object-flow/known-types.ts`) follows values through properties, closures and results of
- * one file. Each answer is declared as if the source said it (`checker/declared-types.ts`), so the lowering has no
- * special case. Only functions all of whose calls are in sight count: another caller would hand over a dynamic value.
+ * Two proofs answer for the primitives. `number-parameters.ts` knows where a missing element may pass for NaN, and
+ * follows calls from module to module. The object flow (`object-flow/known-types.ts`) follows values through properties,
+ * closures and results of one file. Each answer is declared as if the source said it (`checker/declared-types.ts`), so
+ * the lowering has no special case. Only functions all of whose calls are in sight count: another caller would hand over
+ * a dynamic value.
  */
 import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { aliasedSymbol } from "../../shared/aliased-symbol.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
+import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isNumber, type Known } from "../analysis/object-flow/known.js";
 import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
+import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
+import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { enclosingFunction } from "./function-declaration-values.js";
 import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
 import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
+import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
 export function provenTypes(
@@ -24,9 +32,27 @@ export function provenTypes(
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
-  const parameters = numberParameters(checker, sources, calls);
-  const proven: ProvenDeclaration[] = parameters.map((declaration) => ({ declaration, type: "number" }));
+  const typedArrays = typedArrayFlow({
+    sources,
+    calls: () => calls,
+    declarationOf: (name) => {
+      const symbol = identifierValueSymbol(checker, name);
+      return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
+    },
+    isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
+    keepsInitializer: (variable) =>
+      isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList) &&
+      enclosingFunction(variable) !== undefined &&
+      ts.isIdentifier(variable.name) &&
+      preparedOtherWrites(checker, variable.name)?.length === 0,
+  });
+  const parameters = numberParameters(checker, sources, calls, typedArrays);
+  const proven: ProvenDeclaration[] = [
+    ...parameters.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
+    ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
+  ];
   const numbers: ReadonlySet<ts.Node> = new Set(parameters);
+  const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
   const [source, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
   if (!source || others.length > 0) return proven;
@@ -35,8 +61,19 @@ export function provenTypes(
   );
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
-      proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !numbers.has(declaration)));
+      proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
   return proven;
+}
+
+function declaredByGroup({ type, places }: TypedArrayGroup, checker: ts.TypeChecker): readonly ProvenDeclaration[] {
+  const named = (place?: ts.Node) => checker.resolveName(type, place, ts.SymbolFlags.Type, false);
+  // The module of a helper may have a class of that name.
+  const isOwnType = (place: ts.Node): boolean => named(place) !== named();
+  return [...places].flatMap((declaration) =>
+    ts.isVariableDeclaration(declaration) || declaration.type || isOwnType(declaration)
+      ? []
+      : [{ declaration, type: { typedArray: type } }],
+  );
 }
 
 const PASSES_VALUES: ReadonlySet<ts.SyntaxKind> = new Set([
