@@ -1,0 +1,138 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9401) An object whose prototype became a proxy. A record's link holds an ordinary object alone, so it holds a stand-in
+ * (`$ProxyLink`) that keeps the proxy in its slot. Such an object, and each one that inherits from it, is a value of the
+ * proxy kind from then on: `is-proxy`, `proxy-target` and `proxy-link` answer it as they do one that `create-linked` made,
+ * but that it holds its own properties itself. A realm body that gets one as an ordinary object finds the proxy where it
+ * goes on to the prototype (`entryLink`), and aborts there; the stand-in's mark and its unresolved null link keep the
+ * quicker walks away.
+ */
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
+
+export interface ProxyLinkOperands {
+  readonly objectTypeIdx: number;
+  readonly linkTypeIdx: number;
+  /** The field of the stand-in that holds the proxy: the one after an ordinary object's. */
+  readonly slot: number;
+}
+
+const get = (index: number): NeutralInstr => ({ op: "local.get", index });
+const answer = (value: number): NeutralInstr[] => [{ op: "i32.const", value }, { op: "return" }];
+const when = (then: NeutralInstr[]): NeutralInstr => ({ op: "if", blockType: { kind: "empty" }, then });
+/** The link of the ordinary object that `object` pushes. */
+export const linkOf = ({ objectTypeIdx }: ProxyLinkOperands, object: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...object,
+  { op: "value.to_object" },
+  { op: "object.as", type: objectTypeIdx },
+  { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.proto },
+];
+
+/** The [[Prototype]] of the ordinary object that `object` pushes, where it is a proxy, else `otherwise`: an externref. */
+export const linkedProxy = (
+  d: ProxyLinkOperands,
+  object: readonly NeutralInstr[],
+  otherwise: NeutralInstr[],
+): NeutralInstr[] => [
+  ...linkOf(d, object),
+  { op: "object.is", type: d.linkTypeIdx },
+  {
+    op: "if",
+    blockType: { kind: "val", type: { kind: "externref" } },
+    then: [
+      ...linkOf(d, object),
+      { op: "object.as", type: d.linkTypeIdx },
+      { op: "record.get", type: d.linkTypeIdx, field: d.slot },
+      { op: "value.from_object" },
+    ],
+    else: otherwise,
+  },
+];
+
+/**
+ * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to the proxy param 1. It answers 0 and links
+ * nothing where the object has internal slots, which a value of the proxy kind does not have at the sites that read
+ * them: a brand but the array's, one of the types `slotted`, or a mark of the realm's own objects.
+ */
+export function buildLinkProxyDefinition(
+  d: ProxyLinkOperands & { readonly proxyTypeIdx: number; readonly createNull: FuncHandle },
+  slotted: readonly number[],
+): Definition {
+  const [object, blank] = [2, 3];
+  const { nullPrototype, arrayExotic } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  const read = (local: number, field: number): NeutralInstr[] => [
+    get(local),
+    { op: "record.get", type: d.objectTypeIdx, field },
+  ];
+  const asObject: NeutralInstr[] = [{ op: "value.to_object" }, { op: "object.as", type: d.objectTypeIdx }];
+  const nullable = { kind: "ref_null", typeIdx: d.objectTypeIdx } as const;
+  return {
+    locals: [
+      { name: "object", type: nullable },
+      { name: "blank", type: nullable },
+    ],
+    body: [
+      get(0),
+      ...asObject,
+      { op: "local.tee", index: object },
+      { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+      { op: "i32.const", value: ~(nullPrototype | arrayExotic) },
+      { op: "i32.and" },
+      ...slotted.flatMap((type): NeutralInstr[] => [get(object), { op: "object.is", type }, { op: "i32.or" }]),
+      when(answer(0)),
+      { op: "call", funcIdx: d.createNull },
+      ...asObject,
+      { op: "local.set", index: blank },
+      get(object),
+      ...Array.from({ length: d.slot }).flatMap((_, field): NeutralInstr[] =>
+        field === OBJECT_FIELD.flags ? [{ op: "i32.const", value: BUILTIN_IDENTITY_ONLY_FLAG }] : read(blank, field),
+      ),
+      get(1),
+      { op: "value.to_object" },
+      { op: "object.as", type: d.proxyTypeIdx },
+      { op: "record.new", type: d.linkTypeIdx },
+      { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
+      get(object),
+      ...read(object, OBJECT_FIELD.flags),
+      { op: "i32.const", value: ~nullPrototype },
+      { op: "i32.and" },
+      { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+      ...answer(1),
+    ],
+  };
+}
+
+/** An i32: whether the walk from the externref in the local `value` along ordinary objects meets a proxy. */
+export function inheritsFromProxy(d: ProxyLinkOperands, value: number, cursor: number): NeutralInstr[] {
+  const start: NeutralInstr[] = [get(value), { op: "value.to_object" }];
+  return [
+    ...start,
+    { op: "object.is", type: d.objectTypeIdx },
+    { op: "i32.eqz" },
+    when(answer(0)),
+    ...start,
+    { op: "object.as", type: d.objectTypeIdx },
+    { op: "local.set", index: cursor },
+    {
+      op: "loop",
+      blockType: { kind: "empty" },
+      body: [
+        get(cursor),
+        { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
+        { op: "local.tee", index: cursor },
+        { op: "object.is_null" },
+        when(answer(0)),
+        get(cursor),
+        { op: "object.is", type: d.linkTypeIdx },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+      ],
+    },
+    { op: "i32.const", value: 1 },
+  ];
+}

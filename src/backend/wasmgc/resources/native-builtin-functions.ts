@@ -145,6 +145,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly derivedConstructor?: TypeReservation;
   /** (#9317) Where the program links an ordinary object to %Function.prototype%. */
   readonly functionHeirs?: true;
+  /** (#9401) Where the program links an ordinary object to a proxy: what stands for it (`proxy-link-bodies.ts`). */
+  readonly proxyLink?: TypeReservation;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -278,6 +280,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "sourceBag",
           "derivedConstructor",
           "functionHeirs",
+          "proxyLink",
           "iterator",
           "promise",
           "disposable",
@@ -897,6 +900,13 @@ function operands(
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
     ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
+    ...(owner.dependencies.proxyLink && {
+      proxyLink: {
+        objectTypeIdx: lookup.layouts.object.typeIndex,
+        linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink),
+        slot: firstSlot(lookup.layouts.object),
+      },
+    }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
         pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,

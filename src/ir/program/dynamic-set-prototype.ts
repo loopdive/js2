@@ -8,6 +8,8 @@ import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-rea
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { byLink } from "./prototype-chain-links.js";
+import { withProxies } from "./proxy-dispatch.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
@@ -74,8 +76,9 @@ const FUNCTION_LINK: PrototypeLink = {
   holdsFunction: true,
 };
 
-/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object or null, and (#9020) for a source
- * function a function. The current link wins even on a non-extensible object. Every check precedes the single mutation. */
+/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object, (#9401) a proxy or null, and
+ * (#9020) for a source function a function. The current link wins even on a non-extensible object. Every check precedes
+ * the single mutation. */
 export function ordinarySetPrototype(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -93,6 +96,7 @@ export function ordinarySetPrototype(
         | "js.object.same-value"
         | "js.object.is-extensible"
         | "js.object.is-ordinary-carrier"
+        | "js.object.link-proxy"
         | PrototypeLink["inherits"],
       args: IrValueId[],
       yes: Arm,
@@ -123,7 +127,24 @@ export function ordinarySetPrototype(
       guard(inherits, [proto, target], denied, write),
     );
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    return whereKind(proto, "null", write, holdsFunction ? whereKind(proto, "function", acyclic, object) : object);
+    // (#9401) The search for a cycle ends at a proxy (step 8.c.i), so an object whose prototypes end at one closes none.
+    // A link of `create-linked`, which no ordinary object can hold, may lead back to the target.
+    const linkProxy = byLink(
+      b,
+      proto,
+      () => guard("js.object.is-ordinary-carrier", [proto], write, unsupported),
+      guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
+      BOOLEAN,
+    );
+    if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
+    return withProxies(
+      b,
+      instr,
+      proto,
+      () => linkProxy,
+      () => whereKind(proto, "null", write, object),
+      BOOLEAN,
+    );
   };
   const unlessCurrent =
     (change: Arm): Arm =>

@@ -44,12 +44,7 @@ import { reserveNativeRealmGenerators } from "../resources/native-realm-generato
 import { holdsDisposableStacks, reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
-import {
-  proxyOperand,
-  realmCallableTest,
-  reserveNativeRealmProxies,
-  usesProxies,
-} from "../resources/native-realm-proxies.js";
+import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
@@ -555,7 +550,6 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
     ...subtypes,
     // Keep ordinary storage extensible only when the realm reserves an object subtype.
     extendsObject: Object.values(subtypes).includes(true),
-    holdsProxies: usesProxies(features),
     holdsPrivateElements: usesPrivateElements(features),
   };
 }
@@ -698,7 +692,6 @@ function reserveKernelFamilies(
     holdsCollections,
     holdsGenerators,
     holdsIterators,
-    holdsProxies,
     holdsPromises,
     holdsDisposables,
     holdsSourceBag,
@@ -724,7 +717,7 @@ function reserveKernelFamilies(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
+  const proxies = reserveNativeRealmProxies(tx, key, layouts, features);
   const promises = holdsPromises
     ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
     : undefined;
@@ -750,7 +743,7 @@ function reserveKernelFamilies(
     collections,
     generators,
     iterators,
-    proxies,
+    ...proxies,
     promises,
     disposables,
     realmSymbols,
@@ -869,7 +862,8 @@ function reserveKernelResources(
   const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors, regexpShared } = regexps;
-  const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
+  const { collections, generators, iterators, proxies, proxyLink, promises, disposables, realmSymbols, species } =
+    families;
   const { iteratorAccessors, sumPrecise, joinStack, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
@@ -892,6 +886,7 @@ function reserveKernelResources(
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
+    ...(proxyLink ? { proxyLink } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),
@@ -1044,6 +1039,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
+    ...(k.proxyLink ? [k.proxyLink] : []),
     ...(k.promises ? [k.promises.carrier] : []),
     ...(k.disposables ? [k.disposables.carrier, k.disposables.capability] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),

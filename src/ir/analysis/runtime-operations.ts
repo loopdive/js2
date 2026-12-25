@@ -33,7 +33,6 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.has-source-closure-layout": ASKS_KIND,
   "js.object.is-constructor": ASKS_KIND,
   "js.object.is-symbol": ASKS_KIND,
-  "js.object.is-proxy": ASKS_KIND,
   "js.object.same-value": CONSTANT,
   // Strings never change, and one that is still being filled (`string-buffer-put`) is not read before it is done.
   "js.object.string-char-code-at": CONSTANT,
@@ -43,6 +42,8 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.string-starts-with": CONSTANT,
   "js.object.string-ends-with": CONSTANT,
   "js.object.string-substring": CONSTANT,
+  // (#9401) An object becomes a value of the proxy kind where its prototype becomes a proxy.
+  "js.object.is-proxy": READS_OBJECT,
   "js.object.collection-after": READS_OBJECT,
   "js.object.collection-entry": READS_OBJECT,
   "js.object.collection-find": READS_OBJECT,
