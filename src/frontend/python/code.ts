@@ -116,9 +116,10 @@ export class PythonCode implements ModuleStorage {
   functionRef(signature: FunctionSignature): IrFuncRef {
     const { module, name, definition, parameters, returns, element } = signature;
     const { foreign } = this.home;
-    if (definition.foreign && foreign)
-      return this.place(name, definition, { exported: false, needsLayout: false }, (id) => foreign.lower(signature, id))
-        .ref;
+    if (definition.foreign)
+      return this.place(name, definition, { exported: false, needsLayout: false }, (id) =>
+        foreign!.lower(signature, id),
+      ).ref;
     // A name of the prelude cannot be one of the program's.
     const display = module.isPrelude ? `python.${name}${element ? `[${element}]` : ""}` : name;
     const isPublic = !module.isPrelude && name === definition.name && !name.startsWith("_");
@@ -131,7 +132,7 @@ export class PythonCode implements ModuleStorage {
   }
 
   constructorRef(type: InstanceType): IrFuncRef {
-    if (type.isForeign) return type.method("__init__")?.ref ?? refuse(`Python cannot make a ${type}`, type.definition);
+    if (type.isForeign) return type.method("__init__")!.ref;
     let placed = this.constructors.get(type);
     if (!placed) {
       const body = (id: UnitName): IrFunction => this.lowerConstructor(type, id);

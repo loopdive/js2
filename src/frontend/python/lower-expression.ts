@@ -29,9 +29,6 @@ type Lower<K extends Expression["kind"]> = (
   expected?: ValueType,
 ) => PythonValue;
 
-/** What engines let one instruction take off the stack. */
-const MAX_ELEMENTS = 10_000;
-
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
@@ -57,7 +54,6 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       ? { type: "str", id: body.builder.emitStringConst("__main__") }
       : body.read(at.name, at),
   list: (body, at, expected) => {
-    if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
     let element = expected && isList(expected) ? expected.element : undefined;
     const values = at.elements.map((each) => {
       const value = lowerExpression(body, each, element);
@@ -122,7 +118,10 @@ export function lowerExpression(body: PythonBody, expression: Expression, expect
   return (LOWER[expression.kind] as Lower<Expression["kind"]>)(body, expression, expected);
 }
 
-/** The value of `expression`, which has to be of the type `type`. */
+/**
+ * The value of `expression`, which has to be of the type `type`. `isForeign`: it goes to TypeScript, whose numbers can be
+ * any of Python's, also in a list.
+ */
 export function lowerAs(
   body: PythonBody,
   expression: Expression,
@@ -130,9 +129,12 @@ export function lowerAs(
   what: string,
   isForeign = false,
 ): PythonValue {
-  // `[1, 2]` is a list of `int`, which TypeScript takes for its numbers too.
-  const isOwnList = isForeign && expression.kind === "list" && expression.elements.length > 0;
-  const given = lowerExpression(body, expression, isOwnList && type === listOf("float") ? undefined : type);
+  if (isForeign && expression.kind === "list" && isList(type)) {
+    const { element } = type;
+    const values = expression.elements.map((each) => lowerAs(body, each, element, `an element of ${what}`, true));
+    return newList(body, type, values);
+  }
+  const given = lowerExpression(body, expression, type);
   const value = isForeign ? forTypeScript(given, type) : given;
   if (value.type !== type) refuse(`${what} has to be of type ${type}, not ${value.type}`, expression);
   return value;
@@ -235,7 +237,7 @@ export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonVal
   const type = body.module.class(name);
   if (type) {
     const initializer = type.method("__init__");
-    if (!initializer && at.args.length) refuse(`${name}() takes no arguments`, at);
+    if (!initializer && !type.isForeign && at.args.length) refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
   const args = at.args.map((arg) => lowerExpression(body, arg));

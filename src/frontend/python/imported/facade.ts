@@ -8,7 +8,7 @@ import { type InstanceType, isInstance } from "../classes.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
-import type { Annotation, ClassDefinition, Expression, FunctionDefinition, ImportedNames } from "../syntax.js";
+import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
 import type { Exit } from "./exits.js";
@@ -26,7 +26,7 @@ export interface Facade {
 /** A TypeScript file that the module imports from. */
 export interface ImportedFile extends Pick<ImportedNames, "names"> {
   readonly specifier: string;
-  readonly definitions: readonly (FunctionDefinition | ClassDefinition)[];
+  readonly definitions: readonly Definition[];
 }
 
 const SCALARS: Readonly<Record<ScalarType, { readonly type: string; readonly condition: string }>> = {
@@ -334,8 +334,9 @@ const someOf = (type: ResultType): string => ANSWERS[typeof type === "string" ? 
 const argumentNames = (parameters: readonly unknown[]): string =>
   parameters.map((_, index) => `a${index}: any`).join(", ");
 
+/** The second import keeps the file and its place in the order also where Python uses none of the names. */
 const importText = ({ specifier, names }: ImportedFile): string =>
-  `import { ${names.map(({ name, local }) => `${name} as $_${local}`).join(", ")} } from ${JSON.stringify(specifier)};`;
+  `import { ${names.map(({ name, local }) => `${name} as $_${local}`).join(", ")} } from ${JSON.stringify(specifier)};\nimport ${JSON.stringify(specifier)};`;
 
 /** Python can use the exits at any time and with any values. */
 function exitsText(exits: readonly Exit[]): string {

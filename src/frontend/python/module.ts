@@ -7,7 +7,15 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { assignedNames } from "./names.js";
-import type { Annotation, ClassDefinition, FunctionDefinition, ImportedNames, Node, Statement } from "./syntax.js";
+import type {
+  Annotation,
+  ClassDefinition,
+  Definition,
+  FunctionDefinition,
+  ImportedNames,
+  Node,
+  Statement,
+} from "./syntax.js";
 import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
@@ -43,7 +51,7 @@ export interface ModuleStorage {
    */
   readonly raise: ((builder: IrFunctionBuilder, name: string, message: IrValueId) => void) | undefined;
   /** What an import from a file of the program stands for, under its local names. */
-  definitionsOf(statement: ImportedNames): readonly (FunctionDefinition | ClassDefinition)[];
+  definitionsOf(statement: ImportedNames): readonly Definition[];
   functionRef(signature: FunctionSignature): IrFuncRef;
   /** The function that makes an instance and runs `__init__` on it. */
   constructorRef(type: InstanceType): IrFuncRef;
@@ -60,7 +68,7 @@ export class PythonModule {
   readonly defersAnnotations: boolean;
   /** The variables that its own code assigns, now or later. */
   readonly assigned: ReadonlySet<string>;
-  private readonly definitions = new Map<string, FunctionDefinition | ClassDefinition>();
+  private readonly definitions = new Map<string, Definition>();
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
   private readonly variables = new Map<string, ModuleVariable>();
@@ -79,14 +87,14 @@ export class PythonModule {
       else if (statement.kind === "from") storage.definitionsOf(statement).forEach((each) => this.define(each));
   }
 
-  private define(definition: FunctionDefinition | ClassDefinition, name = definition.name): void {
+  private define(definition: Definition, name = definition.name): void {
     if (this.definitions.has(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
     if (definition.kind === "class")
       for (const method of definition.methods) this.define(method, methodName(name, method.name));
   }
 
-  definition(name: string): FunctionDefinition | ClassDefinition | undefined {
+  definition(name: string): Definition | undefined {
     return this.definitions.get(name);
   }
 

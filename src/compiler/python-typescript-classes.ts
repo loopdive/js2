@@ -58,7 +58,7 @@ class ForeignMethods {
     const { found, local, signatures, self } = this;
     const own = found.members.filter(ts.isConstructorDeclaration).at(-1);
     for (const parameter of own?.parameters ?? [])
-      if (ts.isParameterPropertyDeclaration(parameter, own!) && isPublic(parameter))
+      if (ts.isParameterPropertyDeclaration(parameter, own!) && isPublic(parameter) && !parameter.questionToken)
         this.addField((parameter.name as ts.Identifier).text, parameter, !has(parameter, READONLY));
     if (has(found, ts.SyntaxKind.AbstractKeyword) || (own && !isPublic(own))) return;
     const make: Foreign = { use: (args) => `new $_${local}(${args.join(", ")})`, result: `a new ${local}` };
@@ -72,7 +72,8 @@ class ForeignMethods {
     const { found, local } = this;
     if (ts.isPropertyDeclaration(member) && !member.questionToken) this.addField(name, member, !has(member, READONLY));
     else if (ts.isGetAccessorDeclaration(member)) {
-      const isSetter = (each: ts.ClassElement) => ts.isSetAccessorDeclaration(each) && each.name.getText() === name;
+      const isSetter = (each: ts.ClassElement) =>
+        ts.isSetAccessorDeclaration(each) && isPublic(each) && each.name.getText() === name;
       this.addField(name, { type: member.type }, found.members.some(isSetter));
     } else if (ts.isMethodDeclaration(member) && !member.questionToken) {
       const call: Foreign = {

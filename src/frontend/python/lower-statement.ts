@@ -12,7 +12,7 @@ import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lowe
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
-import { targetOf, targetType } from "./targets.js";
+import { isForeignField, targetOf, targetType } from "./targets.js";
 import { textOf } from "./texts.js";
 import { F64, I32, isList } from "./types.js";
 
@@ -68,7 +68,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   assign: (body, { target, annotation, value }, nested) => {
     const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
-    const lowered = known ? lowerAs(body, value, known, "the value") : lowerExpression(body, value);
+    const lowered = known
+      ? lowerAs(body, value, known, "the value", isForeignField(body, target))
+      : lowerExpression(body, value);
     targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);

@@ -6,12 +6,7 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import type { CompileResult } from "../index.js";
 import { failResult } from "./output.js";
-import { isPythonFile } from "./python-specifiers.js";
-
-export interface ProgramFiles {
-  readonly files: Readonly<Record<string, string>>;
-  readonly resolutions?: ProjectModuleResolutions;
-}
+import { isPythonFile, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
 interface PythonFailure {

@@ -40,6 +40,19 @@ export class Tally extends Counter {
   override add(by: number): Counter { return super.add(by * 10); }
 }
 export abstract class Shape { abstract area(): number; }
+export class Odd {
+  count = 1;
+  text: string | null = null;
+  constructor(what: string | null, readonly note?: string) {}
+  get hidden(): number { return 1; }
+  private set hidden(value: number) {}
+  static of(x: number): number { return x; }
+  of(x: number): number { return x + 1; }
+}
+export function odd(): Odd { return new Odd(null); }
+export function shape(): Shape { return new (class extends Shape { area(): number { return 4; } })(); }
+class OnlyType {}
+export type { OnlyType };
 export function largest(counters: Counter[]): Counter | undefined {
   return counters.toSorted((a, b) => b.count - a.count)[0];
 }
@@ -157,6 +170,40 @@ def lying() -> float:
     expect(lines).toEqual(["true RangeError: too far", "false TypeError: what lie() returns has to be float"]);
   });
 
+  it("takes whole numbers as numbers, and a class as far as Python knows its types", async () => {
+    const lines = await run({
+      "main.ts": 'import "./work.py";',
+      "numbers.ts": `export class Box { value = 0.5; values: number[] = []; self(): Box { return this; } }
+export function deep(rows: number[][]): number { return rows.flat().reduce((sum, value) => sum + value, 0); }`,
+      "counter.ts": COUNTER,
+      "work.py": `from numbers import Box, deep
+from counter import Odd, odd, Shape, shape
+
+one = 1
+some = [1, 2]
+box = Box()
+box.value = 2
+box.values = some
+print(box.value, len(box.values))
+box.self().value = one
+box.values = [1, 2.5, 3]
+print(box.value, box.values[1], deep([[1, 2.5], some, []]))
+print(odd().count, odd().of(1), shape().area())
+`,
+    });
+    expect(lines).toEqual(["2.0 2", "1.0 2.5 6.5", "1.0 2.0 4.0"]);
+  });
+
+  it("starts an imported file first, also one that Python does not use", async () => {
+    const lines = await run({
+      "main.ts": 'import "./work.py";',
+      "quiet.ts": 'console.log("quiet"); export function unused(): void {}',
+      "lib/index.ts": 'console.log("lib"); export function used(): number { return 1; }',
+      "work.py": 'from quiet import unused\nfrom lib import used\nprint("work", used())\n',
+    });
+    expect(lines).toEqual(["quiet", "lib", "work 1.0"]);
+  });
+
   it("lets both files use each other, and Python's classes in TypeScript's signatures", async () => {
     const lines = await run({
       "main.ts": `import { start } from "./geometry.py";\nstart();`,
@@ -193,10 +240,14 @@ describe("what the compiler reports", () => {
     ["from helpers import one\none = 1\n", 2, "is a function and a variable"],
     ["one(1)\nfrom helpers import one\n", 1, "one() may run before 'one' has a value"],
     ["def f() -> None:\n    from helpers import one\n", 2, "an import inside of another statement"],
-    ["from helpers import make\n", 1, "a class has to be imported in the same statement"],
-    ["from counter import Shape\nShape()\n", 1, "Python cannot make a Shape"],
+    ["from helpers import make\n", 1, "imported in the same statement"],
+    ["from counter import Shape\nShape()\n", 2, "Python cannot make a Shape"],
     ["from counter import Counter\nCounter('a').count = 1\n", 2, "'count' cannot be changed"],
     ["from counter import Counter\nprint(Counter('a').seen)\n", 2, "of a type that Python knows"],
+    ["from counter import Tally\nTally('a', 1)\n", 2, "Python cannot make a Tally"],
+    ["from counter import Odd, odd\nodd().hidden = 1\n", 2, "'hidden' cannot be changed"],
+    ["from counter import Odd, odd\nprint(odd().text)\n", 2, "of a type that Python knows"],
+    ["from counter import OnlyType\n", 1, "exports no function or class"],
     ["from counter import Counter\nCounter('a').reset()\n", 2, "has no method 'reset'"],
   ])("refuses at the place in the Python file: %j", async (python, line, message) => {
     const helpers = `import { Counter } from "./counter.ts";
@@ -224,8 +275,10 @@ export function make(): Counter { return new Counter("a"); }`;
       write("code/three.ts", "export function three(): number { return 3; }");
       write(
         "code/m.py",
-        "from ..lib.one import one\nfrom three import three\ndef f() -> float:\n    return one() + three()\n",
+        '"""\nfrom trap import nothing\n"""\n' +
+          "import math; from ..lib.one import one\nfrom.three import three\ndef f() -> float:\n    return one() + three()\n",
       );
+      write("code/trap.ts", 'throw new Error("a docstring imports nothing");');
       write("main.ts", 'import { f } from "./code/m.py";\nexport function run(): number { return f(); }');
       const result = await compileProject(join(directory, "main.ts"), { ir: true });
       expect(result.errors).toEqual([]);

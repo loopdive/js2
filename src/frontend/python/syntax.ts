@@ -122,6 +122,8 @@ export interface ClassDefinition extends Node {
   readonly methods: readonly FunctionDefinition[];
 }
 
+export type Definition = FunctionDefinition | ClassDefinition;
+
 /** `from module import name as local` */
 export interface ImportedNames extends Node {
   readonly kind: "from";

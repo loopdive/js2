@@ -38,11 +38,12 @@ export class Signatures {
     name: string,
     first: readonly Parameter[],
     foreign: Foreign,
-    returns = declaration.type ? this.annotation(declaration.type) : "it does not declare what it returns",
+    returns = this.returned(declaration.type),
   ): Described<FunctionDefinition> {
     if (typeof returns === "string") return returns;
     if (declaration.typeParameters) return "its types have parameters";
-    if (!declaration.body || isOverloaded(declaration)) return "it has several signatures or no body";
+    if (isOverloaded(declaration) || !(declaration.body || has(declaration, ts.SyntaxKind.AbstractKeyword)))
+      return "it has several signatures or no body";
     const parameters = [...first];
     for (const [index, parameter] of declaration.parameters.entries()) {
       const described = this.parameter(parameter);
@@ -80,31 +81,38 @@ export class Signatures {
     return type ? this.annotation(type) : value && named(value.kind, this.at);
   }
 
+  private returned(type: ts.TypeNode | undefined): Described<Annotation> {
+    if (!type) return "it does not declare what it returns";
+    return type.kind === ts.SyntaxKind.VoidKeyword ? nothing(this.at) : this.annotation(type);
+  }
+
   private annotation(type: ts.TypeNode): Described<Annotation> {
     const { at } = this;
     const scalar = SCALARS.get(type.kind);
     if (scalar) return named(scalar, at);
-    if (type.kind === ts.SyntaxKind.VoidKeyword) return nothing(at);
     if (ts.isParenthesizedTypeNode(type)) return this.annotation(type.type);
     if (ts.isTypeOperatorNode(type) && type.operator === READONLY) return this.annotation(type.type);
     if (ts.isArrayTypeNode(type)) return this.list(type.elementType);
     if (ts.isUnionTypeNode(type)) {
       const [some, ...others] = type.types.filter((each) => !isNothing(each));
-      const inside = some && !others.length ? this.annotation(some) : unsupported(type);
-      return typeof inside === "string" ? inside : { kind: "optional", type: inside, ...at };
+      const inside = some && !others.length && this.annotation(some);
+      if (typeof inside === "string") return inside;
+      // Of Python's values only an instance can be None.
+      const isInstance = inside && inside.kind === "name" && !SCALARS.has(some!.kind);
+      return isInstance ? { kind: "optional", type: inside, ...at } : unsupported(type);
     }
     if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return unsupported(type);
     const { text } = type.typeName;
     if (LISTS.has(text) && type.typeArguments?.length === 1) return this.list(type.typeArguments[0]!);
     const known = this.classes.get(text);
     return known === undefined
-      ? `${unsupported(type)}; a class has to be imported in the same statement`
+      ? `${unsupported(type)}; a class would need an export of the same file, imported in the same statement`
       : named(known, at);
   }
 
   private list(type: ts.TypeNode): Described<Annotation> {
     const { at } = this;
-    const element = this.annotation(type);
+    const element = type.kind === ts.SyntaxKind.BooleanKeyword ? unsupported(type.parent) : this.annotation(type);
     return typeof element === "string" ? element : { kind: "list", element, ...at };
   }
 }
@@ -119,21 +127,25 @@ export const isPublic = (node: ts.Node): boolean =>
 /** Whether a call can do without the parameter. */
 const isLeftOut = ({ initializer, questionToken, dotDotDotToken }: ts.ParameterDeclaration): boolean =>
   Boolean(initializer ?? questionToken ?? dotDotDotToken);
-function isOverloaded({ kind, name, parent }: ts.FunctionLikeDeclaration): boolean {
+function isOverloaded(declaration: ts.FunctionLikeDeclaration): boolean {
+  const { kind, name, parent } = declaration;
   const siblings: readonly ts.Node[] = ts.isClassLike(parent)
     ? parent.members
     : ts.isSourceFile(parent)
       ? parent.statements
       : [];
+  const isStatic = has(declaration, ts.SyntaxKind.StaticKeyword);
   const isSame = (other: ts.Node) =>
-    other.kind === kind && (other as ts.FunctionLikeDeclaration).name?.getText() === name?.getText();
+    other.kind === kind &&
+    has(other, ts.SyntaxKind.StaticKeyword) === isStatic &&
+    (other as ts.FunctionLikeDeclaration).name?.getText() === name?.getText();
   return siblings.filter(isSame).length > 1;
 }
 const isNothing = (type: ts.TypeNode): boolean =>
   type.kind === ts.SyntaxKind.UndefinedKeyword ||
   (ts.isLiteralTypeNode(type) && type.literal.kind === ts.SyntaxKind.NullKeyword);
 
-const unsupported = (type: ts.TypeNode): string => `the type '${type.getText()}' has no counterpart`;
+const unsupported = (type: ts.Node): string => `the type '${type.getText()}' has no counterpart`;
 export const named = (name: string, at: Node): Annotation => ({
   kind: "name",
   name,

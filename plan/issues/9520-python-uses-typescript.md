@@ -55,3 +55,8 @@ Works on WasmGC and linear memory, in memory and from disk. Tests: `tests/issue-
 **Cost**, measured 2026-12-25 on Node 22 with `optimize: 3`, median of nine: a million calls of a TypeScript function that
 adds two numbers take 8.2 ms from Python on WasmGC and 5.0 ms on linear memory, against 0.5 ms from TypeScript. Passing
 a list of 100,000 numbers and summing it takes 4.8 ms and 3.7 ms, most of it the copy.
+
+**Review.** One with fresh context found that a file started late when Python used none of its names, that a docstring could
+import a file, whole numbers refused where TypeScript wants a `number`, a private setter that Python could call, and
+refusals at the wrong line. All are fixed, with tests. Not taken: one helper for the set-up of the two functions that call
+over the border, because they share two lines.

@@ -109,7 +109,8 @@ TypeScript's checker, so parameters and results need a written type. The table a
 
 - `number` is `float`. An `int` or a list of `int` can stand where TypeScript wants a `number`.
 - `void` is None. A result of another type than the declared one raises a `TypeError`.
-- A class that a signature names has to be imported in the same statement. Python can call its public methods, read and set its public
+- A class that a signature names has to be an export of the same file and imported in the same statement, and takes no
+  instance of a subclass that Python knows as another class. Python can call its public methods, read and set its public
   fields and accessors, and make instances; `toString()` is its `str`. What the class inherits or what has a type
   without a counterpart is not there for Python. `is` and `==` compare the objects of TypeScript.
 - A parameter whose default is a number, a string or a truth value has that default; Python cannot name the
@@ -117,7 +118,7 @@ TypeScript's checker, so parameters and results need a written type. The table a
 - An error that TypeScript throws goes through the Python code unchanged.
 - The imported file starts before any of the Python file's own code runs, as with every `import` in JavaScript.
 
-Not supported: constants, default exports, re-exports, generic functions and overloads, `import helpers`, and importing
+Not supported: constants, type aliases, `T | null` for anything but a class, lists of `boolean`, default exports, re-exports, generic functions and overloads, `import helpers`, and importing
 one Python file from another.
 
 ## Modules

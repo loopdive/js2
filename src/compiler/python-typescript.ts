@@ -1,16 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9520) What a Python file imports from a TypeScript file: its functions and classes as Python would declare them. */
 import { refuse } from "../frontend/python/diagnostics.js";
-import type { ClassDefinition, FunctionDefinition, ImportedNames, Node } from "../frontend/python/syntax.js";
+import type { Definition, ImportedNames, Node } from "../frontend/python/syntax.js";
 import type { ImportedFile } from "../frontend/python/imported/facade.js";
 import { normalizeMultiFileName, stripMultiFileExtension } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
-import type { ProgramFiles } from "./python-modules.js";
-import { specifierOf } from "./python-specifiers.js";
+import type { ProgramFiles } from "./python-files.js";
+import { specifierOf } from "./python-imports.js";
 import { classDefinition } from "./python-typescript-classes.js";
 import { type Described, has, Signatures } from "./python-typescript-signatures.js";
-
-type Definition = FunctionDefinition | ClassDefinition;
 
 const TYPESCRIPT = /\.[cm]?tsx?$/;
 const moduleKey = (file: string): string => stripMultiFileExtension(normalizeMultiFileName(file));
@@ -21,14 +19,13 @@ export function importedFile(
   importer: string,
   { files, resolutions }: ProgramFiles,
 ): ImportedFile {
-  const [, dots, name] = /^(\.*)(.*)$/.exec(statement.module)!;
-  const specifier = specifierOf(dots!, name!);
+  const specifier = specifierOf(statement);
   const place = normalizeMultiFileName(importer);
-  const wanted = moduleKey(`${place}/../${specifier}`);
+  const wanted = ["", "/index"].map((end) => moduleKey(`${place}/../${specifier}${end}`));
   const target =
     resolutions?.[importer]?.[specifier] ??
-    Object.keys(files).find((file) => TYPESCRIPT.test(file) && moduleKey(file) === wanted);
-  if (!name || target === undefined || !TYPESCRIPT.test(target))
+    Object.keys(files).find((file) => TYPESCRIPT.test(file) && wanted.includes(moduleKey(file)));
+  if (specifier.endsWith("/") || target === undefined || !TYPESCRIPT.test(target))
     refuse(`the module '${statement.module}' is not supported: there is no TypeScript file for it`, statement);
   const source = ts.createSourceFile(target, files[target]!, ts.ScriptTarget.Latest, true);
   const file = new TypeScriptExports(source, (from) => normalizeMultiFileName(`${target}/../${from}`) === place);
@@ -71,10 +68,12 @@ class TypeScriptExports {
   exported(name: string): Exported | undefined {
     const { statements } = this.file;
     const listed = statements.flatMap((statement) =>
-      ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause
-        ? ts.isNamedExports(statement.exportClause)
-          ? [...statement.exportClause.elements]
-          : []
+      ts.isExportDeclaration(statement) &&
+      !statement.isTypeOnly &&
+      !statement.moduleSpecifier &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause)
+        ? statement.exportClause.elements.filter(({ isTypeOnly }) => !isTypeOnly)
         : [],
     );
     const renamed = listed.find((each) => each.name.text === name);
@@ -84,6 +83,7 @@ class TypeScriptExports {
   }
 
   private declared(statement: ts.Statement, name: string, isListed: boolean): readonly Exported[] {
+    if (has(statement, ts.SyntaxKind.DeclareKeyword)) return [];
     if (!isListed && !has(statement, ts.SyntaxKind.ExportKeyword)) return [];
     if (ts.isClassDeclaration(statement) || ts.isFunctionDeclaration(statement))
       return statement.name?.text === name && !has(statement, ts.SyntaxKind.DefaultKeyword) ? [statement] : [];

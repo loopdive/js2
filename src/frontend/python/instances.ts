@@ -88,6 +88,7 @@ export function construct(body: PythonBody, type: InstanceType, args: readonly P
   body.useOfCallee({ module: type.module, name: type.definition.name }, at);
   const initializer = type.method("__init__");
   if (initializer) body.useOfCallee(initializer, at);
+  else if (type.isForeign) refuse(`Python cannot make a ${type}: its constructor is not public or not known`, at);
   const ids = args.map(({ id }) => id);
   const made = body.builder.emitCall(type.module.constructorRef(type), ids, type.irType);
   return present(body, { type, id: made });
