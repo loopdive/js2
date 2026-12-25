@@ -28,6 +28,7 @@ import { checkedMap, liveField } from "./literal-field-tests.js";
 import { literalName } from "./literal-property-key.js";
 import { sameLocal } from "./operand-start.js";
 import { literalKeyOperands } from "./receiver-helper-sites.js";
+import type { ArrayReadSlots } from "../resources/native-realm-arrays.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 /** The general Gets a read of a literal key can be: `fused` takes a mark where `get` takes the receiver again. */
@@ -49,6 +50,7 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
   if (!s?.arrays) return mod;
   const { arrays } = s;
   const isRead = directCallMatcher(mod);
+  const literalKeys = literalKeyOperands(mod, s.hashedString);
   const readers: WasmFunction<NeutralInstr>[] = [];
   const known = new Map<string, number>();
   /** The reader of the literal key `key` in place of the general read `original`. */
@@ -64,7 +66,8 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
       const reader = isMethod
         ? methodReader(s, arrays.prototype, typeIdx, miss)
         : lengthReader(s, arrays, typeIdx, miss);
-      index = mod.functions.length + readers.push(reader) - 1;
+      index = mod.functions.length + readers.length;
+      readers.push(reader);
       known.set(kind, index);
     }
     return index;
@@ -89,7 +92,7 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
       reads ||= isRead(op, general.fused) || isRead(op, general.get);
     });
     if (!reads) return fn;
-    const literalKey = literalKeyOperands(mod, fn, s.hashedString);
+    const literalKey = literalKeys(fn);
     const rewrite = projectionRewriter((ops, child) =>
       ops.map((op, i) => {
         if (op.op !== "call") return rewriteChildren(op, child);
@@ -109,7 +112,7 @@ const eqz: NeutralInstr = { op: "i32.eqz" };
 /** The length of an array is a data property for good, and the array itself holds its entry. */
 function lengthReader(
   { propEntry }: NativeReceiverSlots,
-  { type, lengthEntry }: NonNullable<NativeReceiverSlots["arrays"]>,
+  { type, lengthEntry }: ArrayReadSlots,
   typeIdx: number,
   original: NeutralInstr[],
 ): WasmFunction<NeutralInstr> {

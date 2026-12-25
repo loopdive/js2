@@ -39,3 +39,6 @@ Code quality: one function reads a well-known symbol's method, for both callers.
 
 ## Result
 
+TypeScript 5.9.3, scan, parse and bind: 796 ms before, 775 ms after (setup and the other measurements: #9593, which landed in
+the same PR).
+

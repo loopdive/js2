@@ -7,7 +7,7 @@
  */
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
-import { lengthEntryField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { denseArrayFieldIndex } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildDenseElements,
@@ -107,7 +107,7 @@ export function arrayReadSlots(
   const prototype = objects.find(({ id }) => id === "%Array.prototype%");
   return {
     type: dense.type.typeIndex,
-    lengthEntry: lengthEntryField(dense.types),
+    lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
     ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
   };
 }

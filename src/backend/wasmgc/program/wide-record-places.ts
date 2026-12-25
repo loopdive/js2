@@ -120,6 +120,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): M {
   const isCall = directCallMatcher(mod);
   const setSites = setKeys(mod);
+  const literalKeys = literalKeyOperands(mod, d.hashedString);
   const globals = [...mod.globals];
   const places = new Map<number, number>();
   const placeOf = (key: number): number => {
@@ -133,7 +134,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const own = new Set(accesses.flatMap(({ index, withPlace }) => [index, withPlace]));
   const functions = mod.functions.map((fn, index) => {
     if (own.has(index)) return fn;
-    const literalKey = literalKeyOperands(mod, fn, d.hashedString);
+    const literalKey = literalKeys(fn);
     const rewrite = projectionRewriter((ops, child) => {
       const out: NeutralInstr[] = [];
       for (const [i, op] of ops.entries()) {

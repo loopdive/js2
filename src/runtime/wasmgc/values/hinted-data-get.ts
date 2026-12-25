@@ -28,7 +28,7 @@ export function buildHintedDataGet(
   entry: number,
   firstLocal: number,
   foundStatus: () => readonly NeutralInstr[],
-  sourceClosurePrototypeOnly = false,
+  closurePrototypeOnly = false,
 ): BuiltinFunctionDefinition {
   const { hashedStringType, stringWrapperType, elementKey } = d;
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
@@ -127,12 +127,7 @@ export function buildHintedDataGet(
     miss,
     get(hash),
     set(probe),
-    proveHashedOwnAbsence(
-      d,
-      { entry, map, hash, occupiedKey, occupiedHash, probe },
-      2,
-      sourceClosurePrototypeOnly ? 1 : 8,
-    ),
+    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2, closurePrototypeOnly ? 1 : 8),
   ];
   const ordinary: NeutralInstr = {
     op: "block",
@@ -164,7 +159,7 @@ export function buildHintedDataGet(
       ...readTable(),
     ],
   };
-  const body: NeutralInstr[] = sourceClosurePrototypeOnly ? [] : [ordinary];
+  const body: NeutralInstr[] = closurePrototypeOnly ? [] : [ordinary];
   const parent = d.entries[0];
   if (parent?.behavior === "function-prototype") {
     // Source closures store own properties in a bag. Its null prototype is not
@@ -204,7 +199,8 @@ export function buildHintedDataGet(
         ...branchOnForgedBuiltin(d, base),
         get(base),
         { op: "object.as", type: d.rootTypeIdx },
-        ...bag(d.rootTypeIdx, !sourceClosurePrototypeOnly),
+        ...bag(d.rootTypeIdx, !closurePrototypeOnly),
+        ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectIdentityOnly() : []),
         // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
         ...(d.generatorFunctionPrototype !== undefined
           ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
@@ -214,25 +210,13 @@ export function buildHintedDataGet(
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
         // An authentic builtin's own data counts like a source closure's. (#9593) So does its parent, where that is
-        // %Function.prototype% and the realm knows all the builtin's keys (`hasOwnProperty.call`).
+        // %Function.prototype% (`hasOwnProperty.call`).
         get(0),
         { op: "value.to_object" },
         set(base),
         ...branchOnBuiltinWhere(d, base, [
           ...isHeldObject([get(0), call(d.getPrototypeOf)], [{ op: "global.get", index: parent.singleton }]),
           { op: "i32.eqz" },
-          ...(d.entries.some(({ identityOnly }) => identityOnly)
-            ? ([
-                get(0),
-                call(d.bag),
-                { op: "value.to_object" },
-                { op: "object.as", type: d.objectTypeIdx },
-                { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-                n(BUILTIN_IDENTITY_ONLY_FLAG),
-                { op: "i32.and" },
-                { op: "i32.or" },
-              ] as const)
-            : []),
         ]),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
@@ -255,7 +239,7 @@ export function buildHintedDataGet(
 }
 
 /** Check only the live Function.prototype bag, after ruling out an own shadow. */
-export function buildSourceClosurePrototypeDataRead(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+export function buildClosurePrototypeDataRead(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
   const hint = buildHintedDataGet(d, 2, 3, () => [], true);
   return {
     locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }, ...hint.locals],

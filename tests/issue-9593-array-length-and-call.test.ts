@@ -41,6 +41,11 @@ Object.setPrototypeOf(d, null); put(() => len(d)); put(() => { var n = 0, x = [4
   .forEach(function (f) { put(() => f.call === call); });`,
   ],
   [
+    "another property of Function.prototype",
+    `Function.prototype.num = 7; [has, Math.max, Uint8Array.from, RangeError, function () {}, class extends Array {}].forEach(function (f) { put(() => f.num); });
+Math.max.num = 8; put(() => Math.max.num); delete Math.max.num; put(() => Math.max.num); delete Function.prototype.num; put(() => Math.max.num);`,
+  ],
+  [
     "a built-in gets its own `call`",
     `has.call = function () { return "own"; }; put(() => own({ a: 1 }, "a")); delete has.call; put(() => own({ a: 1 }, "a"));
 Object.defineProperty(has, "call", { get() { out += (this === has) + " "; return function () { return "read"; }; }, configurable: true });

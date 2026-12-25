@@ -180,19 +180,21 @@ export function literalOperands(fn: WasmFunction<NeutralInstr>) {
         : undefined;
 }
 
-/** The literal property key that an operand of `fn` loads: {@link literalOperands}, where the writes of `fn` say all. */
-export function literalKeyOperands(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  fn: WasmFunction<NeutralInstr>,
-  hashedString: number,
-) {
-  const type = indexPhysicalTypes(mod.types).entries[fn.typeIdx]!.definition as FuncTypeDef;
-  const literalOf = literalOperands(fn);
-  return (key: NeutralInstr | undefined): number | undefined => {
-    // A parameter can hold another key than the function's writes to it say.
-    if (key?.op === "local.get" && key.index < type.params.length) return;
-    const global = literalOf(key);
-    return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
+/**
+ * The literal property key that an operand of a function of `mod` loads: {@link literalOperands}, where the function's
+ * writes say all.
+ */
+export function literalKeyOperands(mod: PhysicalModuleStorage<NeutralInstr>, hashedString: number) {
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  return (fn: WasmFunction<NeutralInstr>) => {
+    const { params } = signatures[fn.typeIdx]!.definition as FuncTypeDef;
+    const literalOf = literalOperands(fn);
+    return (key: NeutralInstr | undefined): number | undefined => {
+      // A parameter can hold another key than the function's writes to it say.
+      if (key?.op === "local.get" && key.index < params.length) return;
+      const global = literalOf(key);
+      return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
+    };
   };
 }
 
