@@ -11,6 +11,7 @@ import { analyzeSource } from "../src/checker/index.js";
 import { mayPrintObjects } from "../src/compiler/console-uses.js";
 import * as library from "../src/stdlib/generated/console-library.js";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { printedBy } from "./helpers/prepared-stdout.js";
 
 const HEAD = `
 class P { constructor() { this.x = 1; this.y = -0; } }
@@ -87,7 +88,8 @@ it("prints what node prints, run by node itself", () => {
   const console = Object.fromEntries(
     ["log", "warn", "error", "info", "debug"].map((name) => [name, (line: string) => lines.push(`${line}\n`)]),
   );
-  const { CONSOLE_INSPECTION, CONSOLE_OUTPUT, ...kinds } = library;
+  // `ORDINARY_CONSOLE` is the whole library again, for the ordinary pipeline.
+  const { CONSOLE_INSPECTION, CONSOLE_OUTPUT, ORDINARY_CONSOLE: _, ...kinds } = library;
   const text = [CONSOLE_INSPECTION, ...Object.values(kinds), CONSOLE_OUTPUT].join("");
   new Function("console", text)(console);
   for (const args of [...OBJECTS, ...KINDS, ...FORMATS, ...PRIMITIVES]) {
@@ -120,13 +122,6 @@ console.log("%O %j %%", { a: 1 }, { b: [1] });
 console.log("100%", 5);
 console.log(["a", { b: null }]);`,
 };
-
-function printedBy(binary: Uint8Array): string {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
-  const length = (exports.__stdout_prepare as () => number)();
-  const char = exports.__stdout_char as (at: number) => number;
-  return String.fromCharCode(...Array.from({ length }, (_, at) => char(at)));
-}
 
 it.each([
   ["objects", "standalone"],
