@@ -1,10 +1,11 @@
 ---
 id: 9218
 title: "Functions and code of a second realm: `new other.Function()`, `other.eval`, GetFunctionRealm"
-status: in-progress
+status: done
 assignee: ttraenkler/cross-realm
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -66,3 +67,10 @@ passing; the listed files pass; no arm is copied per constructor.
 
 `$262.createRealm` tests take the real %Iterator%: the runner's stand-in is a function of the program, so an object it constructs
 for another realm's newTarget is no heir of that realm's `%Iterator.prototype%` (`scripts/test262-iterator-binding.mjs`).
+
+## Result
+
+2026-12-25 at beca5a265, `prepared-census.mts --harness real`: 183 of the 195 files pass (81 before), 178 of the 180 up to ES2026.
+`language/expressions/tagged-template/cache-realm.js` waits on issue 9123 and
+`language/types/reference/put-value-prop-base-primitive-realm.js` on a proxy as the prototype of an existing object. The other ten
+are ES2027 (7) and ShadowRealm (3). The 805 proving programs keep their bytes.
