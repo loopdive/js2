@@ -179,6 +179,7 @@ export function reserveNativeRegExpLiteralResources(
 
   return Object.freeze({
     recipe,
+    programs: selected,
     carrier,
     matcher,
     slots: Object.freeze([...slots.values()].flatMap(({ global, reader }) => (reader ? [global, reader] : [global]))),

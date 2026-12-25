@@ -15,6 +15,7 @@
 import {
   IR_DYN_ADD_FN,
   NUMERIC_OPERATORS,
+  RELATIONAL_OPERATORS,
   UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
@@ -93,6 +94,8 @@ export const REGEXP_TO_STRING_HELPER = "__ir_regexp_to_string";
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 /** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
 export const JSON_FORMAT_HELPER = "__ir_json_format";
+/** (#9137) InternalizeJSONProperty of JSON.parse's reviver (`dynamic-json-parse.ts`): a nested member re-enters it. */
+export const JSON_REVIVE_HELPER = "__ir_json_revive";
 /** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls where an operand is no Number. */
 export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
 export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
@@ -102,6 +105,8 @@ export const SHARED_LOOSE_EQUALITY_HELPER = "__ir_dyn_loose_eq_shared";
 
 /** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
 export const CONSTRUCT_HELPER = "__ir_construct:";
+/** (#9073) CreateDataPropertyOrThrow of an element on an object that may be a proxy: the object, the index, the value. */
+export const CREATE_INDEX_HELPER = "__ir_create_index_or_throw";
 
 /** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
 export const ARRAY_FROM_HELPER = "__ir_array_from";
@@ -128,11 +133,16 @@ export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant |
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
 const OPERANDS: readonly string[] = ["left", "right"];
-/** (#8378) The rows of the numeric operators of one arity. */
-const operatorRows = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
+/** (#8378) The rows of the operators of one arity. Without a `result` type they answer a carrier value. */
+const operatorRows = (
+  operators: object,
+  parameters: readonly string[],
+  family = "__numeric_",
+  result?: SharedFunction["result"],
+): [string, SharedFunction][] =>
   Object.values(operators).map(({ helper }: { readonly helper: string }) => [
     sharedOperatorHelper(helper),
-    { name: helper.replace("__ir_dyn_", "__numeric_"), parameters },
+    { name: helper.replace("__ir_dyn_", family), parameters, result },
   ]);
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [SHARED_LOOSE_EQUALITY_HELPER, { name: "__loose_equals", parameters: ["left", "right"], result: BOOLEAN }],
@@ -145,6 +155,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
     JSON_FORMAT_HELPER,
     { name: "__json_format", parameters: ["value", "key", "stack", "holder", "replacer", "names", "gap", "indent"] },
   ],
+  [JSON_REVIVE_HELPER, { name: "__json_revive", parameters: ["holder", "key", "record", "reviver"] }],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [
@@ -154,6 +165,14 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
       parameters: ["array", "index", "iterable"],
       parameterTypes: new Map([["index", F64]]),
       result: F64,
+    },
+  ],
+  [
+    CREATE_INDEX_HELPER,
+    {
+      name: "__create_index_or_throw",
+      parameters: ["object", "index", "value"],
+      parameterTypes: new Map([["index", F64]]),
     },
   ],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
@@ -167,6 +186,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ]),
   ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
   ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
+  ...operatorRows(RELATIONAL_OPERATORS, OPERANDS, "__compare_", BOOLEAN),
   ...SHARED_OBJECT_OPERATION.functions,
   ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,

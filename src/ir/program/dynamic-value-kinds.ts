@@ -25,7 +25,7 @@ import {
   ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
-  type HeritageConstructor,
+  type NamedConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
@@ -153,6 +153,15 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
 export const objectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
   kinds.filter((kind) => IS_OBJECT[kind]);
 
+/** The kinds ToObject (§7.1.18) answers for a value of one of `kinds`: a primitive's wrapper is an ordinary object. */
+export const toObjectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] => [
+  ...new Set(
+    kinds
+      .filter((kind) => kind !== "undefined" && kind !== "null")
+      .map((kind): CarrierKind => (IS_OBJECT[kind] ? kind : "object")),
+  ),
+];
+
 /**
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`
  * NaN, `null` 0), or (O2b) an object's ToPrimitive, whose string reads as a number. (F1b) A function's is its
@@ -226,6 +235,9 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
 export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
+/** The kinds of a property key, of the `admitted` ones. */
+export const propertyKeyKinds = (admitted: readonly CarrierKind[]): readonly CarrierKind[] =>
+  admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
 
 /**
  * What the dynamic-value legalization asks of a program's source (`src/ir/objects/source-plain-objects.ts` answers it in one
@@ -267,9 +279,11 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and (#9040)
+   * those that a parameter in one of the two places may hold. (#9028)
+   * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
-  readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
+  readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
@@ -350,6 +364,8 @@ export interface ProgramObjects {
   readonly resizableBuffers?: true;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
+  /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
+  readonly schedulesAgents?: true;
 }
 
 /**
@@ -471,17 +487,19 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  * a value. The realm then holds the family (`native-realm-requirements.ts`); the Error family's prototypes the program
  * can read and write.
  */
-export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
+export const holdsFamily = (program: Pick<LegalizationProgram, "objects" | "catches">, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
 /** The realm families besides {@link FUNCTION_KINDS} that reach a constructor under another ({@link holdsOtherFunctionPrototypes}). */
 const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;
 /**
  * (#8368) Whether the program can hold a function whose [[Prototype]] is not %Function.prototype%: one of
  * {@link FUNCTION_KINDS}, whose constructors' is %Function%; a derived class's constructor; an Error constructor
- * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6).
+ * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6);
+ * (#9020) one that it gave another.
  */
 export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): boolean =>
   program.objects.derivedClasses === true ||
+  program.objects.setsPrototypeOf ||
   [...FUNCTION_KINDS.map(({ family }) => family), ...CONSTRUCTOR_PARENT_FAMILIES].some((family) =>
     holdsFamily(program, family),
   );

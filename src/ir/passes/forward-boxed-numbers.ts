@@ -2,15 +2,8 @@
 
 import { verifyIrIntrinsicSignature } from "../analysis/intrinsics.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import {
-  forEachInstrDeep,
-  irVal,
-  mapArray,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-} from "../nodes.js";
+import { irVal, mapArray, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../nodes.js";
+import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -35,8 +28,7 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
     if (instr.kind === "coerce.to_externref") {
       const box = boxes.get(instr.value);
       const type = instr.resultType;
-      if (box !== undefined && type?.kind === "val" && type.val.kind === "externref" && !type.typeRef)
-        boxes.set(instr.result, box);
+      if (box !== undefined && isPlainCarrier(type)) boxes.set(instr.result, box);
       return;
     }
     if (
@@ -54,7 +46,7 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
     const box = boxes.get(input);
     if (box !== undefined) (box.boolean ? converted : rename).set(instr.result, box.value);
   };
-  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
+  forEachBodyInstruction(fn, visit);
   if (!rename.size && !converted.size) return fn;
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     mapArray(buffer, (instr) => {

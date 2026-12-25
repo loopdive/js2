@@ -63,7 +63,7 @@ const LIBRARY = `
   Math.max = () => 5;
   Math.L = {
     call: (f, ...args) => f(...args),
-    make: (C, ...args) => new C(...args),
+    construct: (C, ...args) => new C(...args),
     caught(f) { try { return f() } catch (e) { return "caught " + e.message } },
     Bad,
     error: new Bad("bad"),
@@ -183,7 +183,7 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   });
 
   it("constructs in the library what only the program names", async () => {
-    const source = "if (Math.L.make(Map, [[1, 2]]).get(1) !== 2 || Math.L.make(Date, 5).getTime() !== 5) throw 1;";
+    const source = "if (Math.L.construct(Map, [[1, 2]]).get(1) !== 2 || Math.L.make(Date, 5).getTime() !== 5) throw 1;";
     expect(await outcome(source, library)).toBe("passes");
   });
 
@@ -212,6 +212,11 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     expect(await outcome(`${write} set({}, "x", 1); ${reads}`, library)).toBe("passes");
     await expect(outcome(`${write} set(globalThis, "isNaN", 1); isNaN(1);`, library)).rejects.toThrow("unreachable");
   });
+
+  it.each(["var isNaN = 5; isNaN;", "function parseInt() {} parseInt;"])(
+    "refuses a program that declares a global function: %s",
+    (source) => expect(moduleOf(source, library)).rejects.toThrow("a program on a library binds the realm's global"),
+  );
 
   // An engine takes 50,000 locals in a function; unshared, each statement would add its own.
   it("shares the locals of a program's function", async () => {

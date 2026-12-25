@@ -195,6 +195,7 @@ import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js"
 import { reserveNativeRealmIteratorAccessors } from "../resources/native-realm-iterator-accessors.js";
 import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
 import { reserveNativeRealmSumPrecise } from "../resources/native-realm-sum-precise.js";
+import { reserveNativeRealmJoinStack } from "../resources/native-realm-join-stack.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -732,6 +733,7 @@ function reserveKernelFamilies(
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const iteratorAccessors = reserveNativeRealmIteratorAccessors(tx, key, intrinsics);
   const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
+  const joinStack = reserveNativeRealmJoinStack(tx, key + ":join-stack", features);
   const sourceBag = holdsSourceBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "source-function-bag")
     : undefined;
@@ -753,6 +755,7 @@ function reserveKernelFamilies(
     species,
     iteratorAccessors,
     sumPrecise,
+    joinStack,
     sourceBag,
     asciiMethodBag,
     derivedConstructorBag,
@@ -848,7 +851,6 @@ function reserveKernelResources(
   owner: Owner,
   exception: TagReservation | TagImportReservation,
   accessorCalls: NativeBuiltinFunctionDependencies["accessorCalls"],
-  reviverCall: FunctionReservation | undefined,
 ) {
   const number = pack.strings.number,
     valuePlan = owner.input.valueRequirements,
@@ -866,7 +868,7 @@ function reserveKernelResources(
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors } = regexps;
   const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
-  const { iteratorAccessors, sumPrecise, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
+  const { iteratorAccessors, sumPrecise, joinStack, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
     requests: pack.requests,
@@ -915,7 +917,6 @@ function reserveKernelResources(
     kernel,
     flatten: number.flatten,
     scanner: number.scanner,
-    ...(features.includes("js.object.json-parse") && reviverCall ? { reviverCall } : {}),
     errors: pack.substrate.errors,
     bigints: values.bigints,
     ...(wrappers ? { wrappers } : {}),
@@ -938,6 +939,7 @@ function reserveKernelResources(
     ...(promises ? { promises } : {}),
     ...(disposables ? { disposables } : {}),
     ...(sumPrecise ? { sumPrecise } : {}),
+    ...(joinStack ? { joinStack } : {}),
   });
   return { ...values, ...objects, ...regexps, ...families, ...model, kernel, kernelDependencies, sourceObjects };
 }
@@ -968,14 +970,7 @@ export function reserveNativeRealmKernel(
   owner.phase = "reserving-kernel";
   try {
     const accessorCalls = invocation && nativeInvocationAccessorCalls(tx, invocation);
-    owner.kernel = reserveKernelResources(
-      tx,
-      pack,
-      owner,
-      exception,
-      accessorCalls,
-      invocation?.methods.find((row) => row.arity === 3)?.function,
-    );
+    owner.kernel = reserveKernelResources(tx, pack, owner, exception, accessorCalls);
     owner.phase = "reserved";
     return owner.kernel.kernel;
   } catch (error) {
@@ -1023,6 +1018,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.species?.functions ?? []),
     ...(k.iteratorAccessors?.functions ?? []),
     ...(k.sumPrecise?.functions ?? []),
+    ...(k.joinStack?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -1051,6 +1047,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpCompiler?.types ?? []),
     ...(k.sourceBag ? [k.sourceBag] : []),
     ...(k.sumPrecise?.types ?? []),
+    ...(k.joinStack?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.derivedConstructorBag ? [k.derivedConstructorBag] : []),
     ...(buffers?.types ?? []),
@@ -1065,6 +1062,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpMatch?.globals ?? []),
     ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
+    ...(k.joinStack?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -1196,6 +1194,7 @@ export function fillNativeRealmResources(
     k.species?.fill();
     k.iteratorAccessors?.fill(k.kernel);
     k.sumPrecise?.fill();
+    k.joinStack?.fill();
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary);
     owner.phase = "complete";
     return realmValues;
@@ -1316,12 +1315,7 @@ export function requireCompletedNativeRuntimeSlots(
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
-    create !== undefined &&
-    fresh !== undefined &&
-    set !== undefined &&
-    values &&
-    initFunctions.length > 0 &&
-    prototypeKey?.kind === "global"
+    create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
           create,
           fresh,
@@ -1339,6 +1333,7 @@ export function requireCompletedNativeRuntimeSlots(
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
           set,
+          define: intrinsicIndex("js.object.define-element-data"),
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;

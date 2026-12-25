@@ -37,13 +37,17 @@ library (#9038; 41,023 lines with `stream`) showed four gaps, measured on
 
 - `WHOLE_RUNTIME_OBJECTS` (`src/ir/program/whole-runtime-objects.ts`) names the
   missing built-ins, from the catalogs that already list them.
+  With them the constructors that `Reflect.construct`, a class heritage or
+  `new C(...list)` can reach; `RegExp` with a list still stops the program.
 - `shareLocals` looks at each function alone, so it is right for an open module
   too: `presentLibrary` and the early return of `lowerPreparedProgram` use it.
-  WASI programs take the same return and share their locals as well.
+  WASI programs take the same return, so theirs are shared as well; no test counts
+  them, because the path takes typed programs only there.
 - `globalObjectKeys` (`src/ir/program/native-realm-requirements.ts`): the
   storage of a whole runtime holds each global function. A name the program
   calls directly is not live there, so a write of it stops the program instead
-  of giving a wrong answer.
+  of giving a wrong answer. A program that declares one of them itself is refused
+  by name, beside the same check for a library (`refuseReplacedGlobal`).
 - Quality: no new pass and no new list; one lowering for all targets behind
   the passes.
 

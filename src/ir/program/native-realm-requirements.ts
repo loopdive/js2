@@ -17,10 +17,12 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
+  isObjectPrototypeMethod,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -358,6 +360,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.define-element-data",
   "js.object.reflect-array-length",
 ]);
 /**
@@ -517,10 +520,11 @@ const familyIntrinsics = (names: readonly string[]): readonly string[] =>
 const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /**
  * (#7934) `Symbol`, its prototype and the prototype's native methods and `description` getter, which every Symbol's
- * member access reads through; (#7732) `BigInt`, its prototype and the prototype's native methods, without the statics.
+ * member access reads through, without (#8994) the @@toPrimitive only a Symbol object's conversion calls; (#7732) `BigInt`,
+ * its prototype and the prototype's native methods, without the statics.
  */
 const PRIMITIVE_FAMILY_BASE = {
-  Symbol: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+  Symbol: [...familyIntrinsics(["Symbol"]).filter((id) => id !== SYMBOL_TO_PRIMITIVE_ID), SYMBOL_DESCRIPTION_GETTER_ID],
   BigInt: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
 };
 /** (#8752) What an object made of a Symbol or a BigInt inherits. */
@@ -835,6 +839,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       STRING_ITERATOR_ID,
       HAS_INSTANCE_ID,
+      SYMBOL_TO_PRIMITIVE_ID,
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
     ],
     contracts: new Set<string>(),
@@ -1117,10 +1122,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
+  if (!values.has(ERROR_ID)) return { error: [], boundFunction: [], objects };
   return {
     // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
-    anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
+    error: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
     boundFunction: [...V8_ERROR_KEYS],
     objects,
   };
@@ -1186,13 +1191,11 @@ function globalObjectKeys(
   const { stored: names = [], live: writtenNames = [], unseeded: replaceable = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const asked = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
-  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !asked.includes(key)))
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeMethod(key) && !asked.includes(key)))
     fail("a global-object property read names a global the realm holds");
   // (#8635) The storage of a whole runtime holds each global function, so a write of one that is not live aborts.
   const [live, unseeded] = whole ? [asked.filter((name) => !replaceable.includes(name)), []] : [asked, replaceable];
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
-  if (whole && declared.some(({ name }) => GLOBAL_FUNCTION_IDS.has(name)))
-    fail("a program on a whole runtime declares a global function of the realm");
   const stored = declared.filter(({ state }) => state === "stored");
   const readsNames = whole || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
   const readsUnstored =

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) Map and Set. */
 import { type Reader, getter, slotOf } from "./built-ins.js";
-import { classPrefix } from "./class-name.js";
+import { classPrefix } from "./class-prefix.js";
 import { inspectValue } from "./inspect.js";
 import { MAX_ENTRIES } from "./layout.js";
 import { type Inspected, KINDS, nested } from "./printer.js";

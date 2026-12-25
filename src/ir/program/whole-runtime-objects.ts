@@ -10,6 +10,7 @@ import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
+  isNamedConstructor,
   LAZY_ITERATOR_NAMES,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -19,10 +20,10 @@ import {
 import type { ProgramObjects } from "./dynamic-value-kinds.js";
 
 /**
- * What a text answers for itself: a RegExp literal with match indices, a protocol of RegExp that the source may replace
- * (`Symbol.match`), and the built-in constructors its classes extend. `super(…)` of any other one is a run-time abort.
+ * What a text answers for itself: a RegExp literal with match indices, and a protocol of RegExp that the source may
+ * replace (`Symbol.match`).
  */
-type OwnObjectFacts = "namesSymbol" | "newTargetConstructors";
+type OwnObjectFacts = "namesSymbol";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {
@@ -79,6 +80,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   delegatesYield: true,
   derivedClasses: true,
   rawJson: true,
+  schedulesAgents: true,
   mathOwnProperties: true,
   mutableObjectStatics: true,
   globalObject: true,
@@ -100,6 +102,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
     ERROR_STACK,
     ERROR_CAPTURE_STACK_TRACE,
   ]),
+  newTargetConstructors: new Set(VALUE_CONSTRUCTORS.filter(isNamedConstructor)),
   lazyIteratorNames: LAZY_ITERATOR_NAMES,
   deletes: true,
   createsFromPrototype: true,

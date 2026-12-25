@@ -47,7 +47,7 @@ const NO_SLOTS = { __js2wasm_has_slot: (): boolean => false, __js2wasm_slot: ():
 
 const PART_PARAMETERS = "module, absent, absentValues";
 const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
-const PROCESS_PARAMETERS = `${PART_PARAMETERS}, cwd`;
+const PROCESS_PARAMETERS = `${BINDING_PARAMETERS}, cwd`;
 
 /** The members of js2's part of Node that `source` makes, from running it here. */
 function membersOf(source: string): Record<string, unknown> {
@@ -94,15 +94,31 @@ function checkMembers(files: readonly LibraryFile[]): void {
 
 const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
 
-/** By a module of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
+/** What `process.emitWarning` loads: for a public module that calls it, and for the functions `util` deprecates. */
+const WARNINGS = [
+  "internal/process/warning",
+  "internal/process/task_queues",
+  "internal/console/global",
+  "events",
+  "path",
+];
+
+/** By a file of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
-  ["util", ["internal/util/comparisons"]],
-  ["assert", ["internal/util/comparisons", "internal/v8/startup_snapshot"]],
+  ["util", ["internal/util/comparisons", ...WARNINGS]],
+  ["assert", ["internal/util/comparisons"]],
+  // Every error with a code: `path.join(1)`.
+  ["internal/errors", ["internal/v8/startup_snapshot"]],
 ]);
 
 /** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
 function programFiles(library: NodeLibrary, ids: readonly string[]): ReturnType<NodeLibrary["closure"]> {
-  const firstUsed = library.closure(ids).files.flatMap(({ id }) => FIRST_USE.get(id) ?? []);
+  const firstUsed = library
+    .closure(ids)
+    .files.flatMap(({ id, process }) => [
+      ...(FIRST_USE.get(id) ?? []),
+      ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
+    ]);
   const { files, missing } = library.closure([...ids, ...firstUsed]);
   return { files: withoutLoader(files), missing };
 }
