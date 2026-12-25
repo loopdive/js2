@@ -5,7 +5,7 @@
  */
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
-import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { isStoredInto } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { insertion, nameMark, type TextEdit } from "../../shared/written-over-source.js";
@@ -132,10 +132,6 @@ function namedBefore({ name, parent, pos }: ts.ClassDeclaration): boolean {
     (statement) => statement.end <= pos && namesIt(statement, name!.text),
   );
 }
-
-const isStoredInto = (node: ts.Node, name: string): boolean =>
-  identifierWritesOf(node).some(({ target }) => target.text === name) ||
-  ts.forEachChild(node, (child) => isStoredInto(child, name)) === true;
 
 const namesIt = (node: ts.Node, name: string): boolean =>
   (ts.isIdentifier(node) && node.text === name) || ts.forEachChild(node, (child) => namesIt(child, name)) === true;

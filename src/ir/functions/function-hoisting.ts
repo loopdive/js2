@@ -305,11 +305,16 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
   return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
-/** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
+/**
+ * The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of a pattern that stores
+ * them, (#8115) a for-of head's or a `with` body's.
+ */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
   if (ts.isIdentifier(node.name)) return [node.name];
-  return isStoringVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
+  return isStoringVarHeadList(node.parent) || isInWithBody(node)
+    ? [...patternLeaves(node.name)].map((leaf) => leaf.name)
+    : [];
 }
 
 /** A `var` declarator with a plain name whose function is `body`'s. */

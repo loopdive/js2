@@ -2,6 +2,7 @@
 import { sourceFailsCompileGates } from "../compiler.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import { isStoredInto } from "../shared/binding-writes.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
@@ -62,6 +63,9 @@ const holdsGlobalObject = (sources: readonly ts.SourceFile[], functions: Functio
 /** Whether the code of the program, the written texts included, may replace the global `eval`. */
 function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
   const functions = sourceFiles.flatMap(literalFunctionTexts);
+  // A store by the name needs no global object.
+  if ([...sourceFiles, ...functions.map(({ source }) => source)].some((source) => isStoredInto(source, "eval")))
+    return true;
   if (!holdsGlobalObject(sourceFiles, functions)) return false;
   const seen = new Set<ts.Node>(functions.map(({ callee }) => callee));
   return (

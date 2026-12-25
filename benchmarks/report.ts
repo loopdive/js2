@@ -85,13 +85,23 @@ function speedup(row: GroupedRow, base: Strategy, target: Strategy): string {
 export const MIN_PLAUSIBLE_NS_PER_OP = 1;
 
 /**
+ * The floor for one row: what the benchmark declares about its own operation, else the general bound.
+ *
+ * (#9171) A declared floor also wins when it is LOWER. The general bound is about string and array builtins; a
+ * multiply-accumulate on numbers honestly takes 0.3 ns, because a CPU core retires several instructions per cycle.
+ */
+export function plausibleFloorNs(row: { minNsPerOp?: number }): number {
+  return row.minNsPerOp ?? MIN_PLAUSIBLE_NS_PER_OP;
+}
+
+/**
  * Mark every lane whose implied per-operation cost is impossible. Mutates
  * `results` in place and returns the offending lanes.
  *
- * The floor is `max(MIN_PLAUSIBLE_NS_PER_OP, def.minNsPerOp)`: the universal
- * physical bound, raised where the benchmark knows more about its own operation.
- * `string/indexOf` is why the second term exists — its hoisted baseline reported
- * 1.56 ns/op, which clears 1 ns yet is still ~20x faster than the honest cost.
+ * The floor is {@link plausibleFloorNs}. `string/indexOf` is why a benchmark can
+ * raise it — its hoisted baseline reported 1.56 ns/op, which clears 1 ns yet is
+ * still ~20x faster than the honest cost. `mixed/matrix-multiply` is why it can
+ * lower it (#9171).
  *
  * Only benchmarks that declare `opsPerCall` are checked; the guard cannot know
  * the operation count otherwise.
@@ -108,8 +118,7 @@ export function flagImplausibleLanes(results: BenchmarkResult[]): BenchmarkResul
     if (!r.opsPerCall) continue;
     const nsPerOp = r.nsPerOp ?? (r.medianMs * 1e6) / r.opsPerCall;
     r.nsPerOp = nsPerOp;
-    const floor = Math.max(MIN_PLAUSIBLE_NS_PER_OP, r.minNsPerOp ?? 0);
-    if (nsPerOp < floor) {
+    if (nsPerOp < plausibleFloorNs(r)) {
       r.implausible = true;
       flagged.push(r);
     } else if (r.implausible) {
@@ -146,10 +155,9 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
     lines.push("| Benchmark | Strategy | median | ops/call | ns/op | floor |");
     lines.push("|-----------|----------|--------|----------|-------|-------|");
     for (const r of implausible) {
-      const floor = Math.max(MIN_PLAUSIBLE_NS_PER_OP, r.minNsPerOp ?? 0);
       lines.push(
         `| ${r.name} | ${r.strategy} | ${fmtMs(r.medianMs)} | ${r.opsPerCall} | ` +
-          `${r.nsPerOp?.toFixed(3)} | ${floor} |`,
+          `${r.nsPerOp?.toFixed(3)} | ${plausibleFloorNs(r)} |`,
       );
     }
     lines.push("");
@@ -266,7 +274,7 @@ export function saveResults(results: BenchmarkResult[], outDir: string): void {
           .map(
             (r) =>
               `     ${r.name} [${r.strategy}] — ${r.nsPerOp?.toFixed(3)} ns/op over ${r.opsPerCall} ops ` +
-              `(floor ${Math.max(MIN_PLAUSIBLE_NS_PER_OP, r.minNsPerOp ?? 0)} ns)\n`,
+              `(floor ${plausibleFloorNs(r)} ns)\n`,
           )
           .join("") +
         `   The inner loop was almost certainly hoisted or eliminated. Fix the\n` +

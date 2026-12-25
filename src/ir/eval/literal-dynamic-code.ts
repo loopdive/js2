@@ -46,6 +46,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { freshWithStore } from "./fresh-with-store.js";
+import { propertiesBeside, storesNone } from "./function-text-scope.js";
 import {
   type FunctionSite,
   functionSiteTexts,
@@ -630,8 +631,9 @@ function qualifyingSites(
     if (text === undefined) return;
     sites.push({ site, kind, name: literalDynamicCodeFileName(kind, counts[kind]++), text, ...(pieces && { pieces }) });
   };
+  const storesProperty = allowStringBindings ? propertiesBeside(file) : storesNone;
   const addFunctions = (site: QualifyingSite["site"]) => {
-    for (const { text, pieces } of functionSiteTexts(site, counts.function, allowStringBindings))
+    for (const { text, pieces } of functionSiteTexts(site, counts.function, allowStringBindings, storesProperty))
       add(site, "function", text, pieces);
   };
   const visit = (node: ts.Node): void => {
@@ -844,9 +846,10 @@ function evalScriptText(
   caller?: ts.CallExpression,
 ): string | undefined {
   const { sourceFile, statements } = script;
+  const reachesOut = bindsOrEvaluates(sourceFile) && !(caller && freshWithStore(caller, sourceFile, bindsOrEvaluates));
   if (
     mayThrow ||
-    !isSeparateScript(sourceFile, undefined, caller) ||
+    !isSeparateScript(sourceFile, reachesOut) ||
     ts.isExternalModule(sourceFile) ||
     names.varNames.size !== 0 ||
     names.blockFunctionNames.size !== 0 ||

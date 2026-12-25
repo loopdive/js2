@@ -68,3 +68,6 @@ Measured 2026-12-24 on the Prepared path, standalone, against CI's run on main `
 A review with fresh context compared programs with Node and found nine wrong answers. All are corrected, or the form is
 refused by name: the source text of a function that a rewritten text makes, among others. The rewrite was split into one
 module per form. Kept: `functionLeavingItsScope` stays in `literal-dynamic-code.ts` beside the parse it shares.
+
+Found by a wider run afterwards and corrected: a name of the global functions that a script declares itself
+(`let parseInt`) read the library's function inside a function.

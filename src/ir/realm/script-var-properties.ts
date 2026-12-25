@@ -35,6 +35,10 @@ export interface ScriptVarPropertyInput {
   readonly sources: readonly ts.SourceFile[];
   readonly isScriptThis: (node: ts.Expression) => boolean;
   readonly globals: RealmGlobals;
+  /**
+   * The program is the Script and the functions `Function` makes of its literal texts, no eval's text. So `sources`
+   * holds every write of a global name, (#9143) and one in such a function creates a property as the Script's do.
+   */
   readonly scriptReceiverWrites: boolean;
   readonly scriptGoal: boolean;
   readonly evalGlobalNames: ReadonlySet<string>;
@@ -42,6 +46,8 @@ export interface ScriptVarPropertyInput {
   readonly libraryNames: readonly string[];
   /** (#8813) Some call reaches the sloppy function without a receiver: its `this` is the global object there. */
   readonly receivesGlobalObject: (fn: ts.Node) => boolean;
+  /** (#8635) The program is a library or on one: another Script reads and writes the same global object. */
+  readonly sharesGlobalObject: boolean;
 }
 
 /** Connect names to their property on the global object: a Script's var declarations, and what a write creates. */
@@ -56,6 +62,7 @@ export function scriptVarProperties({
   evalGlobalNames,
   libraryNames,
   receivesGlobalObject,
+  sharesGlobalObject,
 }: ScriptVarPropertyInput) {
   // Eval and Annex B declarations are asked of it alone: a module's bind nothing on the global object.
   const script = startup[0]!;
@@ -86,7 +93,7 @@ export function scriptVarProperties({
     let dynamicScope = false;
     let dynamicCode = false;
     let globalDescriptor = false;
-    let globalEscapes = false;
+    let globalEscapes = sharesGlobalObject;
     const spell = (key: string) => {
       observed.add(key);
       spelled.add(key);
@@ -152,7 +159,7 @@ export function scriptVarProperties({
         } else if (
           ts.isIdentifier(name) &&
           !isRealmGlobalKey(name.text) &&
-          startup.includes(name.getSourceFile()) &&
+          (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
           identifierValueSymbol(checker, name) === undefined
@@ -195,7 +202,7 @@ export function scriptVarProperties({
     const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some(inScriptActivation);
     if (scriptEval) implicit.clear();
     for (const source of sources)
-      if (!startup.includes(source) && mayUseGlobalObject(source.text, scriptReceiverWrites)) visit(source);
+      if (!startup.includes(source) && (scriptReceiverWrites || mayUseGlobalObject(source.text))) visit(source);
     // (#8373) A realm library creates its properties before the Script runs; a `var` of the name finds them there.
     for (const name of libraryNames) implicit.add(name);
     const unavailable = new Set<string>();
@@ -355,8 +362,7 @@ const storesToName = (node: ts.Node): node is ts.BinaryExpression | ts.Identifie
   (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)));
 
 /** Whether `text` may spell the global object: `this`, `globalThis` or an escape. */
-const mayUseGlobalObject = (text: string, scriptReceiverWrites: boolean): boolean =>
-  /this|globalThis|\\/.test(text) || (scriptReceiverWrites && /eval|with/.test(text));
+const mayUseGlobalObject = (text: string): boolean => /this|globalThis|\\/.test(text);
 
 /** The keys `node` creates on `globalThis`: `globalThis.k = v`, `Object.defineProperty(globalThis, "k", d)`. */
 function globalThisWrites(node: ts.Node, { isPristineGlobal }: RealmGlobals): readonly string[] {

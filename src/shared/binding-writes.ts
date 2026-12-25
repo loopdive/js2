@@ -531,6 +531,11 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
   }
 }
 
+/** Whether code under `node` stores into an identifier `name`, whichever binding that is. */
+export const isStoredInto = (node: ts.Node, name: string): boolean =>
+  identifierWritesOf(node).some(({ target }) => target.text === name) ||
+  ts.forEachChild(node, (child) => isStoredInto(child, name)) === true;
+
 /**
  * True when `target` — any expression, a member access included — is stored
  * into: the left side of an assignment (plain, compound, logical), possibly

@@ -6,20 +6,18 @@
  * `Function` text shares with an `eval` text, on its callee and on what a separate script may hold, stand here too.
  */
 import {
-  bindsOrEvaluates,
   hasScriptOnlyEarlyError,
   htmlCommentsAsLineComments,
   parseEvalSource,
   sloppyScriptCertainlyThrows,
   sloppyScriptHasStaticSyntaxError,
 } from "../../frontend/eval/script.js";
-import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { fitsFunctionSourceText, functionSourceText } from "../../shared/contracts/function-source-text.js";
 import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { needsArgumentsObject, resolvesBelowScript } from "../analysis/ast-scope.js";
+import { needsArgumentsObject } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
-import { freshWithStore } from "./fresh-with-store.js";
+import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
 import { knownFunctionPieces } from "./known-function-texts.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
 
@@ -50,35 +48,17 @@ export function usesReservedDynamicFunctionPrefix(sourceFile: ts.SourceFile): bo
  * The rules every literal text without a static SyntaxError keeps to run as a separate script of the program,
  * whatever its kind. Its parse has no Script-only early error. It stores into no identifier and binds no `var`,
  * `let`, `const` or class (`bindsOrEvaluates`): the proofs over a script binding see only the writes in its own file.
- * (#8141) A dynamic function's `own` declaration binds and stores only in its own scopes (`leavesOwnScope`). It names
- * neither `eval` nor, other than as the `own` declaration's name, the reserved prefix. The Prepared entry also keeps
- * a text only when the compile's gates pass it as they pass an entry (`test262-prepared-entry.ts`).
+ * (#8141) What a dynamic function's `own` declaration binds is its own (`leavesOwnScope`). `reachesOut`: the text does
+ * more than its kind allows. It does not name the reserved prefix, other than as the `own` declaration's name. The
+ * Prepared entry also keeps a text only when the compile's gates pass it as they pass an entry
+ * (`test262-prepared-entry.ts`).
  */
 export function isSeparateScript(
   sourceFile: ts.SourceFile,
-  own: ts.FunctionDeclaration | undefined,
-  caller?: ts.CallExpression,
+  reachesOut: boolean,
+  own?: ts.FunctionDeclaration,
 ): boolean {
-  return (
-    !hasScriptOnlyEarlyError(sourceFile) &&
-    !(own
-      ? leavesOwnScope(own)
-      : bindsOrEvaluates(sourceFile) && !(caller && freshWithStore(caller, sourceFile, bindsOrEvaluates))) &&
-    !reservedPrefixIdentifier(sourceFile, own?.name)
-  );
-}
-
-/**
- * (#8141) `bindsOrEvaluates` for a dynamic function's own declaration, whose bindings are its own: it references `eval`, or
- * stores into an identifier that no scope of the declaration binds (`resolvesBelowScript`), a global.
- */
-function leavesOwnScope(node: ts.Node): boolean {
-  // A sloppy formal binding named eval cannot evaluate code. Keep every
-  // reference guarded, including calls and parameter initializers. Strict
-  // formals are rejected by the separate early-error check.
-  if (ts.isIdentifier(node) && node.text === "eval") return !(ts.isParameter(node.parent) && node.parent.name === node);
-  if (identifierWritesOf(node).some((write) => !resolvesBelowScript(write.target))) return true;
-  return ts.forEachChild(node, leavesOwnScope) === true;
+  return !reachesOut && !hasScriptOnlyEarlyError(sourceFile) && !reservedPrefixIdentifier(sourceFile, own?.name);
 }
 
 /**
@@ -87,12 +67,11 @@ function leavesOwnScope(node: ts.Node): boolean {
  * would reject sloppy duplicate parameters (`Function("a,a", "return a")` is valid). An early error the shared checks
  * miss fails the compile's own gates on the joined source, as an eval text's does.
  */
-function functionTextIsValid(text: string, name: string, parameters: string): boolean {
+function functionTextIsValid(text: string, name: string, parameters: string, storesProperty: StoresProperty): boolean {
   const { sourceFile } = parseEvalSource(text, false, false);
-  return (
-    holdsFunctionText(sourceFile, name, parameters) &&
-    isSeparateScript(sourceFile, literalFunctionDeclaration(sourceFile))
-  );
+  if (!holdsFunctionText(sourceFile, name, parameters)) return false;
+  const own = literalFunctionDeclaration(sourceFile);
+  return isSeparateScript(sourceFile, leavesOwnScope(own, storesProperty), own);
 }
 
 /**
@@ -107,7 +86,7 @@ export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDe
   if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters) || hasScriptOnlyEarlyError(sourceFile))
     return undefined;
   const declaration = literalFunctionDeclaration(sourceFile);
-  return leavesOwnScope(declaration) || needsArgumentsObject(declaration) ? declaration : undefined;
+  return leavesOwnScope(declaration, storesNone) || needsArgumentsObject(declaration) ? declaration : undefined;
 }
 
 /** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */
@@ -172,9 +151,13 @@ function functionPieces(texts: readonly string[]): LiteralFunctionPieces | undef
 }
 
 /** The source of the function that `pieces` make, its declaration named `name`; undefined when it is not a valid one. */
-function validFunctionText(pieces: LiteralFunctionPieces, name: string): string | undefined {
+function validFunctionText(
+  pieces: LiteralFunctionPieces,
+  name: string,
+  storesProperty: StoresProperty,
+): string | undefined {
   const text = functionSourceText(name, pieces.parameters, pieces.body);
-  return functionTextIsValid(text, name, pieces.parameters) ? text : undefined;
+  return functionTextIsValid(text, name, pieces.parameters, storesProperty) ? text : undefined;
 }
 
 /**
@@ -204,13 +187,14 @@ export function functionSiteTexts(
   site: FunctionSite,
   index: number,
   allowStringBindings: boolean,
+  storesProperty: StoresProperty,
 ): readonly FunctionSiteText[] {
   const literal = literalFunctionPieces(site, allowStringBindings);
   const mayBeKnown = !literal && allowStringBindings && calleeIsUnshadowedGlobal(site, "Function");
   const candidates = mayBeKnown ? knownFunctionPieces(site) : [];
   const texts: FunctionSiteText[] = [];
   const add = (made: LiteralFunctionPieces | undefined, pieces?: readonly string[]) => {
-    const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`);
+    const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesProperty);
     if (text !== undefined) texts.push({ site, text, ...(pieces && { pieces }) });
   };
   if (literal) add(literal);
@@ -223,7 +207,7 @@ export function functionTextsOf(files: readonly ts.SourceFile[], index: number):
   const texts: FunctionSiteText[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) || ts.isNewExpression(node))
-      texts.push(...functionSiteTexts(node, index + texts.length, false));
+      texts.push(...functionSiteTexts(node, index + texts.length, false, storesNone));
     ts.forEachChild(node, visit);
   };
   for (const file of files) if (/\bFunction\s*\(/.test(file.text)) visit(file);
