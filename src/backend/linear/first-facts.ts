@@ -2,12 +2,11 @@
 //
 // (#9617) What an analysis of the whole program begins with: where the host enters, and what it finds there.
 
-import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { HeldReferences, type Shapes } from "./held-references.js";
-import type { PlaceFacts } from "./program-facts.js";
+import { expose, type PlaceFacts } from "./program-facts.js";
 
 /** The memory and the globals of a program when the host enters it first. */
 export interface Beginning {
@@ -31,9 +30,7 @@ export function tellFirstFacts(
 
   const enter = (handle: number): void => {
     const fn = physicalFunctionIndex(program, handle);
-    facts.reach(fn);
-    const { params } = types.signature(program.functions[fn]!.typeIdx);
-    params.forEach((type: ValType, index) => facts.write(places.parameter(fn, index), type, {}));
+    expose({ facts, places }, fn, types.signature(program.functions[fn]!.typeIdx));
   };
   if (program.startFuncIdx !== undefined) enter(program.startFuncIdx);
   for (const { desc } of program.exports)

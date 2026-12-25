@@ -43,9 +43,6 @@ export class FunctionTable {
     return this.#types.range(this.#type(index)).first;
   }
 
-  has(index: number): boolean {
-    return this.#slots.has(index);
-  }
   /** The function in a slot. */
   at(slot: number): FunctionValue {
     const index = this.#functions[slot - 1]!;

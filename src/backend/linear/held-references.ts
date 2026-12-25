@@ -12,7 +12,7 @@ import type { FunctionTable } from "./function-table.js";
 import { blockBehind, HeapBlocks, objectIn } from "./heap-blocks.js";
 import { type Known, NULL } from "./known.js";
 import type { Places } from "./places.js";
-import type { PlaceFacts } from "./program-facts.js";
+import { expose, type PlaceFacts } from "./program-facts.js";
 import type { Layouts } from "./record-layout.js";
 import { holdsAddress } from "./value-code.js";
 
@@ -43,13 +43,9 @@ export class HeldReferences {
     for (let at = start; at < this.#memory.byteLength; ) {
       const object = this.#blocks.object(this.#memory, objectIn(at));
       for (const { type, field, at } of this.#blocks.slots(object, isReference)) {
-        const place = field === undefined ? places.element(object.type) : places.field(object.type, field);
-        const isValue = types.isValue(type);
-        this.#facts.write(
-          place,
-          type,
-          this.#known(type, isValue ? this.#memory.getBigInt64(at, true) : this.#memory.getInt32(at, true)),
-        );
+        const value = types.isValue(type) ? this.#memory.getBigInt64(at, true) : this.#memory.getInt32(at, true);
+        const known = this.#known(type, value);
+        if (field !== undefined) this.#facts.write(places.field(object.type, field), type, known);
       }
       at = blockBehind(object);
     }
@@ -59,7 +55,6 @@ export class HeldReferences {
     const { types, places } = this.#shapes;
     for (const cache of types.objects().filter((type) => types.role(type) === "cache")) {
       const definition = types.definition(cache);
-      if (definition.kind === "array") this.#facts.write(places.element(cache), definition.element, NULL);
       if (definition.kind === "struct")
         definition.fields.forEach(({ type }, field) => this.#facts.write(places.field(cache, field), type, NULL));
     }
@@ -68,13 +63,14 @@ export class HeldReferences {
     if (isReference(type)) this.#facts.write(this.#shapes.places.global(index), type, this.#known(type, value));
   }
 
+  /** A function that is held can be called. */
   #known(type: ValType, value: number | bigint): Known {
-    const { types, functions } = this.#shapes;
+    const { types, functions, places } = this.#shapes;
     if (typeof value === "bigint") return this.#ofValue(value);
     if (value === 0) return NULL;
     if (types.isReference(type)) return this.#ofAddress(value);
     const held = functions.at(value);
-    this.#facts.reach(held.index);
+    expose({ facts: this.#facts, places }, held.index, types.signature(held.type));
     return { nonNull: true, type: held.type };
   }
   #ofAddress(address: number): Known {

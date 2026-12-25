@@ -188,9 +188,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     };
   }
 
-  #body({ typeIdx: type, locals, body }: WasmFunction<NeutralInstr>, index: number): LoweredBody {
-    const signature = this.types.signature(type);
-    return lowerFunction(this, { index, type, signature, locals, body, exported: this.#exported.has(index) });
+  #body({ typeIdx, locals, body }: WasmFunction<NeutralInstr>, index: number): LoweredBody {
+    const signature = this.types.signature(typeIdx);
+    return lowerFunction(this, { index, signature, locals, body, exported: this.#exported.has(index) });
   }
 
   /** The regions of the started program have ended: their globals are not among these and begin anew. */

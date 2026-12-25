@@ -31,7 +31,6 @@ import {
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack, type Proof } from "./operand-stack.js";
-import type { Place } from "./places.js";
 import { type FieldLayout, load } from "./record-layout.js";
 import { canonicalNan, hostNumber } from "./value-code.js";
 
@@ -58,7 +57,6 @@ export interface FunctionModule extends ObjectModule {
 }
 export interface NeutralBody {
   readonly index: number;
-  readonly type: number;
   readonly signature: FuncTypeDef;
   readonly locals: readonly LocalDef[];
   readonly body: readonly NeutralInstr[];
@@ -71,6 +69,11 @@ export interface LoweredBody {
   readonly body: Instr[];
 }
 
+/** What a call leaves. */
+interface Result {
+  readonly type: ValType;
+  readonly known: Known;
+}
 interface Label {
   /** The declared types a branch to the label carries. */
   readonly types: readonly ValType[];
@@ -110,27 +113,12 @@ class FunctionLowering implements FunctionLocals {
     this.#locals = [...fn.signature.params, ...fn.locals.map((local) => withNull(local.type))];
     this.#labels = [{ types: fn.signature.results, states: [], carried: [] }];
     this.facts = new LocalFacts(module.types);
-    fn.signature.params.forEach((type, index) => this.facts.assign(index, this.#passed(type, index)));
+    const { facts, places } = module;
+    fn.signature.params.forEach((type, index) =>
+      this.facts.assign(index, facts.read(places.parameter(fn.index, index), type)),
+    );
     fn.locals.forEach((_, index) => this.facts.assign(fn.signature.params.length + index, NULL));
     this.#objects = new ObjectLowering(module, this);
-  }
-
-  /** What is known of a parameter. A function that is a value gets what calls of its type pass, too. */
-  #passed(type: ValType, index: number): Known {
-    const { facts, places, functions, types } = this.#module;
-    const { index: fn, type: ofType } = this.#fn;
-    const direct = facts.read(places.parameter(fn, index), type);
-    if (!functions.has(fn)) return direct;
-    return joinKnown(types, direct, facts.read(places.parameterOfType(ofType, index), type));
-  }
-  /** The function returned. */
-  #return(): void {
-    const { facts, places, functions } = this.#module;
-    const { index: fn, type: ofType, signature } = this.#fn;
-    this.#labels[0]!.carried.forEach((known, index) => {
-      facts.write(places.result(fn, index), signature.results[index]!, known);
-      if (functions.has(fn)) facts.write(places.resultOfType(ofType, index), signature.results[index]!, known);
-    });
   }
 
   scratch(kind: CoreKind, slot = 0): number {
@@ -148,7 +136,9 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, this.#labels[0]!);
-    this.#return();
+    this.#labels[0]!.carried.forEach((known, index) =>
+      this.#module.facts.write(this.#module.places.result(this.#fn.index, index), signature.results[index]!, known),
+    );
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
       types.encoding.nil === 0n
@@ -184,8 +174,8 @@ class FunctionLowering implements FunctionLocals {
   #arrive({ carried }: Pick<Label, "carried">, index: number, known: Known): void {
     carried[index] = joinKnown(this.#module.types, carried[index] ?? NOTHING_YET, known);
   }
-  #popArguments(stack: OperandStack, types: readonly ValType[], place: (index: number) => Place): void {
-    for (let index = types.length - 1; index >= 0; index--) this.#objects.popTo(place(index), stack, types[index]!);
+  #popAll(stack: OperandStack, types: readonly ValType[]): void {
+    for (const type of [...types].reverse()) this.#objects.popAs(stack, type);
   }
 
   /** Whether control goes on behind the instruction. */
@@ -194,11 +184,9 @@ class FunctionLowering implements FunctionLocals {
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
     else if (instr.op === "function.call" || instr.op === "function.tail_call") {
-      const { places } = this.#module;
-      const { results } = this.#callValue(instr, stack);
-      const result = (index: number): Place => places.resultOfType(instr.type, index);
-      if (instr.op === "function.call") this.#pushResults(results, stack, result);
-      else return this.#returnResults(results, result);
+      const results = this.#callValue(instr, stack).results.map((type) => ({ type, known: {} }));
+      if (instr.op === "function.call") this.#pushResults(results, stack);
+      else return this.#returnResults(results);
     } else return this.#plain(instr, stack);
     return true;
   }
@@ -383,9 +371,9 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "call": {
-        const { index, results, result } = this.#callFunction(instr.funcIdx, stack);
+        const { index, results } = this.#callFunction(instr.funcIdx, stack);
         stack.emit([call(index)]);
-        this.#pushResults(results, stack, result);
+        this.#pushResults(results, stack);
         return true;
       }
       default:
@@ -397,41 +385,40 @@ class FunctionLowering implements FunctionLocals {
     return { of: this.facts.read(local), known: this.facts.known(local) };
   }
 
-  #callFunction(handle: number, stack: OperandStack) {
+  #callFunction(handle: number, stack: OperandStack): { readonly index: number; readonly results: readonly Result[] } {
     const { facts, places } = this.#module;
     const { index, signature } = this.#module.callee(handle);
     facts.reach(index);
-    this.#popArguments(stack, signature.params, (parameter) => places.parameter(index, parameter));
-    return { index, results: signature.results, result: (at: number): Place => places.result(index, at) };
+    for (let at = signature.params.length - 1; at >= 0; at--)
+      this.#objects.popTo(places.parameter(index, at), stack, signature.params[at]!);
+    const results = signature.results.map((type, at) => ({ type, known: facts.read(places.result(index, at), type) }));
+    return { index, results };
   }
   /** What a tail call gets is what this function returns. Control does not come back. */
-  #returnResults(results: readonly ValType[], place: (index: number) => Place): false {
-    results.forEach((type, index) =>
-      this.#arrive(this.#labels[0]!, index, this.#module.facts.read(place(index), type)),
-    );
+  #returnResults(results: readonly Result[]): false {
+    results.forEach(({ known }, index) => this.#arrive(this.#labels[0]!, index, known));
     return false;
   }
   /** The function's type is checked at the call, as the cast that produced the value has already done. */
   #callValue({ op, type }: FunctionCall, stack: OperandStack): FuncTypeDef {
-    const { types, places } = this.#module;
-    const signature = types.signature(type);
+    const signature = this.#module.types.signature(type);
     stack.pop();
-    this.#popArguments(stack, signature.params, (index) => places.parameterOfType(type, index));
+    this.#popAll(stack, signature.params);
     const typeIdx = this.#module.signature(signature);
     stack.emit([{ op: op === "function.call" ? "call_indirect" : "return_call_indirect", typeIdx, tableIdx: 0 }]);
     return signature;
   }
   /** Several results go through locals, because only the last of them has its producer directly before it. */
-  #pushResults(results: readonly ValType[], stack: OperandStack, place: (index: number) => Place): void {
+  #pushResults(results: readonly Result[], stack: OperandStack): void {
     if (results.length === 1) {
-      this.#objects.pushFrom(place(0), stack, results[0]!);
+      stack.push(results[0]!.type, results[0]);
       return;
     }
-    const held = results.map((type) => this.fresh(this.#module.types.carrier(type).kind as CoreKind));
+    const held = results.map(({ type }) => this.fresh(this.#module.types.carrier(type).kind as CoreKind));
     stack.emit([...held].reverse().map(set));
-    results.forEach((type, index) => {
+    results.forEach(({ type, known }, index) => {
       stack.emit([get(held[index]!)]);
-      this.#objects.pushFrom(place(index), stack, type);
+      stack.push(type, { known });
     });
   }
 
@@ -488,12 +475,12 @@ class FunctionLowering implements FunctionLocals {
         stack.emit(this.#leave(this.#labels.length));
         break;
       case "return_call": {
-        const { index, results, result } = this.#callFunction(instr.funcIdx, stack);
+        const { index, results } = this.#callFunction(instr.funcIdx, stack);
         stack.emit([{ op: "return_call", funcIdx: index }]);
-        return this.#returnResults(results, result);
+        return this.#returnResults(results);
       }
       case "throw":
-        for (const type of [...this.#module.payload(instr.tagIdx)].reverse()) this.#objects.popAs(stack, type);
+        this.#popAll(stack, this.#module.payload(instr.tagIdx));
         break;
       case "unreachable":
         break;

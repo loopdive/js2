@@ -8,10 +8,11 @@
 // at again, until nothing changes any more. So two functions that only pass a value back and forth prove it together.
 
 import type { ValType } from "../../wasm/model/instructions.js";
+import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import { isScalar } from "../../wasm/physical/numeric-signatures.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { joinKnown, type Known, NOTHING_YET } from "./known.js";
-import type { Place } from "./places.js";
+import type { Place, Places } from "./places.js";
 
 /** What the lowering of a function asks and tells about the places it names. */
 export interface PlaceFacts {
@@ -21,6 +22,16 @@ export interface PlaceFacts {
   write(place: Place, type: ValType, known: Known): void;
   /** The function may run. */
   reach(fn: number): void;
+}
+
+/** Code that is not looked at may call `fn`, with anything. */
+export function expose(
+  { facts, places }: { readonly facts: PlaceFacts; readonly places: Places },
+  fn: number,
+  { params }: FuncTypeDef,
+): void {
+  facts.reach(fn);
+  params.forEach((type, index) => facts.write(places.parameter(fn, index), type, {}));
 }
 
 /** Relies on the declared types alone. */

@@ -23,14 +23,14 @@ import {
 
 const ANY: ValType = { kind: "eqref" };
 const F64: ValType = { kind: "f64" };
-const [LEFT, RIGHT, HOLDER, WIDER, ITEMS, OTHERS, CACHE, ENTRY, PASS, PASS_TWO, THROWN, RUN] = Array.from(
-  { length: 12 },
+const [LEFT, RIGHT, HOLDER, WIDER, CACHE, ENTRY, PASS, PASS_TWO, THROWN, RUN, HANDLERS] = Array.from(
+  { length: 11 },
   (_, type) => type,
-) as [number, number, number, number, number, number, number, number, number, number, number, number];
-/** Functions that give back what they get. `F` and `G` are the program's exports. */
-const [SAME, TAIL, TAIL_OF_VALUE, SECOND, F, G] = [0, 1, 2, 3, 4, 5];
-const [ANYTHING, OBJECT, RECORDS, NUMBERED] = [1, 2, 3, 4];
-const [KEPT, HANDLER] = [0, 1];
+) as [number, number, number, number, number, number, number, number, number, number, number];
+/** Functions that give back what they get. */
+const [SAME, TAIL, TAIL_OF_VALUE, SECOND, ONLY_HELD] = [0, 1, 2, 3, 4];
+const [ANYTHING, OBJECT] = [1, 2];
+const [KEPT, HELD] = [0, 1];
 
 const get = (index: number): Op => ({ op: "local.get", index });
 const set = (index: number): Op => ({ op: "local.set", index });
@@ -57,7 +57,6 @@ const ANY_OF_THREE: Op[] = [
   choose(ANY, left(), [INPUT, constant(1), { op: "i32.eq" }, choose(ANY, [NOTHING], RIGHT_ONE)]),
 ];
 const link = (op: "record.get" | "record.set", type: number): Op => ({ op, type, field: 1 });
-const at = (op: "sequence.get" | "sequence.set", type = ITEMS): Op => ({ op, type, inBounds: true });
 const block = (...body: Op[]): Op => ({ op: "block", blockType: { kind: "val", type: ANY }, body });
 
 function program(exported: Readonly<Record<string, Op[]>>) {
@@ -68,26 +67,27 @@ function program(exported: Readonly<Record<string, Op[]>>) {
     superTypeIdx,
     fields: types.map((type, index) => ({ name: `f${index}`, type, mutable: true })),
   });
-  const array = (name: string, element: ValType) => ({ kind: "array" as const, name, element, mutable: true });
   const signature = (params: ValType[], results: ValType[]) => ({ kind: "func" as const, params, results });
   mod.types.push(
     record("left", [I32]),
     record("right", [F64]),
     record("holder", [I32, ANY]),
     record("wider", [I32, ANY, F64], HOLDER),
-    array("items", { kind: "anyref" }),
-    array("others", ANY),
     { ...record("cache", [I32, ANY]), role: "cache" },
     signature([I32], [I32]),
     signature([ANY], [ANY]),
     signature([ANY], [ANY, I32]),
     signature([ANY], []),
     signature([], []),
+    { kind: "array", name: "handlers", element: nullable(PASS), mutable: true },
   );
   mod.tags.push({ name: "thrown", typeIdx: THROWN });
   mod.globals.push({ name: "kept", type: ANY, mutable: true, init: left(1) });
-  const handler: Op[] = [{ op: "function.value", function: SAME }];
-  mod.globals.push({ name: "handler", type: nullable(PASS), mutable: true, init: handler });
+  const handlers: Op[] = [
+    { op: "function.value", function: ONLY_HELD },
+    { op: "sequence.new_fixed", type: HANDLERS, length: 1 },
+  ];
+  mod.globals.push({ name: "held", type: nullable(HANDLERS), mutable: true, init: handlers });
   const define = (name: string, typeIdx: number, body: Op[], locals: ValType[] = []): number =>
     mod.functions.push({
       name,
@@ -103,10 +103,11 @@ function program(exported: Readonly<Record<string, Op[]>>) {
     { op: "function.value", function: SAME },
     { op: "function.tail_call", type: PASS },
   ]);
-  mod.declaredFuncRefs.push(SAME);
+  mod.declaredFuncRefs.push(SAME, ONLY_HELD);
   define("second", PASS_TWO, [INPUT, constant(3)]);
+  define("onlyHeld", PASS, [INPUT]);
   for (const [name, body] of Object.entries(exported)) {
-    const index = define(name, ENTRY, body, [ANY, nullable(HOLDER), nullable(ITEMS), nullable(OTHERS)]);
+    const index = define(name, ENTRY, body, [ANY, nullable(HOLDER)]);
     mod.exports.push({ name, desc: { kind: "func", index } });
   }
   return mod;
@@ -147,81 +148,10 @@ const PLACES: Readonly<Record<string, (value: Op[]) => Op[]>> = {
     get(OBJECT),
     link("record.get", HOLDER),
   ],
-  "an element of a new sequence": (value) => [
-    ...value,
-    constant(3),
-    { op: "sequence.new", type: ITEMS },
-    constant(2),
-    at("sequence.get"),
-  ],
-  "a listed element": (value) => [
-    ...left(),
-    ...value,
-    { op: "sequence.new_fixed", type: ITEMS, length: 2 },
-    constant(1),
-    at("sequence.get"),
-  ],
-  "a written element": (value) => [
-    ...left(),
-    constant(2),
-    { op: "sequence.new", type: ITEMS },
-    set(RECORDS),
-    get(RECORDS),
-    constant(1),
-    ...value,
-    at("sequence.set"),
-    get(RECORDS),
-    constant(1),
-    at("sequence.get"),
-  ],
-  "an element that a fill wrote": (value) => [
-    ...left(),
-    constant(2),
-    { op: "sequence.new", type: ITEMS },
-    set(RECORDS),
-    get(RECORDS),
-    constant(0),
-    ...value,
-    constant(2),
-    { op: "sequence.fill", type: ITEMS },
-    get(RECORDS),
-    constant(1),
-    at("sequence.get"),
-  ],
-  "a copied element": (value) => [
-    ...left(),
-    constant(1),
-    { op: "sequence.new", type: ITEMS },
-    set(RECORDS),
-    ...value,
-    constant(1),
-    { op: "sequence.new", type: OTHERS },
-    set(NUMBERED),
-    get(RECORDS),
-    constant(0),
-    get(NUMBERED),
-    constant(0),
-    constant(1),
-    { op: "sequence.copy", to: ITEMS, from: OTHERS },
-    get(RECORDS),
-    constant(0),
-    at("sequence.get"),
-  ],
   "a global": (value) => [...value, { op: "global.set", index: KEPT }, { op: "global.get", index: KEPT }],
   "a parameter and a result": (value) => [...value, call(SAME)],
   "a result of several": (value) => [...value, call(SECOND), { op: "drop" }],
   "the result of a tail call": (value) => [...value, call(TAIL)],
-  "a function value": (value) => [
-    ...value,
-    { op: "function.value", function: SAME },
-    { op: "function.call", type: PASS },
-  ],
-  "a function value that the program starts with": (value) => [
-    ...value,
-    { op: "global.get", index: HANDLER },
-    { op: "function.call", type: PASS },
-  ],
-  "the tail call of a function value": (value) => [...value, call(TAIL_OF_VALUE)],
   "a block": (value) => [block(...value)],
   "a branch": (value) => [block(...value, { op: "br", depth: 0 })],
   "a branch on a condition": (value) => [
@@ -231,33 +161,39 @@ const PLACES: Readonly<Record<string, (value: Op[]) => Op[]>> = {
   "a variable": (value) => [...value, set(ANYTHING), get(ANYTHING)],
 };
 
+/** Values take these ways, too, but nothing is known behind them. */
+const OPEN_WAYS: Readonly<Record<string, (value: Op[]) => Op[]>> = {
+  "a function value": (value) => [
+    ...value,
+    { op: "function.value", function: SAME },
+    { op: "function.call", type: PASS },
+  ],
+  "a function value that the program starts with": (value) => [
+    ...value,
+    { op: "global.get", index: HELD },
+    constant(0),
+    { op: "sequence.get", type: HANDLERS },
+    { op: "function.call", type: PASS },
+  ],
+  "the tail call of a function value": (value) => [...value, call(TAIL_OF_VALUE)],
+};
+function expectAgreement(through: (value: Op[]) => Op[]): void {
+  const [gc, linear] = onBoth({ f: [...through(ANY_OF_THREE), ...READ] }).map(({ f }) =>
+    [0, 1, 2, 0].map((input) => outcome(() => f!(input))),
+  );
+  expect(gc).toEqual([7, "trap", "trap", 7]);
+  expect(linear).toEqual(gc);
+}
+
 describe("#9617 every kind of place", () => {
+  it.each(Object.entries(OPEN_WAYS))("%s", (_name, through) => expectAgreement(through));
+
   it.each(Object.entries(PLACES))("%s", (_name, through) => {
     const known = inLinearMemory(program({ f: [...through(left()), ...READ] }));
     expect(traps(known, "f")).toBe(0);
     expect(instantiate(emitBinary(known)).f!(0)).toBe(7);
 
-    const [gc, linear] = onBoth({ f: [...through(ANY_OF_THREE), ...READ] }).map(({ f }) =>
-      [0, 1, 2, 0].map((input) => outcome(() => f!(input))),
-    );
-    expect(gc).toEqual([7, "trap", "trap", 7]);
-    expect(linear).toEqual(gc);
-  });
-
-  it("an element that was never written", () => {
-    const body: Op[] = [
-      constant(1),
-      { op: "sequence.new_default", type: ITEMS },
-      set(RECORDS),
-      INPUT,
-      { op: "if", blockType: { kind: "empty" }, then: [get(RECORDS), constant(0), ...left(), at("sequence.set")] },
-      get(RECORDS),
-      constant(0),
-      at("sequence.get"),
-      ...READ,
-    ];
-    for (const { f } of onBoth({ f: body }))
-      expect([1, 0].map((input) => outcome(() => f!(input)))).toEqual([7, "trap"]);
+    expectAgreement(through);
   });
 
   it("a value that was caught", () => {

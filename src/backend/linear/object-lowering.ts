@@ -22,7 +22,7 @@ import { type Known, NULL } from "./known.js";
 import type { Fact, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import type { Place, Places } from "./places.js";
-import type { PlaceFacts } from "./program-facts.js";
+import { expose, type PlaceFacts } from "./program-facts.js";
 import { type Layouts, load, store } from "./record-layout.js";
 import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
@@ -134,7 +134,7 @@ export class ObjectLowering {
   }
 
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
-    const { heap, places, facts } = this.#module;
+    const { heap, places } = this.#module;
     switch (instr.op) {
       case "record.new": {
         if (this.#types.role(instr.type) === "cache") throw new Error("linear backend: a cache made at run time");
@@ -167,13 +167,11 @@ export class ObjectLowering {
         break;
       }
       case "sequence.new":
-        this.popAs(stack, I32);
-        this.#popElement(instr.type, stack);
+        for (const type of [I32, this.#element(instr.type)]) this.popAs(stack, type);
         this.#produce(stack, [call(heap.filled(instr.type))], reference(instr.type));
         break;
       case "sequence.new_default":
         this.popAs(stack, I32);
-        facts.write(places.element(instr.type), this.#element(instr.type), NULL);
         this.#produce(stack, [call(heap.sequence(instr.type))], reference(instr.type));
         break;
       case "sequence.new_fixed":
@@ -192,20 +190,15 @@ export class ObjectLowering {
         this.#produce(stack, load(this.#module.layouts.sequence(typeIdx).length), I32);
         break;
       }
-      case "sequence.copy": {
-        const element = this.#element(instr.from);
-        facts.write(places.element(instr.to), element, facts.read(places.element(instr.from), element));
+      case "sequence.copy":
         for (const type of [I32, I32]) this.popAs(stack, type);
         this.#unboxBelow(stack);
         this.popAs(stack, I32);
         this.#unboxBelow(stack);
         stack.emit([call(heap.copy(instr.to, instr.from))]);
         break;
-      }
       case "sequence.fill":
-        this.popAs(stack, I32);
-        this.#popElement(instr.type, stack);
-        this.popAs(stack, I32);
+        for (const type of [I32, this.#element(instr.type), I32]) this.popAs(stack, type);
         this.#unboxBelow(stack);
         stack.emit([call(heap.fill(instr.type))]);
         break;
@@ -267,7 +260,7 @@ export class ObjectLowering {
         break;
       case "function.value": {
         const { index, slot, type } = this.#module.functions.value(instr.function);
-        facts.reach(index);
+        expose(this.#module, index, this.#types.signature(type));
         this.#produce(stack, [i32(slot)], reference(type));
         break;
       }
@@ -290,9 +283,6 @@ export class ObjectLowering {
   #element(type: number): ValType {
     const { element } = this.#types.sequence(type);
     return element.kind === "i8" || element.kind === "i16" ? I32 : element;
-  }
-  #popElement(type: number, stack: OperandStack): void {
-    this.popTo(this.#module.places.element(type), stack, this.#element(type));
   }
   #field({ type, field }: { readonly type: number; readonly field: number }) {
     return this.#module.layouts.record(type).fields[field]!;
@@ -407,7 +397,6 @@ export class ObjectLowering {
     for (let index = length - 1; index >= 0; index--) {
       const operand = stack.pop();
       this.convert(operand, element);
-      this.#module.facts.write(this.#module.places.element(type), element, operand.known);
       const at = { ...elements, offset: elements.offset + index * elementSize };
       operand.behind.push(set(value), ...(index ? [] : allocate), get(sequence), get(value), ...store(at));
     }
@@ -436,14 +425,12 @@ export class ObjectLowering {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
     const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
-    stack.emit(read);
-    this.pushFrom(this.#module.places.element(type), stack, this.#element(type));
+    this.#produce(stack, read, this.#element(type));
   }
 
   #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
     const element = this.#element(type);
-    this.#popElement(type, stack);
-    this.popAs(stack, I32);
+    for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
