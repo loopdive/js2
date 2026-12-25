@@ -67,12 +67,14 @@ What exists today:
 
 ## Quick start
 
-Install the compiler. `binaryen` makes the output smaller where the native optimizer is not
-available: Node.js older than 24.14 and Macs with an Intel processor.
+Install the compiler:
 
 ```bash
-npm install -g @loopdive/js2 binaryen
+npm install -g @loopdive/js2
 ```
+
+On Node.js older than 24.14 and on Macs with an Intel processor, npm leaves out the native
+optimizer. There, `npm install -g binaryen` makes the output smaller.
 
 Compile a file:
 

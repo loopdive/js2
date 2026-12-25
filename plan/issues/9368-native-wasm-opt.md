@@ -41,8 +41,8 @@ no install scripts.
 | Module | Change |
 | --- | --- |
 | `package.json` | `optionalDependencies` on the five platform packages |
-| `src/wasm-opt-path.ts` (new) | which executable runs; taken out of `optimize.ts`, plus the native build |
-| `src/optimize.ts` | asks it; the copy of the `createRequire` lookup and the unused `getNodeImports` go |
+| `src/wasm-opt-path.ts` (new) | which executable runs; taken out of `optimize.ts`, plus the native build; it reads PATH itself, so it needs no `which` command |
+| `src/optimize.ts` | asks it; its two copies of the Node loader and the unused `getNodeImports` go, `getSyncNodeLoader` of `src/env.ts` replaces them |
 
 Order: a `wasm-opt` the user put on PATH, the native build, one that an npm package put on PATH, the `binaryen` package.
 A program lies on PATH because of an npm package when its real path goes through `node_modules`.
@@ -71,5 +71,12 @@ Limits:
 - There is no package for macOS on Intel processors.
 - When `binaryen` moves to a new version, these packages must move with it. The test compares the two versions.
 - A global pnpm puts a script on PATH that does not lie in `node_modules`. It counts as the user's own.
+- `scripts/lib/npm-compat-opt-budget.mjs` still plans with the JavaScript build's cost per megabyte (25 s at `-O4`, native
+  about 2.6 s). It only skips levels that would now fit. New limits need a run of those lanes and are left out here.
+
+## Review
+
+A reviewer with fresh context found no wrong output. Fixed after it: a user's `wasm-opt` behind `node_modules/.bin` on PATH
+was missed; install advice that led to the slow build; three outdated comments; a second copy of the Node loader.
 
 Test: `tests/issue-9368-native-wasm-opt.test.ts`.

@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #9368: js2 brings Binaryen's native wasm-opt along and prefers it to the JavaScript build, not to the user's own.
-import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -36,7 +35,7 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-/** PATH with only `which` and a script named wasm-opt that runs binaryen's JavaScript build. */
+/** PATH with the system's programs and a script named wasm-opt that runs binaryen's JavaScript build. */
 function pathWith(wasmOptDirectory: string): string {
   const script = `#!/bin/sh\nexec "${process.execPath}" "${require_.resolve("binaryen/package.json").replace("package.json", "bin/wasm-opt")}" "$@"\n`;
   mkdirSync(wasmOptDirectory, { recursive: true });
@@ -50,12 +49,19 @@ function pathWith(wasmOptDirectory: string): string {
 describe.skipIf(process.platform === "win32")("#9368 which wasm-opt runs", () => {
   it("the user's own on PATH comes first", () => {
     const own = pathWith(join(directory, "bin"));
-    expect(resolveWasmOptPath(execFileSync)).toBe(own);
+    expect(resolveWasmOptPath()).toBe(own);
+  });
+
+  it("the user's own also behind node_modules/.bin, and without a `which` command", () => {
+    const own = pathWith(join(directory, "bin"));
+    pathWith(join(directory, "node_modules", ".bin"));
+    process.env.PATH = `${join(directory, "node_modules", ".bin")}:${join(directory, "bin")}`;
+    expect(resolveWasmOptPath()).toBe(own);
   });
 
   it("one that an npm package put on PATH comes after the native build", () => {
     const shim = pathWith(join(directory, "node_modules", ".bin"));
-    const path = resolveWasmOptPath(execFileSync);
+    const path = resolveWasmOptPath();
     if (hasNative) expect(path).toContain(platform);
     else expect(path).toBe(shim);
   });
@@ -66,7 +72,7 @@ describe.skipIf(process.platform === "win32")("#9368 which wasm-opt runs", () =>
     mkdirSync(bin);
     symlinkSync(target, join(bin, "wasm-opt"));
     process.env.PATH = `${bin}:/usr/bin:/bin`;
-    const path = resolveWasmOptPath(execFileSync);
+    const path = resolveWasmOptPath();
     if (hasNative) expect(path).toContain(platform);
     else expect(path).toBe(join(bin, "wasm-opt"));
   });

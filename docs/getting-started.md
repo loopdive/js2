@@ -14,15 +14,15 @@ a runtime.
 You need Node.js 22 or newer to follow this guide.
 
 ```bash
-npm install -g @loopdive/js2 binaryen
+npm install -g @loopdive/js2
 js2wasm --version
 ```
 
-`js2wasm` is the command; `@loopdive/js2` is the npm package. `binaryen` is
-optional. It shrinks the output where npm does not install the
-[native optimizer](cli.md#optimization-flags): Node.js older than 24.14 and Macs
-with an Intel processor. The module in the next step goes from more than 10 kB
-to 41 bytes.
+`js2wasm` is the command; `@loopdive/js2` is the npm package. On Node.js
+older than 24.14 and on Macs with an Intel processor, npm leaves out the
+[native optimizer](cli.md#optimization-flags). There, also run
+`npm install -g binaryen`: it shrinks the module in the next step from more than
+10 kB to 41 bytes.
 
 ## 2. Compile your first module
 

@@ -24,12 +24,11 @@ import {
 } from "./binaryen-features.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
-import { nodeRequire, resolveWasmOptPath } from "./wasm-opt-path.js";
+import { getSyncNodeLoader } from "./env.js";
+import { resolveWasmOptPath } from "./wasm-opt-path.js";
 
 export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
-// Dynamic imports to avoid vite bundling node-only modules for the browser.
-// These are only used by optimizeWithSystemBinary which only runs in Node.js.
 let _nodeImports: {
   execFileSync: typeof import("node:child_process").execFileSync;
   writeFileSync: typeof import("node:fs").writeFileSync;
@@ -43,27 +42,16 @@ let _nodeImports: {
 
 const _wasmOptCompactImportsSupport = new Map<string, boolean>();
 
-// Sync fallback for Node.js environments (avoids changing the public API).
-// `require` is undefined inside ESM modules, and Vite/Rollup will refuse to
-// resolve bare `require("node:child_process")` in browser bundles. Detect a
-// Node-like runtime and use `createRequire` to materialize a CJS `require`
-// for the four built-in modules we need. #1580: the previous body silently
-// returned null in ESM contexts, which made `optimize: true` fall through to
-// the "wasm-opt not available" warning even when the binary was on PATH.
+/** The Node modules this file needs, or null in a browser. Never a static import: the playground bundles this file. */
 function getNodeImportsSync() {
   if (_nodeImports) return _nodeImports;
-  // Bail in browser-like contexts. `optimizeBinary` should only be invoked
-  // from Node code paths; the async variant handles browser playgrounds.
-  if (typeof process === "undefined" || !process.versions || !process.versions.node) {
-    return null;
-  }
+  const load = getSyncNodeLoader();
+  if (!load) return null;
   try {
-    const req = nodeRequire();
-    if (!req) return null;
-    const cp = req("node:child_process") as typeof import("node:child_process");
-    const fs = req("node:fs") as typeof import("node:fs");
-    const path = req("node:path") as typeof import("node:path");
-    const os = req("node:os") as typeof import("node:os");
+    const cp = load("node:child_process") as typeof import("node:child_process");
+    const fs = load("node:fs") as typeof import("node:fs");
+    const path = load("node:path") as typeof import("node:path");
+    const os = load("node:os") as typeof import("node:os");
     _nodeImports = {
       execFileSync: cp.execFileSync,
       writeFileSync: fs.writeFileSync,
@@ -763,7 +751,7 @@ function optimizeWithSystemBinary(
   const n = getNodeImportsSync();
   if (!n) return null; // Not in Node.js environment (browser)
 
-  const wasmOptPath = resolveWasmOptPath(n.execFileSync);
+  const wasmOptPath = resolveWasmOptPath();
   if (!wasmOptPath) return null;
 
   // Binaryen 132 added compact imports to --all-features. Capability-probe
