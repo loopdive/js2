@@ -27,7 +27,7 @@ is what the path cannot make.
 
 `heritageRefusal` (`src/ir/classes/prepared-class-refusals.ts`) takes every constructor of the realm. The exception for
 the family `function` goes; `super(…)` is the abort that #9317 describes. Acceptance: a module defines the class as Node
-does and ends by name at `new`; quality: one condition less, nothing new.
+does and ends by name at `new` (`tests/issue-7840-prepared-class-values.test.ts`); quality: one condition less, nothing new.
 
 ## Result
 

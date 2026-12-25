@@ -452,15 +452,15 @@ export default () => [major, require("./data.json").a, own].join();`,
   it("links what a created require loads that is no constant, passed on, exported or called at once (#9551)", () => {
     const root = writeTree({
       ...main(
-        `import { createRequire } from "node:module";\nimport { load as other } from "./other.mjs";
+        `import { createRequire } from "node:module";\nimport { createRequire as made, load as other } from "./other.mjs";
 let load = createRequire(import.meta.url);\nconst first = load("./a.js").a;\nload = (id) => "mine " + id;
 const held = createRequire ? createRequire(import.meta.url) : undefined;
 const call = (f, id) => f(id);\nconst passed = createRequire(import.meta.url);`,
-        `[typeof createRequire, first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
+        `[typeof createRequire, typeof made, passed.main, first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
       ),
       "a.js": "exports.a = 'a';",
       "other.mjs":
-        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('./a.js');\nexport { load };",
+        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('./a.js');\nexport { createRequire, load };",
     });
     const { graph, key } = graphOf(root, "main.mjs");
     expect(runGraphInNode(graph, key)).toBe(runInNode(join(root, "main.mjs")));

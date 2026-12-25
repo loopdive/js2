@@ -63,7 +63,10 @@ export class Aborts {
   /** `use` replaced by an abort. */
   edit({ node, isCallee, what }: UnsupportedUse): TextEdit {
     const abort = isCallee ? this.name(what) : this.call(what);
-    return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? `${node.getText()}: ${abort}` : abort);
+    const { parent } = node;
+    if (ts.isShorthandPropertyAssignment(parent)) return replacement(node, `${node.getText()}: ${abort}`);
+    const isExportedName = ts.isExportSpecifier(parent) && !parent.propertyName;
+    return replacement(node, isExportedName ? `${abort} as ${node.getText()}` : abort);
   }
 }
 

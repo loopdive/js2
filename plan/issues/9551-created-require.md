@@ -48,6 +48,11 @@ binding" (2026-12-25, 448 files). The call of `createRequire` itself reads `impo
 ## Left out
 
 - A name that is computed, or that reaches a held `require` other than as the first argument of a call of a name.
-- `require.resolve`, `.cache` and the other members: the program ends there by name.
+- The members of `require` but `main`: the program ends there by name. Of a held function only `resolve` does; the
+  others are undefined.
+- `createRequire` by other forms than `import.meta.url` and `.filename` (`new URL(…)`, a string conversion), or taken out
+  of the module by a pattern.
+- A cycle in which a CommonJS file requires an ES module whose created `require` loads that file while the module is
+  evaluated: it throws, because the CommonJS file has not linked its loader yet.
 - `createRequire` for another place. Asked for as a value (`createRequire ? … : …`, yargs-parser), it is a function that
   ends the program by name when it is called.

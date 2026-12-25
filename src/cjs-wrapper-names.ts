@@ -5,7 +5,7 @@
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
-import { identifierWritesOf, isNonReferenceName } from "./shared/binding-writes.js";
+import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
 type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
@@ -155,7 +155,8 @@ class WrapperNamesReader implements WrapperNames {
   }
 
   private readName(name: ts.Identifier): void {
-    if (name.text === "process") this.readsProcess ||= !isNonReferenceName(name) && !resolvesToSourceBinding(name);
+    if (name.text === "process")
+      this.readsProcess ||= !isNonReferenceName(name) && !isTypePosition(name) && !resolvesToSourceBinding(name);
     if (this.functions.has(name.text)) return;
     const { text } = name;
     const member = memberName(name.parent);
