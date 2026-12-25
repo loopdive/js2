@@ -58,8 +58,24 @@ whole process divided by ten, median of 3 to 6 runs, output identical:
 | Node | 30 | 30 |
 
 guest271314's benchmark, one message of 64 MiB, best of 5: eight bytes at once take WasmGC from 379 to 307 ms.
-The example cleared a buffer for all that is left of a frame before each read of 64 KiB, eight times the frame in sum. It
-keeps one of 64 KiB now: WasmGC 224 to 162 ms, linear memory 81 to 67 ms (best of 6, box otherwise idle).
+
+The example cleared a buffer for all that is left of a frame before each read of 64 KiB, eight times the frame in sum, and
+copied every run into a new write buffer. It has one buffer the size of a frame now, reads each byte to where it leaves
+from, and copies only the start of the next frame. One message of 64 MiB, two series of 5 runs against the host of main
+with one read buffer:
+
+| | time before | after | memory before | after |
+|---|---|---|---|---|
+| native | 62 / 67 ms | 70 / 70 ms | 6 MB | 4 MB |
+| linear memory | 136 / 154 ms | 128 / 133 ms | 22 MB | 20 MB |
+| WasmGC | 274 / 274 ms | 225 / 236 ms | 41 MB | 24 MB |
+
+Native is level: 62 and 84 ms before, 64 and 68 ms after, best of 30 for two copies of each binary. The same host in C
+needs 75 ms and 3 MB.
+
+The old host lost the last elements of a body two bytes above the cap: it took a read that filled its buffer for the
+end. `tests/issue-2521-native-messaging-rechunk.test.ts` covers the sizes around the cap.
+
 `process.stdin` hands out chunks of 64 KiB as node does (32 KiB before), each read without a second copy: half as many
 waits for the host, which were a third of the time of a host that reads `process.stdin`.
 
