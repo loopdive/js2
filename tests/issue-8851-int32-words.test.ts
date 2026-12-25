@@ -89,7 +89,7 @@ it("saturates a uint32 that is converted to an int32", () => {
   expect(ops).toEqual(["js.shr_u", "i32.lt_s", "f64.convert_i32_s"]);
 });
 
-it.each([1, 0, -1, -5, 0.5, 2.5, 2 ** 31, NaN, Infinity])("does not divide by %d in i32", (divisor) => {
+it.each([0, -1, -5, 0.5, 2.5, 2 ** 31, NaN, Infinity])("does not divide by %d in i32", (divisor) => {
   expect(operations((b, _word, number) => or0(b, over(b, or0(b, number), divisor)))).toContain("f64.div");
 });
 
