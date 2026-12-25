@@ -6,7 +6,19 @@ import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutra
 import { jsonStringBody } from "./json-parse-string.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
+import { ifEmpty } from "./emit-idioms.js";
 import { JSON_PARSE_ERRORS } from "./json-parse-errors.js";
+
+/** The first fields of the cursor; a pack may add its own behind them. */
+export const JSON_CURSOR_FIELD = Object.freeze({ data: 0, position: 1, end: 2 } as const);
+
+/** The correctly rounded conversions of `decimal-fast-binary64.ts`. */
+interface DecimalConversions {
+  /** `(mantissa, exponent)` to a double, or NaN where it cannot tell the rounding. */
+  readonly fast: number;
+  /** `(data, start, end)` of a validated number to its double. */
+  readonly fromSpan: number;
+}
 
 /** Only instruction operands mention this private cursor. The recursive functions share it through anyref. */
 export function createJsonParseCursorType(strDataTypeIdx: number): StructTypeDef {
@@ -36,11 +48,17 @@ export interface JsonParseBindings {
   readonly checkSimpleEscapes?: boolean;
   /** A capturing cursor wraps containers at allocation and primitives after their complete source span is known. */
   readonly finishRecord?: number;
-  /** Converts the validated half-open UTF-16 span into a binary64 value. */
-  readonly numberFromSpan?: number;
+  /** Without it a number is scaled by repeated multiplication, which may round more than once. */
+  readonly decimal?: DecimalConversions;
+  /** The canonical box of a number, which may not be a record. */
+  readonly boxNumber?: number;
   readonly flattenIdx: number;
   readonly valueFuncIdx: number;
   readonly strParseFuncIdx: number;
+  /** Reads a property name where the pack has a function for it. */
+  readonly nameFuncIdx?: number;
+  /** What the text function gives the pack's own fields of a new cursor, behind the capture. */
+  readonly cursorFields?: readonly NeutralInstr[];
   readonly throwSyntaxError: (message: string) => NeutralInstr[];
 }
 interface Definition {
@@ -61,7 +79,7 @@ const V_OBJ = 6; // externref (object/array under construction)
 const V_KEY = 7; // ref $NativeString (object key)
 const V_VAL = 8; // anyref (recursive child)
 const V_NUM = 9; // f64
-const V_MANT = 10; // f64
+const V_MANT = 10; // f64, i64 with the exact conversions
 const V_SIGN = 11; // f64
 const V_EXP = 12; // i32
 const V_EXPSIGN = 13; // i32
@@ -79,13 +97,13 @@ function valueCursor(b: JsonParseBindings) {
   ];
   const loadPos: NeutralInstr[] = [
     { op: "local.get", index: V_PS },
-    { op: "record.get", type: jsonPTypeIdx, field: 1 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
     { op: "local.set", index: V_POS },
   ];
   const storePos: NeutralInstr[] = [
     { op: "local.get", index: V_PS },
     { op: "local.get", index: V_POS },
-    { op: "record.set", type: jsonPTypeIdx, field: 1 },
+    { op: "record.set", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
   ];
   const loadC: NeutralInstr[] = [
     { op: "local.get", index: V_DATA },
@@ -199,7 +217,9 @@ function valueCursor(b: JsonParseBindings) {
         ];
   const boxF64AnyFromLocal = (local: number): NeutralInstr[] => [
     { op: "local.get", index: local },
-    { op: "record.new", type: boxNumTypeIdx },
+    ...(b.boxNumber === undefined
+      ? [{ op: "record.new" as const, type: boxNumTypeIdx }]
+      : [{ op: "call" as const, funcIdx: b.boxNumber }, { op: "value.to_object" as const }]),
   ];
 
   // (#2721) JSON number-grammar guards (§25.5.1 / JSON.org `number`). Host
@@ -493,10 +513,80 @@ function scaleLegacyNumber(): NeutralInstr[] {
   ];
 }
 
+/** So many digits always make a 64-bit integer. */
+const EXACT_DIGITS = 19;
+
+/** (#9239) The correctly rounded number into V_NUM: `fast` where its digits are few, and where that cannot tell `fromSpan`. */
+function scaleRoundedNumber({ fast, fromSpan }: DecimalConversions): NeutralInstr[] {
+  return [
+    { op: "f64.const", value: NaN },
+    { op: "local.set", index: V_NUM },
+    // An exponent may be too large for the count of it. A text with a decimal point has one digit less.
+    { op: "local.get", index: V_EXPSIGN },
+    { op: "i32.eqz" },
+    { op: "local.get", index: V_POS },
+    { op: "local.get", index: V_START },
+    { op: "i32.sub" },
+    { op: "local.get", index: V_EXP },
+    { op: "i32.const", value: 31 },
+    { op: "i32.shr_s" },
+    { op: "i32.add" },
+    { op: "i32.const", value: EXACT_DIGITS },
+    { op: "i32.le_s" },
+    { op: "i32.and" },
+    ifEmpty<NeutralInstr>([
+      { op: "local.get", index: V_MANT },
+      { op: "local.get", index: V_EXP },
+      { op: "call", funcIdx: fast },
+      { op: "local.get", index: V_SIGN },
+      { op: "f64.mul" },
+      { op: "local.set", index: V_NUM },
+    ]),
+    { op: "local.get", index: V_NUM },
+    { op: "local.get", index: V_NUM },
+    { op: "f64.ne" },
+    ifEmpty<NeutralInstr>([
+      { op: "local.get", index: V_DATA },
+      { op: "local.get", index: V_START },
+      { op: "local.get", index: V_POS },
+      { op: "call", funcIdx: fromSpan },
+      { op: "local.set", index: V_NUM },
+    ]),
+  ];
+}
+
+/** The digits' value: an integer for the exact conversions, a double for {@link scaleLegacyNumber}. */
+function mantissa(b: JsonParseBindings): { zero: NeutralInstr; appendDigit: NeutralInstr[] } {
+  const digit: NeutralInstr[] = [{ op: "local.get", index: V_C }, { op: "i32.const", value: 48 }, { op: "i32.sub" }];
+  const append = (times: NeutralInstr[], plus: NeutralInstr[]): NeutralInstr[] => [
+    { op: "local.get", index: V_MANT },
+    ...times,
+    ...digit,
+    ...plus,
+    { op: "local.set", index: V_MANT },
+  ];
+  return b.decimal
+    ? {
+        zero: { op: "i64.const", value: 0n },
+        appendDigit: append(
+          [{ op: "i64.const", value: 10n }, { op: "i64.mul" }],
+          [{ op: "i64.extend_i32_u" }, { op: "i64.add" }],
+        ),
+      }
+    : {
+        zero: { op: "f64.const", value: 0 },
+        appendDigit: append(
+          [{ op: "f64.const", value: 10 }, { op: "f64.mul" }],
+          [{ op: "f64.convert_i32_s" }, { op: "f64.add" }],
+        ),
+      };
+}
+
 function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): NeutralInstr[] {
   const { loadC, cEqV, integerStartGuard, digitRequiredGuard } = cursor;
+  const { zero, appendDigit } = mantissa(b);
   return [
-    ...(b.numberFromSpan === undefined
+    ...(b.decimal === undefined
       ? []
       : [
           { op: "local.get" as const, index: V_POS },
@@ -504,7 +594,7 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
         ]),
     { op: "f64.const", value: 1 },
     { op: "local.set", index: V_SIGN },
-    { op: "f64.const", value: 0 },
+    zero,
     { op: "local.set", index: V_MANT },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: V_EXP },
@@ -546,15 +636,7 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
             { op: "i32.const", value: 57 },
             { op: "i32.gt_s" },
             { op: "br_if", depth: 1 },
-            { op: "local.get", index: V_MANT },
-            { op: "f64.const", value: 10 },
-            { op: "f64.mul" },
-            { op: "local.get", index: V_C },
-            { op: "i32.const", value: 48 },
-            { op: "i32.sub" },
-            { op: "f64.convert_i32_s" },
-            { op: "f64.add" },
-            { op: "local.set", index: V_MANT },
+            ...appendDigit,
             { op: "local.get", index: V_POS },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
@@ -605,15 +687,7 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                     { op: "i32.const", value: 57 },
                     { op: "i32.gt_s" },
                     { op: "br_if", depth: 1 },
-                    { op: "local.get", index: V_MANT },
-                    { op: "f64.const", value: 10 },
-                    { op: "f64.mul" },
-                    { op: "local.get", index: V_C },
-                    { op: "i32.const", value: 48 },
-                    { op: "i32.sub" },
-                    { op: "f64.convert_i32_s" },
-                    { op: "f64.add" },
-                    { op: "local.set", index: V_MANT },
+                    ...appendDigit,
                     { op: "local.get", index: V_EXP },
                     { op: "i32.const", value: 1 },
                     { op: "i32.sub" },
@@ -632,20 +706,12 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
       ],
     },
     ...numberExponent(b, cursor),
-    ...(b.numberFromSpan === undefined
-      ? scaleLegacyNumber()
-      : [
-          { op: "local.get" as const, index: V_DATA },
-          { op: "local.get" as const, index: V_START },
-          { op: "local.get" as const, index: V_POS },
-          { op: "call" as const, funcIdx: b.numberFromSpan },
-          { op: "local.set" as const, index: V_NUM },
-        ]),
+    ...(b.decimal ? scaleRoundedNumber(b.decimal) : scaleLegacyNumber()),
   ];
 }
 
 function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): NeutralInstr[] {
-  const { createObject, defineOwnProperty, valueFuncIdx, strParseFuncIdx, throwSyntaxError } = b;
+  const { createObject, defineOwnProperty, valueFuncIdx, strParseFuncIdx, nameFuncIdx, throwSyntaxError } = b;
   const { loadPos, storePos, loadC, cEqV, skipWsV, expectChar } = cursor;
   return [
     { op: "local.get", index: V_POS },
@@ -692,7 +758,7 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                 ...storePos,
                 // key = __json_parse_str(p)
                 { op: "local.get", index: V_P },
-                { op: "call", funcIdx: strParseFuncIdx },
+                { op: "call", funcIdx: nameFuncIdx ?? strParseFuncIdx },
                 { op: "local.set", index: V_KEY },
                 ...loadPos,
                 ...skipWsV,
@@ -883,11 +949,11 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
   const valueBody: NeutralInstr[] = [
     ...castP,
     { op: "local.get", index: V_PS },
-    { op: "record.get", type: jsonPTypeIdx, field: 0 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.data },
     { op: "local.set", index: V_DATA },
     ...loadPos,
     { op: "local.get", index: V_PS },
-    { op: "record.get", type: jsonPTypeIdx, field: 2 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.end },
     { op: "local.set", index: V_END },
     ...skipWsV,
     { op: "local.get", index: V_POS },
@@ -990,7 +1056,7 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
           { op: "local.get", index: V_DATA },
           { op: "local.get", index: V_START },
           { op: "local.get", index: V_PS },
-          { op: "record.get", type: b.jsonPTypeIdx, field: 1 },
+          { op: "record.get", type: b.jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
           { op: "call", funcIdx: b.finishRecord },
         ],
         else: [{ op: "local.get", index: V_VAL }],
@@ -1027,6 +1093,7 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
     { op: "record.get", type: strTypeIdx, field: 0 }, // len
     { op: "i32.add" },
     ...(b.finishRecord === undefined ? [] : [{ op: "local.get" as const, index: 1 }]),
+    ...(b.cursorFields ?? []),
     { op: "record.new", type: jsonPTypeIdx },
     { op: "local.set", index: T_P },
     // result = __json_parse_value(p)  — pass as anyref
@@ -1035,13 +1102,13 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
     { op: "local.set", index: T_RESULT },
     // trailing ws + EOF
     { op: "local.get", index: T_P },
-    { op: "record.get", type: jsonPTypeIdx, field: 0 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.data },
     { op: "local.set", index: T_DATA },
     { op: "local.get", index: T_P },
-    { op: "record.get", type: jsonPTypeIdx, field: 1 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.position },
     { op: "local.set", index: T_POS },
     { op: "local.get", index: T_P },
-    { op: "record.get", type: jsonPTypeIdx, field: 2 },
+    { op: "record.get", type: jsonPTypeIdx, field: JSON_CURSOR_FIELD.end },
     { op: "local.set", index: T_END },
     {
       op: "block",
@@ -1121,12 +1188,12 @@ export function buildJsonParseBodies(b: JsonParseBindings): {
         strRefNative, // V_KEY
         anyref, // V_VAL
         f64, // V_NUM
-        f64, // V_MANT
+        b.decimal ? { kind: "i64" } : f64, // V_MANT
         f64, // V_SIGN
         i32, // V_EXP
         i32, // V_EXPSIGN
         i32, // V_EXPMAG
-        ...(b.indexedAppend || b.numberFromSpan !== undefined ? [i32, i32] : []),
+        ...(b.indexedAppend || b.decimal !== undefined ? [i32, i32] : []),
       ]),
     },
     string: {

@@ -204,7 +204,7 @@ export function scriptVarProperties({
     for (const source of startup) visit(source);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
     // Script may declare the name; one in a function only there, where a read is refused (`resolvesImplicit`).
-    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some(isOutsideFunctions);
+    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some((callee) => runsAtTopOf(script, callee));
     if (scriptEval) implicit.clear();
     for (const source of sources)
       if (!startup.includes(source) && (scriptReceiverWrites || mayUseGlobalObject(source.text))) visit(source);
@@ -353,7 +353,9 @@ export function scriptVarProperties({
   };
 }
 
-const isOutsideFunctions = (node: ts.Node): boolean =>
+/** Whether `node` runs in the activation of `script` itself, in no function or class of it. */
+const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
+  node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
 
 const isInWithBody = (node: ts.Node): boolean =>
