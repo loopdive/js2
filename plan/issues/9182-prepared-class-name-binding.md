@@ -34,11 +34,12 @@ Two uses of a class's name were refused at select (#7842): a read that the defin
   first, so any other class compiles as before.
 - A declaration the program writes gets a mutable home that may hold any value (`declarationValues`), as a rewritten
   function's does.
+- `source-member-owners.ts`: a written class declaration's name is no proof of what it holds.
 - `prepared-class-refusals.ts`: `bindingReads` and `unitsOnly` become the one predicate `isClassValue`; its list of reads
   had no user left.
 
 Still refused by name (#7842): a class declaration that reads its own name and is written, since both names share one
-home, and a class expression whose own decorator names it.
+home, and a class whose own decorator names it, which reads the binding around the class instead.
 
 Acceptance criteria: the four files pass; answers equal node's; a program without such names compiles to the same bytes.
 

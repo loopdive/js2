@@ -57,10 +57,22 @@ export function bindUninitialized(
   return binding;
 }
 
-/** InitializeBinding: the first value of a cell binding, for the closures that captured it too. */
-export function initializeCell({ value, entry }: CellBinding, first: IrValueId, builder: IrFunctionBuilder): void {
-  builder.emitRefCellSet(value, first);
-  if (entry?.initialized !== undefined) builder.emitRefCellSet(entry.initialized, flag(1, builder));
+/**
+ * InitializeBinding of the cell binding `name`, for the closures that captured it too. The code that follows does not
+ * ask for its initialization, unless it `mayRunFirst`.
+ */
+export function initializeCell(
+  name: string,
+  binding: CellBinding,
+  first: IrValueId,
+  { builder, scope }: Pick<CaptureCellContext, "builder" | "scope">,
+  mayRunFirst = false,
+): void {
+  builder.emitRefCellSet(binding.value, first);
+  const { initialized, ...entry } = binding.entry ?? {};
+  if (initialized === undefined) return;
+  builder.emitRefCellSet(initialized, flag(1, builder));
+  if (!mayRunFirst) scope.set(name, { ...binding, entry });
 }
 
 /** Bind the cell that says whether `name`'s binding in `scope`, a cell of an enclosing function, is initialized. */
@@ -77,11 +89,9 @@ export function initializeEntryLexical(
   const { name } = declaration as LexicalDeclaration;
   const binding = cx.scope.get(name.text);
   if (!binding || !isCell(binding) || binding.entry?.declaration !== declaration) return false;
-  initializeCell(binding, value(), cx.builder);
-  if (binding.entry.initialized === undefined) return true;
   // The rest of a Block runs after the declaration; another clause of a switch may not.
-  if (!ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!))
-    cx.scope.set(name.text, { ...binding, entry: { declaration } });
+  const mayRunFirst = ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!);
+  initializeCell(name.text, binding, value(), cx, mayRunFirst);
   return true;
 }
 

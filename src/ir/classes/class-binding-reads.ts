@@ -19,6 +19,7 @@ import {
   isErasedField,
   isTopLevelClass,
 } from "../../shared/class-syntax.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { partOf } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -57,6 +58,10 @@ export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclar
   return name ? symbolReads(checker, checker.getSymbolAtLocation(name), node.getSourceFile(), name) : [];
 }
 
+/** The reads of a class's name inside the class. */
+export const innerNameReads = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ts.Identifier[] =>
+  node.name ? symbolReads(checker, checker.getSymbolAtLocation(node.name), node, node.name) : [];
+
 /**
  * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
  * only once the class exists) except (#8159) one in a computed key, (#8167) the heritage or (#9161) a decorator, which
@@ -64,8 +69,8 @@ export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclar
  * later statement of the script and not inside a function declaration, which hoisting may call earlier.
  */
 export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
-  if (ts.findAncestor(read, (ancestor) => ancestor === definition))
-    return !classDefinitionParts(definition).some((part) => ts.findAncestor(read, (ancestor) => ancestor === part));
+  if (isDescendantOf(read, definition))
+    return !classDefinitionParts(definition).some((part) => isDescendantOf(read, part));
   const hoisted = ts.findAncestor(
     read,
     (ancestor) => ancestor === definition.parent || ts.isFunctionDeclaration(ancestor),
@@ -78,10 +83,7 @@ export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDecl
  * evaluates, or any code in a class with a decorator, which may call the elements it is given.
  */
 export const namesItselfEarly = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean =>
-  node.name !== undefined &&
-  symbolReads(checker, checker.getSymbolAtLocation(node.name), node, node.name).some(
-    (read) => hasDecorators(node) || !readsAfterDefinition(read, node),
-  );
+  innerNameReads(checker, node).some((read) => hasDecorators(node) || !readsAfterDefinition(read, node));
 
 /**
  * Whether `read` reads the name of a top-level class from inside the class, once its definition evaluated the heritage
@@ -91,7 +93,7 @@ export const namesItselfEarly = (checker: ts.TypeChecker, node: ts.ClassLikeDecl
 export function readsInnerClassName(checker: ts.TypeChecker, read: ts.Identifier, declaration: ts.Node): boolean {
   return (
     isTopLevelClass(declaration) &&
-    ts.findAncestor(read, (ancestor) => ancestor === declaration) !== undefined &&
+    isDescendantOf(read, declaration) &&
     readsAfterDefinition(read, declaration) &&
     !((identifierValueSymbol(checker, read)?.flags ?? 0) & ts.SymbolFlags.Alias)
   );

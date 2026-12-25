@@ -18,6 +18,7 @@
  */
 import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
@@ -37,7 +38,7 @@ import {
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
-import { declaredClassReads, exportsClass, symbolReads } from "./class-binding-reads.js";
+import { declaredClassReads, exportsClass, innerNameReads } from "./class-binding-reads.js";
 import { type DynamicImports, importingParts } from "../modules/dynamic-imports.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import {
@@ -137,15 +138,13 @@ function classRefusal(
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
-  const inner = node.name
-    ? symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name)
-    : [];
+  const inner = innerNameReads(program.checker, node);
   // The class's own name (§15.7.14 step 3) shares the declaration's one home, so a write would show inside too.
   if (inner.length > 0 && ts.isClassDeclaration(node) && preparedBindingRewritten(program.checker, node.name!))
     return unsupported("reads its name, whose binding the program writes (#7842)");
   if (topLevel && inner.some(isInDecoratorCode) && runsInitializer(node, "static"))
     return unsupported("is read by code of its decorators, which its static elements may run (#7842)");
-  if (ts.isClassExpression(node) && inner.some((read) => decoratorsOf(node).some((each) => contains(each, read))))
+  if (inner.some((read) => decoratorsOf(node).some((each) => isDescendantOf(read, each))))
     return unsupported("is named by its own decorator, which runs outside the scope of the name (#7842)");
   return exported && exportLeavesProgram(node, program.carrierExports) && !exportsCarriers(node, program.carrierExports)
     ? {
@@ -168,16 +167,13 @@ const isClassValue = ({ checker, identity }: ClassValueProgram, node: ts.ClassLi
   hasDecorators(node);
 
 /**
- * (#9161) Whether `read`, of a class's name in the class, stands in a function of a decorator. It reads the inner
+ * (#9161) Whether `read`, of a class's name in the class, stands in a function of an element's decorator. It reads the inner
  * binding, which is initialized before the static elements; a top-level class's only home still tests its TDZ then.
  */
 const isInDecoratorCode = (read: ts.Node): boolean => {
   const code = ts.findAncestor(read, (each) => ts.isFunctionLike(each) || ts.isDecorator(each));
   return code !== undefined && ts.isFunctionLike(code) && ts.findAncestor(code, ts.isDecorator) !== undefined;
 };
-
-const contains = (outer: ts.Node, node: ts.Node): boolean =>
-  ts.findAncestor(node, (each) => each === outer) !== undefined;
 
 /** A member the value path does not define yet; a TypeScript signature, index signature or erased field defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {

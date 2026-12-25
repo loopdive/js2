@@ -22,6 +22,7 @@
  * invariant (a host `eval` runs there), so {@link scriptVarWrites}, which its certifiers share, still declines under
  * `with` / direct `eval`.
  */
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import {
   hasDynamicScope,
@@ -259,10 +260,6 @@ function isHoistedFunction(node: ts.Node): node is ts.FunctionDeclaration {
   let statement: ts.Node = node;
   while (ts.isLabeledStatement(statement.parent)) statement = statement.parent;
   return ts.isSourceFile(statement.parent);
-}
-
-function isDescendantOf(node: ts.Node, ancestor: ts.Node): boolean {
-  return ts.findAncestor(node, (current) => current === ancestor) !== undefined;
 }
 
 function isPlainAssignment(expression: ts.BinaryExpression): boolean {

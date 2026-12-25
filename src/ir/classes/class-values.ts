@@ -222,10 +222,7 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
 function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
   const { text: className } = node.name!;
   const binding = bindUninitialized(className, namesItselfEarly(cx.checker!, node), cx);
-  return defineClass(cx, node, name, (value) => {
-    initializeCell(binding, value, cx.builder);
-    cx.bindLocal(className, binding.value);
-  });
+  return defineClass(cx, node, name, (value) => initializeCell(className, binding, value, cx));
 }
 
 /**

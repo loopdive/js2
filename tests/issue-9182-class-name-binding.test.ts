@@ -36,6 +36,8 @@ describe("#9182 — the binding of a class's name", { timeout: 240_000 }, () => 
       var D = class D2 { m(){ return D2; } }; var d = new D(); D = 1; log.push(typeof d.m(), D);
       function f(){ class E { m(){ return 4; } } var e = new E(); E = function(){ this.z = 1; }; log.push(e.m(), new E().z); }
       f(); function mk(){ return new G(); } class G { constructor(){ this.q = 1; } } log.push(mk().q); G = function(){ this.q = 2; }; log.push(mk().q, G.length);
+      class I { toString() { return "own"; } } I = function () {}; log.push(new I().toString());
+      class J { static toString() { return "own"; } } J = {}; log.push(J.toString());
       class H { static s(){ return 1; } } H = { s(){ return 2; } }; log.push(H.s());
       var out=log.join(" | ");`,
       true,
@@ -64,6 +66,7 @@ describe("#9182 — the binding of a class's name", { timeout: 240_000 }, () => 
 
   it.each([
     ["a class that reads its written name", "class C { m() { return C; } } C = 1;", "whose binding the program writes"],
+    ["a class its own decorator names", "@(() => () => C) class C {}", "named by its own decorator"],
     ["a class expression its own decorator names", "var D = @(() => C) class C {};", "named by its own decorator"],
   ])("refuses %s by name", async (_label, source, named) => {
     const result = await compile(source, options, undefined, "refuse");
