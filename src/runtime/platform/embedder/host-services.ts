@@ -22,7 +22,7 @@ import {
   SEND_UNITS,
 } from "../../../shared/contracts/text-copy-abi.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { ifEmpty, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import {
@@ -200,15 +200,20 @@ function paramsOf({ functions, types }: Module, at: number): readonly ValType[] 
   return type.params;
 }
 
-/** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
-export function withHostServices<M extends Module>(program: M): M {
-  const asked = SERVICES.flatMap((service) => {
+interface AskedService extends Omit<Service, "hosts"> {
+  /** Where the program's function for it is. */
+  readonly at: number;
+  readonly hosts: readonly Host[];
+}
+
+const askedOf = (program: Module): AskedService[] =>
+  SERVICES.flatMap((service) => {
     const at = askedPosition(program, service.contract);
     return at === undefined ? [] : [{ ...service, at, hosts: service.hosts(paramsOf(program, at)) }];
   });
-  if (asked.length === 0) return program;
-  const module = openModule(program);
-  const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
+
+/** Imports `hosts` into the open `module`. */
+function importHosts(module: Module, hosts: readonly Host[]): void {
   const imports = importHostFunctions(module, hosts);
   module.platformCapabilityImportProvenance = new Map(
     imports.flatMap((entry, index) => {
@@ -216,11 +221,80 @@ export function withHostServices<M extends Module>(program: M): M {
       return provenance ? [[entry, provenance] as const] : [];
     }),
   );
+}
+
+/** Imports `hosts` into the open `module`, and lets the services `asked` of it call them. */
+function serve(module: Module, asked: readonly AskedService[], hosts: readonly Host[]): void {
+  importHosts(module, hosts);
   for (const { at, hosts: own, code } of asked) {
     const indices = own.map((host) => hosts.indexOf(host));
     replaceBody(module, at, code(indices, module));
   }
+}
+
+/** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
+export function withHostServices<M extends Module>(program: M): M {
+  const asked = askedOf(program);
+  if (asked.length === 0) return program;
+  const module = openModule(program);
+  const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
+  serve(module, asked, hosts);
   if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK));
+  return module;
+}
+
+/**
+ * (#9595) What a compiled library asks for. It is finished before its programs are known, so its first functions stand for
+ * these: a program that needs the first of them imports those in their place, and no other index moves.
+ */
+const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE];
+export const HOST_SLOTS = LIBRARY_HOSTS.length;
+
+/** Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices. */
+function fillSlots(module: Module, first: number): void {
+  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
+    if (desc.kind !== "func") throw new Error("host services: a slot is a function");
+    const { results } = module.types[desc.typeIdx] as FuncTypeDef;
+    const body: Instr[] = results.map(() => ({ op: "f64.const", value: 0 }));
+    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
+  });
+  module.functions.unshift(...slots);
+  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
+}
+
+export interface LibraryWithSlots<M> {
+  readonly module: M;
+  /**
+   * By the position of a function in the library: how many of its slots a program that reaches it needs. More than
+   * {@link HOST_SLOTS}: the library cannot carry that program.
+   */
+  readonly asks: readonly (readonly [position: number, slots: number])[];
+}
+
+/** The finished `library` behind its {@link HOST_SLOTS}; its instructions belong to the new module afterwards. */
+export function withHostSlots<M extends Module>(library: M): LibraryWithSlots<M> {
+  const asked = askedOf(library);
+  const slotOf = (host: Host): number => (LIBRARY_HOSTS.includes(host) ? LIBRARY_HOSTS.indexOf(host) : HOST_SLOTS);
+  // Every program rests at its end, which the host has to hear of only where it has read the time to wait for one.
+  const asks = asked.flatMap(({ contract, at, hosts }) =>
+    contract === AGENT_REST
+      ? []
+      : [[at, 1 + Math.max(...hosts.map(slotOf), contract === AGENT_NOW ? slotOf(WAKE) : 0)] as const],
+  );
+  const module = openModule(library);
+  const served = asked.filter(({ hosts }) => hosts.every((host) => LIBRARY_HOSTS.includes(host)));
+  serve(module, served, LIBRARY_HOSTS);
+  fillSlots(module, 0);
+  return { module, asks };
+}
+
+/** `program`, which is on a library with slots, with its first `count` hosts; its instructions belong to the new module. */
+export function onHostSlots<M extends Module>(program: M, count: number): M {
+  const module = openModule(program);
+  importHosts(module, LIBRARY_HOSTS);
+  fillSlots(module, count);
+  const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
+  if (count > now) startClock(module, now);
   return module;
 }
 

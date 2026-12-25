@@ -32,9 +32,26 @@ describe("the sections of a module", () => {
 
   it("leaves out the bodies of the functions that are not kept, and moves no index (#9366)", () => {
     const library = module(types, [3, 3, 2, 0, 0], [10, 11, 2, 4, 0, 0x10, 0, 0x0b, 4, 0, 0x10, 1, 0x0b]);
-    const joined = appendModule(library, module(functions, code(1)), new Set([1]));
+    const joined = appendModule(library, module(functions, code(1)), { kept: new Set([1]), imported: 0 });
     expect(new WebAssembly.Module(joined as BufferSource)).toBeDefined();
     expect([...joined.subarray(-15)]).toEqual([3, 3, 0, 0, 0x0b, 4, 0, 0x10, 1, 0x0b, 4, 0, 0x10, 1, 0x0b]);
+  });
+
+  it("puts the program's import in the place of the library's first function (#9595)", () => {
+    const imported = [2, 7, 1, 1, 0x65, 1, 0x66, 0, 0];
+    const joined = appendModule(
+      module(types, [3, 3, 2, 0, 0], [10, 9, 2, 2, 0, 0x0b, 4, 0, 0x10, 0, 0x0b]),
+      module(imported, functions, code(1)),
+      { imported: 1 },
+    );
+    expect(new WebAssembly.Module(joined as BufferSource)).toBeDefined();
+    expect([...joined]).toEqual([
+      ...HEADER,
+      ...types,
+      ...imported,
+      ...[3, 3, 2, 0, 0],
+      ...[10, 11, 2, 4, 0, 0x10, 0, 0x0b, 4, 0, 0x10, 1, 0x0b],
+    ]);
   });
 
   it("refuses a library with a section that does not join", () => {

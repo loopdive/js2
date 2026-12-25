@@ -51,7 +51,7 @@ export function compilePython(source: string, { backend, fileName = "main.py" }:
   const profile = resolveCompileTargetProfile({
     target: backend === "linear" ? "linear" : "standalone",
   });
-  return emitBinary(lowerPreparedProgram(module, profile, {}, false, false).module);
+  return emitBinary(lowerPreparedProgram(module, profile, {}, false, undefined).module);
 }
 
 export interface PythonRun {

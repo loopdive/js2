@@ -344,7 +344,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const { result, warnings: libraryWarnings } = await compileOnConsole(ast, compileWith);
+  // A library has no memory to share with a WASI host.
+  const { result, warnings: libraryWarnings } = isCommand
+    ? { result: await compileWith({}), warnings: [] }
+    : await compileOnConsole(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),

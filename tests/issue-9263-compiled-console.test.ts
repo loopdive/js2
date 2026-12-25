@@ -6,14 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { format, promisify } from "node:util";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
 import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
-import { compile } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { compiledLibrary, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
-import { printedBy } from "./helpers/prepared-stdout.js";
+import { printedBy, stdoutOf } from "./helpers/prepared-stdout.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { runWasiCommand } from "./helpers/wasi-command.js";
 
 const checksItself = preparedValidationEnabled();
 beforeEach(() => setPreparedValidation(false));
@@ -38,9 +40,20 @@ function inNode(source: string): string {
 /** The library alone is over 2 MB, and a program that carries only what it uses is far from that. */
 const isOnLibrary = ({ binary }: { binary: Uint8Array }) => binary.length > 1_000_000;
 
+const importsOf = ({ binary }: { binary: Uint8Array }) =>
+  WebAssembly.Module.imports(new WebAssembly.Module(binary as BufferSource)).map(({ name }) => name);
+
+async function instanceOf(result: CompileResult): Promise<WebAssembly.Instance> {
+  const imports = buildCompiledImports(result, { dateNow: Date.now });
+  const module = new WebAssembly.Module(result.binary as BufferSource);
+  const instance = await WebAssembly.instantiate(module, imports as unknown as WebAssembly.Imports);
+  imports.setInstance!(instance);
+  return instance;
+}
+
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(WHOLE_CONSOLE, "mjs");
+  compiled = await storedLibrary(WHOLE_CONSOLE, "mjs", { asksHost: true });
 }, 300_000);
 
 describe("a program that prints objects", { timeout: 240_000 }, () => {
@@ -93,6 +106,33 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(result.errors.filter(({ message }) => message.includes("compiled console library"))).toHaveLength(1);
   });
 
+  // (#9595) The time stood still at 1970 on a library, which could not ask for it.
+  it.each([
+    [`console.log([1, { a: 2 }]);`, []],
+    [`console.log([Date.now() > 1.7e12, new Date().getFullYear() > 2025]);`, ["__date_now"]],
+    [`console.log([new Date(...[]) > 1.7e12, [1].map(Date.now)[0] > 1.7e12]);`, ["__date_now"]],
+    [`const now = ["n", "ow"].join(""); console.log([Date[now]() > 1.7e12]);`, undefined],
+    [`const made = new Date(5); console.log([new made.constructor() > 1.7e12]);`, ["__date_now"]],
+  ] as const)("asks its host for the time where it needs it: %s", async (source, imports) => {
+    const result = await build(source);
+    expect(isOnLibrary(result)).toBe(true);
+    if (imports) expect(importsOf(result)).toEqual(imports);
+    const { exports } = await instanceOf(result);
+    expect(stdoutOf(exports)).toBe(inNode(source));
+  });
+
+  it("returns to its host, which wakes it when a wait is over", async () => {
+    const result = await build(`
+      let answer = "waiting";
+      Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20).value.then((text) => { answer = text; });
+      console.log([answer]);
+      export const read = () => answer;`);
+    expect(isOnLibrary(result)).toBe(true);
+    const { read } = wrapCompiledExports(result, await instanceOf(result)) as { read: () => string };
+    expect(read()).toBe("waiting");
+    await vi.waitFor(() => expect(read()).toBe("timed-out"), 5_000);
+  });
+
   it("asks for no library where only primitive values are printed", async () => {
     useLibraryStore({ read: () => expect.unreachable("a question"), write: () => {} });
     expect(printedBy((await build(`console.log("n", 1);`)).binary)).toBe("n 1\n");
@@ -116,6 +156,13 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     const binary = readFileSync(join(directory, "program.wasm"));
     expect(isOnLibrary({ binary })).toBe(true);
     expect(printedBy(binary)).toBe("{ a: [ 1 ] }\n");
+  });
+
+  it("does not serve a WASI command, whose host has its own memory", async () => {
+    useLibraryStore({ read: () => expect.unreachable("a question"), write: () => {} });
+    const source = `console.log([1, new Date().getFullYear() > 2025]);`;
+    const run = await runWasiCommand(source, { compile: { fileName: "input.js" } });
+    expect(Object.values(run)).toContain("[ 1, true ]\n");
   });
 
   it("compiles a library once, and again where its file is damaged", async () => {

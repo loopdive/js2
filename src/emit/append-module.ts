@@ -5,7 +5,7 @@
 
 import { WasmEncoder } from "./encoder.js";
 import { SECTION } from "./opcodes.js";
-import { joinVectors, MODULE_HEADER_LENGTH, readSections, readU32 } from "./wasm-sections.js";
+import { joinVectors, MODULE_HEADER_LENGTH, readSections, readU32, type WasmSection } from "./wasm-sections.js";
 
 /** The order of the sections in a module, which is not the order of their ids. */
 const SECTION_ORDER = [
@@ -54,16 +54,39 @@ function withBodiesOf(code: Uint8Array, kept: ReadonlySet<number>): Uint8Array {
   return enc.finish();
 }
 
-/**
- * `rest` holds what comes after the entries of `library` (`emitBinary` with a start). It uses the functions `kept` of
- * the library, or may use each of them.
- */
-export function appendModule(library: Uint8Array, rest: Uint8Array, kept?: ReadonlySet<number>): Uint8Array {
+/** The vector `content` without its first `count` entries, each of which ends where `endOf` says. */
+function withoutFirst(content: Uint8Array, count: number, endOf: (at: number) => number): Uint8Array {
+  const enc = new WasmEncoder();
+  const { value, next } = readU32(content, 0, "vector");
+  let at = next;
+  for (let index = 0; index < count; index++) at = endOf(at);
+  enc.u32(value - count);
+  enc.bytes(content.subarray(at));
+  return enc.finish();
+}
+
+interface LibraryUse {
+  /** The functions of the library that the rest uses; without them, it may use each. */
+  readonly kept?: ReadonlySet<number>;
+  /** How many of the library's first functions the rest imports instead. */
+  readonly imported: number;
+}
+
+function usedPart({ id, content }: WasmSection, { kept, imported }: LibraryUse): Uint8Array {
+  if (id === SECTION.function) return withoutFirst(content, imported, (at) => readU32(content, at, "type").next);
+  if (id !== SECTION.code) return content;
+  const code = kept ? withBodiesOf(content, kept) : content;
+  return withoutFirst(code, imported, (at) => {
+    const size = readU32(code, at, "function body");
+    return size.next + size.value;
+  });
+}
+
+/** `rest` holds what comes after the entries of `library` (`emitBinary` with a start). */
+export function appendModule(library: Uint8Array, rest: Uint8Array, use: LibraryUse = { imported: 0 }): Uint8Array {
   const held = readSections(library, "the library")
     .filter(({ id }) => id !== SECTION.custom)
-    .map((section) =>
-      kept && section.id === SECTION.code ? { ...section, content: withBodiesOf(section.content, kept) } : section,
-    );
+    .map((section) => ({ ...section, content: usedPart(section, use) }));
   const added = readSections(rest, "the program");
   const foreign = held.find(({ id }) => !LIBRARY_SECTIONS.has(id));
   if (foreign) throw new Error(`a library with a section ${foreign.id} cannot carry a program`);

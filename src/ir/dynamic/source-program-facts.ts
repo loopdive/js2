@@ -176,7 +176,8 @@ export function programFacts({
   );
   if (wholeRuntime)
     return {
-      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS },
+      // (#9595) The library holds promises that wait, so the host of each program on it is asked to wake that.
+      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS, ...(lane.yieldsToHost ? { yieldsToHost: true } : {}) },
       costs: WHOLE_RUNTIME_COSTS,
       absent: { ...absent, ambientThisMayBeGlobal: true },
     };

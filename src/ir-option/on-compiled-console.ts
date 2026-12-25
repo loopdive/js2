@@ -23,12 +23,14 @@ export async function compileOnConsole(
     const compiled = mayPrintObjects(sourceFiles, checker) && (await compiledLibrary(WHOLE_CONSOLE));
     if (compiled) {
       // The library itself prints what it finds under a key and calls none of it, so only the program's keys count.
-      const library = { ...compiled, onlyReached: !namesBuiltinsAtRunTime(sourceFiles, checker) };
+      const onlyReached = !namesBuiltinsAtRunTime(sourceFiles, checker);
+      const library = { ...compiled, onlyReached, keepsNoTime: true };
       const result = await compileWith({
         realmLibraries: [{ library: CONSOLE_LIBRARY, kind: "compiled", load: () => library }],
         emitWat: false, // The library is finished Wasm, so the module has no text form.
       });
       if (result.success) return { result, warnings };
+      throw new Error(result.errors[0]?.message);
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

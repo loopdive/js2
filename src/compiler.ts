@@ -56,7 +56,7 @@ import {
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
   preparedPipelineArtifacts,
   preparedPresentationRequest,
@@ -1214,7 +1214,8 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   const prepared = preparedPipelineRequest(input, undefined);
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
-  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+  if (result.kind !== "library") return result;
+  return { kind: "library" as const, library: presentLibrary(result, input.options.hostServices === true) };
 }
 
 /**
@@ -1346,15 +1347,14 @@ function finalizePipelineModule(
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let encodingModule = mod;
   let startedWhileCompiling = false;
+  let emitOnLibrary: (() => Uint8Array) | undefined;
   try {
     if (input.preparedStartup)
-      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
-        mod,
-        targetProfile,
-        options,
-        relocatableObject,
-        library !== undefined,
-      ));
+      ({
+        module: encodingModule,
+        started: startedWhileCompiling,
+        emitOnLibrary,
+      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library));
   } catch (e) {
     return emitFailed(e);
   }
@@ -1407,8 +1407,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (library) {
-      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    if (emitOnLibrary) {
+      binary = profilePhase("emit-binary", emitOnLibrary);
     } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {

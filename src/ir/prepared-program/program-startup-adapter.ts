@@ -42,12 +42,15 @@ export interface ProgramStart {
 type Declared = PhysicalSetupPlan["functions"][number];
 const SIGNATURE = { params: [], results: [] };
 
+/** The key of the function that starts a library. */
+export const LIBRARY_STARTUP = "physical:library-startup";
+
 function reserveLibraryStart(
   tx: PhysicalModuleReservations,
   role: LibraryRole | undefined,
 ): readonly FunctionReservation[] {
   if (!role) return [];
-  const init = tx.reserveFunction("physical:library-startup", "__library_init", SIGNATURE);
+  const init = tx.reserveFunction(LIBRARY_STARTUP, "__library_init", SIGNATURE);
   if (role === "library") return [init];
   return [tx.reserveFunction("physical:library-values", "__library_values", SIGNATURE, "program"), init];
 }

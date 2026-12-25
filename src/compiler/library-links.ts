@@ -14,6 +14,8 @@ import {
   type NativeRealmProperty,
 } from "../runtime/contracts/native-realm-catalog.js";
 import { builtinFunctionName, REALM_BUILTIN_CALLER_NAME } from "../ir/program/dynamic-realm-calls.js";
+import { CLOCK_NOW } from "../shared/contracts/host-time.js";
+import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 import { propertyFunctions } from "../ir/program/native-realm-requirements.js";
 
 /** A function by its index, a global by the complement of its index. */
@@ -30,12 +32,18 @@ export interface LibraryLinks {
 
 /** The keys under which `native-builtin-functions.ts` and `native-string-values.ts` reserve what is asked for here. */
 const REALM = "native-realm:builtins:";
-const SELECTION = "native-realm:source-objects:js.object.intrinsic";
+const OBJECTS = "native-realm:source-objects:";
+const SELECTION = `${OBJECTS}js.object.intrinsic`;
+const FUNCTION_SETUP = `${OBJECTS}js.object.init-source-function`;
+const CLOCK = OBJECTS + CLOCK_NOW;
 const TEXT = "native-string-values:v1:u16:";
 
-/** The realm's own functions refer to its built-ins to make and to tell them, and run none of them for that. */
+/**
+ * The realm's own functions refer to its built-ins to make and to tell them, and run none of them for that. The set-up of
+ * a function defines the keys it names, such as `constructor`, and looks nothing up under them.
+ */
 const isRealm = ({ key, name }: NamedEntry): boolean =>
-  key.startsWith(REALM) || key === SELECTION || name === REALM_BUILTIN_CALLER_NAME;
+  key.startsWith(REALM) || key === SELECTION || key === FUNCTION_SETUP || name === REALM_BUILTIN_CALLER_NAME;
 
 function entriesIn(module: PhysicalModuleStorage, instrs: readonly Instr[]): Entry[] {
   const found = new Set<Entry>();
@@ -88,7 +96,9 @@ export function linksOf({ resources }: PhysicalModulePrefix, module: PhysicalMod
     functions,
     resources.filter((resource) => resource.kind === "global"),
   );
-  const conditional = new Set([...brought.values()].flat());
+  // The realm's caller of built-ins holds a copy of `Date.now`, which counts where the program can obtain that.
+  const clock = functions.flatMap(({ key }, index) => (key === CLOCK ? [index] : []));
+  const conditional = new Set([...[...brought.values()].flat(), ...clock]);
   return {
     brought: [...brought],
     functions: functions.map((fn, index) => {
@@ -103,18 +113,28 @@ const withBrought = (entries: readonly Entry[], brought: ReadonlyMap<Entry, read
   ...new Set(entries.flatMap((entry) => [entry, ...(brought.get(entry) ?? [])])),
 ];
 
-/** The functions of the library that `program` can reach, whose own entries come after the library's. */
-export function reachedFunctions(program: PhysicalModuleStorage, links: LibraryLinks): ReadonlySet<number> {
-  const own = [
-    ...program.functions.slice(links.functions.length).map(({ body }) => body),
-    ...program.globals.slice(links.globals.length).map(({ init }) => init),
-  ].flatMap((instrs) => entriesIn(program, instrs));
+/**
+ * The functions of the library that `program` can reach, whose own entries come after the library's. What it reaches by
+ * way of those at `passed` alone is left out.
+ */
+export function reachedFunctions(
+  program: PhysicalModuleStorage,
+  links: LibraryLinks,
+  passed: readonly number[] = [],
+): ReadonlySet<number> {
+  const brought = new Map(links.brought);
+  const own = program.functions.slice(links.functions.length).flatMap(({ name, body }) => {
+    const entries = entriesIn(program, body);
+    // Of what this one reads from a thrown value, such as `constructor`, it calls nothing.
+    return name === THROWN_VALUE_EXPORTS.kind ? entries : withBrought(entries, brought);
+  });
+  const inits = program.globals.slice(links.globals.length).flatMap(({ init }) => entriesIn(program, init));
   const shown = program.exports.flatMap(({ desc }) =>
     desc.kind === "func" ? [physicalFunctionIndex(program, desc.index)] : desc.kind === "global" ? [~desc.index] : [],
   );
   const start = program.startFuncIdx === undefined ? [] : [physicalFunctionIndex(program, program.startFuncIdx)];
-  const waiting = withBrought([...own, ...shown, ...start], new Map(links.brought));
-  const reached = new Set<Entry>();
+  const waiting = [...own, ...withBrought([...inits, ...shown, ...start], brought)];
+  const reached = new Set<Entry>(passed);
   for (let entry = waiting.pop(); entry !== undefined; entry = waiting.pop()) {
     if (reached.has(entry)) continue;
     reached.add(entry);

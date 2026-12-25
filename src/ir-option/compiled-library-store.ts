@@ -28,13 +28,16 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
   }
 }
 
+/** A library for programs that may ask their host for the time (#9595). */
+export const compileForStore = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { hostServices: true });
+
 /**
  * The library of the Module `text`, compiled now unless the store has it; undefined without a store. A test brings its
  * own `compile`, because the whole runtime needs more memory than a test worker has.
  */
 export async function compiledLibrary(
   text: string,
-  compile: (text: string) => Promise<Uint8Array> = compileRealmLibrary,
+  compile: (text: string) => Promise<Uint8Array> = compileForStore,
 ): Promise<CompiledLibrary | undefined> {
   if (!store) return undefined;
   const known = decoded(store.read(text));
