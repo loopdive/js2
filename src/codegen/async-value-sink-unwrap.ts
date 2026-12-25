@@ -12,6 +12,7 @@ import type { AsyncConsumerKind } from "./async-cps.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { PROMISE_STATE_REJECTED, getOrRegisterPromiseType } from "./async-scheduler.js";
 import { ensureExnTag } from "./registry/imports.js";
+import { buildSettlementWait } from "./promise/event-loop.js";
 import { allocTempLocal, releaseTempLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import type { InnerResult } from "./shared.js";
@@ -30,8 +31,8 @@ import { VOID_RESULT } from "./shared.js";
  * null externref (or any non-`$Promise`) takes the passthrough arm. This fixes
  * the standalone identity-passthrough NaN bug (`await <fulfilled $Promise>`
  * previously returned the promise object itself, which the consumer coerced to
- * f64 → NaN). Genuinely-pending awaits (a promise that only settles on a later
- * microtask) need true frame suspension — deferred to #2865 AG1 (PATH B).
+ * f64 → NaN). A pending promise needs true frame suspension — deferred to #2865 AG1 (PATH B). On WASI an `await`
+ * instead runs the event loop until the promise has settled (#8917).
  *
  * (#6995) `throwOnRejected` makes the `await` consumer honest: a REJECTED
  * `$Promise` throws its reason through the module exception tag (the same
@@ -60,6 +61,7 @@ export function emitStandaloneAwaitUnwrap(ctx: CodegenContext, fctx: FunctionCon
     ...asPromise,
     { op: "i32.const", value: 1 },
     { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 4 },
+    ...(throwOnRejected && ctx.wasi ? buildSettlementWait(ctx, asPromise, fctx.name === "__module_init") : []),
     ...(throwOnRejected ? rejectedAwaitThrow(asPromise, promiseTypeIdx, ensureExnTag(ctx)) : []),
     ...asPromise,
     // $Promise field 1 = `value` (externref). See getOrRegisterPromiseType.

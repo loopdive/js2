@@ -23,6 +23,14 @@ export const allocated =
   (element) =>
   (r) => [realmCall("js.object.create-typed-array", [length, element], r)];
 
+/** `create`'s TypedArray of the element type of the TypedArray `exemplar`. */
+export const ofSameType =
+  (b: ObjectStaticBuilders, exemplar: IrValueId, create: Creation): Arm =>
+  (r) => {
+    const element = b.fresh();
+    return [realmCall("js.object.typed-array-element", [exemplar], element), ...create(element)(r)];
+  };
+
 /** InitializeTypedArrayFromArrayBuffer (§23.2.5.1.3): a view of `element` on the realm ArrayBuffer `buffer`. */
 export function fromBuffer(
   b: ObjectStaticBuilders,

@@ -327,6 +327,7 @@ export async function buildTemporalProvider(options: BuildTemporalProviderOption
   const { compilerFingerprint, ...compileOptions } = options.compileOptions ?? {};
   const result = await compileProject(entryPath, {
     ...compileOptions,
+    ir: false, // (#9177) A linked provider: only the legacy compiler has those.
     allowJs: true,
     emitWat: false,
     skipSemanticDiagnostics: true,
@@ -439,6 +440,7 @@ export async function compileWithTemporalGlobal(
   ]);
   const result = await compileMulti(files, entryKey, {
     ...options,
+    ir: false,
     allowJs: options?.allowJs ?? true,
     canonicalRuntimeTypes: true,
     // (#5226) Match the provider's imported `env.__exn` tag so a polyfill throw

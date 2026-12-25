@@ -27,6 +27,7 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { typedArrayLinkOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
@@ -56,7 +57,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     fill(
       kernel: NativeBuiltinFunctionReservations,
       layouts: NativeObjectLayoutReservations,
-      dependencies: ProxyDependencies,
+      dependencies: ProxyDependencies & { readonly buffers?: NativeRealmBuffers },
     ): void {
       const { objects, initializer, match, text } = nativeBuiltinFunctionOperands(tx, kernel);
       tx.fillFunction(
@@ -72,6 +73,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
           get: kernel.functions.get.handle,
           match,
           prototypeKey: text("prototype"),
+          recordLink: (prototype) => typedArrayLinkOf(tx, dependencies.buffers, prototype),
         }),
       );
     },
