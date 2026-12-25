@@ -691,6 +691,7 @@ function declarationReceivers(
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
+  const evaluated = new Set(imports.asyncGraph?.modules);
   const declarationValues = functionObjects
     ? [...callsByName].flatMap(([part, calledByName]) =>
         declarationsReadAsValues(checker, part, {
@@ -700,6 +701,7 @@ function declarationReceivers(
           canHaveHome: (fn) => runsTopLevelCode(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
           exportedAsValue,
           namespaces: imports.importable,
+          evaluated,
         }),
       )
     : [];

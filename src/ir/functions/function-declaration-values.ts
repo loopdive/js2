@@ -127,14 +127,16 @@ export function exportsAsValue(
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
  * a class declaration, or (#8093) an `export default <expression>` that another module reads or that is not inert, whose
  * binding is `*default*`, or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`), or
- * (#8990) a module's first `import.meta`, for the object they all answer (`import-meta.ts`).
+ * (#8990) a module's first `import.meta`, for the object they all answer (`import-meta.ts`), or (#9209) a module's end,
+ * for its evaluation in a graph where modules await (`async-module-evaluation.ts`).
  */
 export type ValueDeclaration =
   | ts.FunctionDeclaration
   | ts.ClassDeclaration
   | ts.ExportAssignment
   | ts.SourceFile
-  | ts.MetaProperty;
+  | ts.MetaProperty
+  | ts.EndOfFileToken;
 
 /** (#7840) A top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
@@ -144,10 +146,11 @@ export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclarat
 /**
  * (#7833) A declaration's binding: its name, or for an anonymous `export default function` or class (and (#8093) an
  * `export default <expression>`) the module's `*default*` binding (§16.2.1.6.4), or (#8162) a module's `*namespace*`
- * or (#8990) `*import.meta*` one, which no source name can spell.
+ * or (#8990) `*import.meta*` or (#9209) `*evaluation*` one, which no source name can spell.
  */
 export function valueBindingName(declaration: ValueDeclaration): string {
   if (isImportMeta(declaration)) return "*import.meta*";
+  if (declaration.kind === ts.SyntaxKind.EndOfFileToken) return "*evaluation*";
   return ts.isSourceFile(declaration) ? "*namespace*" : (declaration.name?.text ?? "*default*");
 }
 
@@ -167,6 +170,8 @@ export interface DeclarationValueFacts {
   readonly exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean;
   /** The modules whose namespace object an `import()` answers. */
   readonly namespaces: ReadonlySet<ts.SourceFile>;
+  /** (#9209) The modules whose evaluation the run time orders. */
+  readonly evaluated: ReadonlySet<ts.SourceFile>;
 }
 
 /**
@@ -191,7 +196,7 @@ export interface DeclarationValueFacts {
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  { calledByName, moduleExports, isStrict, canHaveHome, exportedAsValue, namespaces }: DeclarationValueFacts,
+  { calledByName, moduleExports, isStrict, canHaveHome, exportedAsValue, namespaces, evaluated }: DeclarationValueFacts,
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
@@ -289,7 +294,12 @@ export function declarationsReadAsValues(
           (hasOwnHome(statement) || (bindsReceivers && bindsReceiver(statement)))),
     );
     const importMeta = importMetaDeclaration(source);
-    return [...declarations, ...(read.has(source) ? [source] : []), ...(importMeta ? [importMeta] : [])];
+    return [
+      ...declarations,
+      ...(read.has(source) ? [source] : []),
+      ...(importMeta ? [importMeta] : []),
+      ...(evaluated.has(source) ? [source.endOfFileToken as ts.EndOfFileToken] : []),
+    ];
   });
 }
 
@@ -319,7 +329,8 @@ const isCallee = (callee: ts.Expression): boolean =>
  * InitializeBoundName), with a TDZ slot where a read may precede that (#8825, `class-binding-reads.ts`), and not mutable
  * since select admits no write (`prepared-class-refusals.ts`, #7842). (#8093) A `*default*` binding is initialized at
  * its statement too, and no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may
- * read it before. (#8894) So has the namespace of a module that an `import()` runs: the slot tells whether it has run.
+ * read it before. (#8894) So has the namespace of a module that an `import()` runs: the slot tells whether it has run,
+ * and (#9209) a module's evaluation, whose slot holds its state.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
@@ -334,6 +345,7 @@ export function declarationValueBindings(
     const lexical = !ts.isFunctionDeclaration(declaration);
     const hasTdzSlot =
       ts.isExportAssignment(declaration) ||
+      declaration.kind === ts.SyntaxKind.EndOfFileToken ||
       ((ts.isClassDeclaration(declaration) || ts.isSourceFile(declaration)) && needsTdzSlot(declaration));
     return Object.freeze({
       declarationOrdinal: ordinal,

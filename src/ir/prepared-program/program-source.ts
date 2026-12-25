@@ -18,8 +18,8 @@ import {
   liftSourceSharedFunctions,
   lowerSourceUnit,
   type SourceUnitLowering,
-  storingUnit,
 } from "./program-source-units.js";
+import { storingUnit } from "./program-module-plans.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramInput } from "../program/input-contracts.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";

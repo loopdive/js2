@@ -16304,9 +16304,9 @@ function lowerGeneratorClosureStart(
 }
 
 /** (#8722) `ModuleInitLowering.startCoroutine`. */
-function startModuleCoroutine(statements: readonly ts.Statement[], cx: LowerCtx): IrValueId {
+function startModuleCoroutine(lowerStatements: (cx: LowerCtx) => void, cx: LowerCtx): IrValueId {
   const lowerBody = (body: LowerCtx) => {
-    for (const statement of statements) lowerStmt(statement, body);
+    lowerStatements(body);
     terminateImplicitSourceReturn(body, [body.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
   };
   const fn = cx.builder.emitDynUndefined();

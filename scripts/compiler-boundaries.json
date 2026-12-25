@@ -16327,6 +16327,22 @@
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
     },
     {
+      "path": "src/ir/modules/async-module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9209",
+      "nextBoundary": "Order and waits of a module graph with top-level await (#9209), generic over the modules. Pure; moves with module-evaluation-order.ts once that no longer imports ts-api."
+    },
+    {
+      "path": "src/ir/modules/async-module-evaluation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9209",
+      "nextBoundary": "Emits the evaluation of a module graph with top-level await (#9209); pure IR construction without an AST, moves with the other shared functions (src/ir/objects/shared-functions.ts)."
+    },
+    {
       "path": "src/ir/modules/dynamic-imports.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21997,6 +22013,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "The throwing policy of the abort bodies (#9021): moves with abort-bodies.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/prepared-program/program-module-plans.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9209",
+      "nextBoundary": "The program's modules as its shared evaluation functions read them (#8894, #9209); split out of program-source-units.ts and moves with it."
     },
     {
       "path": "src/ir/prepared-program/program-source-units.ts",

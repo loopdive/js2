@@ -12,7 +12,7 @@
  *   home.
  * - (#8825) A read of a default import of `export default C` for a class `C`, where the reader may run between the
  *   class's statement and its default export.
- * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
+ * - An `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) that needs no receiver (`ModuleExports.readsNamespaceObject`) and has no
  *   direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
@@ -103,17 +103,12 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
   }
 }
 
-/**
- * Refuse a module other than the entry that awaits: its importers run without waiting for it (§16.2.1.6.1.3.5); and an
- * entry that awaits with the Script goal: a SyntaxError.
- */
-function refuseAwaitedModule(input: RefusalContext): void {
-  for (const [sourceFile, statements] of input.moduleInitStatements) {
-    const entry = sourceFile === input.input.entrySource;
-    if (entry && input.input.entrySourceGoal !== "script") continue;
-    const awaiting = statements.find(suspendsAtAwait);
-    if (awaiting) refuse(input, awaiting, entry ? "a Script awaits" : "a module that another module imports awaits");
-  }
+/** Refuse an entry that awaits with the Script goal: a SyntaxError. */
+function refuseAwaitingScript(input: RefusalContext): void {
+  const { entrySource, entrySourceGoal } = input.input;
+  if (entrySourceGoal !== "script") return;
+  const awaiting = input.moduleInitStatements.get(entrySource)?.find(suspendsAtAwait);
+  if (awaiting) refuse(input, awaiting, "a Script awaits");
 }
 
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
@@ -166,7 +161,7 @@ function attributesRefusal({ input, moduleExports }: RefusalContext, node: ts.No
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
-  refuseAwaitedModule(input);
+  refuseAwaitingScript(input);
   const { moduleExports, globalByDeclaration, directCalls, imports } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
