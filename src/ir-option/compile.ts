@@ -166,7 +166,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       },
       (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
     );
-  const result = (await compileOnConsole(ast, compileWith)) ?? (await compileWith({}));
+  const result = await compileOnConsole(ast, compileWith);
   const own: CompileResult = {
     ...result,
     errors: [

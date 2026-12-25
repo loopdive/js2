@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { openCacheDirectory } from "./cli-cache-directory.js";
@@ -147,9 +147,11 @@ Options:
                     With --ir it also keeps the optimized functions of this
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
-                    With --ir and -O0, a program that prints objects is
-                    also linked to one compiled console library: a much
-                    quicker build, a file of about 3 MB and no .wat.
+                    The exception is --ir with -O0: a program that prints
+                    objects is linked to a compiled console library, which
+                    the first such build makes in about a minute. Later
+                    builds take half the time. The file has about 3 MB and
+                    there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -501,8 +503,8 @@ const compileOptions = {
 
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));
-  // (#9263) A development build, whose size does not count, goes on finished libraries. They have no text form.
-  if (optimize === false && !watOnly) {
+  // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
+  if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
     useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
   }
@@ -633,10 +635,15 @@ if (emitWasm) {
   emittedWasmPath = wasmPath;
 }
 
-if (emitWat && result.wat !== "") {
+if (emitWat) {
   const watPath = resolve(dir, `${name}.wat`);
-  writeFileSync(watPath, result.wat);
-  console.log(`${watPath}  (${result.wat.length} chars)`);
+  if (result.wat) {
+    writeFileSync(watPath, result.wat);
+    console.log(`${watPath}  (${result.wat.length} chars)`);
+  } else {
+    rmSync(watPath, { force: true }); // An earlier build's would not be this module's.
+    console.log(`${watPath}  not written: a module on a compiled library has no text form`);
+  }
 }
 
 if (emitDts) {

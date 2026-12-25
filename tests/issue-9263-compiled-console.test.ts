@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9263) A development build puts a program that prints objects on one compiled console library. */
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { format } from "node:util";
+import { format, promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
 import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
@@ -56,14 +57,19 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(result.binary)).toBe(inNode(source));
   });
 
-  it("is compiled as ever where it needs another runtime or library than the compiled one", async () => {
-    const parameters = Array.from({ length: 17 }, (_, index) => `p${index}`).join();
-    const wide = await build(`const held = [function (${parameters}) { return [p0] }]; console.log(held[0](1));`);
-    expect(isOnLibrary(wide)).toBe(false);
-    expect(printedBy(wide.binary)).toBe("[ 1 ]\n");
-    const timed = await build(`setTimeout(() => console.log([2]), 1); console.log([1]);`);
-    expect(isOnLibrary(timed)).toBe(false);
-    expect(printedBy(timed.binary)).toBe("[ 1 ]\n[ 2 ]\n");
+  it.each([
+    [
+      `const held = [function (${"abcdefghijklmnopq".split("").join()}) { return [a] }]; console.log(held[0](1));`,
+      "[ 1 ]\n",
+    ],
+    [`setTimeout(() => console.log([2]), 1); console.log([1]);`, "[ 1 ]\n[ 2 ]\n"],
+    // The library is named in code that only runs as text.
+    [`const f = new Function("return typeof setTimeout"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
+  ])("is compiled as ever, with a warning, where it does not fit on the library: %s", async (source, printed) => {
+    const result = await build(source);
+    expect(isOnLibrary(result)).toBe(false);
+    expect(printedBy(result.binary)).toBe(printed);
+    expect(result.errors.filter(({ message }) => message.includes("compiled console library"))).toHaveLength(1);
   });
 
   it("asks for no library where only primitive values are printed", async () => {
@@ -72,9 +78,24 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
   });
 });
 
-describe("the store of compiled libraries", { timeout: 60_000 }, () => {
+describe("the store of compiled libraries", { timeout: 120_000 }, () => {
   const directory = mkdtempSync(join(tmpdir(), "js2-libraries-"));
   afterAll(() => rmSync(directory, { recursive: true }));
+
+  it("serves the command line's development builds, which leave no text form", async () => {
+    const [input, cache] = [join(directory, "program.js"), join(directory, "cache")];
+    writeFileSync(input, `console.log({ a: [1] });`);
+    writeFileSync(join(directory, "program.wat"), "of an earlier build");
+    openCacheDirectory(cache, "libraries").write(WHOLE_CONSOLE, compiled);
+    const flags = ["--ir", "-O0", "--cache-dir", cache, "-o", directory];
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);
+    expect(stdout).toContain("no text form");
+    expect(existsSync(join(directory, "program.wat"))).toBe(false);
+    const binary = readFileSync(join(directory, "program.wasm"));
+    expect(isOnLibrary({ binary })).toBe(true);
+    expect(printedBy(binary)).toBe("{ a: [ 1 ] }\n");
+  });
 
   it("compiles a library once, and again where its file is damaged", async () => {
     const texts: string[] = [];
