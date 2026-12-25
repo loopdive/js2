@@ -12,7 +12,7 @@ import {
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { TIME_LIBRARIES } from "../compiler/timer-library.js";
+import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
 import { isTypeScriptName } from "./javascript-program.js";
 import { isBareProcess, type SystemUse } from "./system-program.js";
 
@@ -56,8 +56,8 @@ const RUNTIME_NAMES: ReadonlySet<string> = new Set(["Buffer", "__dirname", "__fi
 
 const HOST_NAMES = [HOST_ONLY_GLOBAL_NAMES, STANDALONE_ABSENT_GLOBAL_NAMES, RUNTIME_NAMES];
 
-/** The globals of the page or of Node that js2 has itself: timers and the like. */
-const OWN_NAMES: ReadonlySet<string> = new Set(TIME_LIBRARIES.flatMap(({ library }) => library.globals));
+/** The globals of the page or of Node that js2 has itself: timers, `TextDecoder` and the like. */
+const OWN_NAMES: ReadonlySet<string> = new Set(GLOBAL_LIBRARIES.flatMap(({ library }) => library.globals));
 
 /** Whether the realm lacks the global `name`, which the page's or Node's has. */
 function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {

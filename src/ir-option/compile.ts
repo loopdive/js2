@@ -16,7 +16,7 @@ import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
-import { RUNS_LATER, TIME_LIBRARIES } from "../compiler/timer-library.js";
+import { RUNS_LATER, GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
@@ -62,7 +62,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
 function typeErrors(ast: MultiTypedAST, files: IrPathProgram["files"], system: SystemUse | undefined): CompileError[] {
   return ast.diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
-    .filter((diagnostic) => !missesLibraryGlobal(TIME_LIBRARIES, diagnostic) && !(system && missesSystem(diagnostic)))
+    .filter((diagnostic) => !missesLibraryGlobal(GLOBAL_LIBRARIES, diagnostic) && !(system && missesSystem(diagnostic)))
     .map((diagnostic) => ({
       ...placeIn(files, diagnostic.file!, diagnostic.start ?? 0),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),

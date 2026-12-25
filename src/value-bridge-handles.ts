@@ -17,7 +17,7 @@ import {
   RUN_REALM_JOBS,
   VALUE_BRIDGE_PREFIX as B,
 } from "./shared/contracts/value-bridge-abi.js";
-import { RUNS_LATER } from "./compiler/timer-library.js";
+import { RUNS_LATER } from "./compiler/global-libraries.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,

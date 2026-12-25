@@ -43,23 +43,22 @@ How many of the 13 programs compile and give Node's answer, on any engine:
 | IR path, linear memory | 6 | the same |
 | Command line, `--target linear` (older backend) | 1 | most of the language |
 
-The IR path (`wholeProgram`) is the one development continues on. It is not
-reachable from the command line yet.
+The IR path is the one development continues on, and the default of the command line.
 
 ## Input, output and host functions
 
-Command programs built with `--target wasi`, on Wasmtime 52:
+Command programs built with `--target wasi` on the IR path, the default, on Wasmtime 52. A
+program that uses something from the right column is refused with its name.
 
 | Works | Does not work |
 | --- | --- |
-| `console.log` of values typed as string, number or boolean | `console.log` of anything else prints `[object]` ([#7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)). Use `process.stdout.write(String(x) + "\n")` |
-| `console.error`, `process.stdout.write`, `process.exit(3)` | `process.env`, `process.argv` ([#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning), [#3337](https://js2wasm.loopdive.com/dashboard/issue.html?slug=3337-wasi-process-argv-args-get)) |
-| `readSync(0, …)` for stdin | `readStdin()`, `readFileSync` (the latter is a compile error) |
-| `writeFileSync` with `--dir` | reading files by path |
-| `setTimeout` with a callback, `await`, `Promise.all` | `new Promise((r) => setTimeout(r, ms))` ends the program silently ([#8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)) |
+| `console.log` of any value, `console.error`, `process.stdout.write` | |
+| `process.argv`, `process.env`, `process.exit(3)`, `process.stdin` | the other members of `process` |
+| `readFileSync`, `writeFileSync` and [six more](standalone-io.md#process-and-nodefs), with `--dir` for files | the other modules of Node |
+| Timers, `await`, `Promise.all` | |
 | `Math.random`, `Date.now`, `performance.now` | `crypto.getRandomValues`, `crypto.randomUUID` ([#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning)) |
-| `JSON.parse` and `JSON.stringify` on `any` | parsed JSON read through an interface ([#8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type)) |
-| `TextEncoder`, `TextDecoder`, regular expressions | `URL`, `Headers`, `fetch`, `structuredClone` ([#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning)) |
+| `JSON.parse`, also read through an interface | |
+| `TextEncoder`, `TextDecoder`, regular expressions | `URL`, `Headers`, `fetch`, `structuredClone` |
 
 ## Cloudflare Workers
 
@@ -72,7 +71,7 @@ and reads the response from stdout. Three things rule out the simpler ways:
   bundle (11 MB instead of about 0.1 MB) and then does not start ([#8919](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8919-runtime-helper-bundles-the-compiler)).
 - Workers forbid compiling Wasm at run time, which the helper does.
 
-The example's module is 240 kB (72 kB gzip). On our machine a request took a
+The example's module is 415 kB (100 kB gzip). With the older 240 kB module of the direct path a request took a
 median of 1.8 ms over local HTTP, with a new instance each time, and 7.2 ms with
 a 59 kB body. Cloudflare allows [64 MiB per Worker](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
@@ -89,7 +88,6 @@ a 59 kB body. Cloudflare allows [64 MiB per Worker](https://developers.cloudflar
 
 ## Order we suggest for the gaps
 
-1. [#7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object), [#8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type) and [#8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver): ordinary programs give wrong results without an error.
-2. [#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning): missing host functions must fail at compile time.
-3. [#8919](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8919-runtime-helper-bundles-the-compiler) and [#7419](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7419-js-string-argument-into-exported-string-parameter): call a module from JavaScript with text.
-4. [#8920](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8920-ir-path-has-no-input-or-output): input and output on the IR path, which gives linear memory output its use.
+1. [#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning): missing host functions must fail at compile time.
+2. [#8919](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8919-runtime-helper-bundles-the-compiler) and [#7419](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7419-js-string-argument-into-exported-string-parameter): call a module from JavaScript with text.
+3. [#8920](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8920-ir-path-has-no-input-or-output): input and output with linear memory.

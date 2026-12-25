@@ -25252,12 +25252,12 @@
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/compiler/timer-library.ts",
+      "path": "src/compiler/global-libraries.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "8917",
-      "nextBoundary": "The timer library of a program (#8917); moves with realm-library-supply.ts."
+      "nextBoundary": "The libraries of the globals that every host has (#8917, #9339); moves with realm-library-supply.ts."
     },
     {
       "path": "src/stdlib/generated/timers-library.ts",
@@ -25265,7 +25265,39 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "8917",
-      "nextBoundary": "Generated text of src/stdlib/timers (#8917), written by scripts/build-realm-libraries.mjs; a source join of compiler/timer-library.ts."
+      "nextBoundary": "Generated text of src/stdlib/timers (#8917), written by scripts/build-realm-libraries.mjs; a source join of compiler/global-libraries.ts."
+    },
+    {
+      "path": "src/stdlib/encoding/decoder.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "A part of the libraries of TextDecoder and TextEncoder (#9339), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/encoding/encoder.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "A part of the libraries of TextDecoder and TextEncoder (#9339), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/encoding/utf8.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "A part of the libraries of TextDecoder, TextEncoder and node:fs (#9287, #9339), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/generated/encoding-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "Generated text of src/stdlib/encoding (#9339), written by scripts/build-realm-libraries.mjs; a source join of compiler/global-libraries.ts."
     },
     {
       "path": "src/stdlib/generated/system-library.ts",

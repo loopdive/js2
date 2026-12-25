@@ -242,6 +242,8 @@ What it does not do yet:
 - `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
   direct path.
 - `eval` and `new Function` throw, also with a literal text.
+- `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
+  other encodings with a `RangeError`, as the standard does for unknown ones.
 - `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
 - With `--target wasi` it has the part of `process` and `node:fs` that commands use for
   input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of

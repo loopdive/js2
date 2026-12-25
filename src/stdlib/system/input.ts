@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) `process.stdin`: the part of node's readable streams that programs use for their input. */
+import { Utf8Decoder } from "../encoding/utf8.js";
 import { READ, readBytes, waitFor } from "./streams.js";
-import { Buffer, type Encoding, Utf8Decoder, decode, encodingOf, joined } from "./text-coding.js";
+import { Buffer, type Encoding, decode, encodingOf, joined } from "./text-coding.js";
 
 type Chunk = string | Buffer;
 type Listener = (chunk?: Chunk) => void;

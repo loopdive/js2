@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7172) Writes the realm libraries that the compiler ships as JavaScript texts, `src/stdlib/generated/`: the modules of
-// `src/stdlib/console`, `src/stdlib/timers` and `src/stdlib/system` without types, imports, exports and comments. `--check` only says whether the files are current.
+// the folders in `LIBRARIES` without types, imports, exports and comments. `--check` only says whether the files are current.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,9 +55,13 @@ const LIBRARIES = {
     TIME_ORIGIN: ["time-origin"],
     MICROTASKS: ["microtasks"],
   },
+  encoding: {
+    TEXT_DECODER: ["utf8", "decoder"],
+    TEXT_ENCODER: ["utf8", "encoder"],
+  },
   system: {
     MEMORY: ["memory"],
-    TEXT: ["text-coding"],
+    TEXT: ["../encoding/utf8", "text-coding"],
     STREAMS: ["streams"],
     FILES: ["files"],
     ENVIRONMENT: ["environment"],
