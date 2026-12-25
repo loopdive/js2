@@ -4,6 +4,7 @@
 // externref or a closure receiver boxed, a module vec as the carrier's object, and the proven `Symbol.iterator` key
 // in its native Symbol representation (`isolatedSymbolBinding`).
 
+import type { MemberSite } from "../classes/sealed-members.js";
 import { outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { OperandFamily } from "../analysis/operand-admissibility.js";
@@ -112,17 +113,38 @@ export interface DynamicMember {
   readonly sloppy: boolean;
   /** (#8577) A reference to the member converts its key, once for the read and the write. */
   readonly convertsKey?: boolean;
+  /** (#8948) Instances of sealed constructors reach the access. */
+  readonly sealed?: MemberSite;
+}
+
+/** (#8948) Whether a store takes a value of `type` as it is: a sealed instance's slot may hold it without a box. */
+export const storesPlainField = ({ sealed }: DynamicMember, type: IrType): boolean =>
+  sealed !== undefined && (type.kind === "string" || asVal(type)?.kind === "f64" || irTypeIsBoolean(type));
+
+/** The `[[Set]]` of a dynamic member that is only written. It converts the key itself, so nothing does before it. */
+export function writeMember(
+  builder: IrFunctionBuilder,
+  { target, key, sloppy, sealed }: DynamicMember,
+  value: IrValueId,
+): void {
+  if (sealed) sealed.write(builder, target, value, sloppy, key);
+  else builder.emitDynMemberSet(target, key, value, sloppy);
 }
 
 /** A dynamic member as a {@link CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
 export function memberReference(builder: IrFunctionBuilder, member: DynamicMember): CarrierReference {
-  const { target, sloppy } = member;
+  const { target, sealed } = member;
+  if (sealed)
+    return {
+      read: () => sealed.readDynamic(builder, target, member.key),
+      write: (value) => writeMember(builder, member, value),
+    };
   const key = member.convertsKey
     ? builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [target, member.key], irDynamic())!
     : member.key;
   return {
     read: () => builder.emitDynMemberGet(target, key),
-    write: (value) => builder.emitDynMemberSet(target, key, value, sloppy),
+    write: (value) => writeMember(builder, { ...member, key }, value),
   };
 }
 

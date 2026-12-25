@@ -6,7 +6,7 @@ import type ts from "typescript";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { preparedSourceOptions } from "../../src/compiler/prepared-code-strictness.ts";
 import { preparedPresentationPolicy } from "../../src/compiler/prepared-provider-census.ts";
-import { STANDALONE_SOURCE_ANALYSIS } from "../../src/compiler/prepared-source-analysis.ts";
+import { standaloneSourceAnalysis } from "../../src/compiler/prepared-source-analysis.ts";
 import type { AbortBodies } from "../../src/ir/control-flow/abort-bodies.ts";
 import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.ts";
 
@@ -18,7 +18,10 @@ export function prepareProgram(
   { view = (checker) => checker, unlowerableBodies }: { view?: CheckerView; unlowerableBodies?: AbortBodies } = {},
 ) {
   const entry = `./${fileName}`;
-  const ast = analyzeMultiSource({ [entry]: text }, entry, undefined, { ...STANDALONE_SOURCE_ANALYSIS, allowJs: true });
+  const ast = analyzeMultiSource({ [entry]: text }, entry, undefined, {
+    ...standaloneSourceAnalysis(false),
+    allowJs: true,
+  });
   const lane = { backend: "wasmgc", target: "standalone" } as const;
   const checker = view(ast.checker);
   const prepare = () =>
