@@ -233,9 +233,7 @@ function provenanceWith(
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
-    // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
-    // and conditional choices so new receives its arguments through the dispatcher, even with lib overloads.
-    if (dynamicCarrier && isTypedArrayFamily(realmConstructorId(node.text)?.family) && pristine(node)) return true;
+    if (dynamicCarrier && namesTypedArray(node.text) && pristine(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;
@@ -244,6 +242,7 @@ function provenanceWith(
     // parameter contract says whether it holds the dynamic value, (#8049) a closure's as a declaration's.
     if (ts.isParameter(declaration)) return parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
+    if (question === "may-carry" && isRealmObject(checker, declaration)) return true;
     // A module-init global holds the dynamic value where the classifier gives it the dynamic home: a `var`, (#8433) a
     // `let` or `const`, (#7372) a `var` nested in top-level code. Any other variable is a local.
     return question === "in-function" && isLocal(declaration) ? locals.carries(declaration) : mayCarry(declaration);
@@ -507,6 +506,17 @@ function isTopLevelFunction(declaration: ts.Node): declaration is ts.FunctionDec
 function isLocal(declaration: IrModuleBindingDeclaration): declaration is ts.VariableDeclaration {
   return ts.isVariableDeclaration(declaration) && !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads");
 }
+
+/**
+ * A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
+ * and conditional choices so new receives its arguments through the dispatcher, even with lib overloads.
+ */
+const namesTypedArray = (name: string): boolean => isTypedArrayFamily(realmConstructorId(name)?.family);
+
+/** (#9264) Whether `declaration` is a global that holds an object of the realm (`Map`), not a number (`NaN`). */
+const isRealmObject = (checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean =>
+  declaration.getSourceFile().isDeclarationFile &&
+  (checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.Object) !== 0;
 
 function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
   return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);

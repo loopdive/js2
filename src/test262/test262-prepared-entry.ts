@@ -636,7 +636,7 @@ function present(
     };
     // The libraries are JavaScript.
     const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
-    const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+    const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts);
     const result = compileWith(demanded);
     // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
     const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;

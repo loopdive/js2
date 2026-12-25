@@ -22,6 +22,8 @@ export interface RealmLibrary {
   readonly globals: readonly string[];
   /** The keys it defines on objects the realm already holds (`Date.prototype.toTemporalInstant`). */
   readonly members: readonly string[];
+  /** (#9264) Too much code to join on a guess: a name in a text that the program composes at run time brings it not. */
+  readonly isLarge?: true;
 }
 
 /**
@@ -29,49 +31,84 @@ export interface RealmLibrary {
  * identifier the entry declares nowhere but as a Script's `var`, any key as the name of a property it accesses, a member
  * by its literal or as the name of a property it defines, which no other data spells, and a global so where the code
  * holds the global object as a value. A key that is computed at run time (`"Tem" + "poral"`) names nothing: such a
- * program sees a realm without the library.
+ * program sees a realm without the library. For a large library so does data that is a part of texts only.
  */
 export function namesLibrary(
   checker: ts.TypeChecker,
   entry: ts.SourceFile,
   texts: readonly ts.SourceFile[],
   scriptGoal: boolean,
-  { globals, members }: RealmLibrary,
+  { globals, members, isLarge }: RealmLibrary,
 ): boolean {
   // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
   const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
   const files = [entry, ...texts];
+  const passesToInstanceTests = files.some(({ text }) => text.includes("hasInstance"));
   let holdsGlobal: boolean | undefined;
   const namesKey = (node: ts.Node): boolean => {
     if (!(ts.isStringLiteralLike(node) || ts.isIdentifier(node)) || !keys.has(node.text)) return false;
     if (isPropertyKey(node)) return true;
     // Data that code may use as a key.
-    if ((ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeUsedAsKey(node.text)) return true;
+    if ((ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeUsedAsKey(node.text))
+      return !(isLarge && isPartOfTexts(node, files));
     return ts.isIdentifier(node) && globals.includes(node.text) && readsGlobal(checker, entry, node, scriptGoal);
   };
   const mayBeUsedAsKey = (key: string): boolean =>
-    members.includes(key) || (holdsGlobal ??= files.some(holdsGlobalObject));
+    members.includes(key) || (holdsGlobal ??= files.some((file) => holdsGlobalObject(file, passesToInstanceTests)));
   const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
   return (
     files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
   );
 }
 
+/**
+ * (#9264) `{ source: "Map" }` where the program names `source` only in object literals and to add it to something
+ * (`"return " + row.source`): the literal is a part of texts, whose names are computed at run time.
+ */
+function isPartOfTexts(node: ts.Node, files: readonly ts.SourceFile[]): boolean {
+  const { parent } = node;
+  if (!ts.isPropertyAssignment(parent) || parent.initializer !== node || !ts.isIdentifier(parent.name)) return false;
+  const { text } = parent.name;
+  let isAdded = false;
+  const isOtherUse = (name: ts.Node): boolean => {
+    if (!(ts.isIdentifier(name) || ts.isStringLiteralLike(name)) || name.text !== text)
+      return ts.forEachChild(name, isOtherUse) === true;
+    if (ts.isPropertyAccessExpression(name.parent) && name.parent.name === name && isAddend(name.parent))
+      return !(isAdded = true);
+    return (
+      !(ts.isPropertyAssignment(name.parent) && name.parent.name === name) || takenPropertyName(name.parent) === name
+    );
+  };
+  return !files.some(isOtherUse) && isAdded;
+}
+
+function isAddend(node: ts.Expression): boolean {
+  const { parent } = outermostParenthesized(node);
+  return ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken;
+}
+
 const topLevelThis = planTopLevelThis();
 
-/** Whether the code below `node` uses the global object as more than the receiver of a member it spells. */
-function holdsGlobalObject(node: ts.Node): boolean {
+/** Whether the code below `node` uses the global object where a key that it does not spell may be read from it. */
+function holdsGlobalObject(node: ts.Node, passesToInstanceTests: boolean): boolean {
   if (
     (ts.isIdentifier(node) && node.text === "globalThis") ||
     topLevelThis(node as ts.Expression) === "script" ||
     globalFunctionThisBinder(node) !== undefined
   ) {
     const { parent } = outermostParenthesized(node as ts.Expression);
-    const isReceiver = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
-    if (!isReceiver || globalObjectEscapesAt(node as ts.Expression, () => true)) return true;
+    // (#9264) `this instanceof C`, a constructor's test for a call without `new`, runs no code but a @@hasInstance.
+    const spellsItsKeys =
+      ts.isPropertyAccessExpression(parent) ||
+      ts.isElementAccessExpression(parent) ||
+      (!passesToInstanceTests && isInstanceTest(parent));
+    if (!spellsItsKeys || globalObjectEscapesAt(node as ts.Expression, () => true)) return true;
   }
-  return ts.forEachChild(node, holdsGlobalObject) === true;
+  return ts.forEachChild(node, (child) => holdsGlobalObject(child, passesToInstanceTests)) === true;
 }
+
+const isInstanceTest = (node: ts.Node): boolean =>
+  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
 
 /** `o.k`, `o["k"]`, `{ k } = o`, `{ k: x } = o`: a property of some object is read or written by this name. */
 function isPropertyKey(node: ts.Identifier | ts.StringLiteralLike): boolean {

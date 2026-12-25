@@ -4,7 +4,7 @@
  * `AsyncGeneratorFunction` (§27.3, §27.7, §27.4), which a program reaches as the `constructor` of a function's
  * prototype, and `Function` where it is reached in that way.
  *
- * Which constructor a callee holds is a guess from the first value its variable gets. The written code compares the
+ * Which constructor a callee holds is a guess from the first value its variable gets, or from its name. The written code compares the
  * callee with the realm's constructor of that kind, so a wrong one costs nothing.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -53,8 +53,18 @@ const KEYS: Readonly<Record<FunctionKeyword, string>> = {
   "async function*": "AsyncGeneratorFunction",
 };
 
-/** The keyword of the functions that the constructor in `value` makes, by the function whose `constructor` it is. */
-function keywordOfConstructor(value: ts.Expression): FunctionKeyword | undefined {
+const KEYWORDS = Object.keys(KEYS) as readonly FunctionKeyword[];
+
+/** The keyword of the functions that the constructor in `value` makes. */
+const keywordOfConstructor = (value: ts.Expression): FunctionKeyword | undefined =>
+  keywordByFunction(value) ?? keywordByName(value);
+
+/** (#9264) By the constructor's own name, which a program gives the variable that holds it. */
+const keywordByName = (value: ts.Expression): FunctionKeyword | undefined =>
+  KEYWORDS.find((keyword) => keyword !== "function" && ts.isIdentifier(value) && value.text === KEYS[keyword]);
+
+/** By the function whose `constructor` it is. */
+function keywordByFunction(value: ts.Expression): FunctionKeyword | undefined {
   const read = firstValue(value);
   if (!read || !ts.isPropertyAccessExpression(read) || read.name.text !== "constructor") return undefined;
   const object = firstValue(read.expression);

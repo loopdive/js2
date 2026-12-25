@@ -4,6 +4,7 @@
  * as one Module that startup runs first.
  */
 import type { MultiTypedAST } from "../checker/index.js";
+import type { LiteralDynamicCodeText } from "../ir/eval/literal-dynamic-code.js";
 import { ts } from "../ts-api.js";
 import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
@@ -23,12 +24,18 @@ export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
-  dynamicCodeTexts: readonly string[],
+  dynamicCodeTexts: readonly Pick<LiteralDynamicCodeText, "text" | "isComposed">[],
 ): readonly RealmLibrarySupply[] {
-  const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
-  return supplies.filter(({ library }) =>
-    sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
-  );
+  const parsed = dynamicCodeTexts.map(({ text, isComposed }) => ({
+    code: ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true),
+    isComposed,
+  }));
+  return supplies.filter(({ library }) => {
+    const texts = parsed.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
+    return sourceFiles.some((source) =>
+      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library),
+    );
+  });
 }
 
 /** `files` with the libraries' sources, whose types are checked where they are written. */
