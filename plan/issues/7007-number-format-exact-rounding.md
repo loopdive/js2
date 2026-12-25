@@ -1,10 +1,11 @@
 ---
 id: 7007
 title: "standalone number formatting: `toFixed/toPrecision/toExponential` round the decimal-scaled f64 rather than the exact binary value — `(1.45).toFixed(1)` → `"1.5"` (node `"1.4"`), `(0.615).toFixed(2)` → `"0.62"`, `(10.235).toFixed(2)` → `"10.24"`; `toExponential()` with no argument emits 6 digits; `(x as any).toString(16)` traps `dereferencing a null pointer`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-15
-updated: 2026-10-15
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -75,3 +76,7 @@ Reported by the 2026-10-15 audit (coercion lane, CONFIRMED standalone). Not re-r
 
 This slice covers the Prepared Standalone implementations of `toFixed` and
 `toPrecision`. The direct formatter and `toExponential` remain open above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7007.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 4232
 title: "Standalone wrapper + String-exotic leftovers: `new Object(<primitive>)` constructor fold, `Object(null)` constructor, and §10.4.3 index/own-property semantics"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-08
-updated: 2026-08-08
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -268,3 +269,7 @@ split 34/34, `built-ins/Object/S15.2*` still 43/50 (the full +18 intact).
 - `S15.5.5_A2_T{1,2}` (`new (new String(""))` must throw TypeError),
   `S15.5.2.1_A1_T{9,10,11,19}` (`new String(<object>)` ToPrimitive) — different
   mechanisms in the same directory.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `90687b61c5` (2026-08-21); covered by `tests/es5-standalone-wrapper-exotics.test.ts`.

@@ -1,9 +1,10 @@
 ---
 id: 2668
 title: "ES5: canonical vec-index Object/property MOP residual"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-06-25
-updated: 2026-08-25
+updated: 2026-12-25
 loc-budget-allow:
   - src/codegen/vec-overlay.ts
   - src/codegen/typeof-delete.ts
@@ -987,3 +988,7 @@ Test262 fixture passes in both sloppy and strict modes with the normal worker,
 1024 MiB heap and 10-second limit (about 1.14s and 0.40s respectively).
 Original baseline/candidate reports remain preserved. Other PR5738 comparison
 differences remain unresolved; this checkpoint alone does not authorize landing.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/2668.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `772df30354` (2026-08-25); 19 of the 19 test262 files it names pass in the standalone baseline of 2026-12-25.

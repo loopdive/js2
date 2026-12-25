@@ -1,10 +1,11 @@
 ---
 id: 7496
 title: "Calling `JSON.parse` through an `any`-typed `JSON` value throws \"not yet implemented in --target standalone\" on every lane (legacy)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -53,3 +54,7 @@ but a receiver typed `any` still reaches the function value.
 - The fix gives the `JSON.parse` function value the same native implementation
   the static call uses. It adds no second parser.
 - Bytes are unchanged for programs that only call `JSON.parse(...)` directly.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7496.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

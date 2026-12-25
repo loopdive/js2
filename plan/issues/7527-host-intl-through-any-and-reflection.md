@@ -1,10 +1,11 @@
 ---
 id: 7527
 title: "Host Intl through `any` and reflection: methods on an `any` Intl object, `Intl.X` as a value, `Reflect.construct(Intl.X)`"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -160,3 +161,7 @@ index e3bd42485..f2732278d 100644
  
  describe("#5381 — extern-class constructors marshal their options bag", () => {
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

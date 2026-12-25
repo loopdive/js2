@@ -1,11 +1,12 @@
 ---
 id: 5187
 title: "A WasmGC carrier names a receiver for members it does not have — array expando reads return null (#5204)"
-status: in-review
+status: done
+completed: 2026-12-25
 pr: 5237
 sprint: current
 created: 2026-08-29
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -113,3 +114,7 @@ broken — `regexp-builtin-exec-v-u-flag.js`, which was passing by luck.
   produces a valid module and a wrong answer.
 * The `__executed.index` cluster clears once #5190 lands too; #5237 alone moves
   it to `__executed.input`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `826e44a97e` (2026-08-29); the test262 file it names passes in the standalone baseline of 2026-12-25.

@@ -1,10 +1,10 @@
 ---
 id: 2949
 title: "IR dynamic value representation: JsTag-carrying `dynamic` kind in IrType (make untyped JS claimable)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-02
-updated: 2026-08-21
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -2339,3 +2339,7 @@ right fix waiting for a second one** — it becomes worth landing bundled with t
 #3521 fnctor projection, at which point `getLineInfo` flips for real. Whoever
 lands that should re-derive it rather than hunt for this note; it is ~90 lines
 across `isPhase1Tail` and `lowerTail`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-27. The open points above are unchanged.

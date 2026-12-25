@@ -1,11 +1,11 @@
 ---
 id: 4137
 title: "standalone interpreter residuals after #4013: `SyntaxError: NaN` (36), a null-deref in setEvalVariableEnvironmentBinding (16), Phase-1 emitter gaps (22)"
-status: in-progress
+status: ready
 assignee: ttraenkler/L3-annexb-hoisting
 sprint: current
 created: 2026-08-03
-updated: 2026-08-08
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -560,3 +560,7 @@ landing: the refusal moves from a blanket `unsupported in Phase 1: regex literal
 name their own cause, and it is verdict-neutral (a refusal and a runtime error
 are both `fail`). Whoever picks up #4042 should also chase the
 `undefined is not a function` half.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-08. The open points above are unchanged.
