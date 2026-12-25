@@ -123,6 +123,83 @@ describe("#9441 the collector is left out", () => {
   });
 });
 
+describe("#9441 a loop that is left while it still looks for memory to give back", () => {
+  /** `first` runs a loop until it has a region, and leaves it. `second` counts the elements of a sequence that change. */
+  const build =
+    (leave: (done: number) => NeutralInstr[]) =>
+    (tx: PhysicalModuleReservations): void => {
+      const box = reserveRecord(tx, "box", [ANY]);
+      const numbers = tx.reserveType("numbers", {
+        kind: "array",
+        name: "numbers",
+        element: I32,
+        mutable: true,
+      }).typeIndex;
+      tx.reserveTag("tag", { params: [], results: [] }, { kind: "defined", name: "tag" });
+      const [done, loops] = ["done", "loops"].map((name) =>
+        tx.reserveFunction(name, name, { params: [I32], results: [I32] }),
+      );
+      const [target, all, at, changed] = [1, 2, 3, 4];
+      const read = (index: number): NeutralInstr => ({ op: "local.get", index });
+      const write = (index: number): NeutralInstr => ({ op: "local.set", index });
+      const add = { op: "i32.add" } as const;
+      const repeat = (index: number, times: number): NeutralInstr[] => [
+        ...[read(index), constant(1), add, { op: "local.tee", index } as const],
+        ...[constant(times), { op: "i32.lt_s" } as const, { op: "br_if", depth: 0 } as const],
+      ];
+      const caught: NeutralInstr = {
+        op: "try_table",
+        blockType: EMPTY,
+        body: [INPUT, { op: "call", funcIdx: loops!.handle }, { op: "drop" }],
+        catches: [{ kind: "catch_all", depth: 0 }],
+      };
+      const newBox: NeutralInstr[] = [{ op: "object.null" }, { op: "record.new", type: box }];
+      const fill = reserveBodies(
+        tx,
+        {
+          first: [{ op: "block", blockType: EMPTY, body: [caught] }, INPUT],
+          second: [
+            ...[...newBox, write(target)],
+            ...[INPUT, constant(40_000), { op: "sequence.new", type: numbers } as const, write(all)],
+            ...[read(target), ...newBox, { op: "record.set", type: box, field: 0 } as const],
+            {
+              op: "loop",
+              blockType: EMPTY,
+              body: [
+                ...[read(all), read(at), { op: "sequence.get", type: numbers } as const, INPUT],
+                ...[{ op: "i32.ne" } as const, read(changed), add, write(changed)],
+                ...repeat(at, 40_000),
+              ],
+            },
+            read(changed),
+          ],
+        },
+        [nullable(box), nullable(numbers), I32, I32],
+      );
+      tx.freezeReservations();
+      tx.fillFunction(done!, { locals: [], body: [INPUT] });
+      const pass: NeutralInstr[] = [constant(1000), { op: "sequence.new_default", type: numbers }, { op: "drop" }];
+      tx.fillFunction(loops!, {
+        locals: [{ name: "at", type: I32 }],
+        body: [
+          { op: "loop", ofProgram: true, blockType: EMPTY, body: [...pass, ...repeat(1, 30), ...leave(done!.handle)] },
+          { op: "unreachable" },
+        ],
+      });
+      fill();
+    };
+
+  it.each<[string, (done: number) => NeutralInstr[]]>([
+    ["an exception that the program catches", () => [{ op: "throw", tagIdx: 0 }]],
+    ["a call in tail position", (done) => [INPUT, { op: "return_call", funcIdx: done }]],
+  ])("by %s does not touch the memory of the next call", (_, leave) => {
+    for (const n of [20_000, 0x40000000]) {
+      const { first, second } = run("linear", build(leave));
+      expect([first!(1), second!(n)]).toEqual([1, 0]);
+    }
+  });
+});
+
 async function compiled(source: string, names: readonly string[]): Promise<WithMemory> {
   const program = typedEntryProgram(
     source,

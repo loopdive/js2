@@ -370,17 +370,18 @@ export class MemoryRegions {
 
   /**
    * The function a host calls instead of `callee` in a program that keeps no object from one call to the next: all that
-   * the call allocated goes when it ends. An exception may have ended the last call, whose memory goes now.
+   * the call allocated goes when it ends. An exception may have ended the last call, whose memory goes now. No region of
+   * a loop is open between two calls, but the last one may have left its loop without a word.
    */
   entryKeepingNothing(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
     const { params, results } = callee.signature;
     const { top } = this.#allocator;
     const start = this.#read("callStart");
-    const thrown = this.#variables.has("innermost")
+    const noRegion = this.#variables.has("innermost")
       ? [i32(0), this.#write("innermost"), i32(0), this.#write("start")]
       : [];
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [], () => [
-      ...[start, when([...this.#allocator.release([start]), ...thrown])],
+      ...[start, when(this.#allocator.release([start])), ...noRegion],
       ...[top, this.#write("callStart")],
       ...params.map((_, index) => get(index)),
       call(callee.index),
@@ -391,7 +392,7 @@ export class MemoryRegions {
 
   /**
    * The function a host calls instead of `callee`. The program itself calls `callee`, so no such call is inside another.
-   * `before` runs while no region is open.
+   * `before` runs first: no region counts any more.
    */
   entry(callee: { readonly index: number; readonly signature: FuncTypeDef }, before: readonly Instr[]): number {
     const { params, results } = callee.signature;

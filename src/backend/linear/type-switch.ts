@@ -14,7 +14,7 @@ export class TypeSwitch {
   readonly #types: ReadonlyMap<number, number>;
 
   constructor(types: DeclaredTypes) {
-    this.#types = new Map(types.objects().map((type) => [types.range(type).first, type]));
+    this.#types = types.byNumber();
   }
 
   /** `[] -> []`: `codeOf` the type whose number `number` pushes. No other number may come. */

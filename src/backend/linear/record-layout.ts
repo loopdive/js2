@@ -36,6 +36,8 @@ export interface RecordLayout {
   readonly size: number;
   readonly fields: readonly FieldLayout[];
   readonly words: readonly ConstantWord[];
+  /** The fields that can refer to an object. */
+  readonly references: readonly { readonly type: ValType; readonly place: FieldLayout }[];
 }
 export interface SequenceLayout {
   /** The first element; element `n` lies `n * elementSize` behind it. */
@@ -118,7 +120,7 @@ export class Layouts {
   #plan(type: number): RecordLayout {
     const role = this.#types.role(type);
     // Every string starts with its length, which is its only field of unknown form.
-    if (role === "string") return { size: JS_STRING.length + 4, fields: [STRING_LENGTH], words: [] };
+    if (role === "string") return { size: JS_STRING.length + 4, fields: [STRING_LENGTH], words: [], references: [] };
     const parentType = this.#types.parent(type);
     const parent = parentType === undefined ? undefined : this.record(parentType);
     const placement = role && PLACEMENTS[role];
@@ -134,7 +136,12 @@ export class Layouts {
       if (!placed) size = offset + SIZES[storage];
       fields.push(placed ?? { offset, storage });
     }
-    return { size, fields, words: placement?.words ?? parent?.words ?? [] };
+    const references = this.#types
+      .record(type)
+      .fields.flatMap(({ type: field }, index) =>
+        this.#types.isReference(field) ? [{ type: field, place: fields[index]! }] : [],
+      );
+    return { size, fields, words: placement?.words ?? parent?.words ?? [], references };
   }
 }
 

@@ -14,17 +14,14 @@ import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, I64, i32, i64, loop, op, set, tee, when } from "./emit.js";
+import type { LoweredGlobal } from "./function-lowering.js";
 import type { ModuleSink } from "./module-sink.js";
 import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
 import { FIRST_ADDRESS } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 
-/** A variable of the module. */
-interface ModuleVariable {
-  readonly type: ValType;
-  readonly index: number;
-}
+type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
 /** The heap doubles before the collector looks at it again, and it grows by this many bytes at least. */
 const LEAST_GROWTH = 1 << 23;
@@ -196,12 +193,12 @@ export class Collector {
   /** `[] -> []`: the references of the block of `type` in `address` move. */
   #references(type: number, address: number, shift: number): Instr[] {
     if (this.#types.definition(type).kind === "array") return this.#elements(type, address, shift);
-    const { fields } = this.#layouts.record(type);
-    return this.#types.record(type).fields.flatMap(({ type: field }, index) => {
-      if (!this.#types.isReference(field)) return [];
-      const place = fields[index]!;
-      return [get(address), get(address), ...load(place), ...this.#moved(field, shift), ...store(place)];
-    });
+    return this.#layouts
+      .record(type)
+      .references.flatMap(({ type: field, place }) => [
+        ...[get(address), get(address), ...load(place)],
+        ...[...this.#moved(field, shift), ...store(place)],
+      ]);
   }
   #elements(type: number, address: number, shift: number): Instr[] {
     const { element } = this.#types.sequence(type);

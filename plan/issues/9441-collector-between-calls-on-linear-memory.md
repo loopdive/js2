@@ -65,7 +65,7 @@ All in `src/backend/linear/`.
   neither the collector nor the test of a region: its memory goes with the call, also with one that throws.
 - `type-switch.ts` (new): one jump by the type number of a block, for the two functions that depend on the type.
 - `bump-allocator.ts`: the test for room and the growth of the memory become functions that `__alloc` and the collector
-  share.
+  share. `live-heap.ts` and the collector share the references of a record (`record-layout.ts`) and the types by number.
 - A module that hands references to its host gets no collector: an address the host holds must stay what it is.
 
 Acceptance criteria: the server runs in level memory; Acorn is not slower; a program that keeps nothing is neither slower
@@ -78,7 +78,7 @@ nor larger; WasmGC output does not change; no code in functions of the program i
 | Server, 200,000 requests, memory | 3,339 MB | 42 MB |
 | Server, time per request | 15.1 to 15.4 µs | 14.3 to 14.4 µs |
 | Acorn parses itself, median of 110, five processes | 29.4 to 29.9 ms | 29.0 to 29.7 ms |
-| Acorn's module after `wasm-opt -O3` | 1,824,857 bytes | 1,840,470 bytes |
+| Acorn's module after `wasm-opt -O3` | 1,824,857 bytes | 1,840,484 bytes |
 | 781 programs of `prepared-proving-programs.json`, sum | 4,616,575 bytes | 4,616,160 bytes |
 
 - Of the 781 programs 4 get the collector and grow by 743 to 1,629 bytes. 24 keep nothing and shrink by 222 or 228 bytes.
@@ -90,6 +90,9 @@ nor larger; WasmGC output does not change; no code in functions of the program i
 
 - `tests/issue-9441-linear-collector.test.ts`: 4,000 random calls on globals, closures, classes, maps, sets, iterators,
   generators, cycles and kept exceptions agree with JavaScript.
+- A review found that a program that keeps nothing could begin a call with the region of a loop that the last call had left
+  through a caught exception or a call in tail position. Its bookkeeping then wrote into new objects. Each call now
+  begins without a region, and both ways have a test that fails without that.
 - The same tests, those of #8513, #8531 and #9183, all programs of `scripts/prepared-backend-parity.mts` (781 the same, 24
   refused, 0 different) and Acorn's corpus (23 of 23 trees) also pass with a collector that runs before almost every call.
 - Broken on purpose, once without the elements of sequences and once without one field: the tests fail.
@@ -97,6 +100,7 @@ nor larger; WasmGC output does not change; no code in functions of the program i
 ## Limits, and what comes next
 
 - Nothing is collected inside of a call. A call that never ends needs the same for the passes of a loop.
-- The heap needs room for a copy of all it holds, so nothing is collected above 2 GB.
+- The heap needs room for a copy of all it holds, so nothing is collected above 2 GB. Memory takes up to three times what is
+  in use, and more while that is little; 900 MB in use work.
 - #9205 brings lists of free blocks: `__collect` has to empty them once both are on main.
-- An exception still leaves the memory of its call to the collector.
+- An exception leaves the memory of its call to the collector, or to the next call where there is none.

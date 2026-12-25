@@ -11,12 +11,6 @@ import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
 import { FIRST_ADDRESS } from "./static-image.js";
 import { holdsAddress } from "./value-code.js";
 
-/** Where a block holds a reference, and whether that is a whole `JSValue`. */
-interface Reference {
-  readonly offset: number;
-  readonly isValue: boolean;
-}
-
 export class LiveHeap {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
@@ -25,7 +19,6 @@ export class LiveHeap {
   /** The new address of every copied object. */
   readonly #moved = new Map<number, number>();
   readonly #typeOfNumber: ReadonlyMap<number, number>;
-  readonly #references = new Map<number, readonly Reference[]>();
   #copy: DataView<ArrayBuffer>;
   #end: number;
 
@@ -34,7 +27,7 @@ export class LiveHeap {
     this.#layouts = layouts;
     this.#source = new DataView(memory);
     this.#staticEnd = staticEnd;
-    this.#typeOfNumber = new Map(types.objects().map((type) => [types.range(type).first, type]));
+    this.#typeOfNumber = types.byNumber();
     this.#copy = new DataView(memory.slice(0, staticEnd));
     this.#end = staticEnd;
   }
@@ -56,7 +49,8 @@ export class LiveHeap {
       const type = this.#type(this.#copy, address);
       const size = this.#size(this.#copy, address, type);
       if (this.#types.definition(type).kind === "struct")
-        for (const { offset, isValue } of this.#fields(type)) this.#follow(address + offset, isValue);
+        for (const { type: field, place } of this.#layouts.record(type).references)
+          this.#follow(address + place.offset, this.#types.isValue(field));
       else this.#followElements(address, size, type);
       at = align(address + size, 8);
     }
@@ -109,20 +103,5 @@ export class LiveHeap {
     if (this.#types.definition(type).kind === "struct") return this.#layouts.record(type).size;
     const { elements, elementSize, length } = this.#layouts.sequence(type);
     return elements.offset + (memory.getInt32(address + length.offset, true) & JS_STRING_LENGTH_MASK) * elementSize;
-  }
-  #fields(type: number): readonly Reference[] {
-    let references = this.#references.get(type);
-    if (!references) {
-      const { fields } = this.#layouts.record(type);
-      references = this.#types
-        .record(type)
-        .fields.flatMap(({ type: field }, index) =>
-          this.#types.isReference(field)
-            ? [{ offset: fields[index]!.offset, isValue: this.#types.isValue(field) }]
-            : [],
-        );
-      this.#references.set(type, references);
-    }
-    return references;
   }
 }
