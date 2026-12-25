@@ -150,20 +150,26 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
     });
 
     it("still agrees with its page after requests that ran out of stack", () => {
-      let failures = 0;
-      let [works, fails] = [1, 50_000];
-      while (fails - works > 1) {
-        const depth = (works + fails) >> 1;
+      const tooDeep = 50_000;
+      const runsOut = (depth: number): boolean => {
+        let failed = false;
         try {
           page.api.deep!(depth, depth);
-          works = depth;
         } catch {
-          fails = depth;
-          failures++;
+          failed = true;
         }
         expect(page.api.texts!(depth)).toBe(`one${depth}x`);
+        return failed;
+      };
+      expect(runsOut(tooDeep)).toBe(true);
+      let [works, fails] = [1, tooDeep];
+      while (fails - works > 1) {
+        const depth = (works + fails) >> 1;
+        if (runsOut(depth)) fails = depth;
+        else works = depth;
       }
-      expect(failures).toBeGreaterThan(3);
+      // Near the limit the stack ends at another place of the request with each depth.
+      for (let depth = works - 20; depth < works + 40; depth++) runsOut(depth);
     });
   });
 
