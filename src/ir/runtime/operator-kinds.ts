@@ -16,6 +16,11 @@ export function binopResultKind(op: IrBinop): ValType["kind"] | null {
     case "f64.div":
     case "f64.copysign":
       return "f64";
+    case "f64x2.add":
+    case "f64x2.sub":
+    case "f64x2.mul":
+    case "f64x2.div":
+      return "v128";
     // js.bit* result is f64 by default but may be narrowed to i32 (Stage 3) —
     // both are valid, so it has no single fixed result kind. Return null to
     // skip result-kind validation for these (operand rule still applies).
@@ -71,6 +76,8 @@ export function unopResultKind(op: IrUnop): ValType["kind"] | null {
     case "i32.eqz":
     case "ref.is_null":
       return "i32";
+    case "f64x2.splat":
+      return "v128";
     case "i32.trunc_sat_f64_s":
       return "i32";
     case "i32.wrap_i64":
@@ -90,6 +97,7 @@ export function unopOperandKind(op: IrUnop): ValType["kind"] | null {
   if (machine) return machine.operands;
   switch (op) {
     case "f64.neg":
+    case "f64x2.splat":
     case "i32.trunc_sat_f64_s":
     case "i64.trunc_f64_s":
       return "f64";

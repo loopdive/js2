@@ -30,7 +30,7 @@ import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bind
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type { BuildPreference } from "../../shared/contracts/build-preference.js";
+import type { BuildPreference, LaneWidth } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type {
   IrUnitInventory,
@@ -846,6 +846,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly prefer?: BuildPreference;
   /** (#8599) `CompileOptions.shareLoops`. */
   readonly shareLoops?: boolean;
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.

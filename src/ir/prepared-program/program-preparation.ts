@@ -93,6 +93,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
   const controls = {
     ...resolveIrPreparationControlsFromEnv(),
     prefer: input.prefer,
+    laneWidth: input.laneWidth,
     ...(input.shareLoops && { sharesLoops: THREAD_SHARING }),
   };
   const counters = createGvnCounters();

@@ -24,6 +24,7 @@ import {
 } from "../test262/test262-prepared-entry.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
+import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -51,6 +52,8 @@ export interface PreparedBenchmarkOptions {
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
   readonly prefer?: OptimizeOptions["prefer"];
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
   /** The run-time checks that miss, so that a test runs their slow paths. */
@@ -175,11 +178,12 @@ async function buildPrepared(
   options: PreparedBenchmarkOptions,
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
-  const { target, prefer, optimizeLevel: level } = options;
+  const { target, prefer, laneWidth, optimizeLevel: level } = options;
   const result = await compileMulti({ ...program.files }, program.entry, {
     allowJs: true,
     target,
     prefer,
+    laneWidth,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
     ...(options.performanceReport ? { performanceReport: true } : {}),

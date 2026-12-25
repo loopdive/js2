@@ -59,12 +59,12 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
+import { binopOperandKind, binopResultKind, unopOperandKind, unopResultKind } from "./operator-kinds.js";
 import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
-import { binopOperandKind, binopResultKind, unopOperandKind, unopResultKind } from "./operator-kinds.js";
 import { memoryOperandMismatches } from "./verify-memory.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
@@ -2559,6 +2559,10 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
   }
 }
 
+/** (#8495) Two numbers of an array side by side. */
+const areLanes = (instr: IrInstr, accessed: IrType, element: IrType): boolean =>
+  "vec" in instr && irTypeEquals(accessed, irVal({ kind: "v128" })) && irTypeEquals(element, irVal({ kind: "f64" }));
+
 /** The index is an i32, and the element read or stored has the type the array has them in. */
 function elementAccessMismatches(
   instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
@@ -2576,7 +2580,13 @@ function elementAccessMismatches(
         : undefined;
   const [role, accessed] =
     "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
+  if (
+    elementType &&
+    accessed &&
+    !irTypeEquals(accessed, elementType) &&
+    !isUnpackedElement(accessed, elementType) &&
+    !areLanes(instr, accessed, elementType)
+  )
     mismatches.push(
       `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
     );

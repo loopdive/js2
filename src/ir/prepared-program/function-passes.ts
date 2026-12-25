@@ -20,6 +20,7 @@ import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
+import { widenLoops } from "../passes/widen-loops.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
@@ -53,7 +54,9 @@ export interface FunctionPassChoices {
   readonly nativeNumbers: boolean;
   readonly nativeBoolean: boolean;
   readonly gvnMode: IrGvnMode;
-  readonly jamsLoops: boolean;
+  readonly groupsIterations: boolean;
+  /** (#8495) Whether the target has vectors, and nobody behind this compiler picks wider ones. */
+  readonly widensLoops: boolean;
   readonly batch: StringConcatManyPolicy["batch"];
   readonly verifyDominanceNaive: boolean;
   readonly verifyIntermediateAllocations: boolean;
@@ -61,7 +64,7 @@ export interface FunctionPassChoices {
 }
 
 export function functionPasses(choices: FunctionPassChoices, state: StageState) {
-  const { standalone, nativeNumbers, nativeBoolean, gvnMode, jamsLoops, batch } = choices;
+  const { standalone, nativeNumbers, nativeBoolean, gvnMode, groupsIterations, widensLoops, batch } = choices;
   const { allocations, counters, finished } = state;
   const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, gvnMode, counters, finished);
   const validate = (fn: IrFunction): IrFunction => {
@@ -91,10 +94,10 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
     }),
-    unrolled: stage("unrolled", (fn) => hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn))),
+    unrolled: stage("unrolled", (fn) => hygiene(groupsIterations ? unrollAndJam(hygiene(fn)) : hygiene(fn))),
     /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
     afterInlining: stage("after inlining", (fn) => {
-      const optimized = hygiene(fn);
+      const optimized = hygiene(widensLoops ? widenLoops(fn) : fn);
       const batched =
         batch === "off"
           ? optimized

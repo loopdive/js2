@@ -102,6 +102,9 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "array.get_u", typeIdx: instr.type };
     case "sequence.set":
       return { op: "array.set", typeIdx: instr.type };
+    case "sequence.get_lanes":
+    case "sequence.set_lanes":
+      throw new Error(`WasmGC has no ${instr.op}`);
     case "sequence.length":
       return { op: "array.len" };
     case "sequence.copy":

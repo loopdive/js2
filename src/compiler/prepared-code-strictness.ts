@@ -64,9 +64,10 @@ export function preparedSourceOptions(
     omitFunctionSource,
     prefer,
     shareLoops,
+    laneWidth,
   }: Pick<
     CompileOptions,
-    "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource" | "prefer" | "shareLoops"
+    "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource" | "prefer" | "shareLoops" | "laneWidth"
   >,
   lane: Parameters<typeof exportCarrierProjection>[0],
   entry?: ts.SourceFile,
@@ -79,6 +80,7 @@ export function preparedSourceOptions(
     omitsFunctionSource: omitFunctionSource === true,
     prefer,
     shareLoops,
+    laneWidth,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
 }

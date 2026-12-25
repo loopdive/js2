@@ -62,7 +62,7 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
+  const { optimizes, groupsIterations, recursionLevels } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
     functionPasses(
@@ -71,7 +71,8 @@ export function optimizePreparedIrProgramIr(
         nativeNumbers,
         nativeBoolean,
         gvnMode,
-        jamsLoops,
+        groupsIterations,
+        widensLoops: groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
         batch: input.policy.stringConcatMany?.batch ?? "off",
         verifyDominanceNaive,
         verifyIntermediateAllocations,

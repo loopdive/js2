@@ -320,6 +320,8 @@ export type IrBinop =
   | "f64.mul"
   | "f64.div"
   | "f64.copysign"
+  // (#8495) The same on two numbers side by side, a `v128`. Only a backend that has them asks for them (`widen-loops.ts`).
+  | `f64x2.${"add" | "sub" | "mul" | "div"}`
   // f64 comparison → i32 (bool)
   | "f64.eq"
   | "f64.ne"
@@ -414,6 +416,8 @@ export type IrBinop =
  */
 export type IrUnop =
   | "f64.neg"
+  // (#8495) One number as both of a `v128`.
+  | "f64x2.splat"
   // (#3214 A) Bit-exact caller-side sNaN sentinel for expression defaults.
   | "f64.reinterpret_i64"
   // Reverse bit-cast used by a lifted closure to recognize that sentinel.
@@ -1146,6 +1150,8 @@ export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
  * against the vec struct's data array's element type).
  *
  * Lowering: `<emit vec>; struct.get $vec data; <emit index>; array.get $arr`.
+ *
+ * (#8495) With a `v128` as its result it reads two numbers, at `index` and behind it. `vec.set` of a `v128` stores two.
  */
 export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";

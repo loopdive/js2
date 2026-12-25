@@ -17,11 +17,12 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watFunction } from "./helpers/wat-functions.js";
 
-async function build(body: string) {
+async function build(body: string, prefer?: "compact") {
   await yieldToRpc();
   const source = `export function run() { ${body} }`;
   const result = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), {
     target: "standalone",
+    prefer,
   });
   if (!result.ok) throw new Error(result.error);
   const exports = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {}).exports as Record<
@@ -152,6 +153,17 @@ describe("#8394 unroll-and-jam", () => {
     const { value, jammed } = await build(program(nest));
     expect(value).toBe(new Function(program(nest))());
     expect(jammed).toBe(1);
+  });
+
+  // The nest is there twice, with and without a test of the index, and an allocation has loops of its own. A compact
+  // build jams nothing and has the same loops otherwise.
+  it("jams a nest over typed arrays whose length only the run knows", async () => {
+    const nest = program(
+      `const n = a[5] < 9 ? 11 : 13; const e = new Float64Array(n); const f = new Float64Array(40); for (let i = 0; i < 40; i++) f[i] = a[i]; ${sum("s += f[k] * i;", "e[i] = s;", "let i = 0; i < e.length; i++")} c[0] = e[10];`,
+    );
+    const [fast, compact] = [await build(nest), await build(nest, "compact")];
+    expect(fast.value).toBe(new Function(nest)());
+    expect(fast.jammed! - compact.jammed!).toBe(2);
   });
 
   it.each(Object.entries(LEFT_ALONE))("leaves %s alone", async (_, nest) => {

@@ -124,7 +124,7 @@ export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedI
   fields(
     controls,
     ["gvnMode", "ownership", "escape", "verifyIntermediateAllocations", "verifyDominanceNaive"],
-    ["prefer", "checkProofs", "sharesLoops"],
+    ["prefer", "laneWidth", "checkProofs", "sharesLoops"],
   );
   if (
     !["off", "on", "poison"].includes(controls.gvnMode) ||
