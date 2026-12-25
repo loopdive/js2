@@ -49,7 +49,7 @@ export function writesOwnProgram(
     const empty = b.fresh();
     return [realmCall("js.object.create-null", [], empty), ...define(empty)(r)];
   };
-  const cases: (readonly [literal: string, arm: Arm])[] = [["__proto__", own]];
+  const cases: [string, Arm][] = [["__proto__", own]];
   if (refuse) cases.push(["prototype", refuse]);
   return byLiteral(b, instr, key, cases, write, resultType);
 }

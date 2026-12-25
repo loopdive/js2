@@ -25,8 +25,8 @@ import {
   type FunctionDeclarationValue,
   type FunctionValueHost,
 } from "../functions/function-declaration-values.js";
-import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
 import { emitFreezeBuiltIns } from "../realm/compiler-calls.js";
+import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_DRAIN_LAST_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
