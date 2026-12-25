@@ -44,8 +44,7 @@ elsewhere. date-fns copies dates with `new date.constructor(value)`.
 - `src/ir/objects/inherited-member-reads.ts` (new, split out of `source-plain-objects.ts`): the syntax questions, which
   reads of `constructor` and the conversion methods hand on what the realm holds.
 - Not counted, so that a primitive there still aborts by name: a read off `this` or `X.prototype`, which is the
-  program's own class; a member taken by a pattern (`({ toString }) => …`); and `toLocaleString`, which the realm answers
-  without grouping a number's digits.
+  program's own class; and a member taken by a pattern (`({ toString }) => …`). `toLocaleString` counts since #9242.
 
 Cost: about 10 KB before optimization for a program that reads such a member and held no wrapper prototype.
 

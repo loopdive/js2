@@ -21,6 +21,7 @@ export const C_MMSP = 0x205f; // Zs MEDIUM MATHEMATICAL SPACE
 export const C_IDEO_SP = 0x3000; // Zs IDEOGRAPHIC SPACE
 export const C_BOM = 0xfeff; // ZERO WIDTH NO-BREAK SPACE (BOM)
 export const C_PLUS = 43;
+export const C_COMMA = 44;
 export const C_MINUS = 45;
 export const C_DOT = 46;
 export const C_ZERO = 48;

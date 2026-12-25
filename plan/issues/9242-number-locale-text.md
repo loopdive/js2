@@ -26,12 +26,14 @@ error by name.
 Engines with the locale `en-US` round the shortest digits that round-trip to three fraction digits, a half away from
 zero: `1.0005` prints `1.001`, though the double lies below it. So the text the realm already makes is all the input.
 
-- `src/runtime/wasmgc/values/number-locale-text-body.ts`: a new body beside `number-shortest-exponential-body.ts`, of the
-  same shape and with the same helpers. It reads the digits, rounds, and writes the sign, the groups and the fraction.
+- `src/runtime/wasmgc/values/number-locale-text-body.ts`: a new body beside `number-shortest-exponential-body.ts`. It
+  reads the digits, rounds them, and writes the sign, the groups and the fraction. Both bodies use `stringScan`, the
+  frame of `escape` and the URI functions, which replaces the copy that the exponential body held.
 - `js.object.number-locale-text` is declared and registered next to `js.object.number-exponential-shortest`.
-- `src/ir/program/dynamic-number-format-methods.ts`: `toLocaleString` calls it. No argument, `undefined` and the constant
-  `"en-US"` give this format. Another locale, or options, end the program by name: the realm has no Intl. They were
-  ignored before.
+- `src/ir/program/dynamic-number-format-methods.ts`: `toLocaleString` calls it. No argument, `undefined` and the text
+  `"en-US"`, compared at run time, give this format. Another locale (also `"en"` and a list of locales), or options, end
+  the program by name: the realm has no Intl. They were ignored before, which was right only where the number needs no
+  grouping and the locale or the options change nothing, as for `(5).toLocaleString("de-DE")`.
 - `src/ir/objects/inherited-member-reads.ts`: `toLocaleString` is no longer left out of the members that hold a
   primitive's prototype (#9147), so `(1234.5).toLocaleString()` runs in a program that names nothing else of Number.
 

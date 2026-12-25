@@ -32,7 +32,8 @@ console.log(String(hash));`,
   ],
   [
     "the locale it writes for, absent options, and an argument that may be undefined",
-    `const f = (x, l) => x.toLocaleString(l);
+    `const f = (x, l) => x.toLocaleString(l), locale = "en-US", byDefault = (x, l = "en-US") => x.toLocaleString(l);
+console.log((1234.5).toLocaleString(locale) + f(1234.5, "en-US") + byDefault(1e4) + Number.prototype.toLocaleString.call(5e3, "en-US"));
 console.log((1234.5).toLocaleString("en-US") + (1234.5).toLocaleString(undefined, undefined) + f(9876.54321));`,
   ],
   [

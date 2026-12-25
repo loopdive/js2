@@ -5,9 +5,8 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { constantArgumentOf } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall, typeErrorThen, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { namedKey, rangeErrorAnswer, realmCall, typeErrorThen, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -88,22 +87,27 @@ function localeText(
   result: IrValueId,
 ): IrInstr[] {
   const [locales, options] = args;
+  const abort: Arm = (r) => b.abort(instr, "Number.prototype.toLocaleString with a locale or options", r);
   const format: Arm = (r) => {
     const text = b.fresh();
     return [...decimal(text), realmCall("js.object.number-locale-text", [text, value], r)];
   };
-  const whereAbsent =
-    (argument: IrValueId | undefined, then: Arm): Arm =>
+  const ifAbsent =
+    (argument: IrValueId | undefined, then: Arm, otherwise: Arm): Arm =>
     (r) => {
       if (argument === undefined) return then(r);
       const absent = b.holds(instr, argument, ["undefined"]);
-      if (absent.known === true) return then(r);
-      const abort: Arm = (s) => b.abort(instr, "Number.prototype.toLocaleString with a locale or options", s);
-      if (absent.known === false) return abort(r);
-      return [...absent.instrs, b.branch(absent.cond, then, abort, r, CARRIER)];
+      if (absent.known !== undefined) return (absent.known ? then : otherwise)(r);
+      return [...absent.instrs, b.branch(absent.cond, then, otherwise, r, CARRIER)];
     };
-  const named = locales !== undefined && constantArgumentOf(b.definitions, locales) === LOCALE;
-  return whereAbsent(named ? undefined : locales, whereAbsent(options, format))(result);
+  const withoutOptions = ifAbsent(options, format, abort);
+  const ifNamed: Arm = (r) => {
+    const { key, instrs } = namedKey(b, LOCALE);
+    const same = b.fresh();
+    const compare = b.intrinsic(instr, "js.value.strict_eq", [locales!, key], same);
+    return [...instrs, compare, b.branch(same, withoutOptions, abort, r, CARRIER)];
+  };
+  return ifAbsent(locales, withoutOptions, ifNamed)(result);
 }
 
 function formatDigits(
