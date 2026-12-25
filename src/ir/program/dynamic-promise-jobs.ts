@@ -8,7 +8,7 @@
  * its promise settled in picks the reaction's handler), a thenable job `[THENABLE, promise, thenable, then]`. A
  * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions (`undefined` where it
  * has no capability: an Await's, (#8333) `dynamic-async-functions.ts`) and its handlers, `undefined` where the call of
- * `then` passed none that is callable.
+ * `then` passed none that is callable. (#9540) A reaction and a thenable job end in the async context they were made in.
  */
 import {
   PROMISE_ABSTRACT_FUNCTIONS,
@@ -18,6 +18,7 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { inContextOf, withContext } from "./dynamic-async-context.js";
 import { noteReaction, noteRejection } from "./dynamic-command-failures.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
@@ -38,6 +39,8 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 
 /** A thenable job's kind: no settled state, so no reaction job's. */
 const THENABLE = PROMISE_STATE.pending;
+/** The element of a reaction and of a thenable job that is their async context, after four others. */
+const CONTEXT = 4;
 /** A reaction's handler for the settled state `s` is its element `s + 1`, after the two resolving functions. */
 const HANDLER_OFFSET = 1;
 /** The name the Calls of the jobs report where the program has no function dispatcher. */
@@ -98,12 +101,17 @@ export function createResolvingFunctions(
   };
 }
 
-/** Enqueue the job of kind `kind` (an f64) with `elements` (§9.5 HostEnqueuePromiseJob). */
-function enqueue(b: ObjectStaticBuilders, instr: IrInstr, kind: IrValueId, elements: readonly IrValueId[]): IrInstr[] {
+/** Enqueue the job of kind `kind` (an f64), a vector that `jobOf` makes (§9.5 HostEnqueuePromiseJob). */
+function enqueue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  kind: IrValueId,
+  jobOf: (kind: IrValueId, job: IrValueId) => IrInstr[],
+): IrInstr[] {
   const [boxed, job] = [b.fresh(), b.fresh()];
   return [
     b.intrinsic(instr, "js.number.box", [kind], boxed),
-    ...vectorOf(b, [boxed, ...elements], job),
+    ...jobOf(boxed, job),
     realmCall("js.object.enqueue-job", [job]),
   ];
 }
@@ -115,7 +123,7 @@ export const enqueueReactionJob = (
   state: IrValueId,
   reaction: IrValueId,
   argument: IrValueId,
-): IrInstr[] => enqueue(b, instr, state, [reaction, argument]);
+): IrInstr[] => enqueue(b, instr, state, (kind, job) => vectorOf(b, [kind, reaction, argument], job));
 
 /** Enqueue NewPromiseResolveThenableJob(`promise`, `thenable`, `then`). */
 export function enqueueThenableJob(
@@ -125,8 +133,11 @@ export function enqueueThenableJob(
   thenable: IrValueId,
   then: IrValueId,
 ): IrInstr[] {
-  const kind = b.fresh();
-  return [numberConst(THENABLE, kind), ...enqueue(b, instr, kind, [promise, thenable, then])];
+  const pending = b.fresh();
+  return [
+    numberConst(THENABLE, pending),
+    ...enqueue(b, instr, pending, (kind, job) => withContext(b, instr, [kind, promise, thenable, then], job)),
+  ];
 }
 
 /**
@@ -202,8 +213,7 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
   // (#8333) Only an Await's reaction has no capability, so only a program with an async function or generator asks.
   const awaits = holdsFamily(b.program, "asyncFunction") || holdsFamily(b.program, "asyncGenerator");
   const withoutCapability = awaits ? b.holds(instr, resolve.value, ["undefined"]) : undefined;
-  return [
-    ...reaction.instrs,
+  const body: IrInstr[] = [
     ...argument.instrs,
     ...resolve.instrs,
     ...reject.instrs,
@@ -227,13 +237,14 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
       ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle.call)]
       : settle.call),
   ];
+  return [...reaction.instrs, ...inContextOf(b, instr, reaction.value, CONTEXT, body)];
 }
 
 /** NewPromiseResolveThenableJob's job (§27.2.2.2): `then` called on the thenable with fresh resolving functions. */
 function thenableJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): IrInstr[] {
   const [promise, thenable, then] = [1, 2, 3].map((index) => argumentOf(b, job, index));
   const resolving = createResolvingFunctions(b, instr, promise!.value);
-  return [
+  const body: IrInstr[] = [
     ...promise!.instrs,
     ...thenable!.instrs,
     ...then!.instrs,
@@ -245,6 +256,7 @@ function thenableJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): I
       (error) => callWith(b, instr, resolving.reject, error),
     ),
   ];
+  return inContextOf(b, instr, job, CONTEXT, body);
 }
 
 /** The job `job`, by its kind. */

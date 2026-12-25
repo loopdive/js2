@@ -388,6 +388,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#9327) the watcher of rejections.
   "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   "js.object.rejection-watcher": declaration("js.object.rejection-watcher", [EXTERNAL], [EXTERNAL]),
+  "js.object.async-context": declaration("js.object.async-context", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and the text of an error with a
   // converted `name` and `message` (§20.5.3.4 steps 7 to 9).

@@ -81,6 +81,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   rawJson: true,
   schedulesAgents: true,
   tracksRejections: true,
+  carriesAsyncContext: true,
   mathOwnProperties: true,
   mutableObjectStatics: true,
   globalObject: true,
