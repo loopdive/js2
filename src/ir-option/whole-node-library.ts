@@ -3,9 +3,9 @@
 import { CONSOLE_LIBRARY, WHOLE_CONSOLE } from "../compiler/console-library.js";
 import { HOST_LIBRARIES } from "../compiler/global-libraries.js";
 import { librarySupply, type SourceSupply } from "../compiler/realm-library-supply.js";
-import { libraryText, wholeModules } from "./library-text.js";
-import { SHIPPED_LIBRARY } from "./shipped-library.js";
-import { SHIPPED_MODULES } from "./shipped-modules.js";
+import { libraryText, wholeModules } from "../node-library/library-text.js";
+import { SHIPPED_LIBRARY } from "../node-library/shipped-library.js";
+import { SHIPPED_MODULES } from "../node-library/shipped-modules.js";
 
 /** The global by which a program on the library loads its modules. */
 const LOAD = "__js2LoadNodeModule";

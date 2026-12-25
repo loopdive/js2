@@ -37,7 +37,7 @@ Such a program also gets a wrong time (main 552b9ba5a3): `console.log([new Date(
 
 | Part | Where |
 |---|---|
-| Every shipped module as one realm library, whose own global loads a module. The console, the timers and the text encoders come with it, because a program can be on one library only | `src/node-library/whole-library.ts` |
+| Every shipped module as one realm library, whose own global loads a module. The console, the timers and the text encoders come with it, because a program can be on one library only | `src/ir-option/whole-node-library.ts` |
 | The one place that chooses a library for a program, for printing (#9263) and for Node's modules | `src/ir-option/on-compiled-library.ts`, before `on-compiled-console.ts` |
 | The program's file with Node's library becomes one line that reads that global | `LOAD_FROM_LIBRARY` |
 | A program whose own text asks for the time or waits is compiled as ever, with a warning | `asksHost` in the same file |

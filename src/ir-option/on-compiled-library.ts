@@ -41,7 +41,7 @@ const asksHost = ({ sourceFiles }: MultiTypedAST): boolean =>
 async function fittingLibrary({ sourceFiles, checker }: MultiTypedAST): Promise<FittingLibrary | undefined> {
   // A program that imports only types of Node's modules has their files and not this one.
   if (sourceFiles.some(({ fileName }) => fileName.endsWith(LIBRARY_FILE))) {
-    const { LOAD_FROM_LIBRARY, wholeNodeLibrary } = await import("../node-library/whole-library.js");
+    const { LOAD_FROM_LIBRARY, wholeNodeLibrary } = await import("./whole-node-library.js");
     const files = { [LIBRARY_FILE]: LOAD_FROM_LIBRARY };
     // Node's modules pick built-ins by names they put together (`primordials.js`).
     return { title: "Node library", supply: wholeNodeLibrary(), files, onlyReached: false };

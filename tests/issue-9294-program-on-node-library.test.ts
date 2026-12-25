@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
 import { compile } from "../src/index.js";
 import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
-import { wholeNodeLibrary } from "../src/node-library/whole-library.js";
+import { wholeNodeLibrary } from "../src/ir-option/whole-node-library.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 import { storedLibrary } from "./helpers/stored-library.js";
