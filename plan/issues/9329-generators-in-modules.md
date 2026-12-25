@@ -37,5 +37,7 @@ moves out of those that need a name.
 
 `tests/issue-9329-generators-in-modules.test.ts`: both failed before.
 
-Still open: a cycle of imports through the entry, where the entry exports a variable, fails to compile with or without generators
-("module binding … has no exact typed storage").
+Still open, all as before:
+
+- some import cycles do not compile, with or without generators ("module binding … has no exact typed storage");
+- a generator in an import cycle, or one whose name is assigned to (`g = function* () {}`), still has no such home and throws.
