@@ -88,6 +88,20 @@ out += ("Object" in globalThis) + Object.keys(q).join();`,
     SLOW,
   );
 
+  it(
+    "(#9304) reads members of the global object as values",
+    () =>
+      agrees(
+        ["Array", "Error", "JSON", "Function"]
+          .map((name) => `out += [globalThis.${name} === ${name}, this["${name}"] === ${name}] + ";";`)
+          .join("\n") +
+          `var M = globalThis.Map; out += new M([[1, 2]]).size + new globalThis.Map([[1, 2]]).size;
+out += globalThis.Math.max(1, 2);
+set(globalThis, "JSON", 5); out += globalThis.JSON;`,
+      ),
+    SLOW,
+  );
+
   it.each([
     ["an initialized var", `var Map = 5; out = typeof own(this, "Map").value;`],
     ["a var written by key", `var JSON = 5; set(globalThis, "JSON", 6); out = JSON;`],
@@ -113,6 +127,7 @@ function f() { var JSON = 3; return JSON; } out += f() + typeof own(this, "JSON"
       "a write by a name it does not see beside the object",
       `(function (g) { set(g, "JSON", 5); })(globalThis); out = typeof JSON;`,
     ],
+    ["(#9304) a member of the object that is also a var", `var Map = 5; out = globalThis.Map;`],
     ["a computed read beside a var of a built-in", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
   ])(
     "aborts for %s",

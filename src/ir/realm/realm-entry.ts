@@ -5,11 +5,13 @@
  * entry is a function, as `$262.detachArrayBuffer` calls `__js2wasm_detach_array_buffer`. Where the Script calls
  * `$262.createRealm` n times, the entry is one and the module holds n copies of the realm
  * (`backend/wasmgc/program/realm-copies.ts`), the entry's k-th call answering the k-th copy's global object. Where it
- * calls it nowhere, `typeof` folds to "undefined": the stand-in is the program's, and the entry's call is not.
+ * calls it nowhere, (#9304) the entry's call stops, and the program holds neither a copy nor the stand-in realm that the
+ * runtime keeps for a host without the entry.
  */
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
@@ -76,18 +78,18 @@ function timesRun(site: ts.Node, calls: ReadonlyMap<string, readonly ts.Node[]>,
 export const makesRealms = (sourceFiles: readonly ts.SourceFile[]): boolean =>
   sourceFiles.some((file) => realmCopyCount(file) > 0);
 
-/** The `typeof` of an unbound `id` that names the entry: a function in a Script that makes realms. */
-export const createRealmEntryTypeof = (id: ts.Identifier): "function" | "undefined" | undefined =>
-  id.text !== CREATE_REALM_ENTRY ? undefined : realmCopyCount(id.getSourceFile()) > 0 ? "function" : "undefined";
+/** The `typeof` of an unbound `id` that names the entry. */
+export const createRealmEntryTypeof = (id: ts.Identifier): "function" | undefined =>
+  id.text === CREATE_REALM_ENTRY ? "function" : undefined;
 
 /**
- * The entry's call, in a Script that makes realms and without arguments: one helper call of the copy count, which the
- * legalization writes as the realm's entry.
+ * The entry's call, without arguments: in a Script that makes realms one helper call of the copy count, which the
+ * legalization writes as the realm's entry; elsewhere a stop.
  */
 export function lowerCreateRealmCall(expr: ts.CallExpression, builder: IrFunctionBuilder): IrValueId {
   const count = realmCopyCount(expr.getSourceFile());
-  if (count === 0 || expr.arguments.length > 0)
-    demoteToLegacy("call-resolution-unsupported", `${CREATE_REALM_ENTRY} outside a $262.createRealm of its Script`);
+  if (expr.arguments.length > 0) demoteToLegacy("call-resolution-unsupported", `${CREATE_REALM_ENTRY} with arguments`);
+  if (count === 0) return emitUnsupportedValue(builder);
   const copies = builder.emitConst({ kind: "i32", value: count }, irVal({ kind: "i32" }));
   return builder.emitCall(irRuntimeFuncRef(CREATE_REALM_ENTRY), [copies], irDynamic(JS_TAG_IDS.Object))!;
 }

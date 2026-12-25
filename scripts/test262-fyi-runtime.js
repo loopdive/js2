@@ -30,8 +30,8 @@ var $262 = {
   //
   // (#8781) Where the program calls `$262.createRealm`, the standalone
   // compiler has the private entry answer a copy of its realm's global
-  // object and folds the `typeof` (`src/ir/realm/realm-entry.ts`). A program
-  // that never calls it, like the ordinary host lane, keeps the stand-in:
+  // object. It folds the `typeof` (`src/ir/realm/realm-entry.ts`), so no
+  // program of it holds the stand-in, which the ordinary host lane keeps:
   // a global that forwards the builtins the cross-realm corpus reads
   // (`.global.Array` / `.global.Proxy` / `.global.eval`) from the real
   // global, and overrides ONLY the error constructors with distinct

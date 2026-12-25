@@ -272,11 +272,12 @@ function builtinGlobalFacts(
     repeated,
     callsInSight(checker, sourceFiles),
   );
-  // (#8762) A built-in the program replaces by a write is an ordinary property too. A declared one has its own home.
-  const isReplaced = (name: string): boolean =>
+  // (#8762) A built-in the program replaces by a write is an ordinary property too, (#9304) as is one it reads as a
+  // member. A declared one has its own home.
+  const isUndeclared = (name: string): boolean =>
     HELD_GLOBALS.has(name) && ![...declarations.values()].some((names) => names.has(name));
-  const { byKey, otherRealm } = globalNamesByKey(sourceFiles);
-  const own = new Set([...byKey, ...[...rebound].filter(isReplaced)]);
+  const { byKey, byMember, otherRealm } = globalNamesByKey(sourceFiles);
+  const own = new Set([...byKey, ...[...rebound, ...byMember].filter(isUndeclared)]);
   const live = new Set<string>();
   const escaped = new Set([...found.escaped, ...own]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
