@@ -17,29 +17,8 @@ import { localGet as get, localSet as set, localTee as tee, i32Const as i32, nul
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
-/** Leaves the block at `depth` where `owner` has a mark that is none of `marks`, or is a String wrapper. */
-export const refuseMarks = (
-  d: BuiltinFunctionPrototypeOperands,
-  owner: number,
-  marks: number,
-  depth = 0,
-): NeutralInstr[] => [
-  get(owner),
-  { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-  ...(marks === 0 ? [] : [i32(~marks), { op: "i32.and" } as const]),
-  { op: "br_if", depth },
-  ...(d.stringWrapperType === undefined
-    ? []
-    : [get(owner), { op: "object.is", type: d.stringWrapperType } as const, { op: "br_if", depth } as const]),
-];
-
-/** The entire group requires ordinary storage without a mark, or with no other than those of `marks`. */
-export function admitOrdinaryReceiver(
-  d: BuiltinFunctionPrototypeOperands,
-  owner: number,
-  receiver: number,
-  marks = 0,
-): NeutralInstr[] {
+/** The entire group requires ordinary, unmarked storage. */
+function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: number, receiver: number): NeutralInstr[] {
   return [
     { op: "global.get", index: d.state },
     i32(BUILTIN_REALM_INITIALIZED),
@@ -53,8 +32,12 @@ export function admitOrdinaryReceiver(
     miss,
     get(receiver),
     { op: "object.as", type: d.objectTypeIdx },
-    set(owner),
-    ...refuseMarks(d, owner, marks),
+    tee(owner),
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+    miss,
+    ...(d.stringWrapperType === undefined
+      ? []
+      : [get(owner), { op: "object.is", type: d.stringWrapperType } as const, miss]),
   ];
 }
 

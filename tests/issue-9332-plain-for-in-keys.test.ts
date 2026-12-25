@@ -34,9 +34,22 @@ function numberOf(text) { let n = 0; for (let i = 0; i < text.length; i++) n = (
 ${names.map((name, index) => `function body${index}() { ${BODIES[name]} }`).join("\n")}`;
 const program = (index: number): string => `${SOURCE}\nexport function run() { return numberOf(body${index}()); }`;
 
+/** Listing a namespace's names reads its bindings, one of which has no value yet. */
+const NAMESPACE = `import * as self from "./main.js";
+let result = 0;
+try { for (const name in self) result = result * 10 + 1; } catch (error) { result += error instanceof ReferenceError ? 700 : 900; }
+export let late = 1;
+let listed = 0;
+for (const name in self) listed += name.length;
+export function run() { return result * 100 + listed; }`;
+
 describe.each<Backend>(["wasmgc", "linear"])("#9332 the names of an ordinary object (%s)", (backend) => {
   it.each(names)("%s", async (name) => {
     const source = program(names.indexOf(name));
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+  });
+
+  it("a module namespace with a binding before its declaration", async () => {
+    expect((await buildNumberProgram(NAMESPACE, backend)).value).toBe(70007);
   });
 });

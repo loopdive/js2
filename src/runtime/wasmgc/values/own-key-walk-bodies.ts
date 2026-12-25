@@ -5,7 +5,7 @@
  * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
-import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   argumentVectorEach,
@@ -225,18 +225,18 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   const empty: NeutralInstr[] = [get(result), { op: "return" }];
-  const plain = plainForInKeys(d, d.globalObject ? 13 : 12);
+  const locals: LocalDef[] = [
+    ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
+    { name: "index", type: { kind: "i32" } },
+    { name: "key", type: { kind: "externref" } },
+    ...["word", "probe", "hidden", "seenBefore", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
+      name,
+      type: { kind: "i32" } as const,
+    })),
+  ];
+  const plain = plainForInKeys(d, locals.length + 1);
   return {
-    locals: [
-      ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
-      { name: "index", type: { kind: "i32" } },
-      { name: "key", type: { kind: "externref" } },
-      ...["word", "probe", "hidden", "seenBefore", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
-        name,
-        type: { kind: "i32" } as const,
-      })),
-      ...plain.locals,
-    ],
+    locals: [...locals, ...plain.locals],
     body: [
       ...plain.body,
       { op: "call", funcIdx: d.initializer },

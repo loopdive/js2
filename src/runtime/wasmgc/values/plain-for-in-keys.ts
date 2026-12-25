@@ -2,14 +2,14 @@
 /**
  * (#9332) The keys a for-in visits where the walked object is an ordinary one and no object on its chain has an
  * enumerable property: its own enumerable names in creation order. Nothing inherited can be listed then, and nothing
- * can be hidden, so no list of seen keys is needed. Every other receiver leaves the block and takes the general walk.
+ * can be hidden, so no list of seen keys is needed. Every other receiver takes the general walk behind this.
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
-  blockLoop,
   globalGet,
   i32Const as n,
   i32Local,
@@ -20,31 +20,31 @@ import {
   localSlotTable,
   localTee as tee,
   nullableRef,
+  objectAs,
+  objectIs,
   recordGet,
   whileLoopInstrs,
 } from "./emit-idioms.js";
+import { eachOrdinaryParent, guardOrdinaryObject } from "./fresh-ordinary-record-body.js";
 import type { GlobalObjectOperands } from "./global-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { admitOrdinaryReceiver, refuseMarks } from "./ordinary-data-groups.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 
 type PlainForInOperands = BuiltinFunctionPrototypeOperands &
   ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
 
-const empty = { kind: "empty" } as const;
 /** Marks that change neither which keys an object has nor their order. */
-const HARMLESS_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;
-/** Numbers per stored key beyond which an array over them costs more than the general walk. */
+const ALLOWED_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;
+/** Names come from an array over all numbers the object gave to keys: as many as this per key, beside its table's length. */
 const NUMBERS_PER_KEY = 4;
 /** How many blocks lie around the body of a scan: its two tests, its loop and its block. */
 const SCAN_DEPTH = 4;
 
-/** Returns the list, or falls through where the general walk has to answer. */
-export function plainForInKeys(d: PlainForInOperands, first: number): { locals: LocalDef[]; body: NeutralInstr[] } {
-  const { locals, at } = localSlotTable(first, {
+const slotTable = (d: PlainForInOperands, first: number) =>
+  localSlotTable(first, {
     owner: { name: "plainOwner", type: nullableRef(d.objectTypeIdx) },
-    scratch: { name: "plainScratch", type: { kind: "anyref" } },
+    parent: { name: "plainParent", type: nullableRef(d.objectTypeIdx) },
     link: { name: "plainLink", type: nullableRef(d.objectTypeIdx) },
     map: { name: "plainMap", type: nullableRef(d.mapTypeIdx) },
     entry: { name: "plainEntry", type: nullableRef(d.entryTypeIdx) },
@@ -54,69 +54,101 @@ export function plainForInKeys(d: PlainForInOperands, first: number): { locals: 
     span: i32Local("plainSpan"),
     count: i32Local("plainCount"),
   });
-  const { owner, scratch, link, map, entry, names, cursor, capacity, span, count } = at;
-  const field = (object: number, index: number): NeutralInstr[] => [get(object), recordGet(d.objectTypeIdx, index)];
-  const entryField = (index: number): NeutralInstr[] => [get(entry), recordGet(d.entryTypeIdx, index)];
-  const isObject = (object: number, global: number): NeutralInstr[] => [
-    get(object),
-    globalGet(global),
-    ...asOrdinaryObject(d.objectTypeIdx),
-    { op: "object.same" },
-  ];
-  const isEnumerable: NeutralInstr[] = [...entryField(PROP_ENTRY_FIELD.flags), n(flags.enumerable), { op: "i32.and" }];
-  const eachEntry = (object: number, body: NeutralInstr[]): NeutralInstr[] => [
-    ...field(object, OBJECT_FIELD.props),
-    tee(map),
+type Slots = ReturnType<typeof slotTable>["at"];
+
+const objectField = (d: PlainForInOperands, object: number, index: number): NeutralInstr[] => [
+  get(object),
+  recordGet(d.objectTypeIdx, index),
+];
+const entryField = (d: PlainForInOperands, { entry }: Slots, index: number): NeutralInstr[] => [
+  get(entry),
+  recordGet(d.entryTypeIdx, index),
+];
+const entryFlag = (d: PlainForInOperands, at: Slots, flag: number): NeutralInstr[] => [
+  ...entryField(d, at, PROP_ENTRY_FIELD.flags),
+  n(flag),
+  { op: "i32.and" },
+];
+const isObject = (d: PlainForInOperands, object: number, global: number): NeutralInstr[] => [
+  get(object),
+  globalGet(global),
+  ...asOrdinaryObject(d.objectTypeIdx),
+  { op: "object.same" },
+];
+/** The global object lists names its storage does not hold. */
+const refuseGlobalObject = (d: PlainForInOperands, object: number, depth: number): NeutralInstr[] =>
+  d.globalObject ? [...isObject(d, object, d.globalObject.object), { op: "br_if", depth }] : [];
+
+/** `body`, {@link SCAN_DEPTH} blocks deep, for every entry of `object`. */
+function eachEntry(d: PlainForInOperands, at: Slots, object: number, body: NeutralInstr[]): NeutralInstr[] {
+  return [
+    ...objectField(d, object, OBJECT_FIELD.props),
+    tee(at.map),
     { op: "sequence.length" },
-    set(capacity),
+    set(at.capacity),
     ...scanLivePropertyEntries(
       { propMapTypeIdx: d.mapTypeIdx, propEntryTypeIdx: d.entryTypeIdx, tombstoneFlag: flags.tombstone },
-      { map, cursor, capacity, entry },
+      at,
       body,
     ),
   ];
-  // The global object lists names its storage does not hold.
-  const refuseGlobalObject = (object: number, depth: number): NeutralInstr[] =>
-    d.globalObject ? [...isObject(object, d.globalObject.object), { op: "br_if", depth }] : [];
+}
 
-  const chain: NeutralInstr[] = [
-    get(owner),
-    set(link),
-    blockLoop<NeutralInstr>([
-      ...field(link, OBJECT_FIELD.proto),
-      { op: "object.is_null" },
-      ifEmpty<NeutralInstr>([
-        // A null link that is not marked as the end of the chain stands for a parent the general walk finds.
-        ...isObject(link, d.objectPrototype),
-        ...field(link, OBJECT_FIELD.flags),
-        n(flags.nullPrototype),
-        { op: "i32.and" },
-        { op: "i32.or" },
-        { op: "br_if", depth: 2 },
-        { op: "br", depth: 3 },
-      ]),
-      ...field(link, OBJECT_FIELD.proto),
-      set(link),
-      ...refuseMarks(d, link, HARMLESS_MARKS, 2),
-      ...refuseGlobalObject(link, 2),
-      ...field(link, OBJECT_FIELD.count),
-      ifEmpty<NeutralInstr>(eachEntry(link, [...isEnumerable, { op: "br_if", depth: SCAN_DEPTH + 3 }])),
-      { op: "br", depth: 0 },
-    ]),
+/** Leaves the block around it where the receiver or an object on its chain is not a plain one or would add a key. */
+function admitReceiver(d: PlainForInOperands, at: Slots): NeutralInstr[] {
+  const { owner, parent, link } = at;
+  const plain = { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType };
+  const fail = (depth: number): NeutralInstr => ({ op: "br_if", depth });
+  return [
+    globalGet(d.state),
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    fail(0),
+    get(0),
+    { op: "value.to_object" },
+    objectIs(d.objectTypeIdx),
+    { op: "i32.eqz" },
+    fail(0),
+    get(0),
+    { op: "value.to_object" },
+    objectAs(d.objectTypeIdx),
+    tee(owner),
+    set(parent),
+    ...guardOrdinaryObject(plain, owner, fail(0), ALLOWED_MARKS),
+    ...refuseGlobalObject(d, owner, 0),
+    eachOrdinaryParent(
+      plain,
+      { cursor: parent, next: link },
+      {
+        fail,
+        endsAt: isObject(d, parent, d.objectPrototype),
+        allowed: ALLOWED_MARKS,
+        body: [
+          ...refuseGlobalObject(d, parent, 2),
+          ...objectField(d, parent, OBJECT_FIELD.count),
+          ifEmpty<NeutralInstr>(
+            eachEntry(d, at, parent, [...entryFlag(d, at, flags.enumerable), fail(SCAN_DEPTH + 3)]),
+          ),
+        ],
+      },
+    ),
   ];
-  const nameOf = (slot: number): NeutralInstr[] => [
-    get(names),
-    get(slot),
-    { op: "sequence.get", type: d.vectorArrayTypeIdx },
-  ];
-  const ownNames: NeutralInstr[] = [
-    // An object that kept few of the many keys it was given has few names among many numbers.
-    ...field(owner, OBJECT_FIELD.nextSeq),
+}
+
+/**
+ * Puts each enumerable name at the number it was created by. Leaves the block around it for a key with an order of its
+ * own, for a module's binding, whose read may throw, and for few keys among many numbers.
+ */
+function collectNames(d: PlainForInOperands, at: Slots): NeutralInstr[] {
+  const { owner, names, span } = at;
+  const key: NeutralInstr[] = entryField(d, at, PROP_ENTRY_FIELD.key);
+  return [
+    ...objectField(d, owner, OBJECT_FIELD.nextSeq),
     tee(span),
-    ...field(owner, OBJECT_FIELD.count),
+    ...objectField(d, owner, OBJECT_FIELD.count),
     n(NUMBERS_PER_KEY),
     { op: "i32.mul" },
-    ...field(owner, OBJECT_FIELD.props),
+    ...objectField(d, owner, OBJECT_FIELD.props),
     { op: "sequence.length" },
     { op: "i32.add" },
     { op: "i32.gt_u" },
@@ -124,28 +156,36 @@ export function plainForInKeys(d: PlainForInOperands, first: number): { locals: 
     get(span),
     { op: "sequence.new_default", type: d.vectorArrayTypeIdx },
     set(names),
-    ...eachEntry(owner, [
-      ...isEnumerable,
-      ...entryField(PROP_ENTRY_FIELD.key),
-      { op: "object.is", type: d.propertySymbolType },
+    ...eachEntry(d, at, owner, [
+      ...entryFlag(d, at, flags.moduleBinding),
+      { op: "br_if", depth: SCAN_DEPTH },
+      ...key,
+      objectIs(d.propertySymbolType),
       { op: "i32.eqz" },
-      { op: "i32.mul" },
       ifEmpty<NeutralInstr>([
-        // An array index comes before every name, whatever its number.
-        ...entryField(PROP_ENTRY_FIELD.key),
+        ...key,
         { op: "value.from_object" },
         { op: "call", funcIdx: d.arrayIndex },
         { op: "i64.const", value: 0n },
         { op: "i64.ge_s" },
         { op: "br_if", depth: SCAN_DEPTH + 1 },
-        get(names),
-        ...entryField(PROP_ENTRY_FIELD.seq),
-        ...entryField(PROP_ENTRY_FIELD.key),
-        { op: "value.from_object" },
-        { op: "sequence.set", type: d.vectorArrayTypeIdx },
+        ...entryFlag(d, at, flags.enumerable),
+        ifEmpty<NeutralInstr>([
+          get(names),
+          ...entryField(d, at, PROP_ENTRY_FIELD.seq),
+          ...key,
+          { op: "value.from_object" },
+          { op: "sequence.set", type: d.vectorArrayTypeIdx },
+        ]),
       ]),
     ]),
-    // Numbers without a listed name leave gaps.
+  ];
+}
+
+/** Closes the gaps numbers without a listed name leave, and returns the list. */
+function returnNames(d: PlainForInOperands, { names, cursor, span, count }: Slots): NeutralInstr[] {
+  const name: NeutralInstr[] = [get(names), get(cursor), { op: "sequence.get", type: d.vectorArrayTypeIdx }];
+  return [
     n(0),
     set(count),
     n(0),
@@ -155,13 +195,13 @@ export function plainForInKeys(d: PlainForInOperands, first: number): { locals: 
       get(span),
       { op: "i32.ge_u" },
       { op: "br_if", depth: 1 },
-      ...nameOf(cursor),
+      ...name,
       { op: "object.is_null" },
       { op: "i32.eqz" },
       ifEmpty<NeutralInstr>([
         get(names),
         get(count),
-        ...nameOf(cursor),
+        ...name,
         { op: "sequence.set", type: d.vectorArrayTypeIdx },
         ...increment(count),
       ]),
@@ -174,18 +214,18 @@ export function plainForInKeys(d: PlainForInOperands, first: number): { locals: 
     { op: "value.from_object" },
     { op: "return" },
   ];
+}
+
+/** Returns the list, or falls through where the general walk has to answer. */
+export function plainForInKeys(d: PlainForInOperands, first: number): { locals: LocalDef[]; body: NeutralInstr[] } {
+  const { locals, at } = slotTable(d, first);
   return {
     locals,
     body: [
       {
         op: "block",
-        blockType: empty,
-        body: [
-          ...admitOrdinaryReceiver(d, owner, scratch, HARMLESS_MARKS),
-          ...refuseGlobalObject(owner, 0),
-          ...chain,
-          ...ownNames,
-        ],
+        blockType: { kind: "empty" },
+        body: [...admitReceiver(d, at), ...collectNames(d, at), ...returnNames(d, at)],
       },
     ],
   };
