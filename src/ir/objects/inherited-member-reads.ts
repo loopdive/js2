@@ -25,18 +25,22 @@ const isOffThisOrPrototype = ({ expression }: MemberAccess): boolean =>
   (ts.isPropertyAccessExpression(expression) && expression.name.text === "prototype");
 
 /**
- * (#8600) The families of the prototypes on which `access`, no store, may find a member that objects and functions
- * inherit, also after `delete` of an own one: Object.prototype, (#9416) for `constructor` Function.prototype too.
+ * (#8600) The families of the prototypes on which objects and functions inherit the member `name`: Object.prototype,
+ * (#9416) for `constructor` Function.prototype too.
  */
+function rootFamiliesOf(name: string): readonly RealmFamily[] {
+  if (!isInheritedByAll(name)) return [];
+  return name === "constructor" ? ["object", "function"] : ["object"];
+}
+
+/** {@link rootFamiliesOf} the member `access`, no store, may read there, also after `delete` of an own one. */
 export function rootFamiliesRead(
   access: MemberAccess,
   name: MemberKey,
   mayReadRoot?: (name: MemberKey) => boolean,
 ): readonly RealmFamily[] {
-  const isConstructor = name.text === "constructor";
-  if (!isInheritedByAll(name.text) || (isConstructor && isOffThisOrPrototype(access))) return [];
-  if (!isDeleteOperand(access) && mayReadRoot?.(name) === false) return [];
-  return isConstructor ? ["object", "function"] : ["object"];
+  if (name.text === "constructor" && isOffThisOrPrototype(access)) return [];
+  return isDeleteOperand(access) || mayReadRoot?.(name) !== false ? rootFamiliesOf(name.text) : [];
 }
 
 /** (#9167) The wrappers whose prototype `access`, a read or a `delete` of `name`, may find that member on. */
@@ -64,8 +68,5 @@ export function takenKey(node: ts.Node): string | undefined {
   return key && ((ts.isIdentifier(key) && key === name) || ts.isStringLiteralLike(key)) ? key.text : undefined;
 }
 
-/** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
-export function takesConversion(node: ts.Node): boolean {
-  const key = takenKey(node);
-  return key !== undefined && objectPrototypeConversion(key) !== undefined;
-}
+/** (#8600) {@link rootFamiliesOf} the member that `node`, an element of an object pattern, takes off its value. */
+export const rootFamiliesTaken = (node: ts.Node): readonly RealmFamily[] => rootFamiliesOf(takenKey(node) ?? "");

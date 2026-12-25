@@ -22,6 +22,11 @@ var out = [function () {}, () => 1, A, B, new B(), Math.max, Object, ctorName.bi
     `var out = [function () {}, null].map(function (f) { return f?.["constructor"]?.name; }).join();`,
   ],
   [
+    "one an object pattern takes",
+    `function name({ constructor: c }) { return c.name; }
+var { constructor } = name, out = [name(name), name({}), constructor.name].join();`,
+  ],
+  [
     "the same object for each function, whose constructor it is itself",
     `function of(v) { return v.constructor; }
 var F = of(of), out = [F === of(Math.max), of(F) === F, of(F.prototype) === F, of instanceof F, F.length].join();`,
