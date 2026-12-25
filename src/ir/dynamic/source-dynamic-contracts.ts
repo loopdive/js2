@@ -1040,7 +1040,7 @@ export function programDynamicContracts(
       memoryType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, policy, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
@@ -1105,6 +1105,7 @@ function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, out
 /** {@link ProgramDynamicContracts.propagatedResult} */
 function propagatedResult(
   checker: ts.TypeChecker,
+  policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
   propagated: IrType | null | undefined,
 ): IrType | null {
@@ -1112,6 +1113,8 @@ function propagatedResult(
   const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  // (#9289) An object of the realm the propagation has no type for (`return Math;`).
+  if ((result.flags & ts.TypeFlags.Object) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",

@@ -3,7 +3,7 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
-import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { importCallHelper, moduleHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { liftModuleHelper } from "../modules/import-call-lowering.js";
@@ -336,9 +336,13 @@ function lowerUnitOnce(
     importCall: (call) => {
       const unsupported = unsupportedUseAt(call);
       if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
-      return isImportCall(call) && lowering.imports.sitesOf.has(source)
-        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source), importPhase(call)))
-        : undefined;
+      if (!isImportCall(call) || !lowering.imports.sitesOf.has(source)) return undefined;
+      const evaluated = lowering.imports.evaluated.get(call);
+      return irRuntimeFuncRef(
+        evaluated
+          ? moduleHelper("namespace", sourceIndex(identity, evaluated))
+          : importCallHelper(sourceIndex(identity, source), importPhase(call)),
+      );
     },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {

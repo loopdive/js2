@@ -3,7 +3,7 @@
 // (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
 import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
-import { isImportExpression } from "../../../shared/import-calls.js";
+import { type ImportCall, importPhase, isImportExpression } from "../../../shared/import-calls.js";
 import { ts as api } from "../../../ts-api.js";
 import {
   From,
@@ -377,9 +377,10 @@ export class Evaluation {
     return api.isOptionalChain(node) ? join(result, UNDEFINED) : result;
   }
 
-  #import(node: ts.CallExpression): Known {
+  #import(node: ImportCall): Known {
     const { audit, builtIns } = this.flow;
     if (!audit) return open("imported module", node);
+    if (importPhase(node) === "evaluate") return open("imported module", node, From.host);
     audit.importing(node);
     return builtIns.promise(node, open("imported module", node, From.host));
   }

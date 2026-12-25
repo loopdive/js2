@@ -130,34 +130,34 @@ describe("#8402 — an unwritten member's refusal is its function's, whatever el
   it.each([
     [
       "a Box-Muller shape",
-      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.f16round(2 * Math.PI * Math.random()); }
+      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.unheld(2 * Math.PI * Math.random()); }
 var out = "ok" + Math.max(1, 2);`,
     ],
     [
       "two members behind a guard, Math.random elsewhere",
-      `function polar(r) { var a = Math.random() * 6; return [r * Math.f16round(a), r * Math.f16round(a)]; }
+      `function polar(r) { var a = Math.random() * 6; return [r * Math.unheld(a), r * Math.unheld(a)]; }
 function roll() { return Math.floor(Math.random() * 6) + 1; }
 var r = roll(), out = ""; if (out.length > 3) polar(2); out += r >= 1 && r <= 6 && Math.random() !== Math.random();`,
     ],
     [
       "a function expression held by an object",
-      `var o = { jitter: function (x) { return Math.f16round(x) * Math.random(); }, id: function (x) { return x; } };
+      `var o = { jitter: function (x) { return Math.unheld(x) * Math.random(); }, id: function (x) { return x; } };
 var out = "" + o.id(4);`,
     ],
     [
       "a closure of a function that runs",
-      "function u() { return function () { return Math.random() + Math.f16round(1); }; } var f = u(); var out = typeof f;",
+      "function u() { return function () { return Math.random() + Math.unheld(1); }; } var f = u(); var out = typeof f;",
     ],
-    ["a generator", 'function* u(x) { yield Math.f16round(x) + Math.random(); } var out = "ok" + u.length;'],
-    ["such a member alone", 'function u(x) { return Math.f16round(x); } var out = "ok";'],
+    ["a generator", 'function* u(x) { yield Math.unheld(x) + Math.random(); } var out = "ok" + u.length;'],
+    ["such a member alone", 'function u(x) { return Math.unheld(x); } var out = "ok";'],
     [
       "an aliased Math, a computed key and apply",
-      `function u(x, k) { var a = Math; return Math.f16round(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
+      `function u(x, k) { var a = Math; return Math.unheld(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
 var out = "ok" + u.length;`,
     ],
     [
       "not the caller's a small helper is inlined into",
-      `function c(x) { return Math.f16round(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
+      `function c(x) { return Math.unheld(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
 var out = "" + g(false);`,
     ],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
@@ -165,15 +165,16 @@ var out = "" + g(false);`,
   });
 
   it("ends the program in that function when it is called, and names it", { timeout: SLOW }, async () => {
-    const source = "function u(x) { return Math.f16round(x) + Math.random(); } var out = ''; u(1);";
-    expect(await abortsAtRunTime(source, runnerOptions())).toBe("u");
-    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*Math\.f16round/)]);
+    const source = "function u(x) { return Math.unheld(x) + Math.random(); } var out = ''; u(1);";
+    // Node, which has no such member either, throws its TypeError.
+    expect(await abortsAtRunTime(source, runnerOptions(), undefined, () => {})).toBe("u");
+    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*Math\.unheld/)]);
   });
 });
 
 describe("#8402 — a refusal belongs to the innermost function a lifted body is written in", () => {
   /** Refused where the body is lowered. */
-  const HELD = "Math.f16round(1) + Math.random()";
+  const HELD = "Math.unheld(1) + Math.random()";
   const GENERATOR = `function* () { yield ${HELD}; }`;
   /** An object whose `j` holds `body` and is not called. */
   const unrun = (body: string) =>
@@ -182,7 +183,7 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
   // The generator's body is a function lifted out of the one that makes it: the generator aborts, not its maker.
   it.each([
     ["top-level code", `var g = ${GENERATOR}; var out = typeof g;`],
-    ["a function expression", unrun("return [(function* () { yield Math.f16round(1); })().next(), Math.random()];")],
+    ["a function expression", unrun("return [(function* () { yield Math.unheld(1); })().next(), Math.random()];")],
     ["a declaration", `function mk() { return ${GENERATOR}; } var g = mk(); var out = typeof g + g.length;`],
     [
       "a nested declaration",
@@ -220,7 +221,7 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
     const source = `function mk() { return ${GENERATOR}; } var out = ''; mk()();`;
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("mk__closure_0");
     expect(await abortBodies(source, runnerOptions())).toEqual([
-      expect.stringMatching(/^mk__closure_0: .*Math\.f16round/),
+      expect.stringMatching(/^mk__closure_0: .*Math\.unheld/),
     ]);
   });
 });

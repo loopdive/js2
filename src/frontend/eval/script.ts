@@ -8,6 +8,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { isValidRegExpLiteralText } from "../../shared/regexp-static.js";
 import {
   evalCallerCapabilities,
   SLOPPY_SCRIPT_GOAL,
@@ -106,8 +107,9 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
 
 /**
  * A `return` outside every function of the text, an `await` outside every async one, or (#8591) a `using` declaration
- * no block or function holds (§14.3.1.1): Script early errors the shared check does not report. TypeScript parses all
- * three and reports them only as semantic diagnostics, which no compile gate refuses. Adding the `return` rule to the
+ * no block or function holds (§14.3.1.1), or (#9271) a regular expression literal with an invalid pattern or flags
+ * (§13.2.7.1): Script early errors the shared check does not report. TypeScript parses all four and reports them only
+ * as semantic diagnostics, which no compile gate refuses. Adding the `return` rule to the
  * shared check would change the legacy fold's output for `eval("return;")` (parse-failure-5.js).
  */
 export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
@@ -119,7 +121,11 @@ export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
 
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
 function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolean {
-  if ((ts.isReturnStatement(node) && async === undefined) || (ts.isAwaitExpression(node) && async !== true))
+  if (
+    (ts.isReturnStatement(node) && async === undefined) ||
+    (ts.isAwaitExpression(node) && async !== true) ||
+    (ts.isRegularExpressionLiteral(node) && !isValidRegExpLiteralText(node.text))
+  )
     return true;
   const inner = ts.isFunctionLike(node)
     ? (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Async) !== 0

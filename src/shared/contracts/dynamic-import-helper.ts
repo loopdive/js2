@@ -5,6 +5,7 @@
  *
  * - `import`: `(specifier, options)` answers the promise of an `import()` of one phase that source holds.
  * - `evaluate`: `()` runs that module's initializer once.
+ * - `namespace`: (#9336) `()` does so, if startup does not, and answers the module's namespace object.
  *
  * (#9209, `modules/async-module-evaluation.ts`) In a program where a module that others import awaits:
  *
@@ -14,12 +15,13 @@
  * - `watch`: `(promise)` completes the module once `promise`, that of its body, settles.
  * - `advance`: `()` resumes every module that waits, and `started`: `()` counts the started ones, whatever the source.
  */
-/** (#9323) `import()`, `import.defer()` and `import.source()`. */
-export type ImportPhase = "evaluation" | "defer" | "source";
+/** (#9323) `import()`, `import.defer()`, `import.source()` and (#9336) the `import.evaluate()` of `deferred-modules.ts`. */
+export type ImportPhase = "evaluation" | "defer" | "source" | "evaluate";
 
 const IMPORT_CALL = "__ir_dyn_import:";
 const PREFIXES = Object.freeze({
   evaluate: "__ir_evaluate_module:",
+  namespace: "__ir_evaluated_namespace:",
   evaluateGraph: "__ir_evaluate_graph:",
   start: "__ir_start_module:",
   resume: "__ir_resume_module:",

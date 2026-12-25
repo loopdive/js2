@@ -36,16 +36,24 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
     importsOf: (source, phase) => {
       const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
       const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
-      const modules = targets.map((target) => ({
-        ...names(target),
-        namespace: homeOf(target.module),
-        evaluates: graph ? { graphFrom: indexOf(target.module) } : imports.evaluationOrder(target.module).map(indexOf),
-      }));
+      const modules = targets.map((target) => {
+        const defers = phase === "defer";
+        const evaluated = defers ? imports.evaluator! : target.module;
+        return {
+          ...names(target),
+          namespace: homeOf(defers ? imports.deferredNamespaces.get(target.module)! : target.module),
+          evaluates: graph ? { graphFrom: indexOf(evaluated) } : imports.evaluationOrder(evaluated).map(indexOf),
+        };
+      });
       return { modules, unloadable: unloadable.map(names), takeOptions };
     },
     deferredModule: (source) => {
       const module = sourceAt(source);
       return { initializer: initializerOf(module), namespace: homeOf(module) };
+    },
+    evaluatedModule: (source) => {
+      const module = sourceAt(source);
+      return { evaluates: imports.deferred.has(module), namespace: homeOf(module) };
     },
     asyncModule: (source) => {
       const module = sourceAt(source);

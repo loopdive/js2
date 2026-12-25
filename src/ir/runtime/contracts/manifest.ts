@@ -97,6 +97,7 @@ export const PURE_MATH_RUNTIME_PROVIDER_IDS = Object.freeze([
   "selfhost.math.cosh",
   "selfhost.math.exp",
   "selfhost.math.expm1",
+  "selfhost.math.f16round",
   "selfhost.math.log",
   "selfhost.math.log10",
   "selfhost.math.log1p",

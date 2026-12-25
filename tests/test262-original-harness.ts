@@ -115,6 +115,17 @@ const RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-fyi-runtime.js");
 const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js");
 /** (#9225) The flag `CanBlockIsFalse`, on a host that has the entry (`src/shared/contracts/test262-agent-entries.ts`). */
 const CANNOT_BLOCK = "try { __js2wasm_agent_cannot_block(); } catch (error) {}\n";
+/** (#9336) What `asyncTest` looks for: a function of a host's harness Script is on the global object, one of a module is not. */
+const MODULE_DONE = "globalThis.$DONE = $DONE;\n";
+/**
+ * (#9365) `$262.AbstractModuleSource`: %AbstractModuleSource% (§28.3), which a program reaches only through the source of
+ * a module and no JavaScript module has one, so the host's `$262` alone holds it.
+ */
+const ABSTRACT_MODULE_SOURCE = `$262.AbstractModuleSource = class AbstractModuleSource {
+  constructor() { throw new TypeError("AbstractModuleSource is no constructor"); }
+  get [Symbol.toStringTag]() { return undefined; }
+};
+`;
 const sourceCache = new Map<string, string>();
 
 function cachedSource(path: string): string {
@@ -194,6 +205,8 @@ function dedupeTopLevelFunctionDeclarations(prefix: string): string {
 export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = ""): HarnessSourcePart[] {
   const parts: HarnessSourcePart[] = [];
   if (async) parts.push({ name: "doneprintHandle.js", source: harnessSource("doneprintHandle.js") });
+  if (async && meta.flags?.includes("module") && meta.includes?.includes("asyncHelpers.js"))
+    parts.push({ name: "__js2wasm_test262_module_done__.js", source: MODULE_DONE });
   const runtime = { name: "__js2wasm_test262_runtime__.js", source: cachedSource(RUNTIME_PATH) };
   const agents = /\$262\.agent\b/.test(body);
   if (agents)
@@ -208,6 +221,8 @@ export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = "")
     parts.push({ name: include, source: harnessSource(include) });
   }
   if (!agents) parts.push(runtime);
+  if (/\$262\.AbstractModuleSource\b/.test(body))
+    parts.push({ name: "__js2wasm_test262_module_source__.js", source: ABSTRACT_MODULE_SOURCE });
   parts.push({ name: "assert.js", source: harnessSource("assert.js") });
   parts.push({ name: "sta.js", source: harnessSource("sta.js") });
   return parts;

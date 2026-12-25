@@ -12,7 +12,7 @@
  *   home.
  * - (#8825) A read of a default import of `export default C` for a class `C`, where the reader may run between the
  *   class's statement and its default export.
- * - An `await` in a Script, where it is no keyword.
+ * - An `await` in a Script, where it is no keyword. (#9336) A module that awaits beside a deferred import.
  * - A namespace member call (`ns.f()`) that needs no receiver (`ModuleExports.readsNamespaceObject`) and has no
  *   direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
@@ -25,7 +25,6 @@ import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { importPhase } from "../../shared/import-calls.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
@@ -35,7 +34,7 @@ import {
   type ModuleExports,
 } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
+import { type DynamicImports, isImportCall, loadedModules } from "./dynamic-imports.js";
 import { isInertDefaultExport } from "./inert-default-export.js";
 import { hostImportMetaMember } from "./import-meta.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
@@ -112,6 +111,15 @@ function refuseAwaitingScript(input: RefusalContext): void {
   if (awaiting) refuse(input, awaiting, "a Script awaits");
 }
 
+/** Refuse a module that awaits beside a deferred import (#9336), whose evaluation cannot wait for one. */
+function refuseAwaitBesideDefer(input: RefusalContext): void {
+  if (!input.imports.asyncGraph || !input.imports.evaluator) return;
+  const awaiting = [...input.moduleInitStatements]
+    .filter(([source]) => source !== input.input.entrySource)
+    .flatMap(([, statements]) => statements.filter(suspendsAtAwait));
+  refuse(input, awaiting[0]!, "a module awaits in a program that defers one");
+}
+
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
 function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration, exported: ts.ExportAssignment) {
   const source = exported.getSourceFile();
@@ -163,6 +171,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
   refuseAwaitingScript(input);
+  refuseAwaitBesideDefer(input);
   const { moduleExports, globalByDeclaration, directCalls, imports } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
@@ -231,12 +240,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportMeta(node)) refuseImportMeta(input, node);
-    else if (isImportCall(node))
-      imports.sitesOf
-        .get(node.getSourceFile())
-        ?.get(importPhase(node))
-        ?.targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)])
-        .forEach((module) => readsNamespace(node, module));
+    else if (isImportCall(node)) loadedModules(node, imports).forEach((module) => readsNamespace(node, module));
     else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
       if (member) visitNamespaceMember(node, member);

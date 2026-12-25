@@ -12,6 +12,8 @@ import { moduleBesideScript, typedModuleName, typedModuleSource } from "../src/s
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(ROOT, "test262");
 const NAMESPACE_TEST_PREFIX = "language/module-code/namespace/";
+// (#9336) A module may also defer itself.
+const SELF_NAMESPACE_TEST_PREFIXES = [NAMESPACE_TEST_PREFIX, "language/import/import-defer/"];
 const requireParser = createRequire(join(ROOT, "package.json"));
 let parser;
 
@@ -243,7 +245,7 @@ export function hasSelfModuleImport(testPath, entrySource, { test262Root = TEST2
 export function hasPinnedNamespaceSelfModuleImport(entryFile, entrySource, { test262Root = TEST262_ROOT } = {}) {
   if (typeof entryFile !== "string" || typeof entrySource !== "string" || !entryFile.startsWith("./")) return false;
   const testPath = entryFile.slice(2);
-  if (!testPath.startsWith(NAMESPACE_TEST_PREFIX)) return false;
+  if (!SELF_NAMESPACE_TEST_PREFIXES.some((prefix) => testPath.startsWith(prefix))) return false;
   if (testPath.split("/").some((segment) => segment.length === 0 || segment === "." || segment === "..")) return false;
 
   try {
@@ -314,7 +316,15 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
     files[`./${name}`] = exists && type !== undefined ? typedModuleSource(fixturePath, text, type) : text;
     if (exists && type === undefined) visit(fixturePath, text, files);
   };
+  // (#9199) A fixture may import a test file: the entry, which is in the graph, or another one.
+  const testFiles = (importerPath, source) =>
+    staticRelativeModuleSpecifiers(source)
+      .map((specifier) => resolve(testRoot, dirname(importerPath), specifier))
+      .filter((absolute) => absolute.endsWith(".js") && !absolute.endsWith("_FIXTURE.js") && fs.existsSync(absolute))
+      .map((absolute) => ({ absolute, fixturePath: relative(testRoot, absolute).replaceAll("\\", "/"), exists: true }))
+      .filter(({ fixturePath }) => fixturePath !== normalizedEntry);
   const visit = (importerPath, source, files) => {
+    if (importerPath !== normalizedEntry) for (const testFile of testFiles(importerPath, source)) read(testFile, files);
     const siblings = () => fs.readdirSync(join(testRoot, dirname(importerPath)));
     for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source, siblings)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, { required: false }));

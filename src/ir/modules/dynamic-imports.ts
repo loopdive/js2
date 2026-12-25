@@ -9,10 +9,12 @@
  * (#9209) Where a module awaits that another one imports, the graph has an order that only the run time knows: every
  * module but the entry is then `deferred`, and the entry starts them (`async-module-evaluation.ts`).
  */
+import { deferredNamespaceName, isDeferredModulesFile } from "../../shared/contracts/deferred-modules.js";
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
-import { moduleFile } from "../../shared/contracts/typed-module.js";
+import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
+import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
@@ -42,7 +44,7 @@ export interface ImportTarget {
 export interface ImportSites {
   /** The modules they answer the namespace of. */
   readonly targets: readonly ImportTarget[];
-  /** The modules they may name and cannot load: (#9089) `foreignModules`, (#9323) or all in a phase before evaluation. */
+  /** The modules they may name and cannot load: (#9089) `foreignModules`, (#9323) for `import.source()` all of them. */
   readonly unloadable: readonly ImportTarget[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
@@ -51,6 +53,12 @@ export interface ImportSites {
 export interface DynamicImports {
   /** The calls of each source that has some, by their phase. */
   readonly sitesOf: ReadonlyMap<ts.SourceFile, ReadonlyMap<ImportPhase, ImportSites>>;
+  /** (#9336) The module each `import.evaluate()` runs. */
+  readonly evaluated: ReadonlyMap<ImportCall, ts.SourceFile>;
+  /** (#9336) `deferred-modules.ts`'s module. It joins a module graph's startup; for a Script it is a deferred module. */
+  readonly evaluator?: ts.SourceFile;
+  /** The variable of it that holds each deferred namespace object. */
+  readonly deferredNamespaces: ReadonlyMap<ts.SourceFile, ts.VariableDeclaration>;
   /** Each module an `import()` answers the namespace of or evaluates: its namespace object holds its state. */
   readonly importable: ReadonlySet<ts.SourceFile>;
   /** The modules startup does not run, which are those the entry does not request, or without an order all but it. */
@@ -63,6 +71,8 @@ export interface DynamicImports {
 
 export const NO_DYNAMIC_IMPORTS: DynamicImports = Object.freeze({
   sitesOf: new Map(),
+  evaluated: new Map(),
+  deferredNamespaces: new Map(),
   importable: new Set<ts.SourceFile>(),
   deferred: new Set<ts.SourceFile>(),
   evaluationOrder: () => [],
@@ -96,7 +106,20 @@ export function programDynamicImports({
   const named = new Map(
     [...evaluating].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]),
   );
-  const imported = new Set([...named.values()].flatMap((specifiers) => [...specifiers.keys()]));
+  const evaluator = sourceFiles.find(({ fileName }) => isDeferredModulesFile(fileName));
+  const evaluated = new Map(evaluator && evaluatedModules(evaluator, calls.get(evaluator)!, modules));
+  const deferredNamespaces = new Map(
+    evaluator &&
+      [...evaluated.values()].flatMap((module, index) => {
+        const variable = exportedVariable(evaluator, deferredNamespaceName(index));
+        return variable ? [[module, variable] as const] : [];
+      }),
+  );
+  const imported = new Set([
+    ...[...named.values()].flatMap((specifiers) => [...specifiers.keys()]),
+    ...evaluated.values(),
+    ...(evaluator ? [evaluator] : []),
+  ]);
   const sitesOf = new Map<ts.SourceFile, Map<ImportPhase, ImportSites>>();
   for (const [source, all] of calls) {
     if (all.length === 0) continue;
@@ -111,8 +134,12 @@ export function programDynamicImports({
       const unloadable = held.some(isComputed) ? foreignModules(source, specifiers, modules, imported) : [];
       return { targets: targetsOf(specifiers), unloadable };
     });
-    for (const phase of ["defer", "source"] as const)
-      add(phase, (held) => ({ targets: [], unloadable: targetsOf(spelledModules(source, held, modules, moduleOf)) }));
+    add("defer", (held) => {
+      const named = targetsOf(spelledModules(source, held, modules, moduleOf));
+      const holds = ({ module }: ImportTarget): boolean => deferredNamespaces.has(module);
+      return { targets: named.filter(holds), unloadable: named.filter((target) => !holds(target)) };
+    });
+    add("source", (held) => ({ targets: [], unloadable: targetsOf(spelledModules(source, held, modules, moduleOf)) }));
     sitesOf.set(source, phases);
   }
 
@@ -121,13 +148,17 @@ export function programDynamicImports({
     source.statements.flatMap((statement) => importedModule(moduleOf, requests, statement) ?? []);
   const roots = new Set([...modules.filter((source) => source === entrySource), ...imported]);
   const asyncGraph = awaits ? asyncModuleGraph(roots, requested) : undefined;
-  const startup = new Set(awaits ? [entrySource] : evaluationOrder([entrySource], requested));
+  const first = evaluator && ts.isExternalModule(entrySource) ? [evaluator] : [];
+  const startup = new Set(awaits ? [entrySource] : evaluationOrder([...first, entrySource], requested));
   const deferred = new Set(modules.filter((source) => !startup.has(source)));
   const importable = new Set(
     evaluationOrder(roots, requested).filter((source) => imported.has(source) || deferred.has(source)),
   );
   return {
     sitesOf,
+    evaluated,
+    evaluator,
+    deferredNamespaces,
     importable,
     deferred,
     ...(asyncGraph && { asyncGraph }),
@@ -147,7 +178,7 @@ export function importingParts(
   return startup.every(ts.isExternalModule) ? [[...startup, ...deferred]] : [startup, [...deferred]];
 }
 
-function importCalls(source: ts.SourceFile): readonly ImportCall[] {
+export function importCalls(source: ts.SourceFile): readonly ImportCall[] {
   const calls: ImportCall[] = [];
   const visit = (node: ts.Node): void => {
     if (isImportCall(node)) calls.push(node);
@@ -160,7 +191,37 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
 /** Each module and the specifiers that name it in one source. */
 type NamedModules = Map<ts.SourceFile, Set<string>>;
 
-const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): readonly ImportCall[] =>
+/** The module each `import.evaluate()` names by its path from `source`. TypeScript resolves none of those specifiers. */
+function evaluatedModules(
+  source: ts.SourceFile,
+  calls: readonly ImportCall[],
+  modules: readonly ts.SourceFile[],
+): readonly (readonly [ImportCall, ts.SourceFile])[] {
+  const byPath = new Map(modules.map((module) => [relativeSpecifier(source.fileName, module.fileName), module]));
+  return inPhase(calls, "evaluate").map((call) => [
+    call,
+    byPath.get((call.arguments[0] as ts.StringLiteralLike).text)!,
+  ]);
+}
+
+/** The variable `name` that a statement of `source` exports. */
+const exportedVariable = (source: ts.SourceFile, name: string): ts.VariableDeclaration | undefined =>
+  source.statements
+    .filter(ts.isVariableStatement)
+    .flatMap(({ declarationList }) => declarationList.declarations)
+    .find((variable) => ts.isIdentifier(variable.name) && variable.name.text === name);
+
+/** The modules whose namespace object `call` may answer, and those it evaluates for it. */
+export function loadedModules(call: ImportCall, imports: DynamicImports): readonly ts.SourceFile[] {
+  const phase = importPhase(call);
+  if (phase === "evaluate") return [imports.evaluated.get(call)!];
+  if (phase === "defer") return imports.evaluator ? imports.evaluationOrder(imports.evaluator) : [];
+  if (phase === "source") return [];
+  const { targets } = imports.sitesOf.get(call.getSourceFile())!.get(phase)!;
+  return targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)]);
+}
+
+export const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): readonly ImportCall[] =>
   calls.filter((call) => importPhase(call) === phase);
 
 const targetsOf = (named: NamedModules): readonly ImportTarget[] =>
@@ -178,7 +239,7 @@ function addName(named: NamedModules, module: ts.SourceFile, specifier: string):
  * every type where the attributes are. (#9089) In an installed package, a computed one names the package's modules here:
  * it is the package's own file, or the URL of a file the user names.
  */
-function namedModules(
+export function namedModules(
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
@@ -189,8 +250,13 @@ function namedModules(
     arguments: [specifier],
   } of held) {
     if (!specifier || !ts.isStringLiteralLike(specifier)) continue;
-    const target = moduleOf(specifier);
-    const anyType = requestedType(specifier) === "other";
+    const type = requestedType(specifier);
+    const anyType = type === "other";
+    // TypeScript resolves the specifier of no `import.defer()` in a `with` body.
+    const spelled = (module: ts.SourceFile): boolean =>
+      spelledFrom(source, module) === specifier.text &&
+      (anyType || (moduleTypeOf(module.fileName) ?? "javascript") === type);
+    const target = moduleOf(specifier) ?? modules.find(spelled);
     const names = (module: ts.SourceFile): boolean =>
       module === target || (anyType && moduleFile(module.fileName) === moduleFile(target!.fileName));
     if (target) for (const module of modules.filter(names)) addName(named, module, specifier.text);
@@ -240,13 +306,3 @@ const spelledFrom = (source: ts.SourceFile, module: ts.SourceFile): string =>
 
 /** The directory of the installed package that holds `file`; empty for the program's own files. */
 const packageDirectory = (file: string): string => /^.*\bnode_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0] ?? "";
-
-/** How a specifier in the file `from` spells the file `to`: `./name` or `../name`. */
-function relativeSpecifier(from: string, to: string): string {
-  const base = from.split("/").slice(0, -1);
-  const path = to.split("/");
-  let shared = 0;
-  while (shared < base.length && shared < path.length - 1 && base[shared] === path[shared]) shared++;
-  const up = base.slice(shared).map(() => "..");
-  return [...(up.length > 0 ? up : ["."]), ...path.slice(shared)].join("/");
-}
