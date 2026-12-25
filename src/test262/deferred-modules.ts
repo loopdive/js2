@@ -7,13 +7,19 @@
  */
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { createModuleExports, type ModuleExports } from "../ir/modules/module-export-resolution.js";
-import { relativeSpecifier } from "../ir/modules/dynamic-imports.js";
+import { importCalls, inPhase, namedModules } from "../ir/modules/dynamic-imports.js";
+import { evaluationOrder } from "../ir/modules/module-evaluation-order.js";
+import { createModuleExports, importedModule, type ModuleExports } from "../ir/modules/module-export-resolution.js";
 import { deferredModulesFile, deferredNamespaceName } from "../shared/contracts/deferred-modules.js";
-import { importPhase, isImportExpression } from "../shared/import-calls.js";
 import { moduleRequests } from "../shared/module-requests.js";
+import { relativeSpecifier } from "../shared/contracts/relative-specifier.js";
 import { ts } from "../ts-api.js";
-import { deferredModulesText, type GraphModule, STARTUP_MODULE_ENDS, type StartupPlace } from "./deferred-modules-text.js";
+import {
+  deferredModulesText,
+  type GraphModule,
+  STARTUP_MODULE_ENDS,
+  type StartupPlace,
+} from "./deferred-modules-text.js";
 
 type Files = Record<string, string>;
 
@@ -28,33 +34,47 @@ export function withDeferredModules(files: Files, ast: MultiTypedAST): Files {
   if (!ast.sourceFiles.some(({ text }) => /\bdefer\b/.test(text))) return files;
   const moduleExports = createModuleExports(ast.checker, ast.sourceFiles);
   const imports = ast.sourceFiles.flatMap((source) => deferredImports(source, moduleExports));
-  const deferred = new Set([...imports.map(({ module }) => module), ...calledModules(ast, moduleExports)]);
-  if (deferred.size === 0) return files;
+  const deferred = [...new Set([...imports.map(({ module }) => module), ...calledModules(ast, moduleExports)])];
+  if (deferred.length === 0) return files;
 
   const requests = moduleRequests(ast.checker);
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
-    source.statements.flatMap((statement) => {
-      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
-      if (isDeferredImport(statement) || !requests(statement)) return [];
-      return moduleExports.moduleOf(statement.moduleSpecifier) ?? [];
-    });
+    source.statements.flatMap((statement) =>
+      isDeferredImport(statement) ? [] : (importedModule(moduleExports.moduleOf, requests, statement) ?? []),
+    );
   const file = deferredModulesFile(ast.entryFile.fileName);
   const graph = reachedFrom(deferred, requested);
-  const startup = ts.isExternalModule(ast.entryFile) ? startupPlaces(ast.entryFile, requested) : new Map<ts.SourceFile, StartupPlace>();
-  const counts = graph.some((module) => startup.has(module));
+  const startup = startupPlaces(ast.entryFile, graph, requested);
   const text = deferredModulesText(
     graph.map(
       (module): GraphModule => ({
         specifier: relativeSpecifier(file, module.fileName),
         requests: requested(module).map((request) => graph.indexOf(request)),
-        startup: startup.get(module),
+        startup: startup.places.get(module),
       }),
     ),
-    [...deferred].map((module) => moduleExports.exportedNames(module)),
+    deferred.map((module) => moduleExports.exportedNames(module)),
   );
+  const counted = startup.places.size > 0 ? startup.modules : [];
+  return { ...withNamespaceImports(files, ast, file, { imports, deferred, counted }), [file]: text };
+}
 
-  const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
-  const indices = new Map([...deferred].map((module, index) => [module, index]));
+/** `files`, whose deferred `imports` name the objects of the added `file`, and whose `counted` modules tell it they end. */
+function withNamespaceImports(
+  files: Files,
+  { sourceFiles }: MultiTypedAST,
+  file: string,
+  {
+    imports,
+    deferred,
+    counted,
+  }: {
+    readonly imports: readonly DeferredImport[];
+    readonly deferred: readonly ts.SourceFile[];
+    readonly counted: readonly ts.SourceFile[];
+  },
+): Files {
+  const sources = new Map(sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
   const rewritten = Object.entries(files).map(([name, original]) => {
     const source = sources.get(normalizeMultiFileName(name))!;
     const from = JSON.stringify(relativeSpecifier(source.fileName, file));
@@ -62,12 +82,11 @@ export function withDeferredModules(files: Files, ast: MultiTypedAST): Files {
     const edits = own.map(({ statement, binding, module }) => ({
       start: statement.getStart(source),
       end: statement.end,
-      text: `import { ${deferredNamespaceName(indices.get(module)!)} as ${binding.text} } from ${from};`,
+      text: `import { ${deferredNamespaceName(deferred.indexOf(module))} as ${binding.text} } from ${from};`,
     }));
-    const ends = counts && startup.has(source) ? endOfModule(from) : "";
-    return [name, replaced(original, edits) + ends];
+    return [name, replaced(original, edits) + (counted.includes(source) ? endOfModule(from) : "")];
   });
-  return { ...Object.fromEntries(rewritten), [file]: text };
+  return Object.fromEntries(rewritten);
 }
 
 const isDeferredImport = (statement: ts.Statement): statement is ts.ImportDeclaration =>
@@ -81,24 +100,13 @@ function deferredImports(source: ts.SourceFile, { moduleOf }: ModuleExports): re
   });
 }
 
-/** The modules an `import.defer()` may name: a computed specifier may be any module's. */
+/** The modules an `import.defer()` may name. */
 function calledModules({ sourceFiles }: MultiTypedAST, { moduleOf }: ModuleExports): readonly ts.SourceFile[] {
   const modules = sourceFiles.filter(ts.isExternalModule);
-  const called = new Set<ts.SourceFile>();
-  // TypeScript resolves no specifier in a `with` body.
-  const spelled = (specifier: ts.StringLiteralLike): ts.SourceFile | undefined =>
-    modules.find(({ fileName }) => relativeSpecifier(specifier.getSourceFile().fileName, fileName) === specifier.text);
-  const visit = (node: ts.Node): void => {
-    if (isImportExpression(node) && importPhase(node) === "defer") {
-      const [specifier] = node.arguments;
-      const literal = specifier && ts.isStringLiteralLike(specifier);
-      const named = literal ? [moduleOf(specifier) ?? spelled(specifier)] : modules;
-      for (const module of named) if (module) called.add(module);
-    }
-    ts.forEachChild(node, visit);
-  };
-  sourceFiles.forEach(visit);
-  return [...called];
+  return sourceFiles.flatMap((source) => {
+    const calls = inPhase(importCalls(source), "defer");
+    return [...namedModules(source, calls, modules, moduleOf).keys()];
+  });
 }
 
 type Requested = (source: ts.SourceFile) => readonly ts.SourceFile[];
@@ -111,24 +119,26 @@ function reachedFrom(modules: Iterable<ts.SourceFile>, requested: Requested): re
 }
 
 /**
- * When startup evaluates each module it runs, in modules ended before (§16.2.1.6.1.3.1 InnerModuleEvaluation): a module
- * on an import cycle is evaluating until the cycle's last one ends.
+ * The `modules` startup runs, and when it evaluates those of `graph` (§16.2.1.6.1.3.1 InnerModuleEvaluation): a module on
+ * an import cycle is evaluating until the cycle's last one ends.
  */
-function startupPlaces(entry: ts.SourceFile, requested: Requested): ReadonlyMap<ts.SourceFile, StartupPlace> {
+function startupPlaces(entry: ts.SourceFile, graph: readonly ts.SourceFile[], requested: Requested) {
   const begins = new Map<ts.SourceFile, number>();
-  const order: ts.SourceFile[] = [];
-  const evaluate = (module: ts.SourceFile): void => {
-    if (begins.has(module)) return;
-    begins.set(module, order.length);
-    requested(module).forEach(evaluate);
-    order.push(module);
-  };
-  evaluate(entry);
-  const reached = new Map(order.map((module) => [module, new Set(reachedFrom([module], requested))]));
-  const onCycle = (one: ts.SourceFile, other: ts.SourceFile): boolean =>
-    reached.get(one)!.has(other) && reached.get(other)!.has(one);
-  const ends = (module: ts.SourceFile): number => Math.max(...order.map((other, place) => (onCycle(module, other) ? place : -1)));
-  return new Map(order.map((module) => [module, { begins: begins.get(module)!, ends: ends(module) }]));
+  const roots = ts.isExternalModule(entry) ? [entry] : [];
+  const modules = evaluationOrder(roots, requested, (module, ended) => begins.set(module, ended));
+  const reaches = (from: ts.SourceFile, to: ts.SourceFile): boolean => reachedFrom([from], requested).includes(to);
+  const ends = (module: ts.SourceFile): number =>
+    Math.max(
+      ...reachedFrom([module], requested)
+        .filter((other) => reaches(other, module))
+        .map((other) => modules.indexOf(other)),
+    );
+  const places = new Map<ts.SourceFile, StartupPlace>();
+  for (const module of graph) {
+    const begin = begins.get(module);
+    if (begin !== undefined) places.set(module, { begins: begin, ends: ends(module) });
+  }
+  return { modules, places };
 }
 
 /** What a module startup runs ends with, so that the count goes up. */

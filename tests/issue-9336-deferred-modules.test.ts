@@ -61,6 +61,7 @@ describe("#9336 import defer", () => {
         "dep.mjs": `export let x = 1; export const add = () => { x++; }; export let then = 2;`,
         "entry.mjs": `
           import defer * as ns from "./dep.mjs";
+          Object.prototype.getPrototypeOf = () => { throw "a trap of the program"; };
           console.log(Reflect.ownKeys(ns).map(String).join());
           ${SHOW} show(ns[Symbol.toStringTag], Object.getPrototypeOf(ns) === null, Object.isExtensible(ns));
           ns.add();
@@ -93,10 +94,16 @@ describe("#9336 import defer", () => {
     await modulesPrint(
       {
         "late.mjs": `console.log("late runs"); export const x = 1;`,
-        "first.mjs": `import defer * as ns from "./late.mjs"; export const late = () => ns.x; console.log("first runs");`,
+        "waiting.mjs": `import "./late.mjs"; import "./first.mjs"; export const y = 1;`,
+        "first.mjs": `
+          import defer * as ns from "./late.mjs";
+          import defer * as waiting from "./waiting.mjs";
+          export const late = () => ns.x;
+          try { waiting.y; } catch (error) { console.log(error instanceof TypeError); }
+        `,
         "entry.mjs": `import { late } from "./first.mjs"; import "./late.mjs"; console.log(String(late()));`,
       },
-      ["first runs", "late runs", "1"],
+      ["true", "late runs", "1"],
       ["startupModuleBeforeItsTurn"],
     );
   });

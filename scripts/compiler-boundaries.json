@@ -4100,6 +4100,11 @@
       "nextBoundary": "(#9323) AST-only recognizer of an import call and its phase, shared by the early errors, the checker's completion and the IR's module rules; moves with requested-module.ts to frontend/ts."
     },
     {
+      "path": "src/shared/contracts/relative-specifier.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/requested-module.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
