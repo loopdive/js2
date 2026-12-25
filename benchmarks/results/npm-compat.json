@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-25T14:06:05.814Z",
+  "generatedAt": "2026-12-25T14:49:29.629Z",
   "measuredRange": {
     "oldest": "2026-12-25T12:08:48.857Z",
-    "newest": "2026-12-25T14:00:42.983Z"
+    "newest": "2026-12-25T14:46:32.622Z"
   },
   "correctness": {
     "definition": {
@@ -30134,7 +30134,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 8349,
+        "durationMs": 14792,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 6,
@@ -32411,7 +32411,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 722.7610810000001,
+            "compileDurationMs": 1396.791964,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -32422,13 +32422,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 731.5563820000002,
+            "compileDurationMs": 1334.5951799999993,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T14:00:42.983Z",
+      "measuredAt": "2026-12-25T14:46:32.622Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
