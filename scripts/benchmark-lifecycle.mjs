@@ -313,6 +313,21 @@ function validateOctane(document) {
       for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
     },
   );
+  validateOctaneHistory(document, `${label}.history`);
+}
+
+/** (#9484) The earlier runs, in order, with the warm times of the programs that ran. */
+function validateOctaneHistory({ history = [], generatedAt }, label) {
+  let previous = "";
+  for (const [index, run] of history.entries()) {
+    const runLabel = `${label}[${index}]`;
+    if (!isIsoTimestamp(run.generatedAt)) throw new Error(`${runLabel}.generatedAt must be an ISO 8601 UTC timestamp`);
+    if (run.generatedAt <= previous || run.generatedAt >= generatedAt) {
+      throw new Error(`${runLabel} is out of timestamp order`);
+    }
+    previous = run.generatedAt;
+    validateRuntimeRows(run.programs, `${runLabel}.programs`, ({ name }) => name);
+  }
 }
 
 /** (#8054) The compile path every switched benchmark lane measures: the Prepared whole-program path. */
