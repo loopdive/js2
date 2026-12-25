@@ -4252,9 +4252,7 @@ async function compileOnly() {
 
   const errorLines = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`);
   if (!result.success && selectedBackend().target === "linear") {
-    errorLines.unshift(
-      "Linear memory can't run this program. It does not support everything yet, for example an exported async function. Try WasmGC.\n",
-    );
+    errorLines.unshift("Linear memory can't run this program. It does not support everything yet. Try WasmGC.\n");
   }
   errorsPre.textContent = errorLines.join("\n");
 
