@@ -33,7 +33,9 @@ const stringTrimRow = (narrow: typeof trimStringBounds): NativeSourceObjectRow =
     buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
 
-export const STRING_ROWS = {
+type StringFeature = "string-to-upper" | "string-to-lower" | "string-trim" | "string-trim-start" | "string-trim-end";
+
+export const STRING_ROWS: Readonly<Record<`js.object.${StringFeature}`, NativeSourceObjectRow>> = {
   "js.object.string-to-upper": stringCaseRow,
   "js.object.string-to-lower": stringCaseRow,
   "js.object.string-trim": stringTrimRow(trimStringBounds),
