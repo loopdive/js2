@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Import, ValType } from "../ir/types.js";
+import { EMBEDDER_CLOCK } from "../shared/contracts/host-time.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { ensureLateImport } from "./shared.js";
 
-export const STANDALONE_CLOCK_CAPABILITY_ID = "clock" as const;
-export const STANDALONE_CLOCK_PROVIDER_ID = "embedder" as const;
-export const STANDALONE_CLOCK_IMPORT_NAME = "__date_now" as const;
+export const STANDALONE_CLOCK_CAPABILITY_ID = EMBEDDER_CLOCK.capabilityId;
+export const STANDALONE_CLOCK_PROVIDER_ID = EMBEDDER_CLOCK.providerId;
+export const STANDALONE_CLOCK_IMPORT_NAME = EMBEDDER_CLOCK.name;
 
 const CLOCK_PARAMS: readonly ValType[] = Object.freeze([]);
 const CLOCK_RESULTS: readonly ValType[] = Object.freeze([{ kind: "f64" } as const]);

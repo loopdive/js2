@@ -7274,7 +7274,7 @@ function lowerCarrierOperand(argument: ts.Expression, callName: string, cx: Lowe
   const boxed =
     asVal(actual)?.kind === "externref"
       ? cx.builder.emitBox(value, irDynamic())
-      : boxConcreteToDynamic(value, actual, argument, cx);
+      : functionObjects.carrierOperand(value, argument, functionObjectLoweringHost(cx));
   if (boxed === null) {
     demoteToLegacy(
       "operand-coercion-unsupported",
