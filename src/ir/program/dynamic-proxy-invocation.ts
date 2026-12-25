@@ -2,6 +2,7 @@
 import { argumentArray } from "./dynamic-array-like.js";
 import {
   constructOr,
+  constructValue,
   whereConstructor,
   constructList,
   getPrototype,
@@ -162,16 +163,22 @@ export function constructThroughProxies(
 }
 
 /**
- * Construct(`callee`, `args`) by the program's shared construction (`CONSTRUCT_HELPER`) where IsConstructor(`callee`),
- * asked in the running realm, else `otherwise`. (#8781) The shared construction runs in a built-in callee's realm, whose
- * copy of the kernel alone knows that realm's constructors.
+/**
+ * Construct(`callee`, `args`) by the program's shared construction (`CONSTRUCT_HELPER`), and, where `otherwise` is
+ * given, that where not IsConstructor(`callee`), asked in the running realm. (#8781) The shared construction runs in a
+ * built-in callee's realm, whose copy of the kernel alone knows that realm's constructors.
  */
-export const constructShared =
-  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, args: readonly IrValueId[], otherwise: Arm): Arm =>
-  (r) => {
-    const call: Arm = (s) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], s, CARRIER)];
-    return whereBaseConstructs(b, instr, callee, completedConstruction(b, instr, call), otherwise)(r);
-  };
+function constructShared(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  otherwise: Arm | undefined,
+): Arm {
+  const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], r, CARRIER)];
+  const completed = completedConstruction(b, instr, call);
+  return otherwise === undefined ? completed : whereBaseConstructs(b, instr, callee, completed, otherwise);
+}
 
 /**
  * (#8781) {@link constructShared} with `new`'s TypeError, which is the running realm's, where the program makes realms,
@@ -186,19 +193,45 @@ export const constructInCalleesRealm = (
 ): Arm => (crossesRealms(b.program) ? constructShared(b, instr, callee, args, notConstructor(b, instr)) : ownRealm);
 
 /**
- * (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy, which
- * the program's shared construction constructs where it has one, as (#8781) any callee where the program makes realms.
+ * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
+ * where it has one, else in place ({@link constructThroughProxies}); (#8781) any callee's by that one where the program
+ * makes realms. `otherwise` answers a proxy of no constructor, the TypeError where left out.
  */
+function constructSharing(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  construct: (callee: IrValueId) => Arm,
+  otherwise?: Arm,
+): Arm {
+  if (crossesRealms(b.program)) return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
+  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
+    return constructThroughProxies(b, instr, callee, args, construct, otherwise);
+  return byProxy(b, instr, callee, (proxy) => constructShared(b, instr, proxy, args, otherwise), construct, CARRIER);
+}
+
+/** (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy. */
 export const constructAnyOr = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
   otherwise: Arm,
-): Arm => {
-  if (crossesRealms(b.program)) return constructShared(b, instr, callee, args, otherwise);
-  const construct = (ordinary: IrValueId) => constructOr(b.functionOperations, instr, ordinary, args, otherwise);
-  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
-    return constructThroughProxies(b, instr, callee, args, construct, otherwise);
-  return byProxy(b, instr, callee, (proxy) => constructShared(b, instr, proxy, args, otherwise), construct, CARRIER);
-};
+): Arm =>
+  constructSharing(
+    b,
+    instr,
+    callee,
+    args,
+    (ordinary) => constructOr(b.functionOperations, instr, ordinary, args, otherwise),
+    otherwise,
+  );
+
+/** (#9073) Construct(`species`, `args`) of a species constructor (ArraySpeciesCreate, a RegExp's species copy). */
+export const constructSpecies = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  species: IrValueId,
+  args: readonly IrValueId[],
+): Arm => constructSharing(b, instr, species, args, (ctor) => constructValue(b.functionOperations, instr, ctor, args));

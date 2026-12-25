@@ -6,16 +6,16 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructValue, whereConstructor, whereSourceClosure } from "./dynamic-function-operations.js";
+import { whereConstructor, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { liveProxyBase } from "./dynamic-proxy-invocation.js";
+import { constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
+import { readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
 import { crossesRealms, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
-import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
@@ -41,30 +41,6 @@ export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: Built
     (r) => (value === undefined ? [booleanConst(false, r)] : isArrayValue(b, instr, value, r)),
     result,
   );
-
-/**
- * The object `made` constructs to define elements on; a Proxy is the run-time abort of `operation`: the realm's define
- * of an element does not call its `defineProperty` trap.
- */
-function unlessProxyMade(b: ObjectStaticBuilders, instr: IrInstr, made: Arm, operation: string): Arm {
-  if (b.memberAccess.proxies === undefined) return made;
-  return (r) => {
-    const object = b.fresh();
-    const proxy: Arm = (s) => b.abort(instr, `${operation} constructing a Proxy`, s);
-    return [
-      ...made(object),
-      ...b.answeringProxies.splitKinds(
-        instr,
-        object,
-        (kind) => kind === "proxy",
-        proxy,
-        () => (s) => [carried(object, s)],
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-}
 
 /**
  * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout): the
@@ -125,7 +101,8 @@ const whereRealmArray =
 /**
  * ArraySpeciesCreate(`receiver`, `length`) into `result`, where `isArray` is IsArray(`receiver`): an array receiver's
  * `constructor` is read before any element is copied, then its @@species where a constructor may have one other than
- * %Array%'s own (`readsSpecies`), which is constructed with the length.
+ * %Array%'s own (`readsSpecies`), which is constructed with the length: (#9073) a proxy by its [[Construct]]. What it
+ * constructs may be a proxy too, on which the algorithms define the elements by its trap (`speciesElement`).
  */
 export function arraySpeciesCreate(
   b: ObjectStaticBuilders,
@@ -142,18 +119,10 @@ export function arraySpeciesCreate(
     (species: IrValueId): Arm =>
     (r) => {
       const boxed = b.fresh();
-      return [
-        b.intrinsic(instr, "js.number.box", [length], boxed),
-        ...unlessProxyMade(
-          b,
-          instr,
-          constructValue(b.functionOperations, instr, species, [boxed]),
-          "ArraySpeciesCreate",
-        )(r),
-      ];
+      return [b.intrinsic(instr, "js.number.box", [length], boxed), ...constructSpecies(b, instr, species, [boxed])(r)];
     };
   const fromSpecies = (ctor: IrValueId): Arm => {
-    const bySpecies = readSpecies(b, instr, ctor, ordinary, (species) =>
+    const bySpecies = readProxySpecies(b, instr, ctor, ordinary, (species) =>
       whereArrayElse(
         species,
         ordinary,

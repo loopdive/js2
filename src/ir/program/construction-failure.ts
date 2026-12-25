@@ -71,6 +71,9 @@ export function completedConstruction(b: ObjectStaticBuilders, instr: IrInstr, c
       };
     const answer: Arm = (r) => [carried(made, r)];
     const checked = unlessFailed("invalid-result", unlessFailed("unbound-this", answer));
-    return [...construct(made), ...b.splitKinds(instr, made, isOrdinaryObject, checked, () => answer, result, CARRIER)];
+    return [
+      ...construct(made),
+      ...b.answeringProxies.splitKinds(instr, made, isOrdinaryObject, checked, () => answer, result, CARRIER),
+    ];
   };
 }
