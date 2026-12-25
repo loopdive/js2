@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * [[DefineOwnProperty]] as the statics of `Object` and `Reflect` and a proxy's forward run it: DefinePropertyOrThrow
- * (§7.3.8) and the Boolean the operation answers, of an ordinary object, an array, (#8902) a TypedArray and a proxy.
+ * (§7.3.8) and the Boolean the operation answers, of an ordinary object, an array, (#8902) a TypedArray, (#9295) a String
+ * object and a proxy.
  */
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -66,10 +67,10 @@ export const orThrow =
   };
 
 /**
- * Whether a String object takes the descriptor `fields` for its virtual index `key` (§10.4.3.2 step 2): only one that
+ * Whether a String object takes the descriptor `fields` for its character `key` (§10.4.3.2 step 2): only one that
  * changes nothing, so no define follows, which would store a second property of that key.
  */
-const stringIndexTakes =
+const characterTakes =
   (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, fields: IrValueId): Arm =>
   (r) => {
     const current = b.fresh();
@@ -79,9 +80,21 @@ const stringIndexTakes =
     ];
   };
 
+/** The define of `property` by where `object` keeps it: a TypedArray's element, a String object's character, or stored. */
+const byStorage = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  property: OwnPropertyKey,
+  { stored, element, character }: Readonly<Record<"stored" | "element" | "character", Arm>>,
+): Arm => {
+  const other = unlessStringObject(b, instr, b.program, object, property, stored, character);
+  return whereTypedArrayElement(b, object, property, () => element, other, CARRIER);
+};
+
 /**
  * DefinePropertyOrThrow(object, key, ToPropertyDescriptor(attributes)) on an object that is no proxy (the realm's
- * define throws the TypeError where it fails), then `then`. `operand` is the value the key was converted from.
+ * define throws the TypeError where it fails, else {@link byStorage}'s arm), then `then`. `operand` is the value the key was converted from.
  * (#8166) Attributes that are a proxy are the run-time abort: the realm's ToPropertyDescriptor reads an ordinary
  * object's fields.
  */
@@ -97,7 +110,7 @@ export const definePropertyOrThrow = (
   const property = { key, known: constantArgumentOf(b.definitions, operand) };
   const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
   /** The define of a key that is no stored property: `done` answers whether the object took the descriptor. */
-  const defineVirtual =
+  const defineUnstored =
     (done: (fields: IrValueId) => Arm, message: string): Arm =>
     (r) => {
       const [fields, defined] = [b.fresh(), b.fresh()];
@@ -108,16 +121,19 @@ export const definePropertyOrThrow = (
         b.branch(defined, then, refused, r, CARRIER),
       ];
     };
-  const defineElement = defineVirtual(
+  const defineElement = defineUnstored(
     (fields) => defineTypedArrayElement(object, key, fields),
     "Cannot redefine an element of a typed array",
   );
-  const defineIndex = defineVirtual(
-    (fields) => stringIndexTakes(b, instr, object, key, fields),
+  const defineCharacter = defineUnstored(
+    (fields) => characterTakes(b, instr, object, key, fields),
     "Cannot redefine a character of a String object",
   );
-  const stored = unlessStringObject(b, instr, b.program, object, property, realmDefine, defineIndex);
-  const define = whereTypedArrayElement(b, object, property, () => defineElement, stored, CARRIER);
+  const define = byStorage(b, instr, object, property, {
+    stored: realmDefine,
+    element: defineElement,
+    character: defineCharacter,
+  });
   const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
   const described = b.kinds.kindsOf(attributes).includes("proxy")
     ? byProxy(
@@ -154,7 +170,7 @@ const arrayGrows =
  * [[DefineOwnProperty]](`key`, `fields`) of an object that is no proxy, its Boolean boxed; `operand` is the value the key
  * was converted from. `fields` is ToPropertyDescriptor's answer ({@link toPropertyDescriptor}), read before the object
  * is asked anything, as a getter of the attributes may change the object. (#8902) A new property of an object that is
- * not extensible is `false`, and a TypedArray's element has its own steps.
+ * not extensible is `false`, and what the object does not store has its own steps ({@link byStorage}).
  */
 export const ordinaryDefine = (
   b: ObjectStaticBuilders,
@@ -182,9 +198,8 @@ export const ordinaryDefine = (
     ];
   };
   const element = boxed(defineTypedArrayElement(object, key, fields));
-  const index = boxed(stringIndexTakes(b, instr, object, key, fields));
-  const stored = unlessStringObject(b, instr, b.program, object, property, boxed(define), index);
-  const defined = whereTypedArrayElement(b, object, property, () => element, stored, CARRIER);
+  const character = boxed(characterTakes(b, instr, object, key, fields));
+  const defined = byStorage(b, instr, object, property, { stored: boxed(define), element, character });
   return unlessUnheldOwnKey(b, instr, b.program, object, property, defined);
 };
 

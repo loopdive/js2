@@ -29,9 +29,10 @@ A character of a String object is an own property that the realm does not store 
 
 ## Implementation Plan
 
-- In `dynamic-define-property.ts` both defines ask one step, `stringIndexTakes` (§10.4.3.2 step 2): the character's
+- In `dynamic-define-property.ts` both defines ask one step, `characterTakes` (§10.4.3.2 step 2): the character's
   descriptor allows the new one (`allowsChange`, #9082) or not. Nothing is stored in either case.
-- `definePropertyOrThrow` writes that answer and a TypedArray element's by one helper.
+- `definePropertyOrThrow` writes that answer and a TypedArray element's by one helper, and `byStorage` picks the arm for
+  both defines.
 - `unlessStringObject` already takes an answer in the abort's place; `unlessUnheldKey`, left with one caller, goes.
 
 Code quality: no new predicate beside `allowsChange`; one shape for the two kinds of properties that are not stored.
@@ -42,4 +43,8 @@ Code quality: no new predicate beside `allowsChange`; one shape for the two kind
   none is lost.
 - The 805 programs of `scripts/prepared-byte-identity.mts` are byte-identical.
 
-Open: `Object.defineProperties` of a String object with characters stops by name as before.
+Open:
+
+- `Object.defineProperties` of a String object with characters, and attributes that are a proxy, stop by name as before.
+- `map`, `filter` and `flat` whose species makes a String object still store a second "0" where Node throws: they
+  define by another way than this one.

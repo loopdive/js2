@@ -5,13 +5,7 @@
 // field under that key: the class's record holds it (`realm-record.ts`), per evaluation of the class. Each compile
 // takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 

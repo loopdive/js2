@@ -14,13 +14,7 @@ import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
