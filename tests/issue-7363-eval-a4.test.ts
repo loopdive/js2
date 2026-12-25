@@ -65,7 +65,6 @@ describe("#7363 A4 — a write of the global eval anywhere refuses the site by n
   // A top-level `var eval` or `function eval(){}` binds the call's `eval` in the source, so it is no site at all
   // (slice 1's rows).
   it.each([
-    ["a compound assignment", 'eval += "";'],
     ["a member write through globalThis", "globalThis.eval = f;"],
     ["a member write through this", "this.eval = f;"],
     ["delete", "delete eval;"],
@@ -81,6 +80,16 @@ describe("#7363 A4 — a write of the global eval anywhere refuses the site by n
   ])("runs what the callee is after %s", async (_label, write) => {
     const site = 'if (eval("1") !== 1) throw 1;';
     const source = `var f = function () { return 9; };\n${site}\n${write}\nif (eval("1") !== 9) throw 1;`;
+    expect(node(source)).toBe("returned");
+    expect(run(await compiled(source))).toBe("returned");
+  });
+
+  it("finds no function after a compound assignment", async () => {
+    const source = `if (eval("1") !== 1) throw 1;
+eval += "";
+if (typeof eval !== "string") throw 2;
+try { eval("1"); } catch (error) { if (!(error instanceof TypeError)) throw 3; var caught = true; }
+if (!caught) throw 4;`;
     expect(node(source)).toBe("returned");
     expect(run(await compiled(source))).toBe("returned");
   });

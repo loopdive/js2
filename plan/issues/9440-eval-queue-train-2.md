@@ -47,6 +47,11 @@ What the merges changed beyond a plain union of both sides:
   a large library that no composed text may bring.
 - **Dead code elision**: the texts of a further script and of a held constructor come from one helper.
 
+- **Script vars' homes** (9124 with main's #8948): `holdsScalar` stays, the entry source is no longer asked for.
+- **A function's prototype link** (9124 with #9253): its row stands with the other rows of functions
+  (`native-source-function-rows.ts`), and it has no arm for typed arrays, as it only links a new ordinary object.
+
+`eval += ""` ran into a refusal; with #9307 it runs, so its row in `tests/issue-7363-eval-a4.test.ts` compares with Node.
 One row of `tests/issue-9226-replaced-eval.test.ts` pinned an abort of what #9259 runs; it now expects Node's answer.
 
 Tests: `tests/issue-9226-replaced-eval.test.ts`, `tests/issue-9279-listed-function-texts.test.ts` and those of the
