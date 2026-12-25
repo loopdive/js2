@@ -457,7 +457,8 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"host-import-leak"` / `"missing-node-module"` (the
+   *  module imports something, or a part of Node, that only a JavaScript embedder can provide). */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
