@@ -41,14 +41,10 @@ function reconcileOccurrence(
 ) {
   const left = occurrenceAt(source.demands, occurrence),
     right = occurrenceAt(access.demands, occurrence);
-  const sourceBuffer = left && source.demands.buffers[left.bufferIndex];
-  const accessBuffer = right && access.demands.buffers[right.bufferIndex];
+  if (!left || !right) fail("getter occurrence is outside its census");
+  const sourceBuffer = source.demands.buffers[left.bufferIndex]!;
+  const accessBuffer = access.demands.buffers[right.bufferIndex]!;
   if (
-    !left ||
-    !right ||
-    !sourceBuffer ||
-    !accessBuffer ||
-    left.instruction !== right.instruction ||
     left.instructionIndex !== right.instructionIndex ||
     sourceBuffer.instructions !== accessBuffer.instructions ||
     sourceBuffer.view !== "projection" ||

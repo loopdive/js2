@@ -14,7 +14,8 @@ import { preparedValueTypes } from "./prepared-value-types.js";
 import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import {
   occurrenceAt,
-  occurrenceEntries,
+  isProjected,
+  occurrenceRows,
   indexNativeStringValueOwners,
   type NativeStringValueOwner,
 } from "./native-string-value-demands.js";
@@ -288,10 +289,10 @@ function calculate(
         (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
       )
     );
-  for (const [occurrence, row] of occurrenceEntries(demands)) {
-    const buffer = demands.buffers[row.bufferIndex]!;
-    if (buffer.view !== "projection" || row.instruction.kind !== "call") continue;
-    const call: IrInstrCall = row.instruction,
+  for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
+    const buffer = demands.buffers[bufferIndex]!;
+    if (buffer.view !== "projection" || instruction.kind !== "call") continue;
+    const call: IrInstrCall = instruction,
       binding = call.target.binding;
     if (binding.kind !== "intrinsic") continue;
     realmAccessors ||= definesAccessors(binding.symbol);
@@ -483,9 +484,8 @@ function needsObjectResultProof(source: NativeSourceClosureRequirements): boolea
   for (const owner of source.demands.owners) {
     const types = preparedValueTypes(owner.projectedFunction);
     for (const occurrence of index.occurrences.get(owner.unitId)!) {
-      const row = occurrenceAt(source.demands, occurrence)!;
-      if (source.demands.buffers[row.bufferIndex]!.view !== "projection") continue;
-      const instruction = row.instruction;
+      if (!isProjected(source.demands, occurrence)) continue;
+      const { instruction } = occurrenceAt(source.demands, occurrence)!;
       if (
         instruction.kind === "call" &&
         instruction.target.binding.kind === "intrinsic" &&

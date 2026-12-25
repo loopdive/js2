@@ -13,7 +13,7 @@ import {
 import { numberFormatEntries } from "./formatter-support.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
-  occurrenceEntries,
+  occurrenceRows,
   collectNativeStringValueDemands,
   forEachChildBuffer,
   type NativeStringValueBuffer,
@@ -143,7 +143,7 @@ export function deriveNativeNumberFormatRequirements(
   assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
   const calls: NativeNumberFormatCallUse[] = [];
   const entryOf = numberFormatEntries(program.inventory);
-  for (const [, occurrence] of occurrenceEntries(census)) {
+  for (const occurrence of occurrenceRows(census)) {
     const instruction = occurrence.instruction;
     if (instruction.kind !== "call") continue;
     const declaration = entryOf(instruction.target);

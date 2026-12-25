@@ -7,7 +7,9 @@ import { preparedIrCallableSignature } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "../program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import {
-  occurrenceEntries,
+  indexNativeStringValueOwners,
+  occurrenceAt,
+  occurrenceRows,
   borrowsSameObjects,
   collectNativeStringValueDemands,
   type NativeStringValueDemands,
@@ -151,7 +153,8 @@ function delayCombinatorValueTypes(
   demands: NativeStringValueDemands,
   buffer: NativeStringValueDemands["buffers"][number],
 ): ReadonlyMap<IrValueId, IrType> {
-  const owner = demands.owners.find((row) => row.unitId === buffer.ownerUnitId);
+  const index = indexNativeStringValueOwners(demands);
+  const owner = index.owners.get(buffer.ownerUnitId);
   if (!owner) delayCombinatorInvalid("missing call owner");
   const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
   const types = new Map<IrValueId, IrType>();
@@ -167,10 +170,9 @@ function delayCombinatorValueTypes(
       if (block.blockArgTypes[index]) note(id, block.blockArgTypes[index]!);
     }),
   );
-  for (const [, occurrence] of occurrenceEntries(demands)) {
-    const coordinate = demands.buffers[occurrence.bufferIndex]!;
-    if (coordinate.ownerUnitId !== buffer.ownerUnitId || coordinate.view !== buffer.view) continue;
-    const instruction = occurrence.instruction;
+  for (const occurrence of index.occurrences.get(owner.unitId)!) {
+    const { bufferIndex, instruction } = occurrenceAt(demands, occurrence)!;
+    if (demands.buffers[bufferIndex]!.view !== buffer.view) continue;
     if (instruction.result !== null && instruction.resultType) note(instruction.result, instruction.resultType);
   }
   return types;
@@ -188,9 +190,8 @@ export function planPreparedNativeDelayCombinatorResources(
   if (options.target !== "standalone") delayCombinatorInvalid("resources require the standalone target");
   const demands = collectNativeStringValueDemands(program, projection);
   const uses: NativeDelayCombinatorRequirements["uses"][number][] = [];
-  for (const [index, occurrence] of occurrenceEntries(demands)) {
-    const buffer = demands.buffers[occurrence.bufferIndex]!;
-    const call = occurrence.instruction;
+  for (const { occurrence, bufferIndex, instruction: call } of occurrenceRows(demands)) {
+    const buffer = demands.buffers[bufferIndex]!;
     if (call.kind !== "call") continue;
     const declaration = irNativeAsyncCallableDeclaration(call.target);
     if (declaration?.feature !== "async.native.delay" && declaration?.feature !== "async.native.all") continue;
@@ -246,9 +247,7 @@ export function planPreparedNativeDelayCombinatorResources(
       },
       "noncanonical required callable ABI plan",
     );
-    uses.push(
-      Object.freeze({ occurrence: index, kind: declaration.feature === "async.native.delay" ? "delay" : "all" }),
-    );
+    uses.push(Object.freeze({ occurrence, kind: declaration.feature === "async.native.delay" ? "delay" : "all" }));
   }
   if (!uses.length) return undefined;
   const delay = uses.some((row) => row.kind === "delay");

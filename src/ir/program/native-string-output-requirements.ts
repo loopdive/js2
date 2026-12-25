@@ -20,7 +20,7 @@ import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "..
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   occurrenceAt,
-  occurrenceEntries,
+  occurrenceRows,
   occurrenceBuffer,
   borrowsSameObjects,
   collectNativeStringValueDemands,
@@ -71,7 +71,7 @@ const batchDeclaration = declaration("js.string.concat.many");
 const stdoutDeclaration = declaration(NATIVE_STDOUT_APPEND_FEATURE);
 
 function locate(demands: NativeStringValueDemands, occurrence: number, detail: string): PreparedIrProgramFailure {
-  const id = occurrenceBuffer(demands, occurrence)?.ownerUnitId;
+  const id = occurrenceBuffer(demands, occurrence).ownerUnitId;
   const program = demands.program;
   const unit = program.inventory.allUnits.find((candidate) => candidate.id === id);
   const derived = program.derivedUnits.find((candidate) => candidate.id === id);
@@ -121,8 +121,7 @@ function checkCensus(demands: NativeStringValueDemands): void {
       fail(`missing or extra original/derived owner: ${error.message}`);
     throw error;
   }
-  if (demands.allocations !== demands.program.allocations || !borrowsSameObjects(current, demands))
-    fail("detached borrowed instruction, owner or allocation evidence");
+  if (!borrowsSameObjects(current, demands)) fail("detached borrowed instruction, owner or allocation evidence");
 }
 
 function selectedProvider(demands: NativeStringValueDemands, canonical: RuntimeProviderDefinition): void {
@@ -283,13 +282,13 @@ function calculate(
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
   const index = indexNativeStringValueOwners(demands);
-  for (const [position, occurrence] of occurrenceEntries(demands)) {
-    const buffer = demands.buffers[occurrence.bufferIndex]!;
+  for (const { occurrence, bufferIndex } of occurrenceRows(demands)) {
+    const buffer = demands.buffers[bufferIndex]!;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
-    const selected = selectUse(demands, position, () => preparedValueTypes(fn));
+    const selected = selectUse(demands, occurrence, () => preparedValueTypes(fn));
     if (selected?.kind === "unsupported" || selected?.kind === "invariant") return selected;
-    if (selected) selections.set(position, selected);
+    if (selected) selections.set(occurrence, selected);
   }
   reconcileViews(demands, selections);
   const uses = [...selections.values()].filter((use) => {

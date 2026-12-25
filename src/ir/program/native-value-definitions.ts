@@ -3,6 +3,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   occurrenceAt,
+  occurrenceBuffer,
   type NativeStringValueBuffer,
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
@@ -41,14 +42,20 @@ export function indexNativeValueDefinitions(
   representation: NativeValueRepresentation = "execution",
 ) {
   const definitions = new Map<IrValueId, NativeValueOccurrence>();
+  // Neighbouring instructions share their buffer, so the buffer is asked once per run of them.
+  let buffer: NativeStringValueBuffer | undefined,
+    selected = false;
   for (const occurrence of index.occurrences.get(unit)!) {
-    const row = occurrenceAt(demands, occurrence)!;
-    const region = demands.buffers[row.bufferIndex]!;
-    if (region.view !== view || !nativeValueBufferSelected(index, region, representation)) continue;
-    if (row.instruction.result === null) continue;
-    const value = { instruction: row.instruction, occurrence };
-    if (definitions.has(row.instruction.result)) ambiguous();
-    definitions.set(row.instruction.result, value);
+    const next = occurrenceBuffer(demands, occurrence);
+    if (next !== buffer) {
+      buffer = next;
+      selected = buffer.view === view && nativeValueBufferSelected(index, buffer, representation);
+    }
+    if (!selected) continue;
+    const { instruction } = occurrenceAt(demands, occurrence)!;
+    if (instruction.result === null) continue;
+    if (definitions.has(instruction.result)) ambiguous();
+    definitions.set(instruction.result, { instruction, occurrence });
   }
   return { definitions };
 }

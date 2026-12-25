@@ -169,9 +169,15 @@ describe("genuine preparation and decoded population", () => {
             }));
           }),
         );
-        const expectedOccurrences = expectedBuffers.flatMap((buffer, bufferIndex) =>
-          buffer.instructions.map((instruction, instructionIndex) => ({ bufferIndex, instructionIndex, instruction })),
-        );
+        const expectedOccurrences = expectedBuffers
+          .flatMap((buffer, bufferIndex) =>
+            buffer.instructions.map((instruction, instructionIndex) => ({
+              bufferIndex,
+              instructionIndex,
+              instruction,
+            })),
+          )
+          .map((row, occurrence) => ({ occurrence, ...row }));
         expect(result.buffers).toHaveLength(expectedBuffers.length);
         expect(result.buffers).toEqual(expectedBuffers);
         result.buffers.forEach((buffer, index) =>

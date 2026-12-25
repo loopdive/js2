@@ -6,7 +6,6 @@
  * join an authenticated row; anything that joins nothing refuses.
  */
 
-import { isProjected } from "../backend/wasmgc/program/native-value-selection.js";
 import { rowsByKey } from "../shared/contracts/rows-by-key.js";
 import type {
   EmittedPreparedIrProgram,
@@ -37,7 +36,11 @@ import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
-import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  isProjected,
+  ownsNativeStrings,
+} from "../ir/program/native-string-value-demands.js";
 import { irNativeStringDemands, irStringConcatManyDemand } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";

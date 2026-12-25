@@ -16,7 +16,7 @@ import { WHOLE_KEY_LIST_CONTRACTS, type OrdinaryObjectRuntimeFeature } from "../
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
   occurrenceAt,
-  occurrenceEntries,
+  occurrenceRows,
   borrowsSameObjects,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
@@ -353,9 +353,8 @@ function calculate(demands: NativeStringValueDemands) {
       paired.set(current, original);
     ownerData.set(owner.unitId, { definitions, types: preparedValueTypes(owner.projectedFunction) });
   }
-  for (const [occurrence, row] of occurrenceEntries(demands)) {
-    const buffer = demands.buffers[row.bufferIndex]!,
-      call = row.instruction;
+  for (const { occurrence, bufferIndex, instruction: call } of occurrenceRows(demands)) {
+    const buffer = demands.buffers[bufferIndex]!;
     if (buffer.view !== "projection" || call.kind !== "call" || !nativeValueBufferSelected(index, buffer)) continue;
     const declaration = irOrdinaryObjectCallableDeclaration(call.target);
     if (!declaration) continue;

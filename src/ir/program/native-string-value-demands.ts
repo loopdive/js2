@@ -62,6 +62,8 @@ export interface NativeStringValueBuffer {
 }
 
 export interface NativeStringValueOccurrence {
+  /** The number that demands name this occurrence by. */
+  readonly occurrence: number;
   /** Index into NativeStringValueDemands.buffers. */
   readonly bufferIndex: number;
   readonly instructionIndex: number;
@@ -70,7 +72,8 @@ export interface NativeStringValueOccurrence {
 
 /**
  * Every instruction of both views in the order of the walk, a column of numbers per coordinate. (#9506) A program has
- * millions of them, so nothing is allocated per instruction: `occurrenceAt` reads the instruction from its buffer.
+ * millions of them, so no object is kept per instruction: `occurrenceAt` builds the row and takes the instruction from
+ * its buffer.
  */
 export interface NativeStringValueOccurrences {
   readonly bufferIndices: readonly number[];
@@ -167,6 +170,10 @@ export function forEachChildBuffer(
 export const occurrenceBuffer = (demands: NativeStringValueDemands, occurrence: number): NativeStringValueBuffer =>
   demands.buffers[demands.occurrences.bufferIndices[occurrence]!]!;
 
+/** Whether the demand at `occurrence` is one of the projection, which is what a backend lowers. */
+export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
+  occurrenceBuffer(demands, occurrence).view === "projection";
+
 /** An occurrence of the census by its index, or undefined for any other number. */
 export function occurrenceAt(
   demands: NativeStringValueDemands,
@@ -175,15 +182,14 @@ export function occurrenceAt(
   const bufferIndex = demands.occurrences.bufferIndices[occurrence];
   if (bufferIndex === undefined) return undefined;
   const instructionIndex = demands.occurrences.instructionIndices[occurrence]!;
-  return { bufferIndex, instructionIndex, instruction: demands.buffers[bufferIndex]!.instructions[instructionIndex]! };
+  const instruction = demands.buffers[bufferIndex]!.instructions[instructionIndex]!;
+  return { occurrence, bufferIndex, instructionIndex, instruction };
 }
 
-/** Every occurrence of the census with its index, in order. */
-export function* occurrenceEntries(
-  demands: NativeStringValueDemands,
-): Generator<[occurrence: number, row: NativeStringValueOccurrence]> {
+/** Every occurrence of the census in order. */
+export function* occurrenceRows(demands: NativeStringValueDemands): Generator<NativeStringValueOccurrence> {
   const count = demands.occurrences.bufferIndices.length;
-  for (let occurrence = 0; occurrence < count; occurrence++) yield [occurrence, occurrenceAt(demands, occurrence)!];
+  for (let occurrence = 0; occurrence < count; occurrence++) yield occurrenceAt(demands, occurrence)!;
 }
 
 /**
@@ -243,11 +249,9 @@ function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOw
       owners.set(owner.unitId, owner);
       occurrences.set(owner.unitId, []);
     }
-  // A row with no buffer or no owner row is left out, so the caller that meets it fails with its own message.
-  for (const [occurrence, bufferIndex] of demands.occurrences.bufferIndices.entries()) {
-    const unitId = demands.buffers[bufferIndex]?.ownerUnitId;
-    if (unitId !== undefined) occurrences.get(unitId)?.push(occurrence);
-  }
+  // A row whose owner has no row is left out, so the caller that meets it fails with its own message.
+  for (const [occurrence, bufferIndex] of demands.occurrences.bufferIndices.entries())
+    occurrences.get(demands.buffers[bufferIndex]!.ownerUnitId)?.push(occurrence);
   for (const list of occurrences.values()) Object.freeze(list);
   return Object.freeze({ owners, occurrences });
 }
@@ -398,7 +402,7 @@ function buildInventory(
 export function nativeStringsReachCarrier(demands: NativeStringValueDemands): boolean {
   const index = indexNativeStringValueOwners(demands);
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
-  for (const [, row] of occurrenceEntries(demands)) {
+  for (const row of occurrenceRows(demands)) {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (buffer.view !== "projection" || row.instruction.kind !== "coerce.to_externref") continue;
     const owner = index.owners.get(buffer.ownerUnitId)!;

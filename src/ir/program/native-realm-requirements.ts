@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { occurrenceEntries } from "./native-string-value-demands.js";
+import { occurrenceRows } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
   primitiveObjectSelector,
@@ -224,7 +224,7 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  for (const [, row] of occurrenceEntries(demands)) {
+  for (const row of occurrenceRows(demands)) {
     const call = row.instruction;
     if (call.kind !== "call") continue;
     const declaration = irNumberConversionCallableDeclaration(call.target);

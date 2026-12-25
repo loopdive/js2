@@ -10,7 +10,8 @@ import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import {
-  occurrenceEntries,
+  isProjected,
+  occurrenceRows,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueDemands,
@@ -152,9 +153,8 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
     }
   }
   const index = indexNativeStringValueOwners(demands);
-  for (const [position, occurrence] of occurrenceEntries(demands)) {
-    const buffer = demands.buffers[occurrence.bufferIndex]!;
-    const instruction = occurrence.instruction;
+  for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
+    const buffer = demands.buffers[bufferIndex]!;
     if (instruction.resultType) type(instruction.resultType, buffer.ownerUnitId);
     if (instruction.kind !== "closure.new") continue;
     if (instruction.liftedFunc.binding.kind !== "unit") invalid("source allocation does not refer to a lifted unit");
@@ -195,7 +195,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
         });
     } else logicalSites.set(logicalKey, association);
     allocations.push({
-      occurrence: position,
+      occurrence,
       shapeId,
       liftedUnitId,
       ownerUnitId: buffer.ownerUnitId,
@@ -217,8 +217,8 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
 
 /** Whether the projection calls the closure dispatcher. */
 function invokesClosure(demands: NativeStringValueDemands): boolean {
-  for (const [, { bufferIndex, instruction }] of occurrenceEntries(demands)) {
-    if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") continue;
+  for (const { occurrence, instruction } of occurrenceRows(demands)) {
+    if (instruction.kind !== "call" || !isProjected(demands, occurrence)) continue;
     const { binding } = instruction.target;
     if (binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined) return true;
   }

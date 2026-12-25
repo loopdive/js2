@@ -103,8 +103,7 @@ export function observeNativeStringValueProducer(
   const demands = input.demands,
     fresh = source.demands;
   same(demands, fresh, "stale or incomplete string source census");
-  if (demands.program !== program || demands.projection !== projection || !borrowsSameObjects(fresh, demands))
-    invalid("detached borrowed string source");
+  if (!borrowsSameObjects(fresh, demands)) invalid("detached borrowed string source");
   assertNativeStringValueReservationInput(input);
   assertNativeStringValuePlanIssued(input, options);
   if (input.plan.mode !== "literals") {
