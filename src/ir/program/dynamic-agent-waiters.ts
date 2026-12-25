@@ -19,6 +19,7 @@ import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
 import { throwUnhandledRejection } from "./dynamic-command-failures.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
+import { undefinedAnswer } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { holdsWaiters } from "./builtin-prototype-keys.js";
 import { callWith, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
@@ -440,12 +441,16 @@ function agentTime(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   return [...headAndNow(b, instr, now).instrs, b.intrinsic(instr, "js.number.box", [now], instr.result!)];
 }
 
+/** `__js2wasm_agent_cannot_block()`: a program that names it cannot block (`ProgramObjects.cannotBlock`); undefined. */
+const agentCannotBlock = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => undefinedAnswer(b, instr)(instr.result!);
+
 /** (#4365) The legalized helper calls of the agent's entries. */
 export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
   [AGENT_ENTRIES.clock, agentClock],
   [AGENT_ENTRIES.woken, agentWoken],
   [AGENT_ENTRIES.scheduler, agentScheduler],
   [AGENT_ENTRIES.time, agentTime],
+  [AGENT_ENTRIES.cannotBlock, agentCannotBlock],
 ];
 
 /**

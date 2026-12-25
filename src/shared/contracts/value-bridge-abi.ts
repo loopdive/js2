@@ -20,6 +20,11 @@ export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);
 }
 
+/** Whether a file is one that the compiler joins to the program for the bridge (`value-bridge-handles.ts`). */
+export function isValueBridgeFile(fileName: string): boolean {
+  return isValueBridgeName(fileName.slice(fileName.lastIndexOf("/") + 1));
+}
+
 /** Answers of the module's `kind(value)`. */
 export const VALUE_KIND = {
   undefined: 0,

@@ -4174,11 +4174,9 @@ export function buildImports(
       }
     }
     const importIndex = hostImportCallState.registerImport(imp.name);
-    let fn: Function;
-
     const domBinding = domCapabilityRuntime?.bindImport(imp);
     const clockBinding = imp.intent.type === "date_now" ? options?.[CLOCK_CAPABILITY_AUTHORITY] : undefined;
-    fn =
+    let fn: Function =
       domBinding ??
       clockBinding ??
       embedderHostImport(imp.intent.type, embedder) ??
@@ -4203,14 +4201,9 @@ export function buildImports(
       }
     }
 
-    const wrappedImport = hostImportCallState.wrap(imp, fn, importIndex);
-    fn = wrappedImport.fn;
-    if (wrappedImport.fastLeaf) {
-      env[imp.name] = fn;
-      continue;
-    }
-    domCapabilityRuntime?.recordWrappedImport(imp, domBinding, fn);
-    env[imp.name] = fn;
+    const { fn: wrapped, fastLeaf } = hostImportCallState.wrap(imp, fn, importIndex);
+    if (!fastLeaf) domCapabilityRuntime?.recordWrappedImport(imp, domBinding, wrapped);
+    env[imp.name] = wrapped;
   }
 
   domCapabilityRuntime?.finalizeImports(env);

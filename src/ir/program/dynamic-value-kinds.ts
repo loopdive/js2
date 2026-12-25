@@ -370,6 +370,8 @@ export interface ProgramObjects {
   readonly isCommand?: true;
   /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
   readonly yieldsToHost?: true;
+  /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
+  readonly cannotBlock?: true;
 }
 
 /**

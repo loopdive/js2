@@ -9,7 +9,7 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
@@ -46,7 +46,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   // Its C ABI, input and output: only who names the path gets linear memory without them.
   if (target === "linear" && !options.ir) reasons.push("all of the target 'linear'");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
-  if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
+  if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
@@ -122,9 +122,6 @@ function programLacks(
     ...(awaiting.some(isImported) ? ["'await' at the top level of a module that is imported or has exports"] : []),
   ];
 }
-
-/** A file {@link addBridge} made, which has no place in the user's source. */
-const isBridgeFile = (file: string): boolean => file.slice(file.lastIndexOf("/") + 1).startsWith(VALUE_BRIDGE_PREFIX);
 
 /** Whether the program's own code has the word. */
 const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
@@ -243,7 +240,7 @@ export async function compileOnIrPath(
       exceptionKindExport: true,
       hostServices: true,
     },
-    (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
+    (place) => (isValueBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
   const own: CompileResult = {
     ...result,

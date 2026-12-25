@@ -88,7 +88,7 @@ export function arraySplice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
             ...copyRange(b, instr, METHOD, object, range, read.key, removed),
             ...moveTail(b, object, length, s),
             difference(s.start, s.firstPosition, firstItem),
-            ...setArguments(b, METHOD, object, firstItem, s.given),
+            ...setArguments(b, instr, METHOD, object, firstItem, s.given),
             ...setLength(b, instr, METHOD, object, read.key, s.end),
           ];
         };
