@@ -552,6 +552,7 @@
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
         "src/stdlib/number/exact-decimal.ts",
+        "src/runtime/wasmgc/values/number-locale-text-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -19254,6 +19255,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/number-locale-text-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

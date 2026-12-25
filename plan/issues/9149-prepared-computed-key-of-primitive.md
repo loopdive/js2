@@ -46,7 +46,7 @@ checker types as a number and that is none (`(a, k = 0) => a[k]` called with a t
 
 **Changed answer:** the realm prints `toLocaleString` of a number without grouping its digits. #9147 keeps the abort for it
 where nothing else holds Number.prototype; an unspelled read in the program holds it, so `(1234567).toLocaleString()`
-then answers `1234567`, where Node answers `1,234,567`. The grouping is a separate issue.
+then answers `1234567`, where Node answers `1,234,567`. #9242 adds the grouping.
 
 **Cost** (before optimization): 6 to 8 KB for a program that reads by such a key and held no wrapper prototype, 13 to 17 KB
 for one without any held prototype, and 0.2 to 0.4 s of compile time. A program whose keys the checker types as numbers

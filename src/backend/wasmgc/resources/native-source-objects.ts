@@ -86,6 +86,7 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
+import { buildNumberLocaleTextBody } from "../../../runtime/wasmgc/values/number-locale-text-body.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
@@ -1243,6 +1244,11 @@ const ROWS = {
   "js.object.number-exponential-shortest": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: (dependencies, tx) => buildNumberShortestExponentialBody(flatStringBindings(dependencies, tx)),
+  },
+  // (#9242) toLocaleString(): ToString's digits rounded to three fraction digits and grouped.
+  "js.object.number-locale-text": {
+    signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildNumberLocaleTextBody(flatStringBindings(dependencies, tx)),
   },
   ...KEY_LIST_ROWS,
 } as const satisfies Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, Row>>>;

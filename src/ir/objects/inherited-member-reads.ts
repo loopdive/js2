@@ -35,15 +35,14 @@ export function readsRootMember(access: MemberAccess, name: MemberKey, mayReadRo
 /**
  * (#9147) The wrapper constructors from whose prototype `access` may read a member that all values inherit, or (#9149)
  * one that no `name` spells, where its receiver is a primitive; `ownersOf` narrows them by the types of the access. A
- * read off a primitive `this` stays the run-time abort. `toLocaleString`, which the realm answers without a number's
- * digit grouping, holds none by itself.
+ * read off a primitive `this` stays the run-time abort.
  */
 export function wrappersReadFrom(
   access: MemberAccess,
   name: MemberKey | undefined,
   ownersOf: (access: MemberAccess) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
 ): readonly NativeWrapperConstructor[] {
-  if (name && (!isInheritedByAll(name.text) || name.text === "toLocaleString")) return [];
+  if (name && !isInheritedByAll(name.text)) return [];
   return isOffThisOrPrototype(access) || isSuperProperty(access) || isStoreOnlyTarget(access) ? [] : ownersOf(access);
 }
 
