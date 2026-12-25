@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -498,6 +499,7 @@ export interface IrInstrIf extends IrInstrBase {
   readonly thenValue: IrValueId;
   readonly else: readonly IrInstr[];
   readonly elseValue: IrValueId;
+  readonly rare?: RareArm;
 }
 
 /**
@@ -1664,6 +1666,7 @@ export interface IrInstrIfStmt extends IrInstrBase {
   readonly cond: IrValueId;
   readonly then: readonly IrInstr[];
   readonly else: readonly IrInstr[];
+  readonly rare?: RareArm;
 }
 
 /**
@@ -2069,6 +2072,8 @@ export interface IrFunction extends IrFunctionIdentity {
 
   /** (#8731) Strict source code with a call in tail position (§15.10.2), which gives up this function's frame. */
   readonly properTail?: true;
+  /** (#8781) The parameter whose built-in's [[Realm]] this function runs in (`lifted-helper-function.ts`). */
+  readonly realmOfParameter?: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength, i32Const, localGet, localSet, localTee } from "./emit-idioms.js";
 import { equal } from "./sequence-scans.js";
-import { castFlatReads, flatStringParams } from "./string-flat-params.js";
+import { flatStringParams } from "./string-flat-params.js";
 import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 /** Where the search string is anchored: at `position` (startsWith) or ending at it (endsWith). */
@@ -59,5 +59,5 @@ export function buildStringAffixDefinition(
     localGet(searchLength),
     equal(dataType, { a: sourceData, aStart: sourceOff, b: searchData, bStart: searchOff, count: searchLength, at: i }),
   ];
-  return { locals: params.locals, body: [...params.preamble, ...castFlatReads(body, flat)] };
+  return { locals: params.locals, body: [...params.preamble, ...body] };
 }

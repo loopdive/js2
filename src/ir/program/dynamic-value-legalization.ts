@@ -78,6 +78,7 @@ import {
 import {
   IR_DYNAMIC_IN,
   PREPARED_WITH_BINDING,
+  PREPARED_FOR_IN_OBJECT,
   PREPARED_WITH_OBJECT,
 } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
@@ -92,6 +93,7 @@ import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-er
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
+import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
@@ -167,7 +169,7 @@ import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
-import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { dynamicForInObject, dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
 import { iterableListFunction } from "./dynamic-iterable-list.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
@@ -182,6 +184,7 @@ import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { protoAccessorOf } from "./dynamic-proto-accessor.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
+import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
 import { INTERNAL_SLOT_ALGORITHMS } from "./dynamic-internal-slots.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -341,6 +344,7 @@ const PROBED_KINDS: ReadonlyMap<TagId | undefined, CarrierKind> = new Map([
 /** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
 const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
   [PREPARED_WITH_OBJECT, dynamicWithObject],
+  [PREPARED_FOR_IN_OBJECT, dynamicForInObject],
   [IR_DYNAMIC_IN, dynamicHasProperty],
   [PREPARED_WITH_BINDING, dynamicWithBinding],
   [ARRAY_APPEND_HELPER, appendArrayElement],
@@ -370,6 +374,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
+  [REALM_ARRAY_HELPER, realmArray],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
@@ -413,6 +418,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+  [CREATE_REALM_ENTRY, hostCreateRealm],
   ...INTERNAL_SLOT_ALGORITHMS,
   ...OBJECT_OPERATION_ALGORITHMS,
   ...ELEMENT_OPERATION_ALGORITHMS,
@@ -560,6 +566,7 @@ export function legalizeDynamicValues(
     program,
     objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
+    proxies: memberAccess.proxies,
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
@@ -783,28 +790,28 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);
 }
 
-/** A source global as the producer hands it over: its storage, and the unit that initialises it. */
+/** The storage of a source global. */
 interface SourceGlobal {
   readonly binding: { readonly globalRef: IrGlobalRef; readonly type: IrType };
-  readonly identity: { readonly storageOwnerUnitId: IrUnitId };
 }
 
 /**
  * (#7354 H) The globals arm, over functions already legalized. A dynamic global (a script `var` without a
  * proven typed home) is stored as the carrier. JavaScript hoists such a `var` with the value `undefined`, so
- * its storage owner, the script's module-init, stores `undefined` before its first statement; nothing runs
- * before that, so the physical global's own default (a null externref, outside the admitted set) is never
- * read.
+ * the unit `storedBy` names stores `undefined` before its first statement: the storage owner, the source's
+ * module-init, or (#9042) an earlier one where code that runs before the owner may read the global. So the physical
+ * global's own default (a null externref, outside the admitted set) is never read.
  */
 export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   functions: readonly IrFunction[],
   globals: readonly Global[],
+  storedBy: (global: Global) => IrUnitId | undefined,
 ): { readonly functions: readonly IrFunction[]; readonly globals: readonly Global[] } {
   const dynamic = globals.filter((global) => global.binding.type.kind === "dynamic");
   if (dynamic.length === 0) return { functions, globals };
   return {
     functions: functions.map((fn) => {
-      const owned = dynamic.filter((global) => global.identity.storageOwnerUnitId === fn.unitId);
+      const owned = dynamic.filter((global) => storedBy(global) === fn.unitId);
       return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned);
     }),
     globals: globals.map((global) =>

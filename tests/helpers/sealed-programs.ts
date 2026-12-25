@@ -11,7 +11,7 @@ import { compile } from "../../src/test262/test262-prepared-entry.js";
 /** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
 type Claims = "real" | "none" | "no-calls" | "wrong";
 
-const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[] };
+const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[], makers: [] as string[] };
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   const real = sealedFacts(source, known);
@@ -28,6 +28,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   }
   const calls = [real, ...real.bodies.values()].flatMap((view) => [...view.calls.keys()]);
   structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
   return { ...real, accesses };
@@ -48,13 +49,23 @@ const READER = `
 var __text;
 export function unit(i: number): number { if (i === 0) __text = String(test()); return i < __text.length ? __text.charCodeAt(i) : -1; }`;
 
-export async function binaryOf(source: string, claims: Claims): Promise<Uint8Array> {
+async function compiled(source: string, claims: Claims, emitWat = false) {
   structs.claims = claims;
   structs.names = [];
   structs.calls = [];
-  const result = await compile(source + READER, { ...OPTIONS } as never);
+  const result = await compile(source + READER, { ...OPTIONS, emitWat } as never);
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
-  return result.binary;
+  return result;
+}
+
+export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
+  (await compiled(source, claims)).binary;
+
+/** The text of the program's function `name`. */
+export async function textOf(source: string, name: string): Promise<string> {
+  const { wat } = await compiled(source, "real", true);
+  const start = wat.indexOf(`(func $${name} `);
+  return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
 /** What the compiled `test()` gives. */
@@ -85,6 +96,12 @@ export async function checkCalls(source: string, calls: readonly string[]): Prom
   expect(await answerOf(source, "real")).toBe(expected);
   expect(structs.calls).toEqual([...calls].sort());
   expect(await answerOf(source, "no-calls")).toBe(expected);
+}
+
+/** Each `new` of the program that runs its constructor with a direct call. */
+export async function directConstructions(source: string): Promise<readonly string[]> {
+  await binaryOf(source, "real");
+  return structs.makers;
 }
 
 export const POINT = `

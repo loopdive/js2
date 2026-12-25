@@ -16,7 +16,7 @@ import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, END, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { checkMembers } from "../scripts/node-lib/program.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { libraryFiles, libraryText, missingParts } from "../src/node-library/library-text.js";
+import { libraryFiles, libraryText, missingParts, wholeModules } from "../src/node-library/library-text.js";
 import { primordialsText } from "../src/node-library/primordials.js";
 import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
 
@@ -60,7 +60,7 @@ const library = (files: Record<string, string>): NodeLibrary =>
 /** What `require(id)` of a library of `files` answers, and what it asked for in vain. */
 function load(files: Record<string, string>, id: string) {
   const gaps: string[] = [];
-  const text = libraryText(library(files), [id]);
+  const text = libraryText(library(files), wholeModules([id]));
   const require = (vm.runInThisContext(`(${text})`) as (gaps: string[], cwd: string) => (id: string) => any)(
     gaps,
     "/w",
@@ -178,12 +178,14 @@ describe("#8802 generated primordials", () => {
   it("names what nothing defines, and the program is then not built", () => {
     expect(define(["StringPrototypeNope"]).unknown).toEqual(["StringPrototypeNope"]);
     const lib = library({ a: "const { StringPrototypeNope } = primordials; StringPrototypeNope();" });
-    expect(() => libraryText(lib, ["a"])).toThrow("no definition for the primordials StringPrototypeNope");
+    expect(() => libraryText(lib, wholeModules(["a"]))).toThrow(
+      "no definition for the primordials StringPrototypeNope",
+    );
   });
 });
 
 /** What a program with `util` also holds: the files a deprecated function loads (#9079). */
-const WARNING_FILES = { events: "", path: "", "internal/process/warning": "" };
+const WARNING_FILES = { events: "", "internal/events/symbols": "", path: "", "internal/process/warning": "" };
 
 describe("#8802 Node's modules behind js2's loader", () => {
   it("runs each file once in Node's wrapper, also through a cycle", () => {
@@ -259,6 +261,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
       events: `const E = module.exports = function EventEmitter() { this.heard = {}; };
 E.prototype.on = function (name, f) { (this.heard[name] ??= []).push(f); return this; };
 E.prototype.emit = function (name, ...args) { for (const f of this.heard[name] ?? []) f(...args); };`,
+      "internal/events/symbols": "",
       path: "",
       "internal/process/warning": `const { error } = require("internal/console/global");
 exports.onWarning = (warning) => error("shown " + warning);

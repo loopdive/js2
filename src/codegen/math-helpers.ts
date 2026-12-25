@@ -11,14 +11,14 @@ import type { CodegenContext } from "./context/types.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
 import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
 import {
+  mathGlobalsOf,
   mathLibraryClosure,
-  TRIG_STORAGE_CONTENTS,
   type MathLibraryFunction,
   type MathSourceFunction,
 } from "../stdlib/math/index.js";
 import { MATH_RANDOM_SEED, buildMathRandomBody } from "../wasm/physical/math-random.js";
 import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
-import { buildTrigGlobal, mapTrigGlobals, type TrigStorage } from "../wasm/physical/trig-storage.js";
+import { buildMathGlobal, type MathStorage } from "../wasm/physical/math-storage.js";
 
 // ─── Instruction shorthand helpers ──────────────────────────────────
 const f64c = (v: number): Instr => ({ op: "f64.const", value: v });
@@ -54,16 +54,14 @@ function nativeStandaloneRandomBody(ctx: CodegenContext): Instr[] {
   );
 }
 
-/** The storage behind the trig accessors, in globals it adds. */
-function addTrigStorage(ctx: CodegenContext): TrigStorage {
+/** The storage behind the accessors among `functions`, in globals it adds. */
+function addMathStorage(ctx: CodegenContext, functions: readonly MathLibraryFunction[]): MathStorage {
   const arrayType = getOrRegisterArrayType(ctx, "f64");
-  return {
-    arrayType,
-    ...mapTrigGlobals((role) => {
-      const global = buildTrigGlobal(role, arrayType, TRIG_STORAGE_CONTENTS);
-      return addGlobal(ctx, { ...global, init: neutralToGc(global.init) });
-    }),
-  };
+  const globals = mathGlobalsOf(functions).map((global) => {
+    const definition = buildMathGlobal(global, arrayType);
+    return [global, addGlobal(ctx, { ...definition, init: neutralToGc(definition.init) })] as const;
+  });
+  return { arrayType, globals: new Map(globals) };
 }
 
 /**
@@ -155,14 +153,16 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
     }
   }
 
-  // The trig accessors are callees of one function, so a module emits all of them together or has them all.
-  let trigStorage: TrigStorage | undefined;
+  const functions = mathLibraryClosure(needed);
+  // The accessors of one global are callees of one function, so a module emits all of them together or has them all.
+  let storage: MathStorage | undefined;
+  const missing = functions.filter((fn) => !ctx.funcMap.has(fn.name));
   const bodyOf = (fn: Exclude<MathLibraryFunction, MathSourceFunction>) => {
     if ("build" in fn) return fn.build();
-    const { locals, body } = fn.buildOver((trigStorage ??= addTrigStorage(ctx)));
+    const { locals, body } = fn.buildOver((storage ??= addMathStorage(ctx, missing)));
     return { locals, body: neutralToGc(body) };
   };
-  for (const fn of mathLibraryClosure(needed)) {
+  for (const fn of functions) {
     const funcIdx =
       "source" in fn
         ? emitSelfHostedMathFunc(ctx, fn)

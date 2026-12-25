@@ -17,7 +17,12 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
-import { ownRegExpProtocol, regExpStart } from "./native-regexp-own-protocol.js";
+import {
+  ownRegExpMethodBody,
+  ownRegExpProtocol,
+  regExpStartBody,
+  regExpTestBody,
+} from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
@@ -88,7 +93,6 @@ import {
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
-import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
@@ -168,7 +172,7 @@ import {
 import {
   ARRAY_ACCESS_ROWS,
   KEY_LIST_ROWS,
-  nativePartialOwnKeyReceivers,
+  nativeRowPartialReceivers,
   type NativeIndexKeys,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
@@ -212,11 +216,6 @@ import {
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
-import {
-  buildOwnRegExpMethod,
-  buildRegExpStart,
-  buildRegExpTestProbe,
-} from "../../../runtime/wasmgc/values/regexp-test-probe.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
@@ -304,6 +303,8 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/** The realm's global object, whatever the function's operands. */
+const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
@@ -394,13 +395,17 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+function objectIntegrityOperands(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  feature: "js.object.set-integrity" | "js.object.test-integrity",
+) {
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
   };
 }
 function sourceFunctionInit(
@@ -670,32 +675,16 @@ const ROWS = {
   "js.object.try-regexp-test": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => {
-      const start = regExpStart(deps, tx, literalKey(tx, deps));
-      const { regexpMatch } = deps;
-      if (!start || !regexpMatch?.match) return { locals: [], body: [{ op: "i32.const", value: -1 }] };
-      return buildRegExpTestProbe({ ...start, match: regexpMatch.match.handle, indexed: regexpMatch.indexed });
-    },
+    body: (deps, tx) => regExpTestBody(deps, tx, literalKey(tx, deps)),
   },
   "js.object.regexp-start": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => {
-      const start = regExpStart(deps, tx, literalKey(tx, deps));
-      return start ? buildRegExpStart(start) : { locals: [], body: [{ op: "i32.const", value: -1 }] };
-    },
+    body: (deps, tx) => regExpStartBody(deps, tx, literalKey(tx, deps)),
   },
   "js.object.own-regexp-method": {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: (deps, tx) => {
-      const protocol = ownRegExpProtocol(deps, tx);
-      if (!protocol) return { locals: [], body: [{ op: "value.null" }] };
-      const singleton = nativeBuiltinFunctionSingletonBindings(tx, deps.kernel);
-      return buildOwnRegExpMethod(protocol, [
-        tx.physicalIndex(singleton(REGEXP_TEST_ID).singleton),
-        tx.physicalIndex(singleton(REGEXP_EXEC_ID).singleton),
-      ]);
-    },
+    body: ownRegExpMethodBody,
   },
   "js.object.regexp-adopt-matcher": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
@@ -815,17 +804,16 @@ const ROWS = {
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
-    own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
-    body: ({ kernel, flatten, arrays }, tx, _records, [indexOf]) => {
-      if (!arrays || indexOf === undefined) fail("missing String split operands");
+    body: ({ kernel, flatten, arrays }, tx) => {
+      if (!arrays) fail("missing String split operands");
       return buildStringSplitDefinition(
         {
           strings: stringLayout(tx, kernel),
           flatten: flatten.flatten.handle,
           createArray: arrays.create.handle,
-          arrays: denseArrayOperations(arrays.dense),
+          arrays: arrays.dense.types,
         },
-        { indexOf },
+        "string",
       );
     },
   },
@@ -1000,17 +988,9 @@ const ROWS = {
   },
   [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
-  "js.object.global-binding-object": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => {
-      const object = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID);
-      if (!object) fail("global binding requires a held global object");
-      return {
-        locals: [],
-        body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
-      };
-    },
-  },
+  "js.object.global-binding-object": { signature: { params: [EXTERNREF], results: [EXTERNREF] }, body: globalObject },
+  // (#8781) `realm-copies.ts` makes one copy of the realm per realm the program makes, each with this entry.
+  "js.object.create-realm": { signature: { params: [I32], results: [EXTERNREF] }, body: globalObject },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
@@ -1070,7 +1050,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildSetIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.set-integrity"),
         preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
         defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
       }),
@@ -1079,7 +1059,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildTestIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.test-integrity"),
         isExtensible: dependencies.kernel.functions.isExtensible.handle,
       }),
   },

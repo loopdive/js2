@@ -4,6 +4,7 @@ import type { FunctionReservation, PhysicalModuleReservations } from "../../../w
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { buildObjectSameValueBody } from "../../../runtime/wasmgc/values/object-same-value-body.js";
 import {
   requireNativeValueReservations,
@@ -99,6 +100,8 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeObjectSameValu
   if (!owner || owner.tx !== tx) fail("foreign or copied owner");
   for (const key of Object.keys(owner.identities) as (keyof NativeObjectSameValueDependencies)[])
     if (owner.dependencies[key] !== owner.identities[key]) fail("substituted dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   requireDependencies(tx, owner.dependencies);
   if (
     preparedIrDataMismatch(owner.sourcePlan, owner.plan) ||

@@ -39,6 +39,7 @@
         "src/shared/contracts/prepared-call-profile.ts",
         "src/shared/contracts/text-digest.ts",
         "src/shared/contracts/native-slots.ts",
+        "src/shared/contracts/method-candidates.ts",
         "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
         "src/shared/contracts/function-constructor-kind.ts"
@@ -192,6 +193,7 @@
         "src/ir/analysis/loop-dependence.ts",
         "src/ir/analysis/number-loops.ts",
         "src/ir/analysis/steady-array-reads.ts",
+        "src/ir/analysis/copy-loops.ts",
         "src/ir/analysis/index-variables.ts"
       ],
       "required": true,
@@ -401,6 +403,7 @@
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
+        "src/backend/wasmgc/program/realm-copies.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/tail-frames.ts",
@@ -442,6 +445,7 @@
         "src/backend/wasmgc/program/nested-field-proof.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
+        "src/backend/wasmgc/program/polymorphic-methods.ts",
         "src/backend/wasmgc/program/method-region.ts",
         "src/backend/wasmgc/program/outlined-method-region.ts",
         "src/backend/wasmgc/program/own-layout-read.ts",
@@ -2820,6 +2824,14 @@
       "nextBoundary": "Frontend lowering of the expression forms of one reference (#8385), shared by object environments and private names; moves with object-environment.ts."
     },
     {
+      "path": "src/ir/objects/borrowed-array-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9345",
+      "nextBoundary": "Frontend source scan for the objects a program needs (#9345: an Array method called on a string); moves with source-plain-objects.ts, its one user."
+    },
+    {
       "path": "src/ir/objects/realm-record.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3136,12 +3148,22 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/polymorphic-methods.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/method-subtypes.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/program/invocation-context.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/realm-copies.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -4903,14 +4925,6 @@
       "nextBoundary": "Move TypeScript eval declaration and conflict proofs to the frontend with prepared Script admission."
     },
     {
-      "path": "src/ir/eval/lexical-block-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "7363",
-      "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
-    },
-    {
       "path": "src/ir/eval/eval-call-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4925,14 +4939,6 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
-    },
-    {
-      "path": "src/ir/eval/isolated-activation-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "7363",
-      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
       "path": "src/ir/eval/local-eval-var.ts",
@@ -5517,14 +5523,6 @@
       "destination": "frontend-ts",
       "owner": "8828",
       "nextBoundary": "Module evaluation order over the requests of the program's source files (#8828), pure apart from the TypeScript statement kinds; moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
-    },
-    {
-      "path": "src/ir/modules/early-module-reads.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "8828",
-      "nextBoundary": "Frontend source-shape refusal of reads that may run before their module on an import cycle (#8828); goes when the var and function homes are filled at link time (#8616), else moves with the other source-admission helpers."
     },
     {
       "path": "src/shared/var-declaration-lists.ts",
@@ -6428,6 +6426,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/method-candidates.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/text-digest.ts",
       "state": "clean",
       "layer": "foundation"
@@ -6889,6 +6892,30 @@
       "nextBoundary": "What one file of Node's library needs (#9227); pure text analysis, moves with library-text.ts."
     },
     {
+      "path": "src/node-library/module-statements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9439",
+      "nextBoundary": "What an import takes of a module (#9439); pure syntax, moves with outline.ts."
+    },
+    {
+      "path": "src/node-library/module-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9439",
+      "nextBoundary": "Which names of a file are a module (#9439); pure syntax, moves with outline.ts."
+    },
+    {
+      "path": "src/node-library/with-node-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9439",
+      "nextBoundary": "Loads module-files.ts for a program that imports a module of Node (#9439); moves with it."
+    },
+    {
       "path": "src/node-library/outline.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7346,6 +7373,14 @@
       "destination": "compiler",
       "owner": "3525-prepared-presentation",
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
+    },
+    {
+      "path": "src/test262/prepared-inlined-evals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8958",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: a source-text pre-pass that writes literal eval texts into their callers."
     },
     {
       "path": "src/test262/prepared-importable-modules.ts",
@@ -7906,6 +7941,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-define-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-define-property.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -7967,6 +8007,11 @@
     },
     {
       "path": "src/ir/program/dynamic-buffer.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/host-realm-entry.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -8156,6 +8201,14 @@
       "nextBoundary": "The realm's built-in caller lifted into module-init (#7557): it names the ir-program helper its body is legalized from, so it cannot be ir-core; clean once builder.ts and identity.ts are, moving with module-init-chunk-lowering's frontend half."
     },
     {
+      "path": "src/ir/realm/realm-entry.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8781",
+      "nextBoundary": "The Test262 host's private realm entry (#8781): its front end reads the TS source (the count, the typeof fold) and builds with builder.ts, so it cannot be ir-core; splits with function-object-lowering's host entries."
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-call.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8282,6 +8335,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "The syntax questions which reads of `constructor` and the conversion methods hand on what the realm holds (#9147); moves with source-plain-objects.ts, its only user, under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/function-prototypes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9007",
+      "nextBoundary": "Reads the source for `source-plain-objects.ts` (#9007); moves with it."
     },
     {
       "path": "src/ir/objects/new-target-survey.ts",
@@ -8528,6 +8589,11 @@
     },
     {
       "path": "src/ir/program/proxy-dispatch.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prototype-chain-links.ts",
       "state": "clean",
       "layer": "ir-program"
     },

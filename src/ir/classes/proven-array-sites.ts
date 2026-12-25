@@ -10,14 +10,15 @@ import ts from "typescript";
 import { emitIsExactIndex } from "../arrays/array-element-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { emitNullishTest } from "../control-flow/logical-select.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
-import type { SealedCallSource } from "./sealed-calls.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
+import { throwIfNullish } from "./present-values.js";
+import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
 import { CARRIER, ELEMENTS_SLOT, F64, I32, OPTIONAL_NUMBER, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
@@ -39,8 +40,14 @@ const word = (builder: IrFunctionBuilder, value: number): IrValueId => builder.e
 
 const number = (builder: IrFunctionBuilder, value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
 
-const when = (builder: IrFunctionBuilder, cond: IrValueId, then: () => void, orElse: () => void = () => {}): void =>
-  builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse) });
+const when = (
+  builder: IrFunctionBuilder,
+  cond: IrValueId,
+  then: () => void,
+  orElse: () => void = () => {},
+  rare?: RareArm,
+): void =>
+  builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
 
 /** `key` as a word, and a test whether that is the index the key names and lies below `end`. */
 function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (index: IrValueId) => IrValueId) {
@@ -132,7 +139,7 @@ class ProvenArray {
         (others) => elements.into(builder.emitDynMemberGet(others, generic())),
         elements.hole,
       );
-    return builder.emitIfElseValue(isBelow, () => this.#get(index), other, elements.content);
+    return builder.emitIfElseValue(isBelow, () => this.#get(index), other, elements.content, "else");
   }
 
   /** The index that `key` names, and whether the vector has it. */
@@ -160,7 +167,7 @@ class ProvenArray {
       );
       when(builder, next.isBelow, () => setElement(builder, elements, this.#vector, next.index, content), other);
     };
-    when(builder, isBelow, () => this.#set(index, content), absent);
+    when(builder, isBelow, () => this.#set(index, content), absent, "else");
   }
 
   length(): IrValueId {
@@ -278,8 +285,8 @@ export class ProvenArrayMember implements MemberSite {
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
   #arrayAt(builder: IrFunctionBuilder, receiver: IrValueId, generic: () => void): ProvenArray {
-    if (this.array.mayBeNullish) when(builder, emitNullishTest(builder, receiver), generic);
-    return arrayOf(builder, receiver, this.array, this.shapes);
+    const present = this.array.mayBeNullish ? throwIfNullish(builder, receiver, generic) : receiver;
+    return arrayOf(builder, present, this.array, this.shapes);
   }
 
   /** Null stays what it is, and does not become 0. */
@@ -326,10 +333,7 @@ export function lowerArrayCall(
 ): IrValueId | undefined {
   const known = calls.get(call);
   if (!known) return undefined;
-  const access = call.expression as ts.PropertyAccessExpression;
-  const receiver = source.value(access.expression);
-  if (known.mayBeNullish)
-    when(builder, emitNullishTest(builder, receiver), () => source.readMethod(access.name.text, receiver));
+  const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));
   const array = arrayOf(builder, receiver, known, shapes);
