@@ -138,7 +138,10 @@ function matrixMultiply(): number {
       c[i * N + j] = sum;
     }
   }
-  return c[0]!;
+  // (#9171) Fold in every element, so no engine can drop a part of the multiplication unnoticed.
+  let checksum = 0;
+  for (let i = 0; i < N * N; i++) checksum += c[i]!;
+  return checksum;
 }
 
 function sieve(): number {
@@ -251,6 +254,8 @@ export function run(): number {
     iterations: 50,
     // 50³ multiply-accumulates.
     opsPerCall: 125000,
+    // (#9171) 0.30 ns is the fastest honest lane seen in CI, about one cycle; the time grows with N³.
+    minNsPerOp: 0.15,
     source: `
 export function run(): number {
   const N = 50;
@@ -271,7 +276,9 @@ export function run(): number {
       c[i * N + j] = sum;
     }
   }
-  return c[0];
+  let checksum = 0;
+  for (let i = 0; i < N * N; i = i + 1) checksum = checksum + c[i];
+  return checksum;
 }`,
     js: matrixMultiply,
   },

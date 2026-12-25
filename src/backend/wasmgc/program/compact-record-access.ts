@@ -18,6 +18,7 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { guardRecordPrototypes } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { FRESH_RECORD_VALUES, type FreshRecordInitializer } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -105,7 +106,14 @@ export function absentOnParents(
   };
 }
 
-export function publishRecordLength(d: RecordLayout, owner: number, length: number): NeutralInstr[] {
+const DONE: NeutralInstr[] = [n(1), ret];
+
+export function publishRecordLength(
+  d: RecordLayout,
+  owner: number,
+  length: number,
+  answer: NeutralInstr[] = DONE,
+): NeutralInstr[] {
   return [
     get(owner),
     n(length),
@@ -113,8 +121,7 @@ export function publishRecordLength(d: RecordLayout, owner: number, length: numb
     get(owner),
     n(length),
     recordSet(d.object, O.nextSeq),
-    n(1),
-    ret,
+    ...answer,
   ];
 }
 
@@ -228,7 +235,8 @@ function fresh(
 interface RecordAccess extends RecordKey {
   readonly owner: number;
   readonly length: number;
-  readonly pending: number | undefined;
+  /** A write has a local for its next shape, and defines the own property or assigns to it. */
+  readonly write?: { readonly pending: number; readonly defines: boolean };
   readonly absent: number;
   readonly undefinedGlobal: number;
 }
@@ -295,16 +303,17 @@ export function guardCompactFieldAbsence(
   ];
 }
 
-function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
-  const { owner, key, keyHash, length, pending, absent, undefinedGlobal } = a;
-  const write = pending !== undefined;
+function readOrWrite(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
+  const { owner, key, keyHash, length, write, absent, undefinedGlobal } = a;
+  const defines = write?.defines === true;
   const count = [get(owner), recordGet(d.object, O.count), set(length)];
   const scanDepth = write ? 1 : 0;
+  const answer = defines ? [ret] : DONE;
   // object.same is sufficient for a hit. Equal strings may have different identities. On a
   // miss require a distinct computed hash for every occupied slot or use full lookup.
   const scan: NeutralInstr[] = [
     ...scanOwnRecordKeys(d, owner, key, (position) =>
-      write ? [...storeValue(d, owner, position, 2, "replace"), n(1), ret] : [...loadValue(d, owner, position), ret],
+      write ? [...storeValue(d, owner, position, 2, "replace"), ...answer] : [...loadValue(d, owner, position), ret],
     ),
     ...(write ? [get(length), n(RECORD_WIDTH), { op: "i32.ge_u" } as const, brIf(scanDepth)] : count),
     ...(write ? [get(keyHash)] : [get(key), hash(d), tee(keyHash)]),
@@ -312,21 +321,25 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
     brIf(scanDepth),
     ...guardNoRecordHashMatch(d, owner, length, keyHash, scanDepth),
   ];
+  // Set writes to its receiver, which must be the record. A define names the attributes that every slot has.
+  const operand: NeutralInstr[] = defines
+    ? [get(3), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss]
+    : [get(3), objectIs(d.record), eqz, miss, get(owner), get(3), objectAs(d.record), { op: "object.same" }, eqz, miss];
+  // A define never asks the prototypes.
+  const parents: NeutralInstr[] = defines
+    ? []
+    : [
+        get(owner),
+        get(key),
+        get(keyHash),
+        { op: "call", funcIdx: absent },
+        eqz,
+        ...(write && d.shadows !== undefined
+          ? [ifEmpty([get(owner), get(key), get(keyHash), { op: "call", funcIdx: d.shadows }, eqz, brIf(1)])]
+          : [miss]),
+      ];
   return [
-    ...(write
-      ? [
-          get(3),
-          objectIs(d.record),
-          eqz,
-          miss,
-          get(owner),
-          get(3),
-          objectAs(d.record),
-          { op: "object.same" } as const,
-          eqz,
-          miss,
-        ]
-      : []),
+    ...(write ? operand : []),
     get(1),
     objectIs(d.hashedString),
     eqz,
@@ -346,30 +359,23 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
           hash(d),
           tee(keyHash),
           { op: "call", funcIdx: d.transition } as const,
-          tee(pending),
+          tee(write.pending),
           { op: "object.is_null" } as const,
           ifEmpty(scan),
         ]
       : scan),
-    get(owner),
-    get(key),
-    get(keyHash),
-    { op: "call", funcIdx: absent },
-    eqz,
-    ...(write && d.shadows !== undefined
-      ? [ifEmpty([get(owner), get(key), get(keyHash), { op: "call", funcIdx: d.shadows }, eqz, brIf(1)])]
-      : [miss]),
+    ...parents,
     ...(write
       ? [
-          get(pending),
+          get(write.pending),
           { op: "object.is_null" } as const,
-          ifEmpty(advance(d, [get(owner), recordGet(d.record, d.offset)], a, get(length), pending, 1)),
-          ...installRecordShape(d, owner, pending),
+          ifEmpty(advance(d, [get(owner), recordGet(d.record, d.offset)], a, get(length), write.pending, 1)),
+          ...installRecordShape(d, owner, write.pending),
           ...slots.flatMap((i): NeutralInstr[] => [
             get(length),
             n(i),
             { op: "i32.eq" },
-            ifEmpty([...storeValue(d, owner, i, 2, "append"), ...publishRecordLength(d, owner, i + 1)]),
+            ifEmpty([...storeValue(d, owner, i, 2, "append"), ...publishRecordLength(d, owner, i + 1, answer)]),
           ]),
         ]
       : [{ op: "global.get", index: undefinedGlobal } as const, ret]),
@@ -483,14 +489,14 @@ export function recordAccess(
   d: RecordLayout,
   absent: number,
   undefinedGlobal: number,
-  kind: "get" | "set" | "replace" | FreshRecordInitializer,
+  kind: "get" | "set" | "define" | "replace" | FreshRecordInitializer,
   initialShape: () => number,
   cache?: ParentAbsence,
 ): WasmFunction<NeutralInstr> {
   const locals = [...fn.locals];
   const local = (type: ValType) => arity + locals.push({ type, name: "rc" + locals.length }) - 1;
   const owner = local({ kind: "ref_null", typeIdx: d.record });
-  const initializer = kind !== "get" && kind !== "set" && kind !== "replace";
+  const initializer = kind !== "get" && kind !== "set" && kind !== "define" && kind !== "replace";
   const parents = parentLocals(d, owner + 1);
   if (initializer) locals.push(...parents.locals);
   const body: NeutralInstr[] = [
@@ -499,9 +505,11 @@ export function recordAccess(
       ? fresh(d, owner, kind, parents.at, initialShape(), local, cache)
       : kind === "replace"
         ? replacePair(d, owner, local({ kind: "i32" }), local({ kind: "anyref" }))
-        : readOrSet(d, {
+        : readOrWrite(d, {
             owner,
-            pending: kind === "set" ? local(nullableRef(d.shape)) : undefined,
+            ...(kind !== "get" && {
+              write: { pending: local(nullableRef(d.shape)), defines: kind === "define" },
+            }),
             absent,
             undefinedGlobal,
             key: local({ kind: "ref_null", typeIdx: d.hashedString }),
