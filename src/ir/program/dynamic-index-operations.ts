@@ -131,6 +131,16 @@ export const setBy = (object: IrValueId, name: PropertyName, value: IrValueId, o
     ? realmCall("js.object.set-index", [object, name.index, value], ok)
     : realmCall("js.object.set", [object, name.key, value, object], ok);
 
+/** The [[Set]] `ordinary`, or that of a TypedArray's element, which converts `value`, where the program holds TypedArrays. */
+export const convertingSet = (
+  { typedArrayWrite }: Pick<MemberAccessBuilders, "typedArrayWrite">,
+  instr: IrInstr,
+  object: IrValueId,
+  name: PropertyName,
+  value: IrValueId,
+  ordinary: Arm,
+): Arm => (typedArrayWrite ? (ok) => typedArrayWrite(instr, object, name, value, ordinary, ok) : ordinary);
+
 /** The [[Delete]] of `object` at `name` into the Boolean `deleted`. */
 export const deleteBy = (object: IrValueId, name: PropertyName, deleted: IrValueId): IrInstr =>
   "index" in name
