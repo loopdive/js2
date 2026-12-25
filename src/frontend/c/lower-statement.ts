@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Translates the statements of C. */
-import type { IrInstr } from "../../ir/core/nodes.js";
+import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { NOTHING } from "./builtins.js";
 import { refuse } from "./diagnostics.js";
 import { initializerOf } from "./initializers.js";
 import type { FunctionBody } from "./lower-function.js";
 import { conditionOf, lowerExpression } from "./lower-expression.js";
-import { addressOf, type Place, write } from "./places.js";
+import { addressOf, type AddressedPlace, write } from "./places.js";
 import type { Expression, Statement, SwitchClause, Variable } from "./syntax.js";
 import { type CType, INT, isScalar, sizeOf } from "./types.js";
 
@@ -40,7 +40,7 @@ export function lowerStatement(body: FunctionBody, statement: Statement): boolea
     case "switch":
       return lowerSwitch(body, statement.value, statement.clauses);
     case "return":
-      lowerReturn(body, statement.value, statement);
+      builder.emitEarlyReturn(returnedValue(body, statement));
       return false;
     case "break": {
       const target = body.targets.at(-1);
@@ -58,10 +58,11 @@ export function lowerStatement(body: FunctionBody, statement: Statement): boolea
 }
 
 /** What stands behind a statement that leaves is never run, and is left out. */
-function lowerStatements(body: FunctionBody, statements: readonly Statement[]): boolean {
+export function lowerStatements(body: FunctionBody, statements: readonly Statement[]): boolean {
   return statements.every((statement) => lowerStatement(body, statement));
 }
 
+type ReturnStatement = Extract<Statement, { kind: "return" }>;
 type Loop = Extract<Statement, { kind: "while" | "do" | "for" }>;
 
 function lowerLoop(body: FunctionBody, loop: Loop): boolean {
@@ -99,29 +100,40 @@ function lowerSwitch(body: FunctionBody, value: Expression, clauses: readonly Sw
   return true;
 }
 
-function lowerReturn(body: FunctionBody, value: Expression | undefined, at: Statement): void {
+/** What `return` hands to the caller, with the frame already given back. */
+export function returnedValue(body: FunctionBody, { value, ...at }: ReturnStatement): IrValueId | null {
   const { code, returns } = body;
   const given = value && lowerExpression(body, value);
   if (returns.kind !== "void" && !given) refuse("the function has to return a value", at);
   const result = given && isScalar(returns) ? code.converted(given, returns, at).id : null;
   body.leave();
-  code.builder.emitEarlyReturn(result);
+  return result;
 }
 
 function declare(body: FunctionBody, variable: Variable): void {
   const { initializer, storage } = variable;
+  if (body.isSettled(variable)) {
+    const value = lowerExpression(body, onlyValue(variable));
+    body.settle(variable, value);
+    return;
+  }
   const place = body.declare(variable);
   if (!initializer || storage === "static") return;
   if ("slot" in place) {
-    // The value can be written in braces.
-    const [part] = initializerOf(place.type, initializer).parts;
-    if (part) write(body.code, place, lowerExpression(body, part.value), variable);
-  } else fill(body, place, initializerOf(place.type, initializer).parts, variable);
+    write(body.code, place, lowerExpression(body, onlyValue(variable)), variable);
+  } else if ("address" in place) fill(body, place, initializerOf(place.type, initializer).parts, variable);
+}
+
+/** The value that a scalar begins with, which can be written in braces. */
+function onlyValue(variable: Variable): Expression {
+  const [part] = initializerOf(variable.type, variable.initializer!).parts;
+  if (!part) refuse(`${variable.name} needs a value`, variable);
+  return part.value;
 }
 
 function fill(
   body: FunctionBody,
-  place: Extract<Place, { offset: number }>,
+  place: AddressedPlace,
   parts: ReturnType<typeof initializerOf>["parts"],
   at: Variable,
 ): void {

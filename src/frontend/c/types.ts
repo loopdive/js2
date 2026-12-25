@@ -36,6 +36,8 @@ export interface Member {
   readonly name: string | undefined;
   readonly type: CType;
   readonly offset: number;
+  /** Of a union: the other members lie there too. */
+  readonly shared: boolean;
 }
 export interface StructType {
   readonly kind: "struct";
@@ -163,16 +165,13 @@ export function commonType(one: ArithmeticType, other: ArithmeticType): Arithmet
   return high.signed && !low.signed && low.size === high.size ? UNSIGNED_OF.get(high)! : high;
 }
 
-export interface FoundMember {
-  readonly type: CType;
-  readonly offset: number;
-}
+export type FoundMember = Omit<Member, "name">;
 
 export function memberOf(struct: StructType, name: string): FoundMember | undefined {
-  for (const { name: own, type, offset } of struct.members ?? []) {
-    if (own === name) return { type, offset };
+  for (const { name: own, type, offset, shared } of struct.members ?? []) {
+    if (own === name) return { type, offset, shared };
     const inner = own === undefined && type.kind === "struct" ? memberOf(type, name) : undefined;
-    if (inner) return { type: inner.type, offset: offset + inner.offset };
+    if (inner) return { type: inner.type, offset: offset + inner.offset, shared: shared || inner.shared };
   }
   return undefined;
 }
@@ -190,7 +189,7 @@ export function defineStruct(
     const offset = isUnion ? 0 : alignedTo(own, end);
     end = Math.max(end, offset + sizeOf(type)!);
     alignment = Math.max(alignment, own);
-    return { name, type, offset };
+    return { name, type, offset, shared: isUnion };
   });
   struct.alignment = alignment;
   struct.size = alignedTo(alignment, end);

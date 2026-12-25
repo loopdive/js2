@@ -5,9 +5,10 @@ import type { IrFunction, IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { Code, type CValue, irTypeOf } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import { completeType, type Frame, frameOf } from "./frame.js";
-import { lowerStatement } from "./lower-statement.js";
+import { lowerStatements, returnedValue } from "./lower-statement.js";
 import type { CModule } from "./module.js";
 import { type Place, write } from "./places.js";
+import { spreadArrays } from "./spread-arrays.js";
 import type { FunctionDefinition, Node, TranslationUnit, Variable } from "./syntax.js";
 import { type CType, describe, isScalar, kindOf, sizeOf } from "./types.js";
 
@@ -60,6 +61,15 @@ export class FunctionBody {
     return result;
   }
 
+  isSettled(variable: Variable): boolean {
+    return this.frame.settled.has(variable);
+  }
+  /** `given` is what the variable is from its declaration on. */
+  settle(variable: Variable, given: CValue): void {
+    const { id } = this.code.converted(given, variable.type, variable);
+    this.blocks.at(-1)!.set(variable.name, { type: variable.type, value: id });
+  }
+
   declare(variable: Variable): Place {
     const { name, storage } = variable;
     if (storage === "extern") refuse("declare this outside of the function", variable);
@@ -97,9 +107,10 @@ export class FunctionBody {
 export function lowerFunction(
   module: CModule,
   unit: TranslationUnit,
-  definition: FunctionDefinition,
+  written: FunctionDefinition,
   builder: IrFunctionBuilder,
 ): IrFunction {
+  const definition = spreadArrays(written);
   const { type, parameters, name } = definition;
   if (type.returns.kind === "struct") refuse(`${name} returns a struct, which is not supported yet`, definition);
   const frame = frameOf(definition, (called) => {
@@ -114,19 +125,26 @@ export function lowerFunction(
   const body = new FunctionBody(module, unit, type.returns, builder, frame);
   body.rest = rest;
   body.enter();
-  const continues = body.inBlock(() => {
+  const statements = definition.body!;
+  const last = statements.at(-1);
+  // A function that returns at its end, and only there, can be copied to where it is called.
+  const returns = last?.kind === "return" ? last : undefined;
+  const values = body.inBlock((): readonly IrValueId[] | undefined => {
     parameters.forEach((parameter, index) => {
       if (!parameter.name) return;
       const value: CValue = { type: parameter.type, id: given[index]! };
-      write(body.code, body.declare(parameter), value, parameter);
+      if (body.isSettled(parameter)) body.settle(parameter, value);
+      else write(body.code, body.declare(parameter), value, parameter);
     });
-    return lowerStatement(body, definition.body!);
-  });
-  if (continues) {
+    if (!lowerStatements(body, returns ? statements.slice(0, -1) : statements)) return undefined;
+    if (returns) {
+      const value = returnedValue(body, returns);
+      return value === null ? [] : [value];
+    }
     body.leave();
     // What a function answers that ends without `return` is only defined for `main`.
-    const values = isScalar(type.returns) ? [body.code.number(0, type.returns).id] : [];
-    builder.terminate({ kind: "return", values });
-  } else builder.terminate({ kind: "unreachable" });
+    return isScalar(type.returns) ? [body.code.number(0, type.returns).id] : [];
+  });
+  builder.terminate(values ? { kind: "return", values } : { kind: "unreachable" });
   return builder.finish();
 }

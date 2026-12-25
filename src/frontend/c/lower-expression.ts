@@ -6,7 +6,7 @@ import { type Code, type CValue, irTypeOf } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import { lowerCall } from "./lower-call.js";
 import type { FunctionBody } from "./lower-function.js";
-import { addressOf, type Place, read, write } from "./places.js";
+import { addressOf, type AddressedPlace, type Place, read, write } from "./places.js";
 import type { BinaryOperator, ComparisonOperator, Expression, Node } from "./syntax.js";
 import {
   commonType,
@@ -113,14 +113,15 @@ export function placeOf(body: FunctionBody, expression: Expression): Place {
         : placeOf(body, expression.base);
       const member = base.type.kind === "struct" ? memberOf(base.type, name) : undefined;
       if (!member) refuse(`${describe(base.type)} has no member ${name}`, expression);
-      if ("slot" in base) break;
-      return { type: member.type, address: base.address, offset: base.offset + member.offset };
+      if (!("address" in base)) break;
+      const { address, offset, shared } = base;
+      return { type: member.type, address, offset: offset + member.offset, shared: shared || member.shared };
     }
   }
   return refuse("this is no place that has an address or can be assigned", expression);
 }
 
-function pointedTo({ type, id }: CValue, at: Node): Extract<Place, { offset: number }> {
+function pointedTo({ type, id }: CValue, at: Node): AddressedPlace {
   if (type.kind !== "pointer") refuse(`${describe(type)} is not an address`, at);
   return { type: type.to, address: id, offset: 0 };
 }
@@ -196,9 +197,24 @@ function lowerLogical(body: FunctionBody, { left, right }: Of<"binary">, isAnd: 
   return { type: INT, id: code.builder.emitIfElseValue(conditionOf(body, left), then, orElse, I32) };
 }
 
+/** It costs nothing to have both of two such values and to choose one, and a loop without branches can be made faster. */
+const isAtHand = (body: FunctionBody, value: Expression): boolean =>
+  value.kind === "number" || (value.kind === "name" && !("address" in body.find(value.name, value)));
+
 function lowerConditional(body: FunctionBody, expression: Of<"conditional">): CValue {
   const { code } = body;
   const cond = conditionOf(body, expression.condition);
+  if (isAtHand(body, expression.then) && isAtHand(body, expression.else)) {
+    const [then, orElse] = [lowerExpression(body, expression.then), lowerExpression(body, expression.else)];
+    const type = typeOfEither(then.type, orElse.type, expression);
+    if (isScalar(type)) {
+      const [a, b] = [then, orElse].map((value) => code.converted(value, type, expression).id) as [
+        IrValueId,
+        IrValueId,
+      ];
+      return { type, id: code.builder.emitSelect(cond, a, b, irTypeOf(kindOf(type))) };
+    }
+  }
   const arm = (value: Expression): { value: CValue; instrs: IrInstr[] } => {
     let result!: CValue;
     const instrs = code.inside(() => {

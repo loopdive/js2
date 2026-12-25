@@ -17,7 +17,7 @@ import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
 import type { MachineBinop, MachineUnop } from "./machine-operators.js";
-import type { MemoryAccess } from "./memory-access.js";
+import type { MemoryAccess, MemoryAlias } from "./memory-access.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -1184,10 +1184,14 @@ export interface IrInstrBufferSet extends IrInstrBase {
   readonly newValue: IrValueId;
 }
 
-/** Read what lies `offset` bytes behind `address` (i32) in the memory that the program addresses itself. */
+/**
+ * Read what lies `offset` bytes behind `address` (i32) in the memory that the program addresses itself. An address
+ * outside of the memory is a fault of the program. It traps, maybe before what the program did last.
+ */
 export interface IrInstrMemoryLoad extends IrInstrBase {
   readonly kind: "memory.load";
   readonly access: MemoryAccess;
+  readonly alias: MemoryAlias;
   readonly address: IrValueId;
   readonly offset: number;
 }
@@ -1196,6 +1200,7 @@ export interface IrInstrMemoryLoad extends IrInstrBase {
 export interface IrInstrMemoryStore extends IrInstrBase {
   readonly kind: "memory.store";
   readonly access: MemoryAccess;
+  readonly alias: MemoryAlias;
   readonly address: IrValueId;
   readonly offset: number;
   readonly newValue: IrValueId;

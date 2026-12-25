@@ -36,7 +36,7 @@ async function run(binary: Uint8Array): Promise<{ status: number; output: string
 }
 const outputOf = async (text: string): Promise<string> => (await run(compile(text))).output;
 
-const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0 };
+const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0, loops: 0 };
 const hasClang = spawnSync("clang", ["--version"]).status === 0;
 
 describe.each(Object.entries(PROGRAMS))("#9535 %s.c", (name, status) => {

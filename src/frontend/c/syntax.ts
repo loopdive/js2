@@ -124,7 +124,7 @@ export interface FunctionDefinition extends Node {
   readonly type: FunctionType;
   readonly parameters: readonly Variable[];
   /** Undefined for a declaration. */
-  readonly body: Statement | undefined;
+  readonly body: readonly Statement[] | undefined;
 }
 
 export interface TranslationUnit {

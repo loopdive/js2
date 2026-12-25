@@ -14,10 +14,17 @@ the WASI command, `--native <program>` a native program.
 | C                                          | In the IR                                                        |
 | ------------------------------------------ | ---------------------------------------------------------------- |
 | a scalar whose address nobody takes        | a slot, as a local variable of any language                       |
+| one that keeps its first value              | that value, without a slot                                        |
 | arrays, structs, `&x`, `malloc`, strings   | `memory.load/store` in memory that the program addresses itself   |
 | `float`, `long long`, `unsigned`           | the operators of `src/ir/core/machine-operators.ts`               |
 | the C library                              | C (`library/`), over the system calls of WASI                     |
 | `sin`, `exp`, `pow`, …                     | the intrinsics that `Math` has; those of `float` round once       |
+
+A small array becomes slots too if every index is known once the loops that
+count through it are written out (`spread-arrays.ts`). A load or store says
+whether it follows C's rule that a number is only read with the type it was
+written with (`alias`), so that a loop reads a pointer once although it writes
+numbers. Characters and members of a union are left out of that.
 
 The sizes are those of wasm32: `int`, `long`, `size_t` and pointers have 4
 bytes. The stack lies below the variables, so one that is too deep traps.
@@ -42,6 +49,8 @@ headers declare and the library lacks is refused where it is called.
 - `lower-function.ts` with `lower-statement.ts`, `lower-expression.ts` and
   `lower-call.ts`; arithmetic and conversions: `code.ts`; which variables lie in
   memory: `frame.ts`; what an expression names: `places.ts`
+- `spread-arrays.ts` with `counted-loops.ts`: the tree of a function with small
+  arrays as variables; `syntax-walk.ts` visits and rewrites trees
 - `static-data.ts`, `static-addresses.ts`, `initializers.ts`: the memory the
   program starts with
 - `module.ts`, `program.ts`: the whole program. `src/compiler/c-program.ts`

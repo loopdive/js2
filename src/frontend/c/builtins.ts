@@ -72,6 +72,7 @@ const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
   ["ceil", unary("f64.ceil", DOUBLE)],
   ["trunc", unary("f64.trunc", DOUBLE)],
   ["bits", unary("i64.reinterpret_f64", DOUBLE, UNSIGNED_LONG_LONG)],
+  ["from_bits", unary("f64.reinterpret_i64", UNSIGNED_LONG_LONG, DOUBLE)],
   ["memory_copy", memory("copy")],
   ["memory_fill", memory("fill")],
   ["memory_grow", { parameters: [SIZE], returns: SIZE, write: (code, [pages]) => code.builder.emitMemoryGrow(pages!) }],
