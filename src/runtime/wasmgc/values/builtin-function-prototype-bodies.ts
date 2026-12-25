@@ -429,7 +429,7 @@ export function buildBuiltinFunctionSetPrototype(d: BuiltinFunctionPrototypeOper
       { op: "local.tee", index: 4 },
       { op: "i32.eqz" },
       { op: "if", blockType: empty, then: builtinFailure(d) },
-      // (#7354 C) A source closure's [[Prototype]] is fixed until a slice needs it mutable (ES5 has no way to ask).
+      // (#7354 C) A source closure's [[Prototype]] is not changed here, but (#9020) by `js.object.link-constructor-heritage`.
       get(4),
       n(sourceClosureOrdinal(d)),
       { op: "i32.eq" },
