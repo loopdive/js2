@@ -9,6 +9,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 
+// Most programs take 5 to 15 s to compile.
+vi.setConfig({ testTimeout: 120_000 });
+
 const folder = mkdtempSync(join(tmpdir(), "js2-9287-"));
 beforeAll(() => {
   vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
@@ -30,7 +33,7 @@ const run = (source: string, stdin: string | Uint8Array = "") =>
 describe("#9287 process under WASI", () => {
   it("has the arguments, the environment, the streams and the status", async () => {
     const source = `
-      const { argv, env } = process;
+      const { argv }: { argv: string[] } = process; const env: NodeJS.ProcessEnv = process.env;
       process.stdout.write(argv.slice(1).join("|") + " " + env.HOME + " " + (env.EMPTY === "") + " " + (env.NONE ?? "none"));
       process.stdout.write(new Uint8Array([32, 65, 10]));
       process.stderr.write("err " + process.platform + process.cwd() + "\\n", () => { process.stdout.write("done\\n"); });
@@ -59,7 +62,7 @@ describe("#9287 process under WASI", () => {
       process.stdin.on("data", (chunk) => { text += chunk; });
       process.stdin.on("end", () => { process.stdout.write(text.toUpperCase()); setTimeout(() => console.log("later"), 1); });`;
     expect((await run(source, INPUT)).out).toBe(`${INPUT.toUpperCase()}later\n`);
-  }, 90_000);
+  });
 
   it("reads the input with for await, more than one chunk of it", async () => {
     const source = `let size = 0, sum = 0;
@@ -69,7 +72,7 @@ describe("#9287 process under WASI", () => {
     const { out } = await run(source, bytes);
     // The chunks hold 0x8000 bytes, and the last one the rest.
     expect(out).toBe(`100000 ${[0x7fff, 0xffff, 0x17fff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
-  }, 90_000);
+  });
 
   it("leaves a `process` of the program alone", async () => {
     const source = `const process = { argv: ["own"] }; console.log(process.argv[0]!);
@@ -89,7 +92,7 @@ describe("#9287 node:fs under WASI", () => {
 
   it("writes, appends and reads files below the granted directories", async () => {
     writeFileSync(join(folder, "given.txt"), INPUT);
-    const source = `import fs, { readFileSync as read } from "fs";
+    const source = `import fs, { readFileSync as read } from "node:fs";
       console.log(String(read("/data/x/../given.txt", "utf8") === read("given.txt").toString()));
       fs.writeFileSync("out.txt", "héllo"); fs.appendFileSync("./out.txt", " more");
       const file = fs.openSync("/data/out.txt", "a"); fs.writeSync(file, "!"); fs.closeSync(file);
@@ -104,12 +107,21 @@ describe("#9287 node:fs under WASI", () => {
       console.log(failure(() => fs.readFileSync("nope")));
       console.log(failure(() => fs.readFileSync("/etc/passwd")));
       console.log(failure(() => fs.closeSync(99)));
-      console.log(failure(() => fs.writeFileSync("", "x")));`;
+      console.log(failure(() => fs.writeFileSync("", "x")));
+      fs.closeSync(fs.openSync("new.txt", "wx+"));
+      console.log(failure(() => fs.openSync("new.txt", "xw")));
+      console.log(failure(() => fs.readFileSync(".")));
+      console.log(failure(() => fs.writeFileSync("new.txt", 5 as any)));
+      console.log(String(fs.existsSync("new.txt")), String(fs.existsSync("new.txt/")));`;
     expect((await run(source)).out).toBe(
       `ENOENT ENOENT: no such file or directory, open 'nope'
 ENOENT ENOENT: no such file or directory, open '/etc/passwd'
 EBADF EBADF: bad file descriptor, close
 ENOENT ENOENT: no such file or directory, open ''
+EEXIST EEXIST: file already exists, open 'new.txt'
+EISDIR EISDIR: illegal operation on a directory, read
+ERR_INVALID_ARG_TYPE The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.
+true false
 `,
     );
   });

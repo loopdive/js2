@@ -149,13 +149,6 @@ function addBridge(
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
 }
 
-/** Adds the exports that run the program's jobs to the entry. */
-function addJobsExports({ files }: JavaScriptProgram, entry: string): void {
-  const name = `${VALUE_BRIDGE_PREFIX}jobs.ts`;
-  files[entry.slice(0, entry.lastIndexOf("/") + 1) + name] = JOBS_EXPORTS.source;
-  files[entry] += `\nexport { ${JOBS_EXPORTS.names} } from "./${name}";\n`;
-}
-
 /** A warning for each piece of code that throws because this path cannot compile it. */
 function unsupportedWarnings(result: CompileResult, entry: string): CompileError[] {
   return (requiredPreparedUnsupportedCode(result) ?? [])
@@ -236,7 +229,8 @@ export async function compileOnIrPath(
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, ast, { isCommand, callsMain, more: page ? PAGE_ENTRY : "" })
     : javaScript.entry;
-  if (isEnteredAgain || (hasBridgeEntry && (runsLater || names(ast, QUEUES_JOBS)))) addJobsExports(javaScript, entry);
+  if (isEnteredAgain || (hasBridgeEntry && (runsLater || names(ast, QUEUES_JOBS))))
+    javaScript.files[entry] += JOBS_EXPORTS;
   const result = await compileMulti(
     javaScript.files,
     entry,

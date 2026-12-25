@@ -9,13 +9,14 @@ export function __js2b_store(address: number, _byte: number): number {
   return address;
 }
 
-/** Where the shared memory is; the compiler writes the number. */
+/** Where the shared memory is, and its bytes; the compiler writes the numbers. */
 declare const SHARED: number;
+declare const SHARED_SIZE: number;
 
 /** Results and structures of a call, in front of its bytes. */
 export const WORDS = SHARED;
 export const BYTES = SHARED + 256;
-export const BYTES_SIZE = 0xbf00;
+export const BYTES_SIZE = SHARED_SIZE - 256;
 
 export function loadWord(address: number): number {
   let word = 0;
@@ -42,7 +43,7 @@ export const storeBytes = (address: number, bytes: ArrayLike<number>, from: numb
   for (let index = 0; index < length; index++) __js2b_store(address + index, +bytes[from + index]!);
 };
 
-export const ERROR = { again: 6, badDescriptor: 8, noEntry: 44 };
+export const ERROR = { again: 6, isDirectory: 31, noEntry: 44 };
 
 /** The errors of WASI that a program meets, by number: node's code and text. */
 const ERRORS: Record<number, readonly [code: string, text: string]> = {
@@ -61,6 +62,13 @@ const ERRORS: Record<number, readonly [code: string, text: string]> = {
   64: ["EPIPE", "broken pipe"],
   // The host did not grant the program this.
   76: ["EPERM", "operation not permitted"],
+};
+
+/** Node's error for an argument that a function does not take. */
+export const refusal = (message: string, Kind: typeof TypeError | typeof RangeError = TypeError): Error => {
+  const error = new Kind(message) as Error & Record<string, unknown>;
+  error.code = Kind === RangeError ? "ERR_OUT_OF_RANGE" : "ERR_INVALID_ARG_TYPE";
+  return error;
 };
 
 /** Throws node's error for the error number of a call; 0 is success. */

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) `process.stdin`: the part of node's readable streams that programs use for their input. */
 import { READ, readBytes, waitFor } from "./streams.js";
-import { Buffer, type Encoding, Utf8Decoder, decode, encodingOf } from "./text-coding.js";
+import { Buffer, type Encoding, Utf8Decoder, decode, encodingOf, joined } from "./text-coding.js";
 
 type Chunk = string | Buffer;
 type Listener = (chunk?: Chunk) => void;
@@ -111,13 +111,7 @@ export class Input {
   private joined(): Chunk {
     if (this.held.length === 1) return this.held[0]!;
     if (this.encoding) return this.held.join("");
-    const bytes = new Buffer(this.held.reduce((size, chunk) => size + chunk.length, 0));
-    let at = 0;
-    for (const chunk of this.held as Buffer[]) {
-      bytes.set(chunk, at);
-      at += chunk.length;
-    }
-    return bytes;
+    return joined(this.held as Buffer[]);
   }
 
   private run(): void {

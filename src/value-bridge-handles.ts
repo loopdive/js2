@@ -154,14 +154,12 @@ function addValueFunctions(
 }
 
 /** The exports by which a program runs the promise jobs a call left, and (#9257) the timers that are due. */
-export const JOBS_EXPORTS = {
-  names: `${RUN_JOBS}, ${RESUME}`,
-  source: `function ${RUN_REALM_JOBS}() {}
+export const JOBS_EXPORTS = `
+function ${RUN_REALM_JOBS}() {}
 function ${RESUME_REALM}() {}
-export function ${RUN_JOBS}(): void { ${RUN_REALM_JOBS}(); }
-export function ${RESUME}(): void { ${RESUME_REALM}(); }
-`,
-} as const;
+export function ${RUN_JOBS}() { ${RUN_REALM_JOBS}(); }
+export function ${RESUME}() { ${RESUME_REALM}(); }
+`;
 
 /** What queues a promise job. */
 export const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;

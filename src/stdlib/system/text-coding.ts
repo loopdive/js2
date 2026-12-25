@@ -125,6 +125,17 @@ export function decode(bytes: ArrayLike<number>, encoding?: Encoding): string {
   return text;
 }
 
+/** The bytes of all chunks in one. */
+export function joined(chunks: readonly Uint8Array[]): Buffer {
+  const whole = new Buffer(chunks.reduce((size, chunk) => size + chunk.length, 0));
+  let at = 0;
+  for (const chunk of chunks) {
+    whole.set(chunk, at);
+    at += chunk.length;
+  }
+  return whole;
+}
+
 /** The bytes that node hands to a program: `toString` decodes them. */
 export class Buffer extends Uint8Array {
   toString(encoding?: Encoding): string {

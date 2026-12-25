@@ -77,7 +77,7 @@ export function systemTexts(
   const from = `from "${systemFile("system")}";\n`;
   const functions = listed(used.fs);
   return {
-    system: `const SHARED = ${HOST_AREA.system};
+    system: `const [SHARED, SHARED_SIZE] = [${HOST_AREA.system.start}, ${HOST_AREA.system.size}];
 ${PARTS.filter((part) => needed.has(part)).join("")}
 const ${PROCESS} = { ${listed(members.map(({ code }) => code))} };
 export { ${listed([PROCESS, ...used.fs])} };

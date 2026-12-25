@@ -1,8 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The synchronous functions of `node:fs` over a WASI host, which opens files below the directories it granted. */
-import { BYTES, BYTES_SIZE, ERROR, WORDS, check, loadBytes, loadWord, storeBytes } from "./memory.js";
+import {
+  BYTES,
+  BYTES_SIZE,
+  ERROR,
+  WORDS,
+  __js2b_load,
+  check,
+  loadBytes,
+  loadWord,
+  refusal,
+  storeBytes,
+} from "./memory.js";
 import { readBytes, writeBytes } from "./streams.js";
-import { Buffer, type Encoding, decode, encode } from "./text-coding.js";
+import { type Buffer, type Encoding, decode, encode, joined } from "./text-coding.js";
 
 function __js2b_fd_close(descriptor: number): number {
   return descriptor;
@@ -13,7 +24,6 @@ function __js2b_fd_prestat_get(descriptor: number, _result: number): number {
 function __js2b_fd_prestat_dir_name(descriptor: number, _path: number, _length: number): number {
   return descriptor;
 }
-// biome-ignore format: one line for the nine numbers of the call
 function __js2b_path_open(
   directory: number,
   _follow: number,
@@ -46,6 +56,8 @@ interface Place {
 }
 
 const FOLLOW = 1;
+/** The kind of a file. */
+const DIRECTORY = 3;
 const CREATE = 1;
 const EXCLUSIVE = 4;
 const TRUNCATE = 8;
@@ -57,12 +69,20 @@ const FLAGS: Record<string, readonly [create: number, rights: number, flags: num
   r: [0, MAY_READ, 0],
   "r+": [0, MAY_READ + MAY_WRITE, 0],
   w: [CREATE + TRUNCATE, MAY_WRITE, 0],
-  wx: [CREATE + TRUNCATE + EXCLUSIVE, MAY_WRITE, 0],
   "w+": [CREATE + TRUNCATE, MAY_READ + MAY_WRITE, 0],
   a: [CREATE, MAY_WRITE, APPEND],
-  ax: [CREATE + EXCLUSIVE, MAY_WRITE, APPEND],
   "a+": [CREATE, MAY_READ + MAY_WRITE, APPEND],
 };
+
+/** What to ask the host for: `x` in a flag refuses a file that is there, and with `s` every write is through, as all are. */
+function modeOf(flag: string): readonly [create: number, rights: number, flags: number] {
+  const mode = FLAGS[flag.replace("s", "").replace("x", "")];
+  const isExclusive = flag.includes("x");
+  if (mode === undefined || (isExclusive && flag.includes("r")))
+    throw refusal(`The argument 'flags' is invalid. Received '${flag}'`);
+  const [create, rights, flags] = mode;
+  return [isExclusive ? create + EXCLUSIVE : create, rights, flags];
+}
 
 /** The parts of a path: `.` and empty ones say nothing, and `..` takes back the one before. */
 function partsOf(path: string): string[] {
@@ -101,7 +121,9 @@ function locate(path: string, syscall: string): Place {
     if (directory.parts.every((part, index) => part === parts[index])) best = directory;
   }
   if (best === undefined || path === "") return check(ERROR.noEntry, syscall, path) as never;
-  const bytes = encode(parts.slice(best.parts.length).join("/") || ".");
+  // A path that ends with a slash names a directory only.
+  const end = path.endsWith("/") ? "/" : "";
+  const bytes = encode((parts.slice(best.parts.length).join("/") || ".") + end);
   if (bytes.length > BYTES_SIZE) throw new RangeError(`the path is too long: ${path.slice(0, 40)}...`);
   storeBytes(BYTES, bytes, 0, bytes.length);
   return { directory: best.descriptor, length: bytes.length };
@@ -112,9 +134,7 @@ const flagIn = (options: Options, usual: string): string =>
   (typeof options === "object" ? options?.flag : undefined) ?? usual;
 
 export function openSync(path: string, flag = "r"): number {
-  const found = FLAGS[flag];
-  if (found === undefined) throw new TypeError(`The argument 'flags' is invalid. Received '${flag}'`);
-  const [create, rights, flags] = found;
+  const [create, rights, flags] = modeOf(flag);
   const { directory, length } = locate(String(path), "open");
   const allowed = rights + MAY_ASK;
   check(__js2b_path_open(directory, FOLLOW, BYTES, length, create, allowed, allowed, flags, WORDS), "open", path);
@@ -125,18 +145,28 @@ export function closeSync(descriptor: number): void {
   check(__js2b_fd_close(descriptor), "close");
 }
 
+/** The error number that the host answers for the path; behind success the kind of the file is there to read. */
+function statusOf(path: string, syscall: string): number {
+  const { directory, length } = locate(String(path), syscall);
+  return __js2b_path_filestat_get(directory, FOLLOW, BYTES, length, WORDS);
+}
+
 export function existsSync(path: string): boolean {
   try {
-    const { directory, length } = locate(String(path), "access");
-    return __js2b_path_filestat_get(directory, FOLLOW, BYTES, length, WORDS) === 0;
+    return statusOf(path, "access") === 0;
   } catch {
     return false;
   }
 }
 
+const isDirectory = (path: string): boolean => statusOf(path, "open") === 0 && __js2b_load(WORDS + 16) === DIRECTORY;
+
 /** The bytes that a view shows, whatever its elements are. */
-const bytesOf = ({ buffer, byteOffset, byteLength }: ArrayBufferView): Uint8Array =>
-  new Uint8Array(buffer, byteOffset, byteLength);
+function bytesOf(view: ArrayBufferView): Uint8Array {
+  if (!ArrayBuffer.isView(view))
+    throw refusal('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.');
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+}
 
 function refusePosition(position: number | null | undefined): void {
   if (typeof position === "number" && position >= 0)
@@ -158,8 +188,9 @@ function rangeOf(view: ArrayBufferView, first: number | Range | null | undefined
   const from = range.offset ?? 0;
   const count = range.length ?? bytes.length - from;
   if (from < 0 || count < 0 || from + count > bytes.length)
-    throw new RangeError(
+    throw refusal(
       `The value of "length" is out of range. It must be <= ${bytes.length - from}. Received ${count}`,
+      RangeError,
     );
   return bytes.subarray(from, from + count);
 }
@@ -207,18 +238,14 @@ function withFile<T>(file: string | number, flag: string, use: (descriptor: numb
 }
 
 export function readFileSync(file: string | number, options?: Options): string | Buffer {
+  if (typeof file === "string" && isDirectory(file)) check(ERROR.isDirectory, "read");
   const chunks = withFile(file, flagIn(options, "r"), (descriptor) => {
     const read: Uint8Array[] = [];
     for (let chunk = readBytes(descriptor, BYTES_SIZE); chunk.length > 0; chunk = readBytes(descriptor, BYTES_SIZE))
       read.push(chunk);
     return read;
   });
-  const whole = new Buffer(chunks.reduce((size, chunk) => size + chunk.length, 0));
-  let at = 0;
-  for (const chunk of chunks) {
-    whole.set(chunk, at);
-    at += chunk.length;
-  }
+  const whole = joined(chunks);
   const encoding = encodingIn(options);
   return encoding ? decode(whole, encoding) : whole;
 }

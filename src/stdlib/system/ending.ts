@@ -14,7 +14,7 @@ let held: Status;
 /** The status as the system has it. */
 function numberOf(status: Status): number {
   const number = Number(status ?? 0);
-  if (!Number.isInteger(number)) throw new TypeError(`The "code" argument must be an integer. Received ${status}`);
+  if (!Number.isInteger(number)) throw new RangeError(`The value of "code" is out of range. Received ${status}`);
   return ((number % 256) + 256) % 256;
 }
 

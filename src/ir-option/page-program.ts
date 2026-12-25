@@ -4,7 +4,7 @@ import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
 import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
-import type { JavaScriptProgram } from "./javascript-program.js";
+import { isAmbient, type JavaScriptProgram } from "./javascript-program.js";
 import { type MemberKind, PAGE_NAMES, pageLibrary } from "./page-library.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
@@ -17,9 +17,6 @@ export interface PageUse {
 }
 
 const kindOf = (declaration: ts.Node): MemberKind => (ts.isMethodSignature(declaration) ? "method" : "property");
-
-const isAmbient = (declaration: ts.Declaration): boolean =>
-  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
 
 /** Every member of the page's interfaces, by name. */
 function pageMembers(library: ts.SourceFile): Map<string, MemberKind> {

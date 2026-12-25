@@ -2,7 +2,7 @@
 /** (#9287) Finds what a WASI command uses of `process` and `node:fs`, and joins their library to it. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { ts } from "../ts-api.js";
-import type { JavaScriptProgram } from "./javascript-program.js";
+import { isAmbient, type JavaScriptProgram } from "./javascript-program.js";
 import { PROCESS, SYSTEM_MODULES, type SystemModule, systemFile, systemTexts } from "./system-library.js";
 
 export interface SystemUse {
@@ -16,7 +16,7 @@ export interface SystemUse {
   readonly missing: readonly string[];
 }
 
-export function systemModule(specifier: string): SystemModule | undefined {
+function systemModule(specifier: string): SystemModule | undefined {
   const name = specifier.replace(/^node:/, "");
   return Object.hasOwn(SYSTEM_MODULES, name) ? (name as SystemModule) : undefined;
 }
@@ -91,25 +91,29 @@ class UseFinder {
   }
 }
 
-const isAmbient = (declaration: ts.Declaration): boolean =>
-  declaration.getSourceFile().isDeclarationFile ||
-  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
-
 /** Whether `name` reads the variable `process`, not a member of that name. */
-export const isBareProcess = (name: ts.Identifier): boolean =>
-  name.text === "process" && !(ts.isPropertyAccessExpression(name.parent) && name.parent.name === name);
+export function isBareProcess(name: ts.Identifier): boolean {
+  const { parent } = name;
+  if (ts.isPropertyAccessExpression(parent)) return name.text === "process" && parent.name !== name;
+  return name.text === "process" && !(ts.isBindingElement(parent) && parent.propertyName === name);
+}
 
 /** Whether `process` is no name of the program's own; without Node's types the checker knows none. */
 const isGlobalProcess = (node: ts.Identifier, symbol: ts.Symbol | undefined): boolean =>
   isBareProcess(node) && (symbol?.declarations ?? []).every(isAmbient);
 
-/** TypeScript's "Cannot find name" and "Cannot find module", with the advice to install node's types. */
-const MISSING_TYPES: readonly number[] = [2304, 2307, 2580, 2591];
+/** TypeScript's "Cannot find name", "namespace" and "module", also with the advice to install node's types. */
+const MISSING_TYPES: readonly number[] = [2304, 2307, 2503, 2580, 2591];
+/** "Module has no exported member": the checker's declaration of `node:fs` knows an import by its new name alone. */
+const MISSING_MEMBER: readonly number[] = [2305, 2614, 2724];
 
-/** Whether `diagnostic` misses the types of what the library has. */
-export function missesSystem({ code, file, start = 0, length = 0 }: ts.Diagnostic): boolean {
-  if (!file || !MISSING_TYPES.includes(code)) return false;
-  return systemModule(file.text.slice(start, start + length).replace(/["']/g, "")) !== undefined;
+/** Whether `diagnostic` misses the types of what the library has. What it lacks itself is in {@link SystemUse.missing}. */
+export function missesSystem({ code, file, messageText, start = 0, length = 0 }: ts.Diagnostic): boolean {
+  if (!file) return false;
+  if (MISSING_MEMBER.includes(code))
+    return /"node:(?:fs|process)"/.test(ts.flattenDiagnosticMessageText(messageText, ""));
+  const name = file.text.slice(start, start + length).replace(/["']/g, "");
+  return MISSING_TYPES.includes(code) && (name === "NodeJS" || systemModule(name) !== undefined);
 }
 
 /** What the program uses of the system's modules, or nothing when it uses none. */
@@ -142,7 +146,8 @@ function withoutSchemes(text: string, imports: ReadonlyMap<string, SystemModule>
 
 /** `program` with the library, and its imports of the system's modules resolved to it. */
 export function joinSystem(program: JavaScriptProgram, use: SystemUse): JavaScriptProgram {
-  const { files, nameOf } = program;
+  const { nameOf } = program;
+  const files = { ...program.files };
   const resolutions = { ...program.resolutions };
   for (const [file, imports] of use.imports) {
     const name = nameOf(file);
@@ -157,5 +162,5 @@ export function joinSystem(program: JavaScriptProgram, use: SystemUse): JavaScri
   const texts = systemTexts(use.used);
   const imported = [...use.imports.values()].flatMap((imports) => [...imports.values()]);
   for (const module of new Set(["system", ...imported] as const)) files[systemFile(module)] = texts[module];
-  return { ...program, resolutions };
+  return { ...program, files, resolutions };
 }

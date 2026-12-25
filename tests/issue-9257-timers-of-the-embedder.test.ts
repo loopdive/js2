@@ -4,7 +4,7 @@
 // one is due. The host's clock is the test's own, so nothing here depends on the speed of the machine.
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, compileMulti } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "standalone" | "linear";
@@ -276,3 +276,15 @@ it(
   },
   SLOW,
 );
+
+it("keeps the constants of the other files of a program that queues jobs", async () => {
+  const files = {
+    "./values.js": "export const table = { a: 2 }; export const one = 1;",
+    "./later.js": `import { one, table } from "./values.js";
+      export const later = () => new Promise((resolve) => { resolve(one + table.a); });`,
+    "./main.js": `import { later } from "./later.js"; let sum = 0;
+      export function start() { later().then((value) => { sum += value; }); return 5; }`,
+  };
+  const { success, errors } = await compileMulti(files, "./main.js", { ir: true, allowJs: true });
+  expect({ success, errors }).toEqual({ success: true, errors: [] });
+});

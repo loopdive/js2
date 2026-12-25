@@ -149,7 +149,7 @@ export function writeTextBody(callees: { char: number; writeBytes: number }): Bo
         ifEmpty<Instr>([i32Const(REPLACEMENT), localSet(at.point)]),
         ...utf8Sequence(at.point, putByte),
         localGet(at.to),
-        i32Const(HOST_AREA.bytesEnd - LONGEST),
+        i32Const(HOST_AREA.end - LONGEST),
         { op: "i32.gt_u" },
         // The rest would follow a gap.
         ifEmpty<Instr>([...writeChunk, { op: "br_if", depth: 2 }]),

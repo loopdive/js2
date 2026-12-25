@@ -45,4 +45,17 @@ Acceptance:
 
 ## Result
 
-@@RESULT@@
+Measured 2026-12-25 on the branch:
+
+- 14 programs run under node's WASI in the test, and the same kinds of program on Wasmtime: arguments, environment, status,
+  streams, files and node's errors.
+- Sizes: `process.exit(3)` 57 KB, one `stdout.write` 315 KB, `readFileSync` 392 KB, `stdin` with a listener 628 KB, of which
+  the timers are 247 KB. A program that prints a line stays at 34 KB. The parts, no `Object.assign` in the errors, and no async
+  generator for `for await` took off 60 to 320 KB each.
+- A review with a fresh context ran about 30 programs against node 25. Fixed: errors about renamed imports and the types of
+  node, a silent empty file for data that is neither text nor bytes, the other flags of `open`, the code of a directory
+  that is read, memory that programs on linear memory would have lost, and two duplicates.
+
+Limits, in `docs/standalone-io.md`: no `position` in `readSync`, no `pipe`, `nextTick` runs among the promise jobs, and `..`
+in a path is taken out before the host sees it. `TextDecoder` is missing on the IR path. Only on WasmGC: the package offers
+no WASI on linear memory.
