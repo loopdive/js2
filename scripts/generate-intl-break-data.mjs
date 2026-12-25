@@ -4,7 +4,7 @@
  * (#9519) Writes `src/stdlib/intl/break-data.ts`, by which `Intl.Segmenter` finds characters, words and sentences: the
  * properties of the Unicode Standard Annex 29. With `--check` it only compares.
  *
- * Usage: node scripts/generate-intl-break-data.mjs <directory of the package @unicode/unicode-17.0.0> [--check]
+ * Usage: pnpm run generate:intl-break-data <directory of the package @unicode/unicode-17.0.0> [--check]
  *
  * A table is one text of entries of five characters, sorted: the first code point of a run, in base 36, and its class.
  */
