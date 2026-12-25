@@ -103,8 +103,8 @@ export function isProvidedGlobalName(name: string): boolean {
 
 /**
  * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`), and
- * `Temporal`, of a later edition: a standalone realm's global object lives inside the module, where no embedder adds
- * a property, so it has none of them, whatever the lib declares.
+ * `Temporal` and (#8873) `Intl`, which a program that names one gets from a library: a standalone realm's global object
+ * lives inside the module, where no embedder adds a property, so it has none of them, whatever the lib declares.
  */
 export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "$262",
@@ -112,6 +112,7 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "self",
   "window",
   "global",
+  "Intl",
   "Temporal",
 ]);
 

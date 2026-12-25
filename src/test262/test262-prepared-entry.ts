@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary, consoleLibraryAhead } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
+import { intlLibrary } from "../compiler/intl-library.js";
 import { joinWebLibrary } from "../compiler/web-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   type DemandedLibraries,
   demandedLibraries,
+  parsedDynamicCode,
   markLibrarySources,
   missesLibraryGlobal,
   type RealmLibrarySupply,
@@ -647,8 +649,11 @@ function present(
     );
   };
   // The libraries are JavaScript.
-  const supplies = options.allowJs ? [...GLOBAL_LIBRARIES, ...(options.realmLibraries ?? [])] : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  const dynamicCode = parsedDynamicCode(codeTexts.map(({ text }) => text));
+  const supplies = options.allowJs
+    ? [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode), ...(options.realmLibraries ?? [])]
+    : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#8759) No source library joins a program on a compiled one, (#9338) which then needs that one's text.
   const beside = demanded.compiled ? demanded.asSources : demanded.sources;
   if (!options.allowJs || !beside) return compileWith(demanded);

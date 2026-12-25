@@ -10,13 +10,11 @@ const inDirectory = (name: string) =>
   failingFiles(LIBRARY, new URL(`../test262/test/intl402/${name}/`, import.meta.url));
 
 describe("the files of test262 in node", () => {
-  it("pass for the functions of Intl, but for those that need a type of a later part", () => {
+  it("pass for the functions of Intl, but for those that need other calendars", () => {
     const { count, failures } = inDirectory("Intl");
     expect(count).toBeGreaterThan(60);
     expect(Object.keys(failures).filter((file) => !/-accepted-by-/.test(file))).toEqual([
-      // Every calendar and zone in the list must work in Intl.DateTimeFormat, which does not exist yet.
       "supportedValuesOf/calendars-required-by-intl-era-monthcode.js",
-      "supportedValuesOf/timeZones-include-non-continental.js",
     ]);
   });
 

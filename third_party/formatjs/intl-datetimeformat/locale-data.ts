@@ -1,0 +1,288 @@
+import {HasOwnProperty} from '#packages/ecma262-abstract/HasOwnProperty.js'
+import {arrayEvery, arrayIndexOf, setDataProperty} from '#packages/ecma262-abstract/intrinsics.js'
+import {calendarDates} from '#packages/ecma402-abstract/DateTimeFormat/CalendarDateFromTime.js'
+import {
+  expandIntervalFormatTemplates,
+  getRangePatternInfo,
+  parseDateTimeSkeleton,
+} from '#packages/ecma402-abstract/DateTimeFormat/skeleton.js'
+import {DATE_TIME_PROPS} from '#packages/ecma402-abstract/DateTimeFormat/utils.js'
+
+type Formats = any
+const reflectApply = Reflect.apply
+const objectKeys = Object.keys
+const defineOwn = Object.defineProperty
+
+type IntervalCandidate = {key: string; format: Formats}
+const intervalCandidates = new WeakMap<
+  object,
+  Map<number, IntervalCandidate[]>
+>()
+const getIntervalCandidates = intervalCandidates.get.bind(intervalCandidates)
+const setIntervalCandidates = intervalCandidates.set.bind(intervalCandidates)
+const IntervalMap = Map
+const intervalMapGet = Map.prototype.get
+const intervalMapSet = Map.prototype.set
+const intervalIndexOf = String.prototype.indexOf
+const intervalSlice = String.prototype.slice
+
+function intervalSignature(format: Formats): number {
+  let fields = 0
+  for (let index = 0; index < DATE_TIME_PROPS.length; index++) {
+    if (format[DATE_TIME_PROPS[index]] !== undefined) fields |= 1 << index
+  }
+  return (
+    fields |
+    (format.hour12 ? 1 << DATE_TIME_PROPS.length : 0) |
+    (format.month === 'numeric' || format.month === '2-digit'
+      ? 1 << (DATE_TIME_PROPS.length + 1)
+      : 0)
+  )
+}
+
+function findIntervalFormat(
+  skeleton: string,
+  intervalFormats: Record<string, any>,
+  rawPattern = skeleton
+): Record<string, string> | undefined {
+  const commaIdx = reflectApply(intervalIndexOf, skeleton, [', '])
+  if (commaIdx !== -1) {
+    const datePart = reflectApply(intervalSlice, skeleton, [0, commaIdx])
+    const timePart = reflectApply(intervalSlice, skeleton, [commaIdx + 2])
+    let canonical = ''
+    for (let index = 0; index < timePart.length; index++) {
+      const c = timePart[index]
+      if (
+        ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) &&
+        c !== 'a' &&
+        c !== 'b' &&
+        canonical[canonical.length - 1] !== c
+      )
+        canonical += c
+    }
+    const matched = intervalFormats[`${datePart}, ${canonical}`]
+    if (matched) return matched
+  }
+  // CLDR date styles can use a wider month name than the interval skeleton.
+  // Match the same fields; formatting retains the requested field widths.
+  const target = parseDateTimeSkeleton(rawPattern)
+  let best: Record<string, string> | undefined
+  let bestScore = Infinity
+  let candidates = getIntervalCandidates(intervalFormats)
+  if (!candidates) {
+    candidates = new IntervalMap()
+    const keys = objectKeys(intervalFormats)
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index]
+      const ranges = intervalFormats[key]
+      if (typeof ranges !== 'object') continue
+      const fields = objectKeys(ranges)
+      if (!fields.length) continue
+      const format = parseDateTimeSkeleton(
+        key,
+        getRangePatternInfo(ranges[fields[0]]).pattern
+      )
+      const signature = intervalSignature(format)
+      let group: IntervalCandidate[] | undefined = reflectApply(
+        intervalMapGet,
+        candidates,
+        [signature]
+      )
+      if (!group) {
+        group = []
+        reflectApply(intervalMapSet, candidates, [signature, group])
+      }
+      setDataProperty(group, group.length, {key, format})
+    }
+    setIntervalCandidates(intervalFormats, candidates)
+  }
+  const group: IntervalCandidate[] | undefined = reflectApply(
+    intervalMapGet,
+    candidates,
+    [intervalSignature(target)]
+  )
+  if (!group) return undefined
+  for (let index = 0; index < group.length; index++) {
+    const {key, format: candidate} = group[index]
+    if (!!target.hour12 !== !!candidate.hour12) continue
+    const numericMonth = (month: unknown) =>
+      month === 'numeric' || month === '2-digit'
+    if (numericMonth(target.month) !== numericMonth(candidate.month)) continue
+    if (
+      target.weekdayStandalone === true &&
+      candidate.weekdayStandalone === false
+    )
+      continue
+    if (
+      arrayEvery(
+        DATE_TIME_PROPS,
+        field =>
+          (target[field] !== undefined) === (candidate[field] !== undefined)
+      )
+    ) {
+      let score = 0
+      for (let index = 0; index < DATE_TIME_PROPS.length; index++) {
+        const field = DATE_TIME_PROPS[index]
+        if (field !== 'timeZoneName' && target[field] !== candidate[field]) {
+          score += field === 'month' ? 2 : 1
+        }
+      }
+      if (score < bestScore) {
+        best = intervalFormats[key]
+        bestScore = score
+      }
+    }
+  }
+  return best
+}
+
+function parseDateTimeStyles(styles: any): any {
+  const {dateFormat, timeFormat, dateTimeFormat, intervalFormats} = styles
+  // ECMA-402 §11.2.3.7 uses a private connector record.
+  // https://tc39.es/ecma402/#sec-datetimeformat-connector-record
+  const dateTimeFormatAtTime = HasOwnProperty(styles, 'dateTimeFormatAtTime')
+    ? styles.dateTimeFormatAtTime
+    : undefined
+  const parseStyle = (pattern: string) => {
+    const format = parseDateTimeSkeleton(
+      pattern,
+      pattern,
+      findIntervalFormat(pattern, intervalFormats),
+      intervalFormats.intervalFormatFallback
+    )
+    // ECMA-402 §11.2.3.6 and §11.5.1 steps 2.b and 3.b use private style records.
+    // https://tc39.es/ecma402/#sec-datetimeformat-style-record
+    // https://tc39.es/ecma402/#sec-date-time-style-format
+    const defaults = [
+      format.rangePatterns.default,
+      format.rangePatterns12.default,
+    ]
+    for (let rangeIndex = 0; rangeIndex < defaults.length; rangeIndex++) {
+      const range = defaults[rangeIndex]
+      if (!range) continue
+      for (
+        let fieldIndex = 0;
+        fieldIndex < DATE_TIME_PROPS.length;
+        fieldIndex++
+      ) {
+        const field = DATE_TIME_PROPS[fieldIndex]
+        const value = format[field]
+        if (value !== undefined) setDataProperty(range, field, value)
+      }
+    }
+    return format
+  }
+  return {
+    dateFormat: {
+      full: parseStyle(dateFormat.full),
+      long: parseStyle(dateFormat.long),
+      medium: parseStyle(dateFormat.medium),
+      short: parseStyle(dateFormat.short),
+    },
+    timeFormat: {
+      full: parseStyle(timeFormat.full),
+      long: parseStyle(timeFormat.long),
+      medium: parseStyle(timeFormat.medium),
+      short: parseStyle(timeFormat.short),
+    },
+    dateTimeFormat: {
+      full: parseDateTimeSkeleton(dateTimeFormat.full).pattern,
+      long: parseDateTimeSkeleton(dateTimeFormat.long).pattern,
+      medium: parseDateTimeSkeleton(dateTimeFormat.medium).pattern,
+      short: parseDateTimeSkeleton(dateTimeFormat.short).pattern,
+    },
+    ...(dateTimeFormatAtTime
+      ? {
+          dateTimeFormatAtTime: {
+            full: parseDateTimeSkeleton(dateTimeFormatAtTime.full).pattern,
+            long: parseDateTimeSkeleton(dateTimeFormatAtTime.long).pattern,
+            medium: parseDateTimeSkeleton(dateTimeFormatAtTime.medium).pattern,
+            short: parseDateTimeSkeleton(dateTimeFormatAtTime.short).pattern,
+          },
+        }
+      : {}),
+  }
+}
+
+// Calendar arithmetic and locale patterns may arrive in either order. Retain
+// raw records so adding a calendar does not discard previously loaded calendars.
+
+/** Defines `record[key]` as a field whose value `make` produces when it is first read. */
+function defineLazily(record: object, key: string, make: () => unknown): void {
+  let value: unknown
+  defineOwn(record, key, {
+    __proto__: null,
+    enumerable: true,
+    get: () => (value ??= make()),
+  } as PropertyDescriptor)
+}
+
+function parseFormats(formats: Record<string, string>, intervals: any): Formats[] {
+  const skeletons = objectKeys(formats)
+  const parsed: Formats[] = []
+  for (let index = 0; index < skeletons.length; index++) {
+    const skeleton = skeletons[index]
+    const pattern = formats[skeleton]
+    const ranges = findIntervalFormat(skeleton, intervals, pattern)
+    setDataProperty(
+      parsed,
+      index,
+      parseDateTimeSkeleton(skeleton, pattern, ranges, intervals.intervalFormatFallback, true)
+    )
+  }
+  return parsed
+}
+
+const hasArithmetic = (calendar: string) =>
+  calendar === 'gregory' || calendar === 'iso8601' || HasOwnProperty(calendarDates, calendar)
+
+/** The names and styles of one calendar: the fields of `data` with their patterns parsed. */
+function prepareCalendar(data: any): any {
+  const {intervalFormatTemplates, ...fields} = data
+  const intervalFormats = expandIntervalFormatTemplates(fields.intervalFormats, intervalFormatTemplates)
+  return {
+    ...fields,
+    intervalFormats,
+    ...parseDateTimeStyles({...fields, intervalFormats}),
+    intervalFormatFallback: intervalFormats.intervalFormatFallback,
+  }
+}
+
+/** The data of a locale as the formatter uses it. `data` is the record that CLDR's files were packed into. */
+export function prepareLocaleData(data: any): any {
+  const {formats, calendarData, ca, ...fields} = data
+  const prepared = prepareCalendar(fields)
+  const {intervalFormats} = prepared
+  const calendars: string[] = []
+  const parsedFormats = {}
+  for (let index = 0; index < ca.length; index++) {
+    const calendar = ca[index]
+    // A calendar needs both arithmetic and patterns.
+    if (!hasArithmetic(calendar) || !HasOwnProperty(formats, calendar)) continue
+    setDataProperty(calendars, calendars.length, calendar)
+    defineLazily(parsedFormats, calendar, () =>
+      parseFormats(formats[calendar], calendarData?.[calendar]?.intervalFormats ?? intervalFormats)
+    )
+  }
+  if (arrayIndexOf(calendars, 'iso8601') < 0) {
+    setDataProperty(calendars, calendars.length, 'iso8601')
+    defineLazily(parsedFormats, 'iso8601', () => (parsedFormats as any).gregory)
+  }
+  setDataProperty(prepared, 'ca', calendars)
+  setDataProperty(prepared, 'formats', parsedFormats)
+  if (calendarData) {
+    const others = {}
+    const names = objectKeys(calendarData)
+    for (let index = 0; index < names.length; index++)
+      defineLazily(others, names[index], () => ({
+        ...prepared,
+        monthStandalone: undefined,
+        yearNames: undefined,
+        leapMonthPatterns: undefined,
+        ...prepareCalendar(calendarData[names[index]]),
+        calendarData: undefined,
+      }))
+    setDataProperty(prepared, 'calendarData', others)
+  }
+  return prepared
+}

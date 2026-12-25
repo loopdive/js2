@@ -60,6 +60,10 @@ export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
+/** The literal dynamic-code texts of a program, to look for the names of libraries. */
+export const parsedDynamicCode = (texts: readonly string[]): readonly ts.SourceFile[] =>
+  texts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
+
 /** A supply as text, where it has one. */
 const sourceOf = (supply: RealmLibrarySupply): SourceSupply[] => {
   if (supply.kind === "source") return [supply];
@@ -72,18 +76,17 @@ export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
-  dynamicCodeTexts: readonly string[],
+  dynamicCode: readonly ts.SourceFile[],
 ): DemandedLibraries {
-  const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
-  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...texts];
+  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...dynamicCode];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
-    absent: absentGlobals([...sourceFiles, ...texts]),
+    absent: absentGlobals([...sourceFiles, ...dynamicCode]),
     isHeld: () => (isHeld ??= files.some((file) => holdsGlobalObject(file))),
   };
   const named = supplies.filter(({ library }) =>
     sourceFiles.some((source) =>
-      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
+      namesLibrary(checker, source, source === entryFile ? dynamicCode : [], scriptGoal, library, globalObject),
     ),
   );
   const used = new Set<RealmLibrarySupply>(

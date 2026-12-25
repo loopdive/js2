@@ -1,33 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8843 — the namespace object Intl, with the functions and types that exist so far.
+// #8843 — the namespace object Intl with its function for tags. scripts/build-intl-library.mjs adds the constructors and
+// supportedValuesOf, each for the programs that use it.
 //
 // src/shared/intl-locale-canonicalization.ts (#6809) is an older canonicalizer of tags that only its test uses. #8872 proposes
 // to remove it in favour of ./locale-id.ts.
 import { defineMember, defineToStringTag } from "../shared/define-member.js";
+import { defineProperty } from "../shared/intrinsics.js";
 import { canonicalizeLocaleList } from "./locale-list.js";
-import { Locale } from "./locale.js";
-import { supportedValuesOf } from "./supported-values.js";
 
-/** The functions of the object Intl. Methods, because a built-in function is no constructor. */
-const intlFunctions = {
+/** A method, because a built-in function is no constructor. */
+const { getCanonicalLocales } = {
   getCanonicalLocales(locales: unknown): string[] {
     return canonicalizeLocaleList(locales);
-  },
-
-  supportedValuesOf(key: unknown): string[] {
-    return supportedValuesOf(key);
   },
 };
 
 export const intl: object = {};
+defineToStringTag(intl, "Intl");
+defineMember(intl, "getCanonicalLocales", getCanonicalLocales);
 
-function defineType(name: string, type: { readonly prototype: object }): void {
+/** Adds the constructor of an object to Intl. */
+export function defineType(name: string, type: { readonly prototype: object }): void {
+  // The joined library may have the constructor under another name.
+  defineProperty(type, "name", { value: name });
   defineToStringTag(type.prototype, `Intl.${name}`);
   defineMember(intl, name, type);
 }
-
-defineToStringTag(intl, "Intl");
-defineMember(intl, "getCanonicalLocales", intlFunctions.getCanonicalLocales);
-defineMember(intl, "supportedValuesOf", intlFunctions.supportedValuesOf);
-defineType("Locale", Locale);
