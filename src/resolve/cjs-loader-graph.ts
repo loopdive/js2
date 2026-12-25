@@ -22,6 +22,7 @@ import {
 import { wrapperNames } from "../cjs-wrapper-names.js";
 import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
+import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
@@ -78,7 +79,9 @@ class CjsLoaderGraph {
   private importTarget(filePath: string): string | undefined {
     const file = this.visit(filePath);
     if (!file?.isCommonJs) return file && filePath;
-    return this.addModule(`${filePath}.__import.js`, filePath, () => commonJsFacade(SELF, this.exportNames(filePath)));
+    return this.addModule(importedCommonJsName(filePath), filePath, () =>
+      commonJsFacade(SELF, this.exportNames(filePath)),
+    );
   }
 
   /** The module whose loader `require` of the file calls. */
