@@ -580,11 +580,6 @@
         letter-spacing: 0.03em;
         opacity: 0.7;
       }
-      .diff-note {
-        color: var(--text-muted);
-        font-size: 0.75rem;
-        margin: 0.25rem 0 0.75rem;
-      }
       .rc-issue-link {
         color: #6db3ff;
         text-decoration: none;
@@ -1292,21 +1287,14 @@
         container.appendChild(filterBar);
 
         // --- Failures by root cause (between filters and category table) ---
-        // (#2871) Re-rendered whenever the edition slider moves (#4) or the
-        // differential toggle flips (#5).
+        // (#2871) Re-rendered whenever the edition slider moves (#4).
         const rootCauseContainer = el("div");
         container.appendChild(rootCauseContainer);
-        let differentialOnly = false;
         function rerenderRootCauses() {
           rootCauseContainer.textContent = "";
           renderRootCauses(rootCauseContainer, data.root_cause_map, {
             allowedCategories: computeAllowedCategories(),
             allowedEditions: computeAllowedEditions(),
-            differentialOnly,
-            setDifferential: (next) => {
-              differentialOnly = next;
-              rerenderRootCauses();
-            },
           });
         }
         rerenderRootCauses();
@@ -1391,59 +1379,15 @@
         container.appendChild(tableScroll);
       }
 
-      // Buckets in the standalone root_cause_map that are, by construction,
-      // host-dependency gaps: they fail in pure-Wasm standalone mode but pass
-      // when a JS host supplies the missing capability. Used by the #5
-      // "differential" filter to show only standalone-specific failures.
-      const HOST_DEPENDENT_BUCKET_IDS = new Set([
-        "leaked-host-import",
-        "late-import-index-shift",
-        "binary-emit-u32-out-of-range",
-        "standalone-json-codec",
-        "standalone-regexp",
-        "standalone-regexp-phase-2d",
-        "standalone-regexp-phase-2b",
-        "standalone-regexp-string-protocol",
-        "standalone-regexp-native-engine",
-        "standalone-dynamic-object-property",
-        "standalone-reflect-refusal",
-        "standalone-iterator-protocol",
-        "standalone-getter-callback-bridge",
-        "issamevalue-invalid-wasm",
-        "object-to-primitive",
-        "extern-class-metadata",
-      ]);
-
-      /** The report's curated failure buckets, honouring the edition slider (#4) and the differential filter (#5). */
+      /** The report's curated failure buckets, honouring the edition slider (#4). */
       function renderRootCauses(container, rcMap, options) {
-        const { allowedCategories, allowedEditions, differentialOnly, setDifferential } = options;
+        const { allowedCategories, allowedEditions } = options;
         if (!rcMap || !Array.isArray(rcMap.buckets)) {
           container.appendChild(el("div", { className: "no-data" }, "No root-cause data available."));
           return;
         }
 
         container.appendChild(el("h2", null, "Failure Root Causes"));
-
-        // Differential toggle (#5).
-        const toggleWrap = el("div", { className: "filter-toggles", style: { marginBottom: "0.5rem" } });
-        const diffToggle = el("label", { className: "filter-toggle" + (differentialOnly ? " active" : "") });
-        const diffCheckbox = el("input", { type: "checkbox" });
-        diffCheckbox.checked = differentialOnly;
-        if (differentialOnly) diffCheckbox.setAttribute("checked", "checked");
-        diffCheckbox.addEventListener("change", () => setDifferential(diffCheckbox.checked));
-        diffToggle.appendChild(diffCheckbox);
-        diffToggle.appendChild(el("span", null, "Standalone-only (not in JS host)"));
-        toggleWrap.appendChild(diffToggle);
-        container.appendChild(toggleWrap);
-        container.appendChild(
-          el(
-            "div",
-            { className: "diff-note" },
-            differentialOnly
-              ? "Showing host-dependency gaps: failures that occur in pure-Wasm standalone mode but pass with a JS host."
-              : "Failures grouped by root cause. Toggle above to isolate standalone-only (host-dependency) gaps.",
-          ),
-        );
 
         // Edition filter. The page has no per-file results, so it cannot classify
         // these failures itself — instead each bucket
@@ -1454,9 +1398,6 @@
         // heuristic, which only ever hides whole buckets.
         const editionBreakdown = rcMap.has_edition_breakdown === true;
         let buckets = rcMap.buckets.slice();
-        if (differentialOnly) {
-          buckets = buckets.filter((b) => HOST_DEPENDENT_BUCKET_IDS.has(b.id));
-        }
         const scopedCount = (b) => {
           if (!allowedEditions || !editionBreakdown) return b.count || 0;
           let n = 0;

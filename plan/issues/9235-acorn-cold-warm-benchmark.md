@@ -51,3 +51,8 @@ medians in milliseconds. CI replaces the file with its own run.
   first called, and the module is 1.7 to 2.1 MB for 230 kB of JavaScript, which V8 starts from bytecode. A second parse
   of one line in the same process takes 0.3 ms. With the machine code made beforehand (Wasmtime) the wait is gone.
 - **Warm.** Once V8 has optimized the JavaScript, it is about five times as fast as either backend.
+
+## Also here
+
+The report page's checkbox "Standalone-only (not in JS host)" is removed: the JS host is retired, and the project lead
+asked on 2026-12-25 for no JS host toggle on the website. #9212 was already in the merge queue.
