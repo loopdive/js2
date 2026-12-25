@@ -4,6 +4,7 @@
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "assert",
   "assert/strict",
+  "async_hooks",
   "buffer",
   "constants",
   "diagnostics_channel",
