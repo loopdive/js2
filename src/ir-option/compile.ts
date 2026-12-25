@@ -88,6 +88,9 @@ function checkerErrors(
     }));
 }
 
+/** Whether the program is one text of the user's own: a graph of files, or a file of a project, can be a package's. */
+const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
+
 /**
  * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: syntax and
  * types of each TypeScript source, syntax alone of a lone JavaScript text. JavaScript in a graph of files is tolerated:
@@ -95,13 +98,12 @@ function checkerErrors(
  */
 function sourceErrors(
   ast: MultiTypedAST,
-  { files, resolutions }: IrPathProgram,
+  program: IrPathProgram,
   options: CompileOptions,
   system: SystemUse | undefined,
 ): CompileError[] | undefined {
-  const isLoneText = !resolutions && Object.keys(files).length === 1;
   const judged = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source) || (isLoneText && source === ast.entryFile);
+    isTypeScriptSource(source) || (isLoneText(program) && source === ast.entryFile);
   const fails = (source: ts.SourceFile): boolean =>
     isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
@@ -325,8 +327,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       entry,
       {
         allowJs: true,
-        // As on the default path: a program of one file is the user's own, several can hold a package.
-        enforceJsEarlyErrors: Object.keys(files).length === 1,
+        enforceJsEarlyErrors: isLoneText(program),
         ...forwardedOptions(options),
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
