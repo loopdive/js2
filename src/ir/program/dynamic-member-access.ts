@@ -79,6 +79,7 @@ import {
   whereIndex,
   type PropertyName,
 } from "./dynamic-index-operations.js";
+import type { OwnPropertyKey } from "./own-property-guards.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
@@ -340,7 +341,7 @@ function constantProperty(
   const element = constantIndex(b, name);
   return element
     ? { property: { index: element.index }, instrs: element.instrs }
-    : { property: { key }, instrs: prelude };
+    : { property: { key, known: name }, instrs: prelude };
 }
 
 /**
@@ -969,16 +970,17 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
   ): IrInstr[] => {
     const access = (property: PropertyName, s: IrValueId) => accessProperty(b, site, kind, property, s, throwTypeError);
     const bySymbol = (key: IrValueId, name?: WellKnownSymbolName) => (s: IrValueId) =>
-      accessSymbolKey(b, { ...site, key }, name, s, resultType, (t) => access({ key }, t), abort);
+      accessSymbolKey(b, { ...site, key }, name, s, resultType, (t) => access({ key, known: undefined }, t), abort);
     if (wellKnown !== undefined) return bySymbol(site.key, wellKnown)(r);
     /**
      * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
      * else the ordinary access, whose miss answers `undefined`, creates the property or deletes nothing.
      */
-    const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
+    const named = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
+      const { key } = property;
       const ordinarily = (t: IrValueId) => {
-        if (kind !== "function") return access({ key }, t);
-        const ordinary = (u: IrValueId) => access({ key }, u);
+        if (kind !== "function") return access(property, t);
+        const ordinary = (u: IrValueId) => access(property, u);
         const functionArguments = (u: IrValueId) =>
           deleting
             ? abort("member delete 'arguments' of a function needs its own arguments object", u)
@@ -1008,23 +1010,33 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
     };
     /** The access by the key's ToString, where it holds one of `kinds` (no Symbol). */
     const byString = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {
-      if (kinds.length === 1 && kinds[0] === "string") return named(site.key, s);
+      if (kinds.length === 1 && kinds[0] === "string") return named({ key: site.key, known: undefined }, s);
 
       // Strings and object coercions can produce any name. Other primitives use the direct access path.
       const isNamedKind = (kind: CarrierKind) =>
         kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
       const key = b.fresh();
-      const converted = byConvertedKey(b, instr, key, bySymbol(key), (t) => named(key, t), resultType);
+      const property: PropertyName = { key, known: undefined };
+      const converted = byConvertedKey(b, instr, key, bySymbol(key), (t) => named(property, t), resultType);
       return [
         ...b.propertyKeyOf(instr, site.key, key, kinds),
-        ...b.splitKinds(instr, site.key, isNamedKind, converted, () => (t) => access({ key }, t), s, resultType, kinds),
+        ...b.splitKinds(
+          instr,
+          site.key,
+          isNamedKind,
+          converted,
+          () => (t) => access(property, t),
+          s,
+          resultType,
+          kinds,
+        ),
       ];
     };
     // (#8571) A literal key (`Reflect.get(o, "x")`) stays visible to the realm's requirement analysis, as `o.x`'s does.
     const literal = constantArgumentOf(b.definitions, site.key);
     if (literal !== undefined) {
       const [text, key] = [b.fresh(), b.fresh()];
-      return [b.text(literal, text), carried(text, key), ...named(key, r)];
+      return [b.text(literal, text), carried(text, key), ...named({ key, known: literal }, r)];
     }
     // (#7934) ToPropertyKey: a Symbol is its own key, any other value its ToString.
     const byPropertyKey: Arm = (s) =>
