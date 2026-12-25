@@ -14,7 +14,7 @@ import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
-import { agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -242,12 +242,11 @@ if (out !== "0,false,z,w,5,false,0") throw new Error(out);`;
   SLOW,
 );
 
-it(
-  "an auto-accessor holds its initializer's value (#9341)",
-  async () =>
-    expect(await runPrepared("class C { accessor x = 1; }\nif (new C().x !== 1) throw 1;", runnerOptions())).toBe(
-      "returned",
-    ),
+it.each([
+  ["an auto-accessor that holds a function", "class C { accessor x = () => {}; }\nnew C();", "has an auto-accessor"],
+])(
+  "refuses %s at select",
+  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
   SLOW,
 );
 

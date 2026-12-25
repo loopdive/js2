@@ -8,13 +8,13 @@
  *
  * The realm stores these on its global object, (#8762) and the built-ins the program writes, but (#8897) not a name the
  * Script declares: its property is the declaration's. For any other name the set decides coverage, not correctness: a
- * name it misses (a parameter that takes the object, a composed name) is not stored, so an access of it still aborts by
- * name. Which names the program writes or declares, and which a bare reference reads from the object, is
- * `builtin-global-binding.ts`'s answer.
+ * name it misses (a parameter that takes the object, a composed name) is not stored, so an access of it still stops at
+ * the object's named row (`unmodelled:%GlobalObject%`, which names the object, not the key). Which names the program
+ * writes or declares, and which a bare reference reads from the object, is `builtin-global-binding.ts`'s answer.
+ * (#8897) `script-function-properties.ts` asks the same scan for a Script's own functions.
  *
  * (#8781) The other realms of a program that makes some are copies of its own, so its realm also stores the names
  * another realm's global object may be asked for ({@link namesOfOtherRealms}).
- * (#8897) `script-function-properties.ts` asks the same scan for a Script's own functions.
  */
 import { namedValue, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -172,18 +172,18 @@ export function namesBesideGlobalObject(
 }
 
 /**
- * (#8781) The built-in names that a program that makes realms may read off another realm's global object, an object it
- * cannot tell from any other: every member name read off something else than its own global object
- * (`$262.createRealm().global.Map`). A composed name (`other[TA.name]`) is missed, and its access stops at the other
- * realm's `%GlobalObject%` row.
+ * (#8781) The names a program that makes realms may read off another realm's global object, an object it cannot tell from
+ * any other: every member name read off something else than its own global object (`$262.createRealm().global.Map`). A
+ * composed name (`other[TA.name]`) is missed, and its access stops at the other realm's `%GlobalObject%` row.
  */
 export function namesOfOtherRealms(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>();
+  if (!makesRealms(sourceFiles)) return names;
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) && HELD_GLOBALS.has(node.name.text) && !spellsGlobalObject(node.expression))
       names.add(node.name.text);
     ts.forEachChild(node, visit);
   };
-  if (makesRealms(sourceFiles)) sourceFiles.forEach(visit);
+  sourceFiles.forEach(visit);
   return names;
 }

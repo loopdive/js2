@@ -176,14 +176,14 @@ const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolea
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
-const CONSTRUCTOR_NAMES: ReadonlySet<string> = new Set(VALUE_CONSTRUCTORS.map(({ name }) => name));
-
 /**
  * Whether `node` may name Object.prototype's `__proto__`: any but the name of a literal's `__proto__: value`. (#9155) A
  * read of it may answer the root, and a primitive's goes through it.
  */
 const spellsProtoAccessor = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
   node.text === PROTO_KEY && (!setsLiteralPrototype(node.parent) || isAssignmentPatternPart(node.parent.parent));
+
+const CONSTRUCTOR_NAMES: ReadonlySet<string> = new Set(VALUE_CONSTRUCTORS.map(({ name }) => name));
 
 /** A direct member call or definition does not take the method as a value; an assignment pattern's element does. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {

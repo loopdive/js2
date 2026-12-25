@@ -2,8 +2,8 @@
 //
 // #8441 — on the standalone Prepared path `super(…)` of a class whose heritage is a realm built-in makes that
 // built-in's object, whose [[Prototype]] is new.target's `prototype` (the class's, or a further subclass's): its
-// internal slots, its own properties, the built-in's argument count rules and its species agree with node. `extends
-// Function` (dynamic code) stays refused at select. Each compile takes seconds, so the sub-checks are batched.
+// internal slots, its own properties, the built-in's argument count rules and its species agree with node. Each compile takes
+// seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -198,13 +198,15 @@ var out = r.join();`,
 );
 
 it(
-  "extends Function makes a function (#9317)",
-  () =>
-    agreesWithNode(
-      "class F extends Function {}\nvar out = typeof new F() + (new F() instanceof F);",
+  "extends Function makes a function of an empty text",
+  async () => {
+    const source = "class F extends Function {}\nvar f = new F();";
+    await agreesWithNode(
+      `${source}\nvar out = [f instanceof F, typeof f, f(), f.length].join();`,
       true,
       runnerOptions(),
-    ),
+    );
+  },
   SLOW,
 );
 

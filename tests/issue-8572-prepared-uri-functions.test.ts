@@ -5,12 +5,14 @@
 // standalone natives share (`tests/issue-2500-uri-encoding.test.ts`).
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 /** The runner's options: a script goal, and no diagnostics for an argument the lib does not admit. */
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
+/** For a program that changes a global: Node runs it in a realm of its own. */
+const agreesInOwnRealm = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
 const ADD = `var out = "";
 function add(v) { out = out + v + ","; }
@@ -68,6 +70,29 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
 
   const mine = 'function (x) { return "mine"; }';
   it.each([
+    ["a write", `var g = globalThis; g.encodeURIComponent = ${mine}; var out = encodeURIComponent("a b");`],
+    ["a write through `this`", `var root = this; root.encodeURI = ${mine}; var out = encodeURI("a b");`],
+    [
+      "a write beside a read as a value",
+      `var f = encodeURI, g = globalThis; g.encodeURI = ${mine}; var out = f("a b") + encodeURI("a b");`,
+    ],
+    ["a delete", `var g = globalThis; delete g.decodeURI; var out = typeof decodeURI;`],
+    [
+      "a define",
+      `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); var out = encodeURI("a b");`,
+    ],
+    [
+      "a define of a getter",
+      `var g = globalThis; Object.defineProperty(g, "encodeURI", { get: ${mine} }); var out = encodeURI;`,
+    ],
+    [
+      "a define of a getter through `this`",
+      `var g = this; Object.defineProperty(g, "encodeURI", { get: ${mine} }); var out = encodeURI;`,
+    ],
+  ])("%s of the global object's property is what the name reads", (_route, body) => agreesInOwnRealm(body), 240_000);
+
+  // A write that the compiler does not see: the bare name reads the intrinsic, so the program must not go on (#8679).
+  it.each([
     ["a write in a function", `function patch(o) { o.decodeURI = ${mine}; } patch(globalThis); decodeURI("%41");`],
     ["a write under a computed key", `var g = globalThis, k = ["encodeURI"][0]; g[k] = ${mine}; encodeURI("a b");`],
   ])(
@@ -77,26 +102,6 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
       const frame = await abortsAtRunTime(source, runnerOptions(), undefined, node);
       expect(frame).toContain("unmodelled:%GlobalObject%");
     },
-    240_000,
-  );
-
-  // (#8897) A name spelled beside the global object, or (#9132) as a member of a name for it, is read from there.
-  it.each([
-    ["a write", `var g = globalThis; g.encodeURIComponent = ${mine}; add(encodeURIComponent("a b"));`],
-    ["a write through `this`", `var root = this; root.encodeURI = ${mine}; add(encodeURI("a b"));`],
-    [
-      "a write beside a read as a value",
-      `var f = encodeURI, g = globalThis; g.encodeURI = ${mine}; add(f("a b")); add(encodeURI("a b"));`,
-    ],
-    ["a delete", `var g = globalThis; delete g.decodeURI; add(typeof decodeURI);`],
-    [
-      "a define",
-      `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); add(encodeURI("a b"));`,
-    ],
-    ["a define of a getter", `var g = this; Object.defineProperty(g, "encodeURI", { get: ${mine} }); add(encodeURI);`],
-  ])(
-    "%s of the global object's property is what the bare name reads",
-    async (_route, body) => agreesWithNode(`${ADD}\n${body}`, true, runnerOptions(), scriptRealmOut),
     240_000,
   );
 

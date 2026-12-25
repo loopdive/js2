@@ -73,7 +73,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   ]);
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
-  const ofClosure = constructSource(b, instr, candidate, constructSourceClosure);
+  const ofClosure = constructClosure(b, instr, candidate);
   return whereSourceClosure(b.functionOperations, callee, ofClosure, shared)(result);
 }
 
@@ -89,28 +89,19 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call, symbol: s
     return generalConstruct(b, instr, constructOther(f, instr, callee));
   if (!constructsBeyondSource(b, callee)) return generalConstruct(b, instr, constructSource(b, instr));
   const other: Arm = (r) => [sharedCall(instr, CONSTRUCT_OTHER_HELPER + args.length, call.args, r, CARRIER)];
-  return whereSourceClosure(
-    f,
-    callee,
-    constructSource(b, instr, undefined, constructSourceClosure),
-    other,
-  )(call.result!);
+  return whereSourceClosure(f, callee, constructClosure(b, instr), other)(call.result!);
 }
 
-/**
- * [[Construct]] of a source function, or of a bound one, which may end at a built-in, by `construct`: that of any value,
- * or of one known to have a source closure's layout.
- */
-const constructSource = (
-  b: ObjectStaticBuilders,
-  instr: Construct,
-  prototypeMethod?: string,
-  construct: typeof constructValue = constructValue,
-): Arm =>
-  construct(b.functionOperations, instr, instr.callee, instr.args, {
-    ...(prototypeMethod === undefined ? {} : { prototypeMethod }),
-    boundBuiltin: constructBoundBuiltin(b, instr),
-  });
+/** [[Construct]] of a source function, or of a bound one, which may end at a built-in: of any value, or of a closure. */
+const constructing =
+  (construct: typeof constructValue | typeof constructSourceClosure) =>
+  (b: ObjectStaticBuilders, instr: Construct, prototypeMethod?: string): Arm =>
+    construct(b.functionOperations, instr, instr.callee, instr.args, {
+      ...(prototypeMethod === undefined ? {} : { prototypeMethod }),
+      boundBuiltin: constructBoundBuiltin(b, instr),
+    });
+const constructSource = constructing(constructValue);
+const constructClosure = constructing(constructSourceClosure);
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");

@@ -24,9 +24,9 @@ import { decimalScale } from "./native-decimal-binary64.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 
+const I32 = { kind: "i32" } as const;
 const EXTERNREF = { kind: "externref" } as const;
 const F64 = { kind: "f64" } as const;
-const I32 = { kind: "i32" } as const;
 
 /** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
 function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
@@ -38,12 +38,6 @@ function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies,
     flatString: () => flat,
   };
 }
-
-/** A row that rewrites the primitive string it is given code unit by code unit (`string-scan.ts`). */
-const rewriteRow = (build: (bindings: StringScanBindings) => StringScanDefinition): NativeSourceObjectRow => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: (dependencies, tx) => build(flatStringBindings(dependencies, tx)),
-});
 
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): NativeSourceObjectRow => ({
@@ -59,6 +53,12 @@ const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Nat
       malformed: () => malformed(URI_MALFORMED),
     });
   },
+});
+
+/** A row that rewrites the primitive string it is given code unit by code unit (`string-scan.ts`). */
+const rewriteRow = (build: (bindings: StringScanBindings) => StringScanDefinition): NativeSourceObjectRow => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: (dependencies, tx) => build(flatStringBindings(dependencies, tx)),
 });
 
 export const FLAT_TEXT_ROWS: Readonly<
@@ -101,5 +101,8 @@ export const FLAT_TEXT_ROWS: Readonly<
   "js.object.decode-uri": uriRow(buildUriDecodeDefinition, false),
   "js.object.decode-uri-component": uriRow(buildUriDecodeDefinition, true),
   // (#8803) toExponential() without fractionDigits: ToString's shortest digits in exponential notation.
-  "js.object.number-exponential-shortest": rewriteRow(buildNumberShortestExponentialBody),
+  "js.object.number-exponential-shortest": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildNumberShortestExponentialBody(flatStringBindings(dependencies, tx)),
+  },
 };

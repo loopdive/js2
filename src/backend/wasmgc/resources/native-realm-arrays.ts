@@ -275,7 +275,7 @@ const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requ
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
   // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do not
   // carry their attributes is refused.
-  "js.object.set-integrity": ({ requirements, partialOwnKeys }) => {
+  "js.object.set-integrity": ({ partialOwnKeys, requirements }) => {
     const fixed = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
     return partialOwnKeys.filter((id) => fixed.has(id));
   },

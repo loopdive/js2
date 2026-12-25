@@ -67,6 +67,13 @@ two sides had solved the same problem:
 - **`%ThrowTypeError%`** is one function for `callee` and `Function.prototype.caller`, as §10.2.4.1 says; V8 has two, so
   that row of `tests/issue-9214-lost-builtins.test.ts` holds the answer itself.
 
+Set on `claude/train-second` (#9489), which brings auto-accessors (#9341), classes that extend `Function`
+(#9317) and names a sibling module's eval sees (#9243). Its realms of
+their own (#8781) read names off another realm's global object: `namesOfOtherRealms` finds those beside the scan of
+#8897. Rows that expected the refusal of such a program, or of one that
+writes a class's binding in another module (#9182), check its answer or a form that is still refused
+(`tests/issue-7446-*`, `7840`, `8167`, `8336`, `8356`, `8441`, `8825`, `9090`).
+
 ## Known gap
 
 After `var before = globalThis; globalThis = 1;`, which main refuses to compile, `typeof before.globalThis` throws in a

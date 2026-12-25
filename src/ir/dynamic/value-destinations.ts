@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Where the syntax around an expression takes its value. */
+/** Where the syntax takes the value of an expression, for `source-dynamic-contracts.ts`. */
 import { ts } from "../../ts-api.js";
+import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 
 /**
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
@@ -45,4 +46,18 @@ export function destructuredValue(value: ts.Expression): boolean {
     parent.initializer === node &&
     !ts.isIdentifier(parent.name)
   );
+}
+
+/**
+ * (#9161) `fn` is an unannotated decorator, or a function one answers: it is called on carriers and answers one, though
+ * the checker gives both the contract of the decorated element.
+ */
+export function isDecoratorCode(fn: ts.Node): boolean {
+  if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || syntacticAnnotation(fn)) return false;
+  let value: ts.Expression = fn;
+  while (passedOn(value)) value = value.parent as ts.Expression;
+  const { parent } = value;
+  if (ts.isArrowFunction(parent)) return isDecoratorCode(parent);
+  if (ts.isReturnStatement(parent)) return isDecoratorCode(ts.findAncestor(parent, ts.isFunctionLike)!);
+  return ts.isDecorator(parent);
 }

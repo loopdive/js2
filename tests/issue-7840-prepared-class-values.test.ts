@@ -176,7 +176,9 @@ if (r === 7) throw 1;
     SLOW,
   );
 
-  it.each([["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"]])(
+  it.each([
+    ["an auto-accessor that holds a function", "class C { accessor x = () => {}; }\nnew C();", "has an auto-accessor"],
+  ])(
     "refuses %s at select",
     async (_label, source, detail) => {
       expect(await refusal(source)).toContain(detail);

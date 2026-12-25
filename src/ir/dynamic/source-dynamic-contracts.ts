@@ -35,7 +35,6 @@ import { mayBeString, stringLane } from "./string-lane.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
-import { destructuredValue, passedOn } from "./value-places.js";
 import { knownClosureSignature } from "../functions/known-closures.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -47,6 +46,7 @@ import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
+import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -66,7 +66,7 @@ import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
-import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
+import { heldRealmObject } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import {
@@ -1093,20 +1093,13 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     createsFunctionValues: () => objects.functions,
     changesPrototypes: () => objects.setsPrototypeOf,
     iteratesByProtocol: () => iteratesByProtocol(objects),
-    heldRealmObject: (name) => heldRealmObject(objects, name),
+    heldRealmObject: (name) => heldRealmObject(objects.realmFamilies, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
       (node) => mayBeString(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];
-/** The identity `name` has as an object of the realm, if the program holds its family. */
-function heldRealmObject({ realmFamilies }: ProgramObjects, name: string): ReturnType<typeof heldGlobalFunction> {
-  const object = realmObjectOf(name);
-  if (object) return realmFamilies.has(object.family) ? object.id : undefined;
-  return realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
-}
-
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
 function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
   const symbol = checker.resolveName(name, outer, ts.SymbolFlags.Value, false);
@@ -1253,20 +1246,6 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
     (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
     ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
   );
-}
-
-/**
- * (#9161) `fn` is an unannotated decorator, or a function one answers: it is called on carriers and answers one, though
- * the checker gives both the contract of the decorated element.
- */
-function isDecoratorCode(fn: ts.Node): boolean {
-  if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || syntacticAnnotation(fn)) return false;
-  let value: ts.Expression = fn;
-  while (passedOn(value)) value = value.parent as ts.Expression;
-  const { parent } = value;
-  if (ts.isArrowFunction(parent)) return isDecoratorCode(parent);
-  if (ts.isReturnStatement(parent)) return isDecoratorCode(ts.findAncestor(parent, ts.isFunctionLike)!);
-  return ts.isDecorator(parent);
 }
 
 /**

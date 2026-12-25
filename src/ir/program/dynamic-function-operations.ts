@@ -200,7 +200,7 @@ export const callWithVector =
   (fn, object, answer) =>
     callWithList(fn, object)(vector)(answer);
 
-export interface ConstructOptions {
+interface ConstructOptions {
   /** The direct entry of the source binding the callee is read from. */
   readonly prototypeMethod?: string;
   /** The [[Construct]] of the built-in that a bound callee ends at; without it a named abort. */
