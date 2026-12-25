@@ -9,7 +9,7 @@
 // malformed Wasm/bytecode.
 
 import { forEachNestedBuffer, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
-import { numberOperator } from "../core/number-operators.js";
+import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -234,7 +234,7 @@ function bytecodeInstrError(instr: IrInstr): string | null {
       }
     case "binary":
     case "unary":
-      return numberOperator(instr.op).experimental.includes("bytecode")
+      return NUMBER_OPERATORS[instr.op].experimental.includes("bytecode")
         ? null
         : `bytecode backend does not support ${instr.kind} op '${instr.op}'`;
     case "intrinsic":
@@ -272,7 +272,7 @@ function porfforInstrError(instr: IrInstr): string | null {
       }
     case "binary":
     case "unary":
-      return numberOperator(instr.op).experimental.includes("porffor")
+      return NUMBER_OPERATORS[instr.op].experimental.includes("porffor")
         ? null
         : `porffor backend does not support ${instr.kind} op '${instr.op}'`;
     case "intrinsic":

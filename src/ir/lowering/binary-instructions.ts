@@ -4,7 +4,7 @@
  */
 import type { BackendEmitter } from "../backend/emitter.js";
 import { emitWasmInt32Coercion, type WasmInt32CoercionScratch } from "../backend/wasm-int32-coercion.js";
-import { numberOperator, type WordOperation } from "../core/number-operators.js";
+import { NUMBER_OPERATORS, type WordOperation } from "../core/number-operators.js";
 import { type IrInstr, type IrType, asVal } from "../nodes.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
@@ -77,7 +77,7 @@ function emitJsToInt32<S>(
 type BinaryInstr = Extract<IrInstr, { kind: "binary" }>;
 
 export function emitBinaryInstr<S>(instr: BinaryInstr, ctx: IrBodyLoweringContext<S>, out: S): void {
-  const { word } = numberOperator(instr.op);
+  const { word } = NUMBER_OPERATORS[instr.op];
   if (word) {
     emitWordOperation(instr, word, ctx, out);
     return;

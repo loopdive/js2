@@ -2,6 +2,7 @@
 
 import { irValueTypes } from "../analysis/value-types.js";
 import { irAsyncPlanCompletionType } from "../core/async-plan.js";
+import { isWordOperator } from "../core/number-operators.js";
 import {
   arePairedIrModuleGlobalBindingIds,
   irClassTypeRef,
@@ -542,11 +543,10 @@ function implicitSupportRequirement(
 ): string | null {
   switch (instr.kind) {
     case "binary": {
-      if (!instr.op.startsWith("js.")) return null;
+      if (!isWordOperator(instr.op)) return null;
       const concreteNumeric = (value: IrValueId): boolean => {
         const type = valueTypes.get(value);
-        if (!type || type.kind !== "val") return false;
-        return type.val.kind === "f64" || type.val.kind === "i32";
+        return type?.kind === "val" && (type.val.kind === "f64" || type.val.kind === "i32");
       };
       return concreteNumeric(instr.lhs) && concreteNumeric(instr.rhs)
         ? null

@@ -64,7 +64,7 @@ import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
-import { numberOperator } from "../core/number-operators.js";
+import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -2622,7 +2622,7 @@ function verifyInstrTypeRules(
       }
       case "binary":
       case "unary": {
-        const { operand, result } = numberOperator(instr.op);
+        const { operand, result } = NUMBER_OPERATORS[instr.op];
         const operands =
           instr.kind === "unary"
             ? ([["operand", instr.rand]] as const)
