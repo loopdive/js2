@@ -151,20 +151,15 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
       (ok: boolean) =>
         `function f(x) { var String = 2; String = 3; return x; }\nvar s = String("a");\nif (s !== ${ok ? '"a"' : '"b"'}) throw 1;`,
     ],
-    // (#9342) A write that runs replaces it for the whole realm: tests/issue-9342-write-of-builtin-name.test.ts.
-    [
-      "a write in a function beside another's own String",
-      (ok: boolean) =>
-        `function f(String) { return String; }\nfunction g() { String = f; }\nvar s = String("a");\nif (s !== ${ok ? '"a"' : '"b"'}) throw 1;`,
-    ],
     ["typeof String", (ok: boolean) => `if ((typeof String === "function") !== ${ok}) throw 1;`],
   ])("answers %s", async (_label, program) => {
     await expectLikeNode(program);
   });
 
   // The `String` plan holds while the realm's `String` is pristine (it is not invalidated by a value read, which the
-  // harness prelude has). A read of `globalThis` refuses by name; a script's own top-level `function String` does
-  // so too (the checker reports it as the lib's). (#8806) A local `String` leaves the plan: the answering rows above.
+  // harness prelude has). A read of `globalThis` refuses by name, and so does a script's own top-level `function
+  // String` (the checker reports it as the lib's). A write replaces the function
+  // (tests/issue-9342-write-of-builtin-name.test.ts), and (#8806) a local `String` leaves the plan: the rows above.
   // (#8117) The listed rows already failed on main before the gc target was removed.
   eachWithKnownFailures(
     [
