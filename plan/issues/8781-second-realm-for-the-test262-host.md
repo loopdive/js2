@@ -430,12 +430,17 @@ own (a fresh `vm` context as the other realm).
 
 ## Merged with main after PR 8393, and Session E's array iteration (2026-12-25)
 
-Merged main 1684a0b177 (13 conflicts) and ea2e96f2b3 (1). What changed beyond keeping both sides:
+Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1) and bab1f9edd5 (4). What changed beyond keeping both sides:
 
 - The realm entry is a row of #8987's table of private entries (`functions/private-entries.ts`); `lowerCreateRealmCall`
   refuses by name a call outside a Script's `$262.createRealm`.
-- Main moved `functionChainAnswer` to `program/prototype-chain.ts`; the walk over a function's links
-  (`functionChainWalk`, `__function_chain`) moved with it.
+- Main moved `functionChainAnswer` to `program/prototype-chain.ts` and (#9020) walks a function's links with the
+  kernel's `js.object.function-inherits` where a program may change a function's [[Prototype]]. That is the walk this
+  slice had built as the shared function `__function_chain`, which is gone: a program that makes realms takes main's
+  walk too (its [[GetPrototypeOf]] is routed into the function's realm). Without that arm the test "walks a
+  function's [[Prototype]] links, whichever realm made it" fails.
+- `program-consumer.ts` would pass its line budget with main's growth: the realm entry and its count are found in
+  `realmCopySlots` (`realm-copies.ts`), next to the slots.
 - #9011 answers a realm's own global object's names from its key table, so another realm's version of
   `js.object.own-names` walked a copy's global object as an ordinary object (`Object.getOwnPropertyNames(other).length`
   4, node 63, no stop). Each realm's version now refuses every other realm's global object for a list of names
@@ -445,7 +450,7 @@ Merged main 1684a0b177 (13 conflicts) and ea2e96f2b3 (1). What changed beyond ke
   realm's arrays. Reviewed with 17 node probes (vm context as the other realm): 17 agree; `new other.Set("ab")` stops by
   name in `__iterator_open:realm-1`. New test "iterates this realm's arrays in another realm's built-ins".
 
-Measured 2026-12-25, base main ea2e96f2b3 (a fresh worktree), branch 5f2729071f, `prepared-census.mts --harness real
+Measured 2026-12-25, base main bab1f9edd5 (a fresh worktree), branch ee44f06908 (the same numbers on ea2e96f2b3), `prepared-census.mts --harness real
 --jobs 1`:
 
 | What | Main | Branch |
