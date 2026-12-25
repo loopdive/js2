@@ -3,16 +3,19 @@
  * (#9238, #9337) The quantities an expression names: `i + 1`, and products of variables, such as the size
  * `width * height` of a table and the start `y * width` of its row `y`.
  *
- * Products of the same factors are one quantity, in whatever order the program multiplies them. The proof follows no
- * change of a factor: behind it, nothing is known about the product.
+ * Products of the same integers are one quantity, in whatever order the program multiplies them; those of fractions round
+ * differently. The proof follows no change of a factor: behind it, nothing is known about the product.
  */
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../../ts-api.js";
 import { numericLiteralValue } from "../i32-slots.js";
-import { isInside } from "../loop-shape.js";
 import { numberCompoundBinaryOperator } from "../operand-admissibility.js";
 import type { Change } from "./changes.js";
-import { type Linear, type Product, type Quantity, ZERO } from "./claims.js";
+import { type Holds, isWhole, type Linear, type Product, type Quantity, ZERO } from "./claims.js";
+import { definitions } from "./definitions.js";
+
+/** A table has few dimensions, and names that stand for products of names may stand for long ones. */
+const MOST_FACTORS = 8;
 
 export type ChangesOf = (quantity: Quantity) => readonly Change[] | undefined;
 
@@ -41,8 +44,8 @@ export interface TableRow {
 }
 
 export interface LinearValues {
-  /** What the value is, a name before what it stands for (`definitionOf`). */
-  readonly linearsOf: (value: ts.Expression) => readonly Linear[];
+  /** What the value is where `holds` answers, a name before what it stands for (`definitionOf`). */
+  readonly linearsOf: (value: ts.Expression, holds: Holds) => readonly Linear[];
   /** The rows whose start a product may be, or a name that stands for one. */
   readonly rowsOf: (value: ts.Expression) => readonly TableRow[];
 }
@@ -54,30 +57,16 @@ export function linearValues(
   changesOf: ChangesOf,
 ): LinearValues {
   const products: Product[] = [];
+  const definitionOf = definitions(quantityOf, changesOf);
 
-  /** What `name` was declared with, if that still has the value it had then wherever the name is read. */
-  const definitionOf = (name: ts.Expression): ts.Expression | undefined => {
-    const quantity = ts.isIdentifier(name) ? quantityOf(name) : undefined;
-    if (quantity?.kind !== "variable" || !ts.isVariableDeclaration(quantity.declaration)) return undefined;
-    const { parent: list, initializer, pos } = quantity.declaration;
-    if (!initializer || !(list.flags & ts.NodeFlags.BlockScoped) || changesOf(quantity)?.length !== 1) return undefined;
-    const statement = ts.isVariableStatement(list.parent) ? list.parent.parent : list.parent;
-    const scope = ts.isCaseOrDefaultClause(statement) ? statement.parent : statement;
-    const isKept = (node: ts.Node): boolean => {
-      const read = ts.isIdentifier(node) && quantityOf(node);
-      if (read)
-        return changesOf(read)?.some((change) => isInside(change.node, scope) && change.node.pos > pos) === false;
-      return !ts.isIdentifier(node) && forEachChild(node, (part) => !isKept(part)) !== true;
-    };
-    return isKept(initializer) ? initializer : undefined;
-  };
-  const factorsOf = (value: ts.Expression): readonly ts.Expression[] | undefined => {
-    const node = skipOuterExpressions(value);
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken)
-      return [node.left, node.right].flatMap((factor) => factorsOf(factor) ?? [factor]);
+  const factorsOf = remembered((node): readonly ts.Expression[] | undefined => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
+      const factors = [node.left, node.right].flatMap((factor) => factorsOf(factor) ?? [factor]);
+      return factors.length > MOST_FACTORS ? undefined : factors;
+    }
     const definition = definitionOf(node);
     return definition && factorsOf(definition);
-  };
+  });
 
   /** Equal products are one object. */
   const productOf = (factors: readonly Linear[]): Linear => {
@@ -86,8 +75,8 @@ export function linearValues(
     if (!quantity) products.push((quantity = { kind: "product", factors }));
     return { quantity, offset: 0 };
   };
-  const linearsOf = (value: ts.Expression): readonly Linear[] => {
-    const node = skipOuterExpressions(value);
+  /** What a value is if the factors of the products are integers. */
+  const linearsOf = remembered((node): readonly Linear[] => {
     const literal = numericLiteralValue(node);
     if (literal !== undefined) return Number.isSafeInteger(literal) ? [{ quantity: ZERO, offset: literal }] : [];
     const quantity = quantityOf(node);
@@ -99,7 +88,7 @@ export function linearValues(
     if (shifted) return linearsOf(shifted.value).map((part) => ({ ...part, offset: part.offset + shifted.offset }));
     const product = productOfAll(factorsOf(node) ?? []);
     return product ? [product] : [];
-  };
+  });
   /** Names of the same thing are one factor: the last of them is what they all stand for. */
   const productOfAll = (values: readonly ts.Expression[]): Linear | undefined => {
     const factors = values.map((value) => linearsOf(value).at(-1));
@@ -115,6 +104,7 @@ export function linearValues(
     if (!areAllFound) findProducts(code);
     areAllFound = true;
     const factors = width.quantity.kind === "product" && width.offset === 0 ? width.quantity.factors : [width];
+    // A height may itself be another product.
     return [...products].flatMap((size) => {
       const others = without(size.factors, factors);
       return others && others.length > 0 ? [{ size, height: productOf(others) }] : [];
@@ -125,7 +115,21 @@ export function linearValues(
       const width = productOfAll(factors.filter((_, other) => other !== at));
       return width ? [{ row, width, sizes: sizesOf(width) }] : [];
     });
-  return { linearsOf, rowsOf };
+  return {
+    rowsOf,
+    linearsOf: (value, holds) =>
+      linearsOf(value).filter(({ quantity }) => quantity.kind !== "product" || isWhole(quantity, holds)),
+  };
+}
+
+/** What `answer` says of an expression without its parentheses. */
+function remembered<Answer>(answer: (node: ts.Expression) => Answer): (value: ts.Expression) => Answer {
+  const known = new Map<ts.Expression, Answer>();
+  return (value) => {
+    const node = skipOuterExpressions(value);
+    if (!known.has(node)) known.set(node, answer(node));
+    return known.get(node)!;
+  };
 }
 
 /** `factors` but for `taken`, if it has all of those. */

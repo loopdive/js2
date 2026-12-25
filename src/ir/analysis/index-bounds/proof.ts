@@ -18,12 +18,12 @@ import { beforeAllocation, beforeGrowth, type Change, changedIn } from "./change
 import {
   type Claim,
   followsFrom,
+  holdsForSum,
   isAboutTheSame,
   isEvident,
   type Length,
   type Quantity,
   quantitiesOf,
-  slackBefore,
   ZERO,
 } from "./claims.js";
 import { followsFromCondition } from "./conditions.js";
@@ -186,6 +186,8 @@ function proofFor(
   const holdsAtStart = (fn: ts.FunctionDeclaration, claim: Claim): boolean => {
     const [parameter, ...others] = quantitiesOf(claim).filter((quantity) => quantity !== ZERO);
     if (parameter?.kind !== "variable" || others.length > 0 || parameter.declaration.parent !== fn) return false;
+    // The value another parameter has by default may change this one.
+    if (fn.parameters.some((each) => isChangedIn(each, claim))) return false;
     const passed = argumentsOf(parameter.declaration);
     const holdsFor = (argument: ts.Expression): boolean =>
       holdsForValue(operandOf(argument, argument.parent), parameter, claim);
@@ -297,10 +299,7 @@ function proofFor(
       case "unknown":
         return false;
       case "step":
-        return holdsAfterParts(node, {
-          ...claim,
-          slack: slackBefore(slack, least === changed ? change.by : -change.by),
-        });
+        return holdsForSum(claim, changed, change.by, (before) => holdsAfterParts(node, before));
       case "resizes":
         return holdsAfterParts(node, beforeGrowth(claim, changed, change));
       case "allocates":

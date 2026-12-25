@@ -22242,6 +22242,30 @@
       "nextBoundary": "What the index proof of `src/ir/analysis/index-bounds/` knows about number vectors (#9238); moves with `src/ir/dynamic/source-number-vectors.ts`."
     },
     {
+      "path": "src/ir/analysis/index-bounds/linear.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9337",
+      "nextBoundary": "The quantities an expression names, products of variables among them, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/definitions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9337",
+      "nextBoundary": "Names that stand for the expression they were declared with, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/tables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9337",
+      "nextBoundary": "Places in tables that lie in one plain array, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
       "path": "src/ir/analysis/index-bounds/values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

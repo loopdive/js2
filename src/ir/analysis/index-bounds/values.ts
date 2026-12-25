@@ -12,10 +12,11 @@ import { ts } from "../../../ts-api.js";
 import { numericLiteralValue } from "../i32-slots.js";
 import { isBitwiseOperator } from "../operand-admissibility.js";
 import type { IntegerRange } from "../integer-range.js";
-import { type Holds, type Linear, type Quantity, slackBefore, ZERO } from "./claims.js";
+import { type Holds, holdsForSum, isWhole, type Linear, type Quantity, slackBefore, ZERO } from "./claims.js";
 import { type LinearValues, operatorOf, withoutOffset } from "./linear.js";
+import { isNotNegative, isPlaceAtMost } from "./tables.js";
 
-/** Sums and differences of integers up to it are exact, and products are finite. */
+/** Sums and differences of integers up to it are exact. */
 const FAR = 2 ** 52;
 
 export interface ValueSources {
@@ -39,12 +40,24 @@ export interface ValueClaims {
 /** `length` is that of an array: no number of elements is great. */
 export function valueClaims(
   { quantityOf, rangeOf, mathMethodOf }: ValueSources,
-  { linearsOf, rowsOf }: LinearValues,
+  linears: LinearValues,
   length: Quantity,
 ): ValueClaims {
+  const { linearsOf } = linears;
   /** The value is NaN, or no further from zero than `FAR`. */
   const isNear = (value: ts.Expression, holds: Holds): boolean =>
     [ZERO, length].some((bound) => isAtMost(value, bound, FAR, holds)) && isAtLeast(value, ZERO, FAR, holds);
+
+  /** The value is NaN, or no further from zero than 2 to this power. */
+  const exponentOf = (value: ts.Expression, holds: Holds): number => {
+    const node = skipOuterExpressions(value);
+    const kind = ts.isBinaryExpression(node) ? operatorOf(node) : undefined;
+    const isSum = kind === ts.SyntaxKind.PlusToken || kind === ts.SyntaxKind.MinusToken;
+    if (!isSum && kind !== ts.SyntaxKind.AsteriskToken) return isNear(node, holds) ? 53 : Infinity;
+    const { left, right } = node as ts.BinaryExpression;
+    const exponents = [exponentOf(left, holds), exponentOf(right, holds)] as const;
+    return isSum ? Math.max(...exponents) + 1 : exponents[0] + exponents[1];
+  };
 
   /** What was claimed of the operands of `a - b` holds for the difference: neither has been rounded. */
   const isExactDifference = ({ left, right }: ts.BinaryExpression, holds: Holds): boolean =>
@@ -52,14 +65,18 @@ export function valueClaims(
 
   const isAtMost: ValueClaims["isAtMost"] = (value, greatest, slack, holds) => {
     const node = skipOuterExpressions(value);
-    const isKnown = linearsOf(node).some(({ quantity, offset }) =>
-      holds({ kind: "order", least: quantity, greatest, slack: slackBefore(slack, offset) }),
+    const isKnown = linearsOf(node, holds).some(({ quantity, offset }) =>
+      holdsForSum({ kind: "order", least: quantity, greatest, slack }, quantity, offset, holds),
     );
-    if (isKnown || isPlaceAtMost(node, greatest, slack, holds)) return true;
+    if (isKnown || isPlaceAtMost(linears, isAtMost, node, greatest, slack, holds)) return true;
     const range = rangeOf(node);
     if (range && holds({ kind: "order", least: ZERO, greatest, slack: slack - range.max })) return true;
     const shifted = withoutOffset(node);
-    if (shifted) return isAtMost(shifted.value, greatest, slackBefore(slack, shifted.offset), holds);
+    if (shifted)
+      return (
+        isAtMost(shifted.value, greatest, slackBefore(slack, shifted.offset), holds) &&
+        (isWhole(greatest, holds) || isInteger(shifted.value, holds))
+      );
     const isBelow = (part: ts.Expression, more = 0): boolean => isAtMost(part, greatest, slack + more, holds);
     const isPositive = (part: ts.Expression): boolean => isAtLeast(part, ZERO, 0, holds);
     if (ts.isConditionalExpression(node)) return isBelow(node.whenTrue) && isBelow(node.whenFalse);
@@ -90,7 +107,7 @@ export function valueClaims(
         // `a - b <= slack` is `a <= b + slack`.
         const isBelowRight = ({ quantity, offset }: Linear): boolean => isAtMost(left, quantity, slack + offset, holds);
         return (
-          (greatest === ZERO && isExactDifference(node, holds) && linearsOf(right).some(isBelowRight)) ||
+          (greatest === ZERO && isExactDifference(node, holds) && linearsOf(right, holds).some(isBelowRight)) ||
           (isPositive(right) && isBelow(left))
         );
       }
@@ -116,45 +133,22 @@ export function valueClaims(
     }
   };
 
-  const isNotNegative = ({ quantity, offset }: Linear, holds: Holds): boolean =>
-    holds({ kind: "order", least: ZERO, greatest: quantity, slack: offset }) ||
-    (quantity.kind === "product" && offset >= 0 && quantity.factors.every((factor) => isNotNegative(factor, holds)));
-
-  /**
-   * (#9337) `row * width + column + offset` is less than `width * height` if the row is less than the height, and the
-   * rest is less than the width.
-   */
-  const isPlaceAtMost = (value: ts.Expression, greatest: Quantity, slack: number, holds: Holds): boolean => {
-    const { terms, offset } = sumOf(value);
-    if (terms.length > 2) return false;
-    return terms.some((start, at) =>
-      rowsOf(start).some(({ row, width, sizes }) => {
-        const rest = width.offset - 1 - offset;
-        const column = terms[1 - at];
-        const isInTable = sizes.some(
-          ({ size, height }) =>
-            holds({ kind: "order", least: size, greatest, slack: slack + 1 }) &&
-            isAtMost(row, height.quantity, height.offset - 1, holds),
-        );
-        if (!isInTable || !isNotNegative(width, holds)) return false;
-        if (column) return isAtMost(column, width.quantity, rest, holds);
-        return holds({ kind: "order", least: ZERO, greatest: width.quantity, slack: rest });
-      }),
-    );
-  };
-
   const isAtLeast: ValueClaims["isAtLeast"] = (value, least, slack, holds) => {
     const node = skipOuterExpressions(value);
-    const isKnown = linearsOf(node).some(({ quantity, offset }) =>
+    const isKnown = linearsOf(node, holds).some(({ quantity, offset }) =>
       least === ZERO
         ? isNotNegative({ quantity, offset: slackBefore(slack, -offset) }, holds)
-        : holds({ kind: "order", least, greatest: quantity, slack: slackBefore(slack, -offset) }),
+        : holdsForSum({ kind: "order", least, greatest: quantity, slack }, quantity, offset, holds),
     );
     if (isKnown) return true;
     const range = rangeOf(node);
     if (range && holds({ kind: "order", least, greatest: ZERO, slack: slack + range.min })) return true;
     const shifted = withoutOffset(node);
-    if (shifted) return isAtLeast(shifted.value, least, slackBefore(slack, -shifted.offset), holds);
+    if (shifted)
+      return (
+        isAtLeast(shifted.value, least, slackBefore(slack, -shifted.offset), holds) &&
+        (isWhole(least, holds) || isInteger(shifted.value, holds))
+      );
     const isAbove = (part: ts.Expression): boolean => isAtLeast(part, least, slack, holds);
     const isPositive = (part: ts.Expression): boolean => isAtLeast(part, ZERO, 0, holds);
     const isAnyPositive = least === ZERO && slack >= 0;
@@ -191,7 +185,7 @@ export function valueClaims(
         return (
           least === ZERO &&
           isExactDifference(node, holds) &&
-          linearsOf(left).some(({ quantity, offset }) => isAtMost(right, quantity, offset + slack, holds))
+          linearsOf(left, holds).some(({ quantity, offset }) => isAtMost(right, quantity, offset + slack, holds))
         );
       }
       case ts.SyntaxKind.AsteriskToken:
@@ -231,13 +225,8 @@ export function valueClaims(
     switch (operatorOf(node)) {
       case ts.SyntaxKind.PlusToken:
       case ts.SyntaxKind.MinusToken:
-        if (!isWhole(left) || !isWhole(right)) return false;
-        return (
-          [left, right].some((part) => numericLiteralValue(part) !== undefined) ||
-          (isNear(left, holds) && isNear(right, holds))
-        );
       case ts.SyntaxKind.AsteriskToken:
-        return isWhole(left) && isWhole(right) && isNear(left, holds) && isNear(right, holds);
+        return isWhole(left) && isWhole(right) && (withoutOffset(node) !== undefined || exponentOf(node, holds) < 1024);
       case ts.SyntaxKind.PercentToken:
         return isWhole(left) && isWhole(right) && isAtLeast(right, ZERO, -1, holds);
       default:
@@ -246,19 +235,6 @@ export function valueClaims(
   };
 
   return { isAtMost, isAtLeast, isInteger };
-}
-
-/** The terms of a sum, without the integer literals among them, which `offset` adds up. */
-function sumOf(value: ts.Expression): { readonly terms: readonly ts.Expression[]; readonly offset: number } {
-  const node = skipOuterExpressions(value);
-  const shifted = withoutOffset(node);
-  if (shifted) {
-    const { terms, offset } = sumOf(shifted.value);
-    return { terms, offset: offset + shifted.offset };
-  }
-  if (!ts.isBinaryExpression(node) || operatorOf(node) !== ts.SyntaxKind.PlusToken) return { terms: [node], offset: 0 };
-  const [left, right] = [sumOf(node.left), sumOf(node.right)];
-  return { terms: [...left.terms, ...right.terms], offset: left.offset + right.offset };
 }
 
 /** `x / k`, `x >> k` or `x | 0`: the value is no greater than an `x` that is not negative. */

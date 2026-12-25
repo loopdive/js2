@@ -65,8 +65,24 @@ export const isAboutTheSame = (claim: Claim, other: Claim): boolean =>
 export const followsFrom = (claim: Claim, other: Claim): boolean =>
   claim.kind === "integer" || claim.slack >= (other as OrderClaim).slack;
 
+/** Factors that are integers make a product that is one. */
+export const isWhole = (quantity: Quantity, holds: Holds): boolean =>
+  quantity.kind === "product"
+    ? quantity.factors.every((factor) => isWhole(factor.quantity, holds))
+    : quantity.kind !== "variable" || holds({ kind: "integer", variable: quantity });
+
 /** The slack of a claim about `v` that makes the claim with `slack` hold for `v + by`, which may have been rounded. */
 export const slackBefore = (slack: number, by: number): number => (by === 0 ? slack : Math.floor(slack) - by);
+
+/**
+ * `claim` holds for the sum of `shifted`, one of its two quantities, and `by`. Rounding moves a sum past a fraction, but
+ * not past an integer, and sums of integers are exact.
+ */
+export function holdsForSum(claim: OrderClaim, shifted: Quantity, by: number, holds: Holds): boolean {
+  const { least, greatest, slack } = claim;
+  if (!holds({ ...claim, slack: slackBefore(slack, shifted === least ? by : -by) })) return false;
+  return by === 0 || isWhole(shifted === least ? greatest : least, holds) || isWhole(shifted, holds);
+}
 
 /** No number vector gets as long: its elements take 8 bytes each, and a memory has at most 2^32. */
 export const GREATEST_LENGTH = 2 ** 29;
