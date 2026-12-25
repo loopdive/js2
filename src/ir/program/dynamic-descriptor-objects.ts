@@ -1,11 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Own properties as descriptor objects (FromPropertyDescriptor, §6.2.6.4) and what an algorithm asks of their fields. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { PROPERTY_DESCRIPTOR_FIELDS } from "../../shared/contracts/descriptor-word.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, type Arm } from "./dynamic-value-chains.js";
+import { createDataProperty } from "./dynamic-array-like.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
+import { statementIf } from "./dynamic-value-types.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { byProxy } from "./proxy-dispatch.js";
 
 /** `then` with the own property `key` of the object `target`: its descriptor object, or `undefined`. */
 export const ownDescriptor =
@@ -16,6 +20,47 @@ export const ownDescriptor =
     if (b.kinds.kindsOf(target).includes("proxy")) return read(result);
     return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
+
+/** `result`, a new object that holds the fields the proxy `attributes` answers by its `has` and `get` traps. */
+function proxyAttributes(b: ObjectStaticBuilders, attributes: IrValueId, result: IrValueId): IrInstr[] {
+  const readField = (name: string): IrInstr[] => {
+    const [has, value] = [b.fresh(), b.fresh()];
+    const { key, instrs } = namedKey(b, name);
+    return [
+      ...instrs,
+      objectOperation(b, "has", [attributes, key], has),
+      statementIf(has, [
+        objectOperation(b, "get", [attributes, key, attributes], value),
+        ...createDataProperty(b, result, key, value),
+      ]),
+    ];
+  };
+  return [realmCall("js.object.create-null", [], result), ...PROPERTY_DESCRIPTOR_FIELDS.flatMap(readField)];
+}
+
+/**
+ * (#9343) `attributes` as a value whose descriptor fields the realm reads: a proxy's are read by its traps into an
+ * ordinary object.
+ */
+export function ordinaryAttributes(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  attributes: IrValueId,
+): { readonly instrs: IrInstr[]; readonly value: IrValueId } {
+  const kinds = b.kinds.kindsOf(attributes);
+  if (!kinds.includes("proxy")) return { instrs: [], value: attributes };
+  const value = b.fresh();
+  b.kinds.learn(value, ["object", ...kinds.filter((kind) => kind !== "proxy" && kind !== "object")]);
+  const read = byProxy(
+    b,
+    instr,
+    attributes,
+    (proxy) => (r) => proxyAttributes(b, proxy, r),
+    (object) => (r) => [carried(object, r)],
+    CARRIER,
+  );
+  return { instrs: read(value), value };
+}
 
 /** ToPropertyDescriptor (§6.2.6.5) of `attributes`: a new object without a prototype that holds the fields they have. */
 export function toPropertyDescriptor(b: ObjectStaticBuilders, attributes: IrValueId, fields: IrValueId): IrInstr[] {
