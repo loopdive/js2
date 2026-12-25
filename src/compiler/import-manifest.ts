@@ -7,6 +7,15 @@ import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
 
+/** The imports that one name says everything about: the clocks, the timer and the page. */
+const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
+  ["Date_new", { type: "date_new" }],
+  ["__date_now", { type: "date_now" }],
+  [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
+  [EMBEDDER_WAKE.name, { type: "wake_after" }],
+  [EMBEDDER_PAGE.name, { type: "page_exchange" }],
+]);
+
 function classifyImport(name: string, mod: WasmModule): ImportIntent {
   // String literals
   const strValue = mod.stringLiteralValues.get(name);
@@ -40,12 +49,9 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name === "number_toPrecision") return { type: "builtin", name };
   if (name === "number_toExponential") return { type: "builtin", name };
 
-  // Date
-  if (name === "Date_new") return { type: "date_new" };
-  if (name === "__date_now") return { type: "date_now" };
-  if (name === EMBEDDER_MONOTONIC_CLOCK.name) return { type: "monotonic_now" };
-  if (name === EMBEDDER_WAKE.name) return { type: "wake_after" };
-  if (name === EMBEDDER_PAGE.name) return { type: "page_exchange" };
+  // Date, clock, timers and the page
+  const service = HOST_SERVICES.get(name);
+  if (service) return service;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 
   // Extern classes — check mod.externClasses

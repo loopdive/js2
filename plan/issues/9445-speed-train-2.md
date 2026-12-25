@@ -15,9 +15,6 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9423]
 related: [9110, 9133, 9150, 9165, 9173, 9178, 9205, 9224, 9277, 9305, 9309, 9320, 9373, 9383]
-# 2026-12-25: two lines of the second collective train (#9489), which this train contains.
-func-budget-allow:
-  - src/compiler/import-manifest.ts::classifyImport
 ---
 
 # #9445: speed trains 2 and 3
