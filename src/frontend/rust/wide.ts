@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Integers of 128 bits, each of which is two i64. */
+import type { Value } from "./places.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { Numbers } from "./numbers.js";
 
 export type Wide = readonly [low: IrValueId, high: IrValueId];
+
+export const wideOf = ([low, high]: Value): Wide => [low!, high!];
 
 const I64 = "i64";
 

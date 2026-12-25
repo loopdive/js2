@@ -2,13 +2,13 @@
 /** The binary and unary operators of the MIR. */
 import type { IrUnop, IrValueId } from "../../ir/core/nodes.js";
 import { type FunctionBody, integerOf } from "./function-body.js";
-import { calculated, isComparison, isShift, ordering, overflowing } from "./integers.js";
+import { calculated, instructionOf, isComparison, isShift, ordering, overflowing } from "./integers.js";
 import type { Rvalue, RustType } from "./mir.js";
-import { bitsOf, carrierOf, type Integer, isFloat, type Numbers } from "./numbers.js";
+import { isFloat } from "../machine-code.js";
+import { bitsOf, carrierOf, type Integer, type Numbers } from "./numbers.js";
 import type { Value } from "./places.js";
-import { calculatedWide, comparedWide, overflowingWide, type Wide } from "./wide.js";
+import { calculatedWide, comparedWide, overflowingWide, type Wide, wideOf } from "./wide.js";
 
-const FLOAT_OPERATORS: Readonly<Record<string, string>> = { Add: "add", Sub: "sub", Mul: "mul", Div: "div" };
 /** The operators that say what they do when the result does not fit, or that it always does. */
 const VARIANT = /(?:Unchecked|WithOverflow)$/;
 
@@ -25,13 +25,12 @@ export function binaryValue(fn: FunctionBody, { binary, left, right, stride }: B
   const operator = binary.replace(VARIANT, "");
   const count = () => shiftCount(numbers, type, fn.typeOf(right), b[0]!);
   if (isWide(type)) {
-    const operand = isShift(operator) ? ([count(), count()] as const) : (b as unknown as Wide);
-    return wideValue(fn, binary, operator, type, a as unknown as Wide, operand);
+    const operand = isShift(operator) ? ([count(), count()] as const) : wideOf(b);
+    return wideValue(fn, binary, operator, type, wideOf(a), operand);
   }
   if (isWidePointer(type)) return [comparedPointers(numbers, operator, a, b)];
   const kind = type.pieces![0]![1];
-  if (isFloat(kind))
-    return [numbers.binary(FLOAT_OPERATORS[operator] ?? operator.toLowerCase(), carrierOf(kind), a[0]!, b[0]!)];
+  if (isFloat(kind)) return [numbers.binary(instructionOf(operator), carrierOf(kind), a[0]!, b[0]!)];
   const integer = integerOf(type)!;
   const compared = (name: string) => calculated(numbers, name, integer, a[0]!, b[0]!);
   if (operator === "Cmp") return [ordering(numbers, compared("Gt"), compared("Lt"))];
@@ -77,7 +76,7 @@ export function unaryValue(fn: FunctionBody, { unary, operand }: Unary): Value {
   if (unary === "PtrMetadata") return value.slice(1);
   const { numbers } = fn;
   if (isWide(type)) {
-    const wide = value as unknown as Wide;
+    const wide = wideOf(value);
     const [low, high] = unary === "Neg" ? [0, 0] : [-1, -1];
     const constant: Wide = [numbers.constant("i64", low), numbers.constant("i64", high)];
     return calculatedWide(numbers, unary === "Neg" ? "Sub" : "BitXor", false, constant, wide)!;

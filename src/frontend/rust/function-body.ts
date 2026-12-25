@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the statements of a function are translated with, and the values of their operands. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { irTypeOf } from "../addressed-module.js";
 import { refuse } from "./diagnostics.js";
 import type { Frame } from "./frame.js";
 import { type Body, type Operand, placeOf, type RustFunction, type RustType, type TypeIndex } from "./mir.js";
@@ -116,5 +115,3 @@ export class FunctionBody {
     builder.emitWhileLoop({ cond, condValue, body, loopLabel: builder.freshLoopLabel() });
   }
 }
-
-export const I32 = irTypeOf("i32");

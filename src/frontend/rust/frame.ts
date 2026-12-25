@@ -1,16 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Which local variables of a function lie in memory, and where in its frame; the others are slots of the IR function. */
-import type { Body, LocalIndex, Operand, Piece, Place, RustType, TypeIndex } from "./mir.js";
+import { STACK_ALIGNMENT } from "../addressed-module.js";
+import { alignedTo } from "../machine-code.js";
+import {
+  type Body,
+  type LocalIndex,
+  type Operand,
+  type Piece,
+  type Place,
+  type RustType,
+  type TypeIndex,
+  WORD,
+} from "./mir.js";
 import { bitsOf, carrierOf } from "./numbers.js";
 import { isInMemory, returnsInMemory } from "./signature.js";
 import { visitUses } from "./uses.js";
 
-export const STACK_ALIGNMENT = 16;
-/** Of the kinds of pointers and lengths. */
-const WORD = 4;
-
 export interface Frame {
   readonly size: number;
+  /** At least that of the stack pointer. */
+  readonly alignment: number;
   /** The locals that are not slots. One that is passed as an address has no offset. */
   readonly inMemory: ReadonlySet<LocalIndex>;
   readonly offsets: ReadonlyMap<LocalIndex, number>;
@@ -83,17 +92,18 @@ export function frameOf(
   const offsets = new Map<LocalIndex, number>();
   for (const local of inMemory) if (!passedAsAddress(local)) offsets.set(local, areas.add(typeOfLocal(local)));
   const scratchOffset = areas.add({ size: scratch, align: 8 });
-  return { size: aligned(areas.size, STACK_ALIGNMENT), inMemory, offsets, copies, scratch: scratchOffset };
+  const { alignment } = areas;
+  return { size: alignedTo(alignment, areas.size), alignment, inMemory, offsets, copies, scratch: scratchOffset };
 }
-
-export const aligned = (offset: number, to: number): number => Math.ceil(offset / to) * to;
 
 class Areas {
   size = 0;
+  alignment = STACK_ALIGNMENT;
 
   add({ size, align }: Pick<RustType, "size" | "align">): number {
-    const offset = aligned(this.size, align);
+    const offset = alignedTo(align, this.size);
     this.size = offset + size;
+    this.alignment = Math.max(this.alignment, align);
     return offset;
   }
 }

@@ -59,9 +59,10 @@ function pointerTargets(body: Body, types: readonly RustType[]): Map<LocalIndex,
       const { local, path, type } = value.addressOf;
       if (types[type]!.tail) return undefined;
       const [first, ...rest] = path;
-      const start = first === "*" ? targetOf(local) : { local, path: first === undefined ? [] : [first] };
-      return start && rest.every((step) => typeof step === "number")
-        ? { local: start.local, path: joined(start.path, rest) }
+      const [start, behind] = first === "*" ? [targetOf(local), rest] : [{ local, path: [] }, path];
+      // An index can have changed when the function gets to the use of the pointer.
+      return start && behind.every((step) => typeof step === "number")
+        ? { local: start.local, path: joined(start.path, behind) }
         : undefined;
     }
     const from = "use" in value ? value.use : "transmute" in value ? value.transmute : undefined;

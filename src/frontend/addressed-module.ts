@@ -8,14 +8,16 @@ import { AllocSiteRegistry } from "../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../ir/builder.js";
 import { irUnitFuncRef } from "../ir/core/callable-bindings.js";
 import type { NumberKind } from "../ir/core/machine-operators.js";
-import { irVal } from "../ir/core/types.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/core/value-references.js";
 import { createIrSourceId } from "../shared/contracts/identity-values.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import { I32, irTypeOf } from "./machine-code.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "./program-input.js";
 
 /** The stack lies below the data and grows down, so that one that is too deep leaves the memory. */
 export const STACK_SIZE = 1 << 20;
+/** The stack pointer is a multiple of it. */
+export const STACK_ALIGNMENT = 16;
 
 export interface DataSegment {
   readonly offset: number;
@@ -43,8 +45,6 @@ interface NewFunction {
 /** Its code is there once the module is translated. */
 type PlacedFunction = Omit<ProgramFunction, "code"> & { code?: ProgramFunction["code"] };
 
-export const irTypeOf = (kind: NumberKind) => irVal({ kind });
-const I32 = irTypeOf("i32");
 const START = "<start>";
 
 export abstract class AddressedModule {

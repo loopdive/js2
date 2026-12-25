@@ -294,3 +294,31 @@ pub fn js2_multiply_i128(left: i128, right: i128) -> (i128, bool) {
     let product = if is_negative { size.wrapping_neg() } else { size };
     (product as i128, overflows || size > largest)
 }
+
+#[unsafe(no_mangle)]
+pub unsafe fn js2_same_bytes(left: *const u8, right: *const u8, size: usize) -> bool {
+    unsafe { memcmp(left.cast(), right.cast(), size) == 0 }
+}
+
+/// As compiler-rt calculates it: its order of the products decides about the last bit.
+macro_rules! power {
+    ($name:ident, $float:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name(mut base: $float, exponent: i32) -> $float {
+            let mut left = exponent.unsigned_abs();
+            let mut result = 1.0;
+            loop {
+                if left & 1 != 0 {
+                    result *= base;
+                }
+                left /= 2;
+                if left == 0 {
+                    return if exponent < 0 { 1.0 / result } else { result };
+                }
+                base *= base;
+            }
+        }
+    };
+}
+power!(powi, f64);
+power!(powif, f32);

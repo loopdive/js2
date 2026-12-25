@@ -1,20 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The functions that rustc leaves to the back end: https://doc.rust-lang.org/std/intrinsics/. */
 import type { IrUnop, IrValueId } from "../../ir/core/nodes.js";
+import { castValue } from "./assign.js";
 import { countOfBits, countOfZeros, reversed } from "./bits.js";
-import { callAddress, lowerCall, NOTHING } from "./calls.js";
+import { callAddress, lowerCall } from "./calls.js";
 import { type FunctionBody, integerOf } from "./function-body.js";
 import { calculated, saturating } from "./integers.js";
-import type { Intrinsic, RustType } from "./mir.js";
+import { type Intrinsic, type RustType, TABLE } from "./mir.js";
 import { carrierOf, type Integer, type Numbers } from "./numbers.js";
 import type { Value } from "./places.js";
-import { calculatedWide, highProduct, saturatingWide, type Wide } from "./wide.js";
+import { NOTHING } from "./signature.js";
+import { calculatedWide, highProduct, saturatingWide, type Wide, wideOf } from "./wide.js";
 
 interface Operands {
   readonly fn: FunctionBody;
   readonly numbers: Numbers;
-  /** The type that the intrinsic is for, and its first one. */
+  /** The type that the intrinsic is for, and that of its result where it is another one. */
   readonly type: RustType;
+  readonly second: RustType | undefined;
   readonly args: readonly Value[];
 }
 /** Undefined: the function that rustc has for it does it. */
@@ -52,6 +55,11 @@ const keeps = (comparison: string, signed: boolean) =>
     numbers.select(calculated(numbers, comparison, { kind, signed }, old, given), old, given, carrierOf(kind)),
   );
 
+const inverseOfBoth = updated((numbers, type, old, given) => {
+  const both = calculated(numbers, "BitAnd", type, old, given);
+  return calculated(numbers, "BitXor", type, both, numbers.constant(type.kind, -1));
+});
+
 const exchanged: Write = ({ fn, numbers, type, args }) => {
   const [address, expected, wanted] = args;
   const place = at(type, address![0]!);
@@ -66,13 +74,13 @@ const saturates =
   (operator: "Add" | "Sub"): Write =>
   ({ numbers, type, args: [left, right] }) =>
     left!.length > 1
-      ? saturatingWide(numbers, operator, type.signed === true, left as unknown as Wide, right as unknown as Wide)
+      ? saturatingWide(numbers, operator, type.signed === true, wideOf(left!), wideOf(right!))
       : [saturating(numbers, operator, integerOf(type)!, left![0]!, right![0]!)];
 const integer =
   (operator: string): Write =>
   ({ numbers, type, args: [left, right] }) =>
     left!.length > 1
-      ? calculatedWide(numbers, operator, type.signed === true, left as unknown as Wide, right as unknown as Wide)
+      ? calculatedWide(numbers, operator, type.signed === true, wideOf(left!), wideOf(right!))
       : [calculated(numbers, operator, integerOf(type)!, left![0]!, right![0]!)];
 
 const smallerOr =
@@ -138,13 +146,9 @@ const fill: Write = ({ numbers, type: { size }, args: [to, byte, count] }) => {
   return [];
 };
 
-/** The second and third word of the table of a `dyn` value. */
-const SIZE = 4;
-const ALIGNMENT = 8;
-
 const alignmentOf: Write = ({ numbers, type: { align, tail }, args }) => {
   if (!tail || tail.element !== undefined) return [numbers.word(align)];
-  const own = numbers.builder.emitMemoryLoad("int32", args[0]![1]!, ALIGNMENT);
+  const own = numbers.builder.emitMemoryLoad("int32", args[0]![1]!, TABLE.alignment);
   if (align === 1) return [own];
   const least = numbers.word(align);
   return [numbers.select(numbers.binary("gt_u", "i32", own, least), own, least, "i32")];
@@ -160,9 +164,9 @@ const sizeOf: Write = (operands) => {
     const end = numbers.moved(numbers.scaled(metadata, element), offset);
     return [element % align === 0 && offset % align === 0 ? end : numbers.roundedUp(end, numbers.word(align))];
   }
-  const own = numbers.builder.emitMemoryLoad("int32", metadata, SIZE);
-  if (offset === 0) return [own];
-  const alignment = numbers.builder.emitMemoryLoad("int32", metadata, ALIGNMENT);
+  const own = numbers.builder.emitMemoryLoad("int32", metadata, TABLE.size);
+  if (offset === 0 && align === 1) return [own];
+  const alignment = numbers.builder.emitMemoryLoad("int32", metadata, TABLE.alignment);
   const start = numbers.roundedUp(numbers.word(offset), alignment);
   return [numbers.roundedUp(numbers.add(start, own), alignmentOf(operands)![0]!)];
 };
@@ -192,6 +196,7 @@ const INTRINSICS: ReadonlyMap<string, Write> = new Map<string, Write>([
   ["atomic_and", calculates("BitAnd")],
   ["atomic_or", calculates("BitOr")],
   ["atomic_xor", calculates("BitXor")],
+  ["atomic_nand", inverseOfBoth],
   ["atomic_max", keeps("Gt", true)],
   ["atomic_min", keeps("Lt", true)],
   ["atomic_umax", keeps("Gt", false)],
@@ -209,6 +214,7 @@ const INTRINSICS: ReadonlyMap<string, Write> = new Map<string, Write>([
   ["select_unpredictable", selected],
   ["is_val_statically_known", ({ numbers }) => [numbers.word(0)]],
   ["carrying_mul_add", productAndSum],
+  ["float_to_int_unchecked", ({ fn, type, second, args }) => castValue(fn, args[0]!, type, second!)],
   ["ptr_offset_from", distance("Div", true)],
   ["ptr_offset_from_unsigned", distance("Div", false)],
   ["arith_offset", moved],
@@ -220,8 +226,8 @@ const INTRINSICS: ReadonlyMap<string, Write> = new Map<string, Write>([
   ["volatile_set_memory", fill],
   ["size_of_val", sizeOf],
   ["align_of_val", alignmentOf],
-  ["vtable_size", ({ numbers, args }) => [numbers.builder.emitMemoryLoad("int32", args[0]![0]!, SIZE)]],
-  ["vtable_align", ({ numbers, args }) => [numbers.builder.emitMemoryLoad("int32", args[0]![0]!, ALIGNMENT)]],
+  ["vtable_size", ({ numbers, args }) => [numbers.builder.emitMemoryLoad("int32", args[0]![0]!, TABLE.size)]],
+  ["vtable_align", ({ numbers, args }) => [numbers.builder.emitMemoryLoad("int32", args[0]![0]!, TABLE.alignment)]],
   ["catch_unwind", run],
   ["ctpop", ({ numbers, type, args }) => [countOfBits(numbers, type, args[0]!)]],
   ...["ctlz", "ctlz_nonzero"].map((name): [string, Write] => [
@@ -269,8 +275,8 @@ export function lowerIntrinsic(fn: FunctionBody, intrinsic: Intrinsic): void {
     return;
   }
   const write = INTRINSICS.get(name);
-  const type = types.length ? fn.type(types[0]!) : undefined;
-  const value = write?.({ fn, numbers, type: type!, args: args() });
+  const [type, second] = types.map((index) => fn.type(index));
+  const value = write?.({ fn, numbers, type: type!, second, args: args() });
   if (value) {
     set(value);
     return;

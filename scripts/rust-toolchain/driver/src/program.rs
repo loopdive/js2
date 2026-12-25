@@ -8,7 +8,7 @@ use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::middle::exported_symbols::ExportedSymbol;
 use rustc_middle::ty::layout::{HasTyCtxt, HasTypingEnv, LayoutError, LayoutOfHelpers};
 use rustc_middle::ty::{self, Instance, InstanceKind, Ty, TyCtxt, TypingEnv, Unnormalized};
-use rustc_span::def_id::{DefId, LOCAL_CRATE};
+use rustc_span::def_id::DefId;
 use rustc_span::{DUMMY_SP, Span};
 use serde_json::{Value, json};
 
@@ -151,7 +151,6 @@ impl<'tcx> Program<'tcx> {
             row["extern"] = json!({ "name": name });
         } else {
             row["body"] = self.body(instance);
-            row["local"] = json!(instance.def_id().krate == LOCAL_CRATE);
         }
         row
     }

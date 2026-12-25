@@ -1,16 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The calls of the MIR: of a known function, through a pointer, and through the table of a `dyn` value. */
-import { irTypeOf, type Signature } from "../addressed-module.js";
+import type { Signature } from "../addressed-module.js";
+import { irTypeOf } from "../machine-code.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { copyBytes } from "./bytes.js";
 import type { FunctionBody } from "./function-body.js";
-import type { Assertion, Call, Operand, Place, RustType, Rvalue } from "./mir.js";
+import { type Assertion, type Call, type Operand, type Place, type RustType, WORD } from "./mir.js";
 import type { Location, Value } from "./places.js";
-import { returnsInMemory, signatureOf } from "./signature.js";
-
-export const NOTHING: RustType = { name: "()", size: 0, align: 1, pieces: [] };
-const SLOT_SIZE = 4;
+import { NOTHING, returnsInMemory, signatureOf } from "./signature.js";
 
 export function lowerCall(fn: FunctionBody, call: Call): void {
   const { module } = fn;
@@ -29,7 +27,7 @@ export function lowerCall(fn: FunctionBody, call: Call): void {
   }
   // The function takes the value behind the pointer, and does not need the table.
   const [[data, table], ...others] = passed as [Value, ...Value[]];
-  const callee = fn.numbers.builder.emitMemoryLoad("int32", table!, call.callVirtual * SLOT_SIZE);
+  const callee = fn.numbers.builder.emitMemoryLoad("int32", table!, call.callVirtual * WORD);
   const signature = signatureOf([{ ...NOTHING, pieces: [[0, "i32"]] }, ...types.slice(1)], result);
   callAddress(fn, callee, signature, [data!, ...others.flat()], result, to);
 }
@@ -92,7 +90,7 @@ export function lowerAssertion(fn: FunctionBody, { assert, expected, panic }: As
 }
 
 /** The first word of the table is the function that drops the value, or zero for one that needs none. */
-export function lowerDropDyn(fn: FunctionBody, { addressOf }: { readonly addressOf: Place } & Rvalue): void {
+export function lowerDropDyn(fn: FunctionBody, { addressOf }: { readonly addressOf: Place }): void {
   const { numbers, places } = fn;
   const [data, table] = places.pointerTo(places.find(addressOf));
   const drop = numbers.builder.emitMemoryLoad("int32", table!, 0);

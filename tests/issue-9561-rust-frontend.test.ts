@@ -24,6 +24,8 @@ interface Shapes {
   queens(size: number): number;
   machine(seed: bigint): bigint;
   element(index: number): number;
+  polls(rounds: number): number;
+  misplaced(depth: number): number;
 }
 
 async function instantiate(program: RustProgram): Promise<Shapes> {
@@ -40,6 +42,12 @@ describe("#9561 a stored program", () => {
     expect(queens(8)).toBe(92);
     expect(machine(123456789n)).toBe(45724736250571563n);
     expect(element(2)).toBe(4);
+  });
+
+  it("goes on with a function that waited, and aligns its variables", async () => {
+    const { polls, misplaced } = await instantiate(stored());
+    expect(polls(5)).toBe(7010);
+    expect(misplaced(6)).toBe(0);
   });
 
   it("stops at an index outside of the list", async () => {
@@ -60,7 +68,7 @@ describe("#9561 a stored program", () => {
 const toolchain = process.env.JS2_RUST_TOOLCHAIN ?? join(ROOT, "node_modules/.cache/js2-rust");
 
 describe.skipIf(!existsSync(join(toolchain, "js2-rust-mir")))("#9561 programs with the standard library", () => {
-  it.each(["language", "numbers"])("%s.rs prints what rustc's program prints", (name) => {
+  it.each(["language", "numbers", "corners"])("%s.rs prints what rustc's program prints", (name) => {
     const source = join(FIXTURES, `${name}.rs`);
     const { status, stdout } = spawnSync("node", ["--import", "tsx", "scripts/run-rust.mts", source], {
       cwd: ROOT,

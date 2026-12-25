@@ -126,6 +126,10 @@ impl<'tcx> Function<'_, 'tcx> {
                 }
             } else if let Some(function) = self.program.library_function(library_name(intrinsic.name.as_str())) {
                 row["body"] = json!(function);
+                if intrinsic.name.as_str() == "raw_eq" {
+                    let size = self.known_type_question("size_of", instance).unwrap();
+                    row["arguments"].as_array_mut().unwrap().push(size);
+                }
             }
             code.push(row);
             return;
@@ -187,6 +191,7 @@ impl<'tcx> Function<'_, 'tcx> {
 fn library_name(intrinsic: &str) -> &str {
     match intrinsic {
         "compare_bytes" => "memcmp",
+        "raw_eq" => "js2_same_bytes",
         _ => intrinsic.strip_suffix("f64").or_else(|| intrinsic.strip_suffix("32")).unwrap_or(intrinsic),
     }
 }

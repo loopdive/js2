@@ -4,24 +4,8 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { bitsOf, carrierOf, type Integer, type Numbers } from "./numbers.js";
 import { highProduct } from "./wide.js";
 
-const CALCULATIONS: Readonly<Record<string, readonly [signed: string, unsigned: string]>> = {
-  Add: ["add", "add"],
-  Sub: ["sub", "sub"],
-  Mul: ["mul", "mul"],
-  Div: ["div_s", "div_u"],
-  Rem: ["rem_s", "rem_u"],
-  BitAnd: ["and", "and"],
-  BitOr: ["or", "or"],
-  BitXor: ["xor", "xor"],
-  Shl: ["shl", "shl"],
-  Shr: ["shr_s", "shr_u"],
-  Eq: ["eq", "eq"],
-  Ne: ["ne", "ne"],
-  Lt: ["lt_s", "lt_u"],
-  Le: ["le_s", "le_u"],
-  Gt: ["gt_s", "gt_u"],
-  Ge: ["ge_s", "ge_u"],
-};
+/** The name of the Wasm instruction for an operator of the MIR. */
+export const instructionOf = (operator: string): string => operator.replace("Bit", "").toLowerCase();
 
 export const isComparison = (operator: string): boolean => /^(?:Eq|Ne|Lt|Le|Gt|Ge)$/.test(operator);
 export const isShift = (operator: string): boolean => /^Sh[lr]$/.test(operator);
@@ -34,9 +18,7 @@ export function calculated(
   left: IrValueId,
   right: IrValueId,
 ): IrValueId {
-  const names = CALCULATIONS[operator];
-  if (!names) throw new Error(`rust: no integer operator ${operator}`);
-  const result = numbers.binary(names[type.signed ? 0 : 1], carrierOf(type.kind), left, right);
+  const result = numbers.calculate(instructionOf(operator), carrierOf(type.kind), !type.signed, left, right);
   // The other operators keep a narrow number within its bits.
   return /^(?:Add|Sub|Mul|Div|Shl)$/.test(operator) ? numbers.narrowed(type.kind, result) : result;
 }
@@ -53,7 +35,7 @@ export function overflowing(
   const result = calculated(numbers, operator, type, left, right);
   const carrier = carrierOf(kind) as "i32" | "i64";
   if (bitsOf(kind) < 32) {
-    const exact = numbers.binary(CALCULATIONS[operator]![0], "i32", left, right);
+    const exact = numbers.binary(instructionOf(operator), "i32", left, right);
     return [result, numbers.binary("ne", "i32", exact, result)];
   }
   if (operator === "Mul") return [result, productOverflows(numbers, type, left, right, result)];

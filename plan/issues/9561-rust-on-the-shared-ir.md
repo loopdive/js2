@@ -46,7 +46,9 @@ closures need no new instruction either.
 5. Code quality: one concern per module, tables instead of repeated branches, no function near the size budget.
 
 The stack, the host's functions and the translation on demand are the same for C and Rust. They move from
-`src/frontend/c/module.ts` to `src/frontend/addressed-module.ts`, which both use.
+`src/frontend/c/module.ts` to `src/frontend/addressed-module.ts`, and the arithmetic of numbers with a width from
+`src/frontend/c/code.ts` to `src/frontend/machine-code.ts`. Both use them. `src/frontend/flow.ts` turns blocks and jumps
+into nested code and knows nothing of MIR.
 
 ## Result
 
@@ -56,20 +58,25 @@ Measured on 2026-12-25 with rustc 1.100.1 and Node 22 on a shared 4-core machine
 - The six programs of the comparison with V8 run unchanged and give the same checksums.
 - `tests/fixtures/rust/language.rs` (traits, `dyn`, closures, `Rc`, `HashMap`, `BTreeMap`, sorting, `Drop`) and
   `numbers.rs` (every width up to 128 bits, floating point as text and back) print the same.
+- `corners.rs` (functions only a back end has, alignment, `async`) prints the same.
 - A panic, the exit code, standard input, the clock and the environment behave the same. Files and threads are refused.
 
-Best of 30 runs in milliseconds, the better of two passes:
+Best of 30 runs in milliseconds, both modules in one pass:
 
-| Program     | rustc's Wasm | ours |
-| ----------- | ------------ | ---- |
-| matrices    | 3.0          | 5.2  |
-| sieve       | 2.7          | 4.0  |
-| integers    | 0.40         | 0.50 |
-| raytracer   | 0.12         | 0.35 |
-| parser      | 0.50         | 0.82 |
-| interpreter | 3.9          | 9.6  |
+| Program     | rustc's Wasm | ours | factor |
+| ----------- | ------------ | ---- | ------ |
+| matrices    | 3.07         | 4.90 | 1.6    |
+| sieve       | 2.73         | 3.83 | 1.4    |
+| integers    | 0.40         | 0.40 | 1.0    |
+| raytracer   | 0.12         | 0.28 | 2.3    |
+| parser      | 0.65         | 0.84 | 1.3    |
+| interpreter | 3.76         | 9.86 | 2.6    |
 
 The module of these programs has 358 KB, rustc's 142 KB. Compiling them takes 4 to 7 s.
 
 What is left of the distance: the hash functions of `HashMap` are not copied into their callers, results of several
 numbers go through memory, and `pow` is that of the library.
+
+A review by an agent with fresh context found two wrong results (alignment above 16 bytes, `size_of_val` of a struct
+that ends in a `dyn` value), two crashes (`async`, functions with more than 1,500 blocks in a row), missing functions of
+the compiler and arithmetic copied from C. All are fixed; `corners.rs` and `shapes.rs` cover them.

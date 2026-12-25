@@ -1,8 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** A Rust program as `driver/` writes it: rustc's MIR, monomorphic, with every field as an offset. */
+/** A Rust program as `scripts/rust-toolchain/driver/` writes it: rustc's MIR, monomorphic, with every field as an offset. */
 
 /** How a number lies in memory. `u8` and `i8` are an i32 outside of it that is always extended by its sign or zeros. */
 export type NumberKind = "u8" | "i8" | "u16" | "i16" | "i32" | "i64" | "f32" | "f64";
+
+/** The bytes of an address, a length, and each row of the table of a `dyn` value. */
+export const WORD = 4;
+/** Where that table has the size and the alignment of the value. The function that drops it stands in front of them. */
+export const TABLE = { size: WORD, alignment: 2 * WORD } as const;
 
 export type Piece = readonly [offset: number, kind: NumberKind];
 
@@ -130,8 +135,6 @@ export interface RustFunction {
   readonly symbol: string;
   readonly name: string;
   readonly body?: Body;
-  /** Written in the program's own crate. */
-  readonly local?: boolean;
   /** Its code is not Rust, or not at hand. */
   readonly extern?: { readonly name: string; readonly module?: string | null };
   readonly signature?: { readonly parameters: readonly TypeIndex[]; readonly result: TypeIndex };

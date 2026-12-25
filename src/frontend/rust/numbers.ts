@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Writes the arithmetic of Rust's numbers as IR. A number of 8 or 16 bits is an i32 that has its value. */
-import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { NumberKind as Carrier } from "../../ir/core/machine-operators.js";
 import type { MemoryAccess } from "../../ir/core/memory-access.js";
-import type { IrBinop, IrInstr, IrUnop, IrValueId } from "../../ir/core/nodes.js";
-import { irTypeOf } from "../addressed-module.js";
+import type { IrUnop, IrValueId } from "../../ir/core/nodes.js";
+import { irTypeOf, MachineCode } from "../machine-code.js";
 import type { NumberKind } from "./mir.js";
 
 interface Form {
@@ -28,33 +27,13 @@ const FORMS: Readonly<Record<NumberKind, Form>> = {
 export const carrierOf = (kind: NumberKind): Carrier => FORMS[kind].carrier;
 export const accessOf = (kind: NumberKind): MemoryAccess => FORMS[kind].access;
 export const bitsOf = (kind: NumberKind): number => FORMS[kind].narrow?.bits ?? Number(kind.slice(1));
-export const isFloat = (kind: NumberKind): boolean => kind === "f32" || kind === "f64";
-
-/** `i32.and` and its siblings are the operators of truth values in the IR; these are those of bits. */
-const BITS_OF_WORDS: Readonly<Record<string, IrBinop>> = {
-  shl: "js.shl",
-  shr_s: "js.shr_s",
-  shr_u: "js.shr_u",
-  and: "js.bitand",
-  or: "js.bitor",
-  xor: "js.bitxor",
-};
-
-const COMPARISON = /^(?:eq|ne|lt|le|gt|ge)(?:_[su])?$/;
-const I32 = irTypeOf("i32");
-
 /** An integer with its sign rule; the carrier does not know it. */
 export interface Integer {
   readonly kind: NumberKind;
   readonly signed: boolean;
 }
 
-export class Numbers {
-  constructor(readonly builder: IrFunctionBuilder) {}
-
-  /** The instructions that `write` writes, in a list of their own. */
-  readonly inside = (write: () => void): IrInstr[] => this.builder.collectBodyInstrs(write);
-
+export class Numbers extends MachineCode {
   /** The i32 that holds the number of up to 32 bits whose bits are `bits`. */
   numberOf(kind: NumberKind, bits: string | bigint | number): number {
     const { narrow } = FORMS[kind];
@@ -82,20 +61,6 @@ export class Numbers {
     return carrier === "f32"
       ? this.unary("f32.reinterpret_i32", this.constant("i32", bits), "f32")
       : this.unary("f64.reinterpret_i64", this.constant("i64", bits), "f64");
-  }
-
-  word(value: number): IrValueId {
-    return this.constant("i32", value);
-  }
-
-  unary(operator: IrUnop, value: IrValueId, result: Carrier): IrValueId {
-    return this.builder.emitUnary(operator, value, irTypeOf(result));
-  }
-
-  /** `name` is that of the Wasm instruction without the kind of the operands. */
-  binary(name: string, carrier: Carrier, left: IrValueId, right: IrValueId): IrValueId {
-    const operator = (carrier === "i32" && BITS_OF_WORDS[name]) || (`${carrier}.${name}` as IrBinop);
-    return this.builder.emitBinary(operator, left, right, COMPARISON.test(name) ? I32 : irTypeOf(carrier));
   }
 
   add(left: IrValueId, right: IrValueId): IrValueId {
@@ -132,10 +97,7 @@ export class Numbers {
   /** The low bits of an i32 as a number of that kind. */
   narrowed(kind: NumberKind, value: IrValueId): IrValueId {
     const { narrow } = FORMS[kind];
-    if (!narrow) return value;
-    if (!narrow.signed) return this.binary("and", "i32", value, this.word(2 ** narrow.bits - 1));
-    const unused = this.word(32 - narrow.bits);
-    return this.binary("shr_s", "i32", this.binary("shl", "i32", value, unused), unused);
+    return narrow ? this.lowBits(value, narrow.bits, narrow.signed) : value;
   }
 
   /** The number of kind `to` whose bits are those of `value`. */
@@ -148,23 +110,20 @@ export class Numbers {
 
   /** An integer as another one: its low bits, or extended by its own sign. */
   integerAs(value: IrValueId, from: Integer, to: NumberKind): IrValueId {
-    const [source, target] = [carrierOf(from.kind), carrierOf(to)];
-    if (source === "i64" && target === "i32") return this.narrowed(to, this.unary("i32.wrap_i64", value, "i32"));
-    if (source === "i32" && target === "i64")
-      return this.unary(from.signed ? "i64.extend_i32_s" : "i64.extend_i32_u", value, "i64");
-    return from.kind === to ? value : this.narrowed(to, value);
+    return from.kind === to ? value : this.narrowed(to, this.changedCarrier(value, from, to));
   }
 
   integerAsFloat(value: IrValueId, from: Integer, to: "f32" | "f64"): IrValueId {
-    const operator = `${to}.convert_${carrierOf(from.kind)}_${from.signed ? "s" : "u"}`;
-    return this.unary(operator as IrUnop, value, to);
+    return this.changedCarrier(value, from, to);
+  }
+
+  private changedCarrier(value: IrValueId, { kind, signed }: Integer, to: NumberKind): IrValueId {
+    return this.changedKind(value, carrierOf(kind), carrierOf(to), !signed);
   }
 
   /** The nearest integer towards zero; the smallest or largest where it does not fit, and zero for a NaN. */
   floatAsInteger(value: IrValueId, from: "f32" | "f64", to: Integer): IrValueId {
-    const wide = from === "f32" ? this.unary("f64.promote_f32", value, "f64") : value;
-    const carrier = carrierOf(to.kind);
-    const id = this.unary(`${carrier}.trunc_sat_f64_${to.signed ? "s" : "u"}` as IrUnop, wide, carrier);
+    const id = this.changedKind(value, from, carrierOf(to.kind), !to.signed);
     const { narrow } = FORMS[to.kind];
     if (!narrow) return id;
     const largest = 2 ** (narrow.bits - (to.signed ? 1 : 0)) - 1;
@@ -176,10 +135,5 @@ export class Numbers {
   private limited(value: IrValueId, limit: number, keeps: string): IrValueId {
     const bound = this.word(limit);
     return this.select(this.binary(keeps, "i32", value, bound), value, bound, "i32");
-  }
-
-  floatAs(value: IrValueId, from: NumberKind, to: NumberKind): IrValueId {
-    if (from === to) return value;
-    return from === "f32" ? this.unary("f64.promote_f32", value, "f64") : this.unary("f32.demote_f64", value, "f32");
   }
 }

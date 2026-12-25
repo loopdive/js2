@@ -2,6 +2,9 @@
 //! `brotli shapes.json`.
 #![no_std]
 
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
+
 trait Shape {
     fn area(&self) -> f64;
     fn corners(&self) -> u32 {
@@ -121,6 +124,50 @@ pub extern "C" fn machine(seed: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn element(index: usize) -> i32 {
     [3, 1, 4, 1, 5][index]
+}
+
+/// Waits as often as its argument says.
+struct Wait(u32);
+
+impl Future for Wait {
+    type Output = u32;
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<u32> {
+        if self.0 == 0 {
+            return Poll::Ready(7);
+        }
+        self.0 -= 1;
+        Poll::Pending
+    }
+}
+
+/// A function that goes on where it stopped, which is a loop with several entrances.
+#[unsafe(no_mangle)]
+pub extern "C" fn polls(rounds: u32) -> u32 {
+    let mut sum = 0;
+    let mut polls = 0;
+    {
+        let mut task = core::pin::pin!(async {
+            for round in 0..rounds {
+                sum += Wait(round).await * round;
+            }
+        });
+        let mut context = Context::from_waker(Waker::noop());
+        while task.as_mut().poll(&mut context).is_pending() {
+            polls += 1;
+        }
+    }
+    sum * 100 + polls
+}
+
+#[repr(align(64))]
+struct Line([u8; 64]);
+
+/// How far the variables of `depth` calls are from the multiples of 64 where they have to lie.
+#[unsafe(no_mangle)]
+pub extern "C" fn misplaced(depth: usize) -> usize {
+    let line = core::hint::black_box(Line([depth as u8; 64]));
+    let deeper = if depth == 0 { 0 } else { misplaced(depth - 1) };
+    (&raw const line.0).addr() % 64 + deeper
 }
 
 #[panic_handler]

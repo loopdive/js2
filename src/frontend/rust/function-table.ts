@@ -3,7 +3,8 @@
  * Pointers to functions. The IR has calls of known functions only, so a pointer is a number, and for each signature
  * there is a function that calls the one with that number. Zero is no function.
  */
-import { irTypeOf, type Signature } from "../addressed-module.js";
+import type { Signature } from "../addressed-module.js";
+import { irTypeOf } from "../machine-code.js";
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { Address, RustProgram } from "./mir.js";

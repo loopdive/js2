@@ -338,16 +338,19 @@ impl<'tcx> Function<'_, 'tcx> {
             Rvalue::UnaryOp(op, operand) => json!({ "unary": format!("{op:?}"), "operand": self.operand(operand) }),
             Rvalue::Discriminant(place) => self.discriminant(*place, to.layout.ty),
             Rvalue::Aggregate(kind, operands) => {
-                let (variant, only) = match **kind {
+                let layout = to.layout;
+                let (inner, variant, only) = match **kind {
                     AggregateKind::RawPtr(..) => {
                         let parts: Vec<Value> =
                             operands.iter().enumerate().map(|(i, part)| json!([i * 4, self.operand(part)])).collect();
                         return json!({ "parts": parts });
                     }
-                    AggregateKind::Adt(_, variant, _, _, only) => (variant, only),
-                    _ => (FIRST_VARIANT, None),
+                    AggregateKind::Adt(_, variant, _, _, only) => {
+                        (layout.for_variant(self.program, variant), variant, only)
+                    }
+                    // What it captures lies outside of its variants, which are the places where it waits.
+                    _ => (layout, FIRST_VARIANT, None),
                 };
-                let inner = to.layout.for_variant(self.program, variant);
                 let mut parts: Vec<Value> = operands
                     .iter_enumerated()
                     .map(|(field, operand)| {
@@ -355,7 +358,7 @@ impl<'tcx> Function<'_, 'tcx> {
                         json!([offset, self.operand(operand)])
                     })
                     .collect();
-                if let Some((offset, tag)) = self.tag(to.layout, variant) {
+                if let Some((offset, tag)) = self.tag(layout, variant) {
                     parts.push(json!([offset, tag]));
                 }
                 json!({ "parts": parts })
