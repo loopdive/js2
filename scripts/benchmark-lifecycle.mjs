@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ACORN_BENCHMARK_FILE, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 2;
 
@@ -29,6 +30,7 @@ export const BENCHMARK_ARTIFACT_FILES = Object.freeze([
   "benchmarks/results/loadtime-benchmarks.json",
   "benchmarks/results/wasm-host-wasmtime-hot-runtime.json",
   "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
+  ACORN_BENCHMARK_FILE,
 ]);
 
 export const BENCHMARK_ARTIFACT_DIRECTORIES = Object.freeze(["benchmarks/results/loadtime"]);
@@ -92,6 +94,12 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
       freshness: "current-run measurements and compiled assets",
     },
     {
+      id: "acorn",
+      generator: "scripts/generate-acorn-benchmark.mjs",
+      artifacts: [ACORN_BENCHMARK_FILE],
+      freshness: "current-run measurements",
+    },
+    {
       id: "wasmtime-hot-runtime",
       generator: "scripts/generate-wasmtime-hot-runtime.mjs",
       artifacts: ["benchmarks/results/wasm-host-wasmtime-hot-runtime.json"],
@@ -144,6 +152,7 @@ function usage() {
   node scripts/benchmark-lifecycle.mjs package --root <checkout> --output <snapshot> --source-sha <sha>
   node scripts/benchmark-lifecycle.mjs validate --snapshot <snapshot> [--source-sha <sha>]
   node scripts/benchmark-lifecycle.mjs compare --baseline <snapshot> --candidate <snapshot>
+  node scripts/benchmark-lifecycle.mjs published-at --root <checkout>
 
 Exit codes:
   0 = success / no substantial regressions
@@ -793,6 +802,7 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
       "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
     ),
   );
+  validateAcornBenchmark(readJson(resultPath(absoluteRoot, "acorn-benchmark.json"), ACORN_BENCHMARK_FILE));
 
   const loadtimeDocument = readJson(
     resultPath(absoluteRoot, "loadtime-benchmarks.json"),
@@ -1407,6 +1417,16 @@ export function compareSnapshots(baselineRoot, candidateRoot) {
   };
 }
 
+/**
+ * (#9455) When the set in a checkout was measured, from its own `benchmark-manifest.json`. Empty when the set lacks a
+ * file: a series that was added since then has never been published, however young the other files are.
+ */
+export function publishedAt(root) {
+  if (!BENCHMARK_ARTIFACT_FILES.every((path) => existsSync(resolve(root, path)))) return "";
+  const label = "benchmarks/results/benchmark-manifest.json";
+  return existsSync(resolve(root, label)) ? String(readJson(resolve(root, label), label).generatedAt ?? "") : "";
+}
+
 export function runCli(argv = process.argv.slice(2)) {
   const [command, ...args] = argv;
   if (command === "package") {
@@ -1443,6 +1463,12 @@ export function runCli(argv = process.argv.slice(2)) {
     for (const note of report.notes) console.log(`NOTE: ${note}`);
     for (const note of report.informational) console.log(`INFO: ${note}`);
     return report.regressions.length > 0 ? 1 : 0;
+  }
+  if (command === "published-at") {
+    const options = parseOptions(args, ["--root"]);
+    if (!options["--root"]) throw new Error("published-at requires --root");
+    process.stdout.write(publishedAt(options["--root"]));
+    return 0;
   }
   throw new Error(`Unknown benchmark lifecycle command: ${command ?? "<missing>"}`);
 }

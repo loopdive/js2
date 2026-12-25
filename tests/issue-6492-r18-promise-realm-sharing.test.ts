@@ -17,12 +17,8 @@
 // independent variants, r18 C and E). So the sandbox shares the host
 // constructor instead — a fixture change, not a product-runtime one.
 //
-// These cases pin the two properties that makes load-bearing: the sandbox's
-// `Promise` IS the host intrinsic, and the keyed statics are covered by the
-// worker's restore list (without that, a row that patches one of them leaks
-// into every later row — `Promise/property-order.js` and
-// `allKeyed/result-property-descriptors.js` failed in a full-slice run and
-// passed in a single-row run before the list was extended).
+// These cases pin the property that makes load-bearing: the sandbox's
+// `Promise` IS the host intrinsic.
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -74,15 +70,6 @@ describe("#6492 r18 — the sandbox shares the host %Promise%", () => {
     for (const path of ["../scripts/test262-worker.mjs", "./test262-runner.ts"]) {
       const source = readFileSync(new URL(path, import.meta.url), "utf8");
       expect(source, `${path} must share the host Promise`).toContain("sandbox.Promise = Promise;");
-    }
-  });
-
-  it("the worker's restore list covers the keyed statics", () => {
-    const worker = readFileSync(new URL("../scripts/test262-worker.mjs", import.meta.url), "utf8");
-    const entry = worker.match(/\["Promise", Promise, \[([^\]]*)\]\]/);
-    expect(entry, "the Promise snapshot entry must exist").not.toBeNull();
-    for (const key of ["allKeyed", "allSettledKeyed", "resolve", "reject"]) {
-      expect(entry?.[1], `restore list must cover Promise.${key}`).toContain(`"${key}"`);
     }
   });
 

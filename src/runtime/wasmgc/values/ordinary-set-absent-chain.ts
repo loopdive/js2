@@ -4,22 +4,61 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
+import { buildOrdinaryObjectNewDataEntry } from "./ordinary-object-descriptor-data.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
+import { withPlaceForHash } from "./string-literal-bodies.js";
 
 const empty = { kind: "empty" } as const;
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });
 const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 
+/** A cut-out piece of a text has no place for its hash: the key (local 1) becomes a string that keeps one. */
+function keepHashOfKey(
+  d: Pick<BuiltinFunctionPrototypeOperands, "flatStringType" | "hashedStringType" | "hashKey">,
+): NeutralInstr[] {
+  const key: NeutralInstr[] = [get(1), { op: "value.to_object" }];
+  const layout = { nativeStrTypeIdx: d.flatStringType, hashedStrTypeIdx: d.hashedStringType };
+  return [
+    ...key,
+    { op: "object.is", type: d.flatStringType },
+    ...key,
+    { op: "object.is", type: d.hashedStringType },
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        ...withPlaceForHash(layout, [...key, { op: "object.as", type: d.flatStringType }]),
+        { op: "value.from_object" },
+        set(1),
+        get(1),
+        { op: "call", funcIdx: d.hashKey },
+        { op: "drop" },
+      ],
+    },
+  ];
+}
+
 /** After an own miss, authenticate the same ordinary target and prove every live parent lacks the key.
- * Reaching a null link covers both accepted miss statuses of OrdinarySet. The descriptor definition still
- * owns allocation, extensibility, insertion order and table growth. */
+ * Reaching a null link covers both accepted miss statuses of OrdinarySet. The target has no flag, so it is
+ * extensible, no array and no typed array (its brand is a flag), and `excludeString` rules out a String wrapper: the
+ * property (local 1) is new and allowed, and is inserted with its value (local 2). */
 export function inheritedSetCheck(
   d: Pick<
     BuiltinFunctionPrototypeOperands,
-    "objectTypeIdx" | "mapTypeIdx" | "entryTypeIdx" | "hashedStringType" | "state"
+    | "objectTypeIdx"
+    | "mapTypeIdx"
+    | "entryTypeIdx"
+    | "hashedStringType"
+    | "state"
+    | "objInsertIdx"
+    | "flatStringType"
+    | "hashKey"
+    | "objGrowIdx"
   >,
   stringWrapperType: TypeHandle | undefined,
   storage: number,
@@ -36,6 +75,23 @@ export function inheritedSetCheck(
     type: d.objectTypeIdx,
     field: fieldIdx,
   });
+  const insert: NeutralInstr[] = [
+    get(storage),
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
+    set(cursor),
+    ...buildOrdinaryObjectNewDataEntry(
+      d,
+      { object: cursor, load: hash, capacity: occupiedHash, sequence: probe },
+      {
+        key: [get(1)],
+        value: [get(2), { op: "value.to_object" }],
+        attributes: [n(flags.writable | flags.enumerable | flags.configurable)],
+      },
+    ),
+    n(1),
+    { op: "return" },
+  ];
   const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
   const excludeString = (depth: number): NeutralInstr[] =>
     stringWrapperType === undefined
@@ -82,6 +138,7 @@ export function inheritedSetCheck(
               objectField(OBJECT_FIELD.flags),
               uncertain(0),
               ...excludeString(0),
+              ...keepHashOfKey(d),
               get(1),
               { op: "value.to_object" },
               { op: "object.is", type: d.hashedStringType },
@@ -119,7 +176,7 @@ export function inheritedSetCheck(
                   objectField(OBJECT_FIELD.proto),
                   { op: "local.tee", index: cursor },
                   { op: "object.is_null" },
-                  { op: "br_if", depth: 2 },
+                  { op: "if", blockType: empty, then: insert },
                   { op: "br", depth: 0 },
                 ],
               },

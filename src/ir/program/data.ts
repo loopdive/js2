@@ -322,7 +322,7 @@ function isNonDataObject(value: object): boolean {
  */
 const REMEMBERED_VISITS = 2 ** 20;
 
-/** Freeze producer-owned attachments without replacing authenticated plan/manifest identities. */
+/** Freeze what its producer owns, bodies and runtime attachments, without replacing authenticated identities. */
 export function freezePreparedIrRuntimeValue<T>(value: T): T {
   const visited = new Set<object>();
   const active = new Set<object>();
