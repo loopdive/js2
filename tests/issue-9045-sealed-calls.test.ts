@@ -30,6 +30,25 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     );
   });
 
+  it("gives back what the facts prove where a comment names another type", async () => {
+    await check(
+      `function Tree() { this.root = null; this.size = 0; }
+      /** @constructor */ Tree.Node = function (key) { this.key = key; this.right = null; };
+      /** @param {number} key @return {Tree.Node} */
+      Tree.prototype.add = function (key) { var n = new Tree.Node(key); n.right = this.root; this.root = n; this.size++; return n; };
+      /** @return {Tree.Node} */
+      Tree.prototype.find = function (key) {
+        var current = this.root;
+        while (current && current.key !== key) current = current.right;
+        return current;
+      };
+      /** @return {string} */ Tree.prototype.count = function () { return this.size; };
+      function test() { var t = new Tree(); t.add(1); t.add(2).key += 5;
+        return [t.find(7).key, t.find(1).key, t.find(3), t.count() + 1].join(); }`,
+      ["t.add", "t.count", "t.find"],
+    );
+  });
+
   it("throws the TypeError for null and undefined before the arguments run", async () => {
     await check(
       `${POINT}${REPORT} var log = ""; function n(v) { log += v; return v; }
