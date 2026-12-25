@@ -5,11 +5,7 @@
  * built-in the program cannot call that way ends in an abort with a name (#8501).
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import {
-  MATH_METHOD_LENGTHS,
-  MATH_METHODS_CALLED_AS_VALUES,
-  NUMERIC_MATH_METHODS,
-} from "../src/shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../src/shared/contracts/math-methods.js";
 import {
   abortsAtRunTime,
   agreesWithNode,

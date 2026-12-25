@@ -31,6 +31,8 @@ interface Captures extends Pick<ReplaceMatch, "list" | "count"> {
 /** The `$` of the template at the i32 `dollar`, read against `match`; the slot `reached` holds the i32 to read on from. */
 interface Reference {
   readonly template: IrValueId;
+  /** The template as a native string. */
+  readonly units: IrValueId;
   readonly dollar: IrValueId;
   readonly reached: number;
   readonly match: SubstitutionMatch;
@@ -57,15 +59,16 @@ export function substitution(
   match: SubstitutionMatch,
   text: IrValueId,
 ): IrInstr[] {
-  const [from, literal, piece, rest, whole, tail, expanded] = Array.from({ length: 7 }, b.fresh);
+  const [units, from, literal, piece, rest, tail, expanded] = Array.from({ length: 7 }, b.fresh);
   const output = b.slot("substitution result", VALUE);
   const reached = b.slot("substitution template position", POSITION);
-  const [start, search, end]: IrInstr[][] = [[], [], []];
+  const start: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [template], units)];
+  const [search, end]: IrInstr[][] = [[], []];
   const zero = positions(b.fresh, start).constant(0);
   const dollar = indexOfLiteral(b, search, template, "$", from);
   const p = positions(b.fresh, search);
   const found = p.below(p.constant(-1), dollar);
-  const length = positions(b.fresh, end).length(whole);
+  const length = positions(b.fresh, end).length(units);
   return [
     ...emptyText(b, output),
     ...start,
@@ -77,14 +80,13 @@ export function substitution(
       body: [
         ...substringText(b, instr, template, from, dollar, literal),
         ...appendText(b, instr, output, literal),
-        ...referenceText(b, instr, { template, dollar, reached, match })(piece),
+        ...referenceText(b, instr, { template, units, dollar, reached, match })(piece),
         ...appendText(b, instr, output, piece),
       ],
       result: null,
       resultType: null,
     },
     readSlot(reached, rest, I32),
-    b.intrinsic(instr, "js.value.as_string", [template], whole),
     ...end,
     ...substringText(b, instr, template, rest, length, tail),
     ...appendText(b, instr, output, tail),
@@ -106,7 +108,7 @@ const groupsObject =
  * as text.
  */
 function referenceText(b: ObjectStaticBuilders, instr: IrInstr, at: Reference): Arm {
-  const { template, dollar, match } = at;
+  const { template, units, dollar, match } = at;
   const { captures } = match;
   const itself = readOn(b, at, 1, (r) => [b.text("$", r)]);
   const references: [unit: string, text: Arm][] = [
@@ -142,7 +144,7 @@ function referenceText(b: ObjectStaticBuilders, instr: IrInstr, at: Reference): 
   return (result) => {
     const body: IrInstr[] = [];
     const p = positions(b.fresh, body);
-    const unit = codeUnitAt(b, body, template, p.add(dollar, p.constant(1)));
+    const unit = codeUnitAt(b, body, units, p.add(dollar, p.constant(1)));
     const tests = references.map(([char, text]) => [p.inRange(unit, char.charCodeAt(0), 1), text] as const);
     const chain = tests.reduceRight<Arm>(
       (otherwise, [same, text]) =>
@@ -222,7 +224,7 @@ const numberedCapture =
     const count = p.integer(captured);
     const zero = p.constant(ZERO);
     const first = p.sub(unit, zero);
-    const second = codeUnitAt(b, body, at.template, p.add(at.dollar, p.constant(2)));
+    const second = codeUnitAt(b, body, at.units, p.add(at.dollar, p.constant(2)));
     const both = p.add(p.times(first, p.constant(DIGITS)), p.sub(second, zero));
     const twoDigits = p.both(p.inRange(second, ZERO, DIGITS), p.below(both, count));
     const index = p.select(twoDigits, both, first);

@@ -10,7 +10,7 @@ import { describeKind, valKindOf } from "./value-kinds.js";
 
 type InstrOf<Kind extends IrInstr["kind"]> = Extract<IrInstr, { kind: Kind }>;
 type ElementAccess = InstrOf<"vec.get" | "vec.set" | "buffer.get" | "buffer.set">;
-type VectorInstr = ElementAccess | InstrOf<"vec.set_length" | "vec.new_fixed">;
+type VectorInstr = ElementAccess | InstrOf<"vec.set_length" | "vec.new_fixed" | "buffer.matches">;
 type TypeOf = ReadonlyMap<IrValueId, IrType>;
 
 /** The shape of a type whose instances are sequences. */
@@ -34,6 +34,12 @@ function accessProblems(instr: ElementAccess, typeOf: TypeOf): string[] {
       `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
     );
   return problems;
+}
+
+function searchProblems({ buffer, index, value }: InstrOf<"buffer.matches">, typeOf: TypeOf): string[] {
+  const kinds = [index, value].map((operand) => valKindOf(typeOf, operand));
+  const isInt32 = BUFFER_LAYOUTS[buffer.element].storage === "i32" && kinds.every((kind) => !kind || kind === "i32");
+  return isInt32 ? [] : ["buffer.matches compares i32 elements"];
 }
 
 function changeProblems(instr: InstrOf<"vec.set" | "vec.set_length">, typeOf: TypeOf): string[] {
@@ -85,6 +91,8 @@ export function vectorProblems(instr: VectorInstr, typeOf: TypeOf): string[] {
     }
     case "vec.set":
       return [...accessProblems(instr, typeOf), ...changeProblems(instr, typeOf)];
+    case "buffer.matches":
+      return searchProblems(instr, typeOf);
     default:
       return accessProblems(instr, typeOf);
   }

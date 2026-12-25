@@ -85,6 +85,8 @@ Wasm-opt O4, node 22.24, µs CPU per run, base 59d2455fcb and this branch in alt
   int32 holds nothing else. This holds for the fixtures and for Octane's richards, deltablue, raytrace, splay, navier-stokes and crypto.
 - `tests/helpers/random-array-program.ts` makes programs with arrays in fields, variables, parameters and arrays, some of them changed.
 - Acorn as one JavaScript file compiles to a valid module. The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
+- Fixed arrays of `class` instances (#9383) keep the types of their elements: `struct.get` follows `array.get` without a read by name. A program
+  with all three kinds of fixed arrays gives the same answer on linear memory.
 
 ### Refactored
 
