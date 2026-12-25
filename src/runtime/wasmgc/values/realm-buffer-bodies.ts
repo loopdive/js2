@@ -181,8 +181,11 @@ export const rangeErrorAbove = (
 export const carrierHasBrand = (d: CarrierOperands, carrier: NeutralInstr[], brand: RealmBrand): NeutralInstr[] =>
   testBrand([...carrier, { op: "record.get", type: d.bufferTypeIdx, field: OBJECT_FIELD.flags }], brand);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
-export const isBranded = (d: CarrierOperands, local: number, brand: RealmBrand): NeutralInstr[] =>
-  isBrandedObject(d.bufferTypeIdx, [get(local)], brand);
+export const isBranded = (
+  d: Pick<CarrierOperands, "bufferTypeIdx">,
+  local: number,
+  brand: RealmBrand,
+): NeutralInstr[] => isBrandedObject(d.bufferTypeIdx, [get(local)], brand);
 
 /**
  * A fresh carrier with `brand` on the prototype `prototype` pushes: its storage fields, then the four window slots
