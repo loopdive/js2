@@ -1,9 +1,10 @@
 ---
 id: 4720
 title: "ES2015 for-of array assignment writes to unresolvable references"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 assignee: codex/4720-es2015-forof-unresolvable-destructuring-writes
 priority: medium
 horizon: s
@@ -134,3 +135,7 @@ population (1672 diagnostics, including unchanged files), while the changed
 source and focused test lint cleanly; the pre-push lint gate completed
 successfully. The full pre-push gate also passed its format, oracle-ratchet,
 coercion-site, numeric-local parity, and issue-integrity checks.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4974 (`e0464b46b2`, 2026-08-26); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

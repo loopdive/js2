@@ -1,11 +1,12 @@
 ---
 id: 7194
 title: "Carrier loose ==/!= skips ToPrimitive on object operands (standalone and WASI IR, standalone legacy)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/opus-dev
 sprint: current
 created: 2026-10-29
-updated: 2026-11-12
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -614,3 +615,7 @@ S2 and S3 are still open; the issue stays `in-progress`.
   primitives across types.
 - Once that holds, admit standalone and drop the string-only rule in
   `carrierLooseEqualityAdmissible`, with tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2e091742c3` (2026-11-13); the test262 file it names passes in the standalone baseline of 2026-12-25.

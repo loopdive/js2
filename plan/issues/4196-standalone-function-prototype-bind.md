@@ -1,9 +1,10 @@
 ---
 id: 4196
 title: "Standalone: Function.prototype.bind — 34 ES5 failures across SIX independent sub-mechanisms (construct-through-bind, builtin-ctor bind, IsCallable throw, this)"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-08-07
-updated: 2026-08-07
+updated: 2026-12-25
 priority: high
 task_type: bug
 area: codegen
@@ -243,3 +244,7 @@ that currently discards boundness on the bind path.
 
 Do **not** start #4203 before W21's top-level-`this`-as-receiver admission fix
 lands (`named-this-call.ts` + `helpers/sloppy-this-global.ts`) — same files.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `04238fbbb0` (2026-08-07); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

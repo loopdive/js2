@@ -1,10 +1,10 @@
 ---
 id: 6748
 title: "S3-g: the regime-compiled Temporal provider links but every Temporal row dies with a module-init exception"
-status: in-progress
+status: ready
 assignee: ttraenkler/opus-6748
 created: 2026-09-29
-updated: 2026-10-06
+updated: 2026-12-25
 # 2026-10-06 (#6748): +3 lines — the `__getPrototypeOf` body now asks a regime
 # module's wasm peer before the JS boundary (one scratch local + one arm); the
 # arm and scratch builders live outside the function, only the wiring is here.
@@ -157,3 +157,7 @@ still fails and standalone passes (options-object `TypeError` on a Symbol,
 the measured rows did not need; reading the HOST `Intl` from a JS-environment
 regime build (the S3-h declared-global re-key) — until then regime
 `Intl`/`toLocaleString` rows read the standalone refusal.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-06. The open points above are unchanged.

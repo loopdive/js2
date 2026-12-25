@@ -1,9 +1,9 @@
 ---
 id: 1231
 title: "perf: struct field type inference — eliminate boxing in object properties"
-status: in-progress
+status: ready
 created: 2026-05-02
-updated: 2026-08-31
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -1495,3 +1495,7 @@ protected main, run LOC/function ratchets immediately before signing, run every
 precommit/prepush hook without bypass, publish a normal forward commit, and
 obtain clean current-head CI plus a fresh Sol exact-byte review before changing
 PR readiness.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-31. The open points above are unchanged.

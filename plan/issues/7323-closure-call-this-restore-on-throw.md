@@ -1,10 +1,11 @@
 ---
 id: 7323
 title: "A plain closure call installs `__current_this` and skips its restore when the callee throws"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -62,3 +63,7 @@ complete. So the defect is the receiver, not the control flow.
 - Measure the cost: a `try` per call site on a hot path such as compiled acorn
   is not free. A call whose callee provably does not throw, or whose caller
   never reads `this` afterwards, may keep the inline form.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7323.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

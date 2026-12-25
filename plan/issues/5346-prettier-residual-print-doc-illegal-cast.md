@@ -1,11 +1,11 @@
 ---
 id: 5346
 title: "prettier residual (101/151): `print-doc-to-string` illegal cast, `doc-builders`' last 6, `is-empty-doc` 7/16 — and which four files are deliberate refusals"
-status: in-progress
+status: ready
 assignee: ttraenkler/senior-dev-5346
 sprint: current
 created: 2026-09-05
-updated: 2026-09-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -236,3 +236,7 @@ than filed, because neither is on prettier's path:
 | 5. ratchet gates | green | green |
 
 Criteria 1 and 2 need #5356 and #5357. The four refusal files were not touched.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-06. The open points above are unchanged.

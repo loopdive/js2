@@ -1,10 +1,11 @@
 ---
 id: 5140
 title: "ES2015 standalone: proxy conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-09-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -464,3 +465,7 @@ open Proxy conformance work.
 - #4504/#4602 — inherited-set gate (step 4b extends its chain walk).
 - #3160/#3161 — self-hosted stdlib driver (step 2's implementation vehicle).
 - #1466/#1345 — Proxy/Reflect trap-fidelity history (done; background only).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `dea875d1b1` (2026-08-29); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

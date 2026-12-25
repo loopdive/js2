@@ -1,10 +1,10 @@
 ---
 id: 6492
 title: "Linked lane P3c residual: 705 pass→fail rows in ~12 provider-side buckets (BigInt convert, __module_init null, extern class stubs, illegal-cast trap)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-16
-updated: 2026-09-18
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -4509,3 +4509,7 @@ before, 2,978 after, zero rows moved.**
     lines were attribute drift on an identical function value. Any restore that
     compares values only will report itself successful and leave the realm
     dirty.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-18. The open points above are unchanged.

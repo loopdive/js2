@@ -1,10 +1,10 @@
 ---
 id: 3792
 title: "Fail-closed optimization parity gate before direct codegen retirement"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-30
-updated: 2026-08-20
+updated: 2026-12-25
 priority: critical
 horizon: m
 complexity: M
@@ -160,3 +160,7 @@ for IR/direct. All 660/660 measured executions preserve the deterministic
 12-render oracle. This is aggregate evidence, not an isolated runtime
 attribution, so it changes no pending performance status and makes no speedup
 claim.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-20. The open points above are unchanged.
