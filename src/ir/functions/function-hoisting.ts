@@ -14,7 +14,6 @@ import {
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
@@ -39,7 +38,8 @@ import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-de
 import { isGlobalConstantVar } from "../modules/module-init-vars.js";
 import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
-import { areCaptures, sharedStorage } from "./shared-bindings.js";
+import { isRepeatedVarBinding } from "./function-local-var.js";
+import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
@@ -221,10 +221,10 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
 /**
  * The names `body` binds at entry besides its top-level function declarations: a `var` that a function inside the
  * body reads or writes (one cell per activation, wherever the function is created), or that code reaches outside the
- * statement declaring it or before its declaration (from-ast binds a declaration where it stands), and the var binding
- * of each Annex B function (B.3.3.1). A `for-in` or (#8115) `for-of` head, a pattern's leaves too, writes the hoisted
- * `var`, and (#8135) so does a `with` body's initializer, through the object Environment Records past which the
- * `var` is bound. Analysed once per body.
+ * statement declaring it or before its declaration (from-ast binds a declaration where it stands), or (#9101) whose
+ * name another declaration of the body has too, and the var binding of each Annex B function (B.3.3.1). A `for-in` or
+ * (#8115) `for-of` head, a pattern's leaves too, writes the hoisted `var`, and (#8135) so does a `with` body's
+ * initializer, through the object Environment Records past which the `var` is bound. Analysed once per body.
  */
 export function hoistedBodyNames(
   body: ts.Block,
@@ -281,6 +281,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
         (d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent) || isInWithBody(d),
       ) ||
       readByFunction.has(symbol) ||
+      declared.some((d) => isRepeatedVarBinding(d, symbol.name)) ||
       references.get(symbol)!.some((r) => declared.some((d) => outside(r, d)))
     )
       hoisted.add(symbol.name);
@@ -450,6 +451,9 @@ export function functionMutations(
         if (index < fn.parameters.length) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
     }
   }
+  // Without a checker every inner binding of the name counts.
+  const written = (parameter: ts.ParameterDeclaration): boolean =>
+    !options.checker || mayBeWritten(parameter, options.checker);
   const hoistedBody = onPreparedDynamicLane(options.resolver) && options.constructorInitClassShape === undefined;
   // A formal a sloppy arguments object maps lives in its cell (`entryArgumentsObject`), not in a slot.
   const objectMapped = options.unselected && options.functionCodeStrict === false && mappedArgumentNames(fn);
@@ -457,18 +461,11 @@ export function functionMutations(
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
       if (objectMapped && objectMapped.has(name)) return false;
-      if (!mapped.has(name) && !(mutatedLets.has(name) && mayBeWritten(parameter, options.checker))) return false;
+      if (!mapped.has(name) && !(mutatedLets.has(name) && written(parameter))) return false;
       const inCell = mapped.has(name) || hoistedBody;
       return !inCell || !options.checker || sharedStorage(parameter, options.checker, options.resolver) === undefined;
     },
   };
-}
-
-/** Whether a write reaches `parameter` itself, not an inner declaration of its name. */
-function mayBeWritten(parameter: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): boolean {
-  const symbol = checker?.getSymbolAtLocation(parameter.name);
-  if (!checker || symbol?.declarations?.length !== 1 || hasDynamicScope(parameter.parent)) return true;
-  return bindingWrites(checker, [parameter.getSourceFile()], symbol).length > 0;
 }
 
 /**

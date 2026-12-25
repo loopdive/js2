@@ -17,8 +17,8 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
+import type { AssignmentPattern } from "../bindings/assignment-patterns.js";
 import {
-  type AssignmentPattern,
   assignmentPatternShape,
   bindingPatternShape,
   type PatternElement,

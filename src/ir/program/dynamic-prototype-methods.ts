@@ -177,6 +177,7 @@ import { PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "../../runtime/contr
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
 import { dateToPrimitive } from "./date-to-primitive.js";
+import { regexpLegacyStaticRungs } from "./regexp-legacy-statics.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -621,6 +622,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
           identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
+          ...regexpLegacyStaticRungs(objects),
         ]
       : []),
     ...(holdsFamily(program, "collection")

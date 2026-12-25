@@ -94,6 +94,7 @@ import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js
 import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
+import { REGEXP_LEGACY_ACCESSORS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -116,12 +117,8 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
-import {
-  copiesDataProperties,
-  destructuring,
-  isAssignmentPatternPart,
-  takenPropertyName,
-} from "../bindings/destructuring-pattern-shape.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
+import { copiesDataProperties, destructuring, takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -963,6 +960,7 @@ export function programObjects(
   // `toString` / `valueOf` / `constructor` on the prototype of each primitive the receiver may be.
   for (const wrapper of readPrimitives) holdWrapper(wrappers, realmFamilies, wrapper);
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
+  if (derivedClasses && realmFamilies.has("regexp")) holdRegExpLegacyStatics(methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   present ||= functionValues.some(mayOwnPrototype);
   copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
@@ -1109,6 +1107,11 @@ function holdSetProtocol(
   realmFamilies.add("collectionIterator");
   // `Set.prototype.keys` is `values`.
   for (const name of ["has", "keys", "values"]) methodValues.add(name);
+}
+
+/** (#9215) A class made of %RegExp% inherits its legacy statics, whose accessors run at a read or a write of the name. */
+function holdRegExpLegacyStatics(methodValues: Set<string>, memberNames: ReadonlySet<string>): void {
+  for (const name of REGEXP_LEGACY_ACCESSORS.keys()) if (memberNames.has(name)) methodValues.add(name);
 }
 
 /** The statics that answer an object's symbol keys, so that no program need spell one. */

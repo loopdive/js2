@@ -62,7 +62,7 @@ import { prepareConversionResolvers } from "../../frontend/builtins/prepare-numb
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
-import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import {
   refuseReplacedGlobal,
   unboundProgramGlobal,

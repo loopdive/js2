@@ -645,7 +645,7 @@ interface ArgumentsUsePlan {
   extras: ReadonlySet<number>;
   /** (#7717) Some read's key is evaluated at run time. */
   computedReads: boolean;
-  /** (#8269) A `var` declarator or a plain `=` names the binding itself (`argumentsBindingWrite`). */
+  /** (#8269) A `var` declarator, a plain `=` or a pattern names the binding itself (`argumentsBindingWrite`). */
   rebinds: boolean;
   /** (#8900) An arrow names the object. */
   inArrow: boolean;

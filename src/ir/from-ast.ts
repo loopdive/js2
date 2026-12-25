@@ -254,7 +254,7 @@ import {
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
-import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
+import { type AssignmentPattern, isAssignmentPattern } from "./bindings/assignment-patterns.js";
 import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
 import { awaitIn } from "./async/frame-steps.js";
 import * as disposal from "./dynamic/dynamic-disposal.js";
@@ -307,7 +307,13 @@ import {
   writeCell,
 } from "./functions/entry-lexical-cells.js";
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
-import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
+import {
+  bindIteration,
+  lowerSharedHeadLoop,
+  writtenByIteration,
+  type IterationBindings,
+  type LoopFrame,
+} from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -3874,12 +3880,13 @@ function moduleLeafBinder(cx: LowerCtx): LeafBinder {
   };
 }
 
-/** A leaf's value as the dynamic carrier: already one, or its literal source's box. */
+/** A leaf's value as the dynamic carrier: already one, or the box of its literal source or of an array's length. */
 function leafAsDynamic(leaf: BindingLeaf, value: IrValueId, cx: LowerCtx): IrValueId | null {
   const type = cx.builder.typeOf(value);
   if (type.kind === "dynamic") return value;
   const source = literalLeafSource(leaf);
-  return source === undefined || typeof source === "string" ? null : boxConcreteToDynamic(value, type, source, cx);
+  if (source === "length") return cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.NumberF64));
+  return source === undefined || source === "undefined" ? null : boxConcreteToDynamic(value, type, source, cx);
 }
 
 /**
@@ -10580,7 +10587,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
   const keyType = head.kind === "stored" && headIsDynamicCarrier ? irDynamic() : externref;
-  lowerCountedLoop(stmt, cx, {
+  lowerLoopFrame(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
       if (loopSlot)
@@ -11274,16 +11281,11 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     withNodeSourceSite(cx, stmt, () => lowerForStatement(stmt, cx, bodyOverride));
     return;
   }
-  if (disposal.opensResources(stmt, cx)) {
-    disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
-    return;
-  }
+  if (disposal.opensResources(stmt, cx))
+    return void disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
   if (!bodyOverride && lowerPreparedCountedStringAppend(stmt, cx)) return;
   const copies = lowerCheckedCounterLoop(stmt, cx, lowerExpr, (loop, c) => lowerForStatement(loop, c, bodyOverride));
-  if (copies) {
-    joinScopeStringEncodingFacts(cx.scope, copies);
-    return;
-  }
+  if (copies) return void joinScopeStringEncodingFacts(cx.scope, copies);
   // #2952 slice 3 — adopt a labeled statement's pre-allocated id when set
   // (consumed here; cleared so init/body contexts don't leak it inward).
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
@@ -11295,6 +11297,14 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
   const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
+  const sharedHeadHost = {
+    frame: (loop: LoopFrame<LowerCtx>) => lowerLoopFrame(stmt, { ...innerCx, pendingLoopLabel: loopLabel }, loop),
+    update: lowerForUpdateExpr,
+    condition: lowerForCondition,
+    body: lowerStmt,
+  };
+  if (lowerSharedHeadLoop(stmt, innerCx, sharedHeadHost))
+    return void joinScopeStringEncodingFacts(cx.scope, [innerCx.scope]);
 
   const loopCx: LowerCtx = { ...innerCx, scope: conservativeLoopStringEncodingScope(stmt, innerCx) };
 
@@ -11346,11 +11356,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
       );
       return;
     }
-    const raw = lowerExpr(cond, loopCx, irVal({ kind: "i32" }));
-    // #2136 — coerce a numeric-truthiness `for` cond (e.g. `for (...; k; ...)`
-    // with f64 `k`) to an i32 bool via ToBoolean inside the cond buffer,
-    // instead of bailing to legacy (#1980). Mirrors the while-loop arm.
-    condResult = coerceLoopCondToBool(raw, cond, loopCx, "for");
+    condResult = lowerForCondition(cond, loopCx);
   });
   if (condResult === null || condResult === undefined) {
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
@@ -11443,6 +11449,10 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   joinScopeStringEncodingFacts(cx.scope, [loopCx.scope]);
 }
 
+/** #2136 — a `for` condition's ToBoolean, emitted where the condition runs, as the while-loop arm does. */
+const lowerForCondition = (condition: ts.Expression, cx: LowerCtx): IrValueId =>
+  coerceLoopCondToBool(lowerExpr(condition, cx, irVal({ kind: "i32" })), condition, cx, "for");
+
 /** Slice 12 (#1280): the update clause of a `for` loop, whose value is dropped: a mutation as a statement. */
 function lowerForUpdateExpr(expr: ts.Expression, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
@@ -11530,8 +11540,8 @@ function lowerForOfIterFromExternrefValue(
  */
 function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrValueId): void {
   const head = forOfHeadStore(stmt, cx);
-  const loop = (element: () => IrValueId, frame: Pick<CountedLoop, "cond" | "update">) =>
-    lowerCountedLoop(stmt, cx, {
+  const loop = (element: () => IrValueId, frame: Pick<LoopFrame<LowerCtx>, "cond" | "update">) =>
+    lowerLoopFrame(stmt, cx, {
       ...frame,
       step: (bodyCx) => {
         const value = element();
@@ -11622,17 +11632,8 @@ function forHeadDeclarationStore(
   };
 }
 
-/**
- * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is lowered first, outside the frame;
- * `step` binds the head in the body scope and lowers the body; `update` advances.
- */
-interface CountedLoop {
-  readonly cond: () => IrValueId;
-  readonly step: (bodyCx: LowerCtx) => void;
-  readonly update?: () => void;
-}
-
-function lowerCountedLoop(stmt: ts.ForInStatement | ts.ForOfStatement, cx: LowerCtx, loop: CountedLoop): void {
+/** (#7377, #7839) The loop that the dynamic for-in and for-of and (#9101) a `for` with a shared head run in. */
+function lowerLoopFrame(stmt: ts.IterationStatement, cx: LowerCtx, loop: LoopFrame<LowerCtx>): void {
   let condValue!: IrValueId;
   const cond = cx.builder.collectBodyInstrs(() => {
     condValue = loop.cond();
@@ -12483,12 +12484,8 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   const host = functionObjectLoweringHost(cx);
   const caseTests = switchTests(stmt, host);
   const value = lowerExpr(stmt.expression, cx, caseTests.hint);
-  const switchCx = enterBlock(stmt.caseBlock, {
-    ...cx,
-    scope: new Map(cx.scope),
-    breakTargetLabel: breakLabel,
-    pendingLoopLabel: undefined,
-  });
+  const block = { scope: new Map(cx.scope), breakTargetLabel: breakLabel, pendingLoopLabel: undefined };
+  const switchCx = enterBlock(stmt.caseBlock, { ...cx, ...block });
   const caseBlock = functionObjectLoweringHost(switchCx);
   const { disc: discRaw, byIndex } = switchDiscriminant(stmt, caseTests, value, host, caseBlock);
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
