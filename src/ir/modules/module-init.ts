@@ -58,18 +58,6 @@ export function preparedModuleInitPopulations(
 }
 
 /**
- * (#8093) `export default <expression>` (not TypeScript's `export =`) the module-init can evaluate: one that defines no
- * function or class (identity owns their code under the statement's own support unit, not under the module-init).
- */
-export function isModuleInitDefaultExport(statement: ts.Statement): statement is ts.ExportAssignment {
-  const outsideModuleInit = (node: ts.Node): boolean =>
-    ts.isFunctionLike(node) ||
-    ts.isClassLike(node) ||
-    ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
-  return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
-}
-
-/**
  * (#5332) The first `export default …` / `export = …` statement, which is
  * module-init WORK the direct front end performs but the population above
  * deliberately excludes.
@@ -92,7 +80,8 @@ export function isModuleInitDefaultExport(statement: ts.Statement): statement is
  *
  * `identity.ts` uses it as the terminal's fallback ANCHOR, so the export
  * assignment gets a terminal without joining the scanned population — it keeps
- * its own `export-assignment` support unit, an empty population keeps
+ * its own `export-assignment` support unit (none on the Prepared path,
+ * whose module-init evaluates it, #8974), an empty population keeps
  * `assessModuleInit` at `stmtCount: 0`, and every module-init consumer requires
  * `stmtCount > 0`. So the terminal is minted and the direct path stays the
  * emitter; nothing that compiled before changes route.
