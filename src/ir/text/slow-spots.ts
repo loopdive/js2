@@ -42,8 +42,8 @@ interface Work {
   readonly text: string;
   /** The operands whose unproven types cause it. For none, it is a box, which whoever takes it causes. */
   readonly causes: readonly number[];
-  /** (#9355) What to write instead. */
-  readonly fix?: (cause: NamedOrigin, isInLoop: boolean) => string | undefined;
+  /** (#9355) What to write instead, where `params`, parameters that the function never changes, cause it. */
+  readonly fix?: (params: readonly string[], isInLoop: boolean) => string | undefined;
 }
 
 /** What the compiler shows of the cause of some work. */
@@ -55,25 +55,20 @@ interface Cause {
 /** Where a value comes from. */
 interface Origin {
   readonly reason: string;
-  /** The parameter or variable that holds it. */
-  readonly named?: NamedOrigin;
+  /** The parameter that it is. */
+  readonly param?: string;
 }
 
-interface NamedOrigin {
-  readonly name: string;
-  readonly isParameter: boolean;
-}
+const convert = (params: readonly string[]): string => {
+  const [names, calls] = [params.map((name) => `\`${name}\``), params.map((name) => `Number(${name})`)];
+  return `if ${names.join(" and ")} can only be a number, use ${calls.join(" and ")}`;
+};
+const readOnce = ([name]: readonly string[], isInLoop: boolean): string | undefined =>
+  isInLoop ? `if the loop does not change this property of \`${name}\`, read it once before the loop` : undefined;
+const callByName = ([name]: readonly string[]): string =>
+  `if \`${name}\` is always the same function, call that by its own name`;
 
-const convert = ({ name, isParameter }: NamedOrigin): string =>
-  isParameter
-    ? `if \`${name}\` is always a number, use Number(${name})`
-    : `if \`${name}\` is always a number, store only literals and results of Number() in it`;
-const readOnce = (_cause: NamedOrigin, isInLoop: boolean): string | undefined =>
-  isInLoop ? "if the loop does not change the property, read it once before the loop" : undefined;
-const callByName = ({ name, isParameter }: NamedOrigin): string | undefined =>
-  isParameter ? `if \`${name}\` is always the same function, call that by its own name` : undefined;
-
-const COMPARES: Work = { text: "compares values of unknown type", causes: [0, 1], fix: convert };
+const COMPARES: Work = { text: "compares values of unknown type", causes: [0, 1] };
 /** By the name of the called function or intrinsic. A name that ends in `*` stands for all that begin so. */
 const WORK: Readonly<Record<string, Work>> = {
   "js.object.get": { text: "looks up a property by name", causes: [0], fix: readOnce },
@@ -94,7 +89,7 @@ const WORK: Readonly<Record<string, Work>> = {
   __iterable_list: { text: "iterates over an unknown object", causes: [0] },
   __dynamic_add: { text: "finds out whether + adds or joins text", causes: [0, 1], fix: convert },
   "__numeric_*": { text: "calculates with values of unknown type", causes: [0, 1], fix: convert },
-  "__compare_*": COMPARES,
+  "__compare_*": { ...COMPARES, fix: convert },
   __loose_equals: COMPARES,
   __to_number_slow: { text: "tests whether a value is a number", causes: [0] },
   "__to_primitive_*": { text: "turns an unknown value into a number or text", causes: [0] },
@@ -114,14 +109,7 @@ function workOf(instr: IrInstr): Work | undefined {
 const isSourceName = (name: string): boolean => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(name);
 
 const unproven = (name: string): Origin | undefined =>
-  isSourceName(name)
-    ? { named: { name, isParameter: false }, reason: `the type of \`${name}\` is not proven` }
-    : undefined;
-
-const FUNCTION_RETURNS: Cause = {
-  reason: "the function returns any value",
-  fix: "if only this program calls the function, return a number at every `return`",
-};
+  isSourceName(name) ? { reason: `the type of \`${name}\` is not proven` } : undefined;
 
 /** Where the values of a function come from and go to, in the words of its source. */
 class ValueNames {
@@ -139,9 +127,13 @@ class ValueNames {
     hasSourceParams: boolean,
   ) {
     this.params = new Map(hasSourceParams ? fn.params.map(({ value, name }) => [value, name]) : []);
+    const returned: Cause = {
+      reason: "the function returns any value",
+      fix: hasSourceParams && !fn.exported ? "return a number on every path through the function" : undefined,
+    };
     for (const { instrs, terminator } of fn.blocks) {
       for (const root of instrs) forEachInstrDeep(root, (instr) => this.enter(instr));
-      if (terminator.kind === "return") for (const value of terminator.values) this.takers.set(value, FUNCTION_RETURNS);
+      if (terminator.kind === "return") for (const value of terminator.values) this.takers.set(value, returned);
     }
   }
 
@@ -149,17 +141,19 @@ class ValueNames {
     if (instr.result !== null) this.definitions.set(instr.result, instr);
     if (instr.kind === "if" && instr.result !== null)
       for (const value of [instr.thenValue, instr.elseValue]) this.joins.set(value, instr.result);
-    if (instr.kind === "slot.write") this.holds(instr.value, this.slot(instr.slotIndex));
-    if (instr.kind === "global.set") this.holds(instr.value, instr.target.name);
+    if (instr.kind === "slot.write") this.holds(instr.value, this.slot(instr.slotIndex), true);
+    if (instr.kind === "global.set") this.holds(instr.value, instr.target.name, false);
     if (instr.kind === "call") for (const arg of instr.args) this.takers.set(arg, this.callee(instr));
   }
 
-  private holds(value: IrValueId, name: string): void {
-    if (isSourceName(name))
-      this.takers.set(value, {
-        reason: `\`${name}\` holds any value`,
-        fix: `keep \`${name}\` for numbers only, from its first value on`,
-      });
+  private holds(value: IrValueId, name: string, isLocal: boolean): void {
+    if (!isSourceName(name)) return;
+    // The caller chooses the first value of a parameter.
+    const isParam = this.fn.params.some((param) => param.name === name);
+    this.takers.set(value, {
+      reason: `\`${name}\` holds any value`,
+      fix: isLocal && !isParam ? `keep \`${name}\` for numbers only, from its first value on` : undefined,
+    });
   }
 
   private callee(call: IrInstrCall): Cause {
@@ -176,9 +170,10 @@ class ValueNames {
   cause(instr: IrInstr, { causes, fix }: Work, isInLoop: boolean): Cause | undefined {
     if (causes.length === 0) return this.taker(instr.result!);
     const operands = directUses(instr);
-    const origin = causes.map((index) => this.origin(operands[index]!)).find((found) => found !== undefined);
-    if (origin === undefined) return undefined;
-    return { reason: origin.reason, fix: origin.named && fix?.(origin.named, isInLoop) };
+    const origins = causes.map((index) => this.origin(operands[index]!)).filter((origin) => origin !== undefined);
+    if (origins.length === 0) return undefined;
+    const params = new Set(origins.map(({ param }) => param).filter((param) => param !== undefined));
+    return { reason: origins[0]!.reason, fix: params.size > 0 ? fix?.([...params], isInLoop) : undefined };
   }
 
   private taker(value: IrValueId): Cause | undefined {
@@ -188,11 +183,7 @@ class ValueNames {
 
   private origin(value: IrValueId): Origin | undefined {
     const param = this.params.get(value);
-    if (param !== undefined)
-      return {
-        named: { name: param, isParameter: true },
-        reason: `the type of the parameter \`${param}\` is not proven`,
-      };
+    if (param !== undefined) return { param, reason: `the type of the parameter \`${param}\` is not proven` };
     const definition = this.definitions.get(value);
     switch (definition?.kind) {
       case "coerce.to_externref":
