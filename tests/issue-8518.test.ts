@@ -91,6 +91,16 @@ it("splice puts the removed elements into what a species constructor makes", asy
   `);
 }, 600_000);
 
+it("(#9073) splice of a Proxy, into what a species constructor makes as a Proxy", async () => {
+  await agrees(`
+    var a = new Proxy([1, 2, 3], {}), C = {};
+    C[Symbol.species] = function () { return new Proxy([], {}); };
+    var b = [4, 5]; b.constructor = C;
+    var r = Array.prototype.splice.call(a, 0, 1), s = b.splice(0, 1);
+    var out = [r.length, r[0], Array.isArray(r), a.length, a[0], s.length, s[0], b.join()].join("|");
+  `);
+}, 600_000);
+
 it.each([
   [
     "a String",
@@ -102,12 +112,6 @@ it.each([
     `try { Array.prototype.splice.call(new String("abc"), 0, 1); } catch (e) {}`,
     "Array.prototype.splice on a String: it would write its String object, then fail to set its length",
   ],
-  [
-    "a species constructor that answers a Proxy",
-    `var a = [1, 2], C = {}; C[Symbol.species] = function () { return new Proxy([], {}); }; a.constructor = C; a.splice(0, 1);`,
-    "ArraySpeciesCreate constructing a Proxy",
-  ],
-  ["a Proxy", `Array.prototype.splice.call(new Proxy([1], {}), 0, 1);`, "call of a Proxy"],
 ])(
   "splice of %s aborts by name",
   async (_receiver, source, reason) => {

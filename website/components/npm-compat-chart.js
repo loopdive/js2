@@ -238,13 +238,16 @@ class NpmCompatChart extends HTMLElement {
     const jsHostDynamic = this._laneRatio(lanes.jsHost);
     const standaloneStatic = this._laneRatio(lanes.standalone);
     const standaloneDynamic = this._laneRatio(lanes.standaloneDynamic);
-    if (jsHostDynamic == null && standaloneStatic == null && standaloneDynamic == null) return null;
+    const linearDynamic = this._laneRatio(lanes.linearDynamic);
+    if ([jsHostDynamic, standaloneStatic, standaloneDynamic, linearDynamic].every((ratio) => ratio == null))
+      return null;
     return {
       jsHost: { ...(jsHostDynamic == null ? {} : { dynamic: jsHostDynamic }) },
       standalone: {
         ...(standaloneStatic == null ? {} : { static: standaloneStatic }),
         ...(standaloneDynamic == null ? {} : { dynamic: standaloneDynamic }),
       },
+      ...(linearDynamic == null ? {} : { linear: { dynamic: linearDynamic } }),
     };
   }
 
@@ -299,20 +302,22 @@ class NpmCompatChart extends HTMLElement {
   }
 
   _speedChart(pkg, history, target, includePrecompiled = false) {
-    const definitions =
-      target === "jsHost"
-        ? [{ key: "dynamic", label: "Dynamic", color: "#8ba4ff" }]
-        : [
-            ...(includePrecompiled ? [{ key: "static", label: "Static", color: "#4ade80" }] : []),
-            { key: "dynamic", label: "Dynamic", color: "#8ba4ff" },
-          ];
     const historyPoints = this._historyPoints(pkg, history);
+    // Only a package measured on linear memory too shows that series, and then the two backends name the lines.
+    const comparesBackends =
+      target === "standalone" &&
+      (pkg.perf?.lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear));
+    const definitions = [
+      ...(includePrecompiled ? [{ target, key: "static", label: "Static", color: "#4ade80" }] : []),
+      ...(comparesBackends ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
+      { target, key: "dynamic", label: comparesBackends ? "WasmGC" : "Dynamic", color: "#8ba4ff", filled: true },
+    ];
     const series = definitions.map((definition) => ({
       ...definition,
       points: historyPoints
         .map((point) => ({
           ...point,
-          ratio: Number(point.snapshot?.[target]?.[definition.key]),
+          ratio: Number(point.snapshot?.[definition.target]?.[definition.key]),
         }))
         .filter((point) => Number.isFinite(point.ratio) && point.ratio > 0),
     }));
@@ -390,8 +395,8 @@ class NpmCompatChart extends HTMLElement {
         const segments = this._pathSegments(item.points);
         for (const segment of segments.slice(1)) switches.set(segment[0].time, segment[0].path);
         const path = segments.map(segmentLine).join(" ");
-        const primary = item.key === "dynamic";
-        const fillPath = primary
+        const dynamic = item.key === "dynamic";
+        const fillPath = item.filled
           ? segments
               .map(
                 (segment) =>
@@ -402,15 +407,15 @@ class NpmCompatChart extends HTMLElement {
         const dots = item.points
           .map(
             (point) => `
-              <circle cx="${x(point.time)}" cy="${y(point.ratio)}" r="${primary ? 1.7 : 1.25}"
-                fill="${item.color}" opacity="${primary ? 0.8 : 0.55}">
+              <circle cx="${x(point.time)}" cy="${y(point.ratio)}" r="${dynamic ? 1.7 : 1.25}"
+                fill="${item.color}" opacity="${dynamic ? 0.8 : 0.55}">
                 <title>${this._esc(`${item.label} · ${this._shortDate(point.generatedAt)} · ${this._perfLabel(point.ratio).text}`)}</title>
               </circle>`,
           )
           .join("");
-        return `${primary ? `<path d="${fillPath}" fill="url(#primary-speed-fill)"/>` : ""}
-          <path d="${path}" fill="none" stroke="${item.color}" stroke-width="${primary ? 2.5 : 1}"
-            opacity="${primary ? 1 : 0.68}" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
+        return `${item.filled ? `<path d="${fillPath}" fill="url(#primary-speed-fill)"/>` : ""}
+          <path d="${path}" fill="none" stroke="${item.color}" stroke-width="${dynamic ? 2.5 : 1}"
+            opacity="${dynamic ? 1 : 0.68}" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
       })
       .join("");
 
@@ -436,7 +441,7 @@ class NpmCompatChart extends HTMLElement {
         const latest = item.points.at(-1);
         const result = latest ? this._perfLabel(latest.ratio) : { text: "not measured", cls: "muted" };
         return `<span class="chart-legend-item ${latest ? "" : "unavailable"}">
-          <span class="legend-swatch" style="--series-color:${item.color}"></span>
+          <span class="legend-swatch" style="--series-color:${item.color};--series-width:${item.key === "dynamic" ? 3 : 1}px"></span>
           <span>${item.label}</span>
           <strong class="${result.cls}">${result.text}</strong>
         </span>`;
@@ -1190,10 +1195,7 @@ class NpmCompatChart extends HTMLElement {
         .chart-legend-item.unavailable { opacity: 0.48; }
         .legend-swatch {
           width: 14px;
-          border-top: 1px solid var(--series-color);
-        }
-        .chart-legend-item:last-child .legend-swatch {
-          border-top-width: 3px;
+          border-top: var(--series-width) solid var(--series-color);
         }
         .chart-scale {
           padding: 5px 8px 0;
