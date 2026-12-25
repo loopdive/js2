@@ -15,6 +15,11 @@ language_feature: cuda
 goal: ir-full-coverage
 sprint: current
 related: [9535, 9561, 8599]
+loc-budget-allow:
+  # 2026-12-25: +2, the memory space of memory.load/store; the kind gate reads all instructions from this file.
+  - src/ir/core/nodes.ts
+  # 2026-12-25: +26, the same as a parameter of the two memory methods, which prettier spreads over lines.
+  - src/ir/builder.ts
 ---
 
 # CUDA on WebGPU
@@ -41,7 +46,7 @@ its threads run in rounds with one barrier.
 
 **`src/ir/backend/wgsl/`** writes a function of the IR as a compute shader and knows nothing of CUDA or LLVM, so that
 kernels from another source (#8599: loops proven parallel) can use it. The core gains a memory space on
-`memory.load/store` and two operators (`f32.reinterpret_i32`, `i32.reinterpret_f32`).
+`memory.load/store`.
 
 **`scripts/webgpu/`** is the host for Node.js, `scripts/cuda-toolchain/` the headers, `pnpm run cuda` the command.
 
