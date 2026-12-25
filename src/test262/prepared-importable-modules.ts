@@ -29,8 +29,7 @@ interface AnalyzedFiles {
 
 /**
  * `files` and their analysis, with every source phase import as one the parser knows and every import attribute where it
- * looks for it, and each module of `names` that
- * cannot be linked replaced by one that throws.
+ * looks for it, and each module of `names` that cannot be linked replaced by one that throws.
  */
 export function linkedGraph(
   files: Files,
