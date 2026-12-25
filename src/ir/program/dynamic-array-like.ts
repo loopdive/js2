@@ -408,19 +408,37 @@ function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string)
   return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
 }
 
-/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>. */
+/** The [[Set]] `set` by Array.prototype.<method>, which throws where it answers false. */
+const settingOrThrow = (b: ObjectStaticBuilders, method: string, set: Arm): IrInstr[] => {
+  const ok = b.fresh();
+  return [...set(ok), requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`)];
+};
+
+/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>, of a value that was an element of `object`. */
 export const setOrThrow = (
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
   index: IrValueId,
   value: IrValueId,
+): IrInstr[] => settingOrThrow(b, method, (ok) => setIndex(b, object, index, value, ok));
+
+/** (#9207) {@link setOrThrow} of a value the program gives `instr`: a TypedArray converts it to an element first. */
+export const setGivenOrThrow = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
 ): IrInstr[] => {
-  const ok = b.fresh();
-  return [
-    ...setIndex(b, object, index, value, ok),
-    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
-  ];
+  const { typedArrayWrite } = b.memberAccess;
+  const ordinary: Arm = (ok) => setIndex(b, object, index, value, ok);
+  return settingOrThrow(
+    b,
+    method,
+    typedArrayWrite ? (ok) => typedArrayWrite(instr, object, { index }, value, ordinary, ok) : ordinary,
+  );
 };
 
 /** DeletePropertyOrThrow(`object`, `index`) by Array.prototype.<method>. */
