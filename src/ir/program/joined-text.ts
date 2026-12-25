@@ -2,6 +2,8 @@
 /** (#9039) The steps that Array.prototype.join, its variants and Iterator.prototype.join share. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { closingOnThrow } from "./dynamic-iterator-protocol.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, statementIf } from "./dynamic-value-types.js";
 import { appendText } from "./slot-instrs.js";
 
@@ -43,5 +45,19 @@ export function joinElement(
     ...read,
     ...absent.instrs,
     statementIf(absent.cond, [], [...convert(element, text), ...appendText(b, instr, output, text)]),
+  ];
+}
+
+/**
+ * (#9141) `elements`, the visit of the elements of `object`, unless a join of it is already running: an array that
+ * contains itself adds nothing where it stands (`join-stack-bodies.ts`). The elements come after the length and the
+ * separator, whose conversions may join `object` themselves.
+ */
+export function unlessJoining(b: ObjectStaticBuilders, object: IrValueId, elements: IrInstr[]): IrInstr[] {
+  const starts = b.fresh();
+  const leave = () => realmCall("js.object.join-leave", []);
+  return [
+    realmCall("js.object.join-enter", [object], starts),
+    statementIf(starts, [closingOnThrow(b, "join", [leave()], elements), leave()]),
   ];
 }
