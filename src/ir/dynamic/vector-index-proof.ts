@@ -20,10 +20,15 @@ import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 
+/** The variable that is initialized with a new vector, or with one that a function answers, or (#9302) a parameter. */
+export type VectorOrigin = Length["declaration"];
+
 export interface VectorIndexProgram {
   readonly oracle: Pick<TypeOracle, "valueDeclarationOf" | "variableDeclarationOf">;
-  /** The declaration that allocates the vector, if one does. */
-  readonly allocationOf: (vector: ts.Expression) => ts.VariableDeclaration | undefined;
+  /** The declaration that the vector comes from, if there is one. */
+  readonly allocationOf: (vector: ts.Expression) => VectorOrigin | undefined;
+  /** (#9302) Another function, or another name in this one, may lengthen the vector. None shortens it. */
+  readonly isShared: (vector: ts.Expression) => boolean;
   readonly isNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
@@ -39,7 +44,7 @@ export interface VectorIndexProof {
 }
 
 export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof {
-  const { oracle, allocationOf, isNumber, otherWrites, isPristineGlobal, calls } = program;
+  const { oracle, allocationOf, isShared, isNumber, otherWrites, isPristineGlobal, calls } = program;
   const variables = new Map<ts.Declaration, Quantity>();
   const lengths = new Map<ts.Declaration, Length>();
   const changes = new Map<Quantity, readonly Change[] | undefined>();
@@ -66,15 +71,22 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
     const written = writes.map(changeOfWrite);
     return ts.isVariableDeclaration(declaration) ? [changeOfDeclaration(declaration), ...written] : written;
   };
-  const changesOfLength = (allocation: ts.VariableDeclaration): readonly Change[] | undefined => {
-    const found: Change[] = [{ node: allocation, ...sizeOf(allocation.initializer!) }];
+  const changesOfLength = (allocation: VectorOrigin): readonly Change[] | undefined => {
+    const found: Change[] = ts.isParameter(allocation)
+      ? []
+      : [{ node: allocation, ...sizeOf(allocation.initializer!) }];
+    const growsElsewhere = isShared(allocation.name as ts.Identifier);
     const isVector = (vector: ts.Expression): boolean => allocationOf(vector) === allocation;
     const visit = (node: ts.Node): void => {
-      if (ts.isElementAccessExpression(node) && isStoreTarget(node) && isVector(node.expression))
-        found.push({ node: outermostParenthesized(node).parent, kind: "stores", index: node.argumentExpression });
+      if (ts.isElementAccessExpression(node) && isStoreTarget(node)) {
+        const store = outermostParenthesized(node).parent;
+        if (isVector(node.expression)) found.push({ node: store, kind: "stores", index: node.argumentExpression });
+        else if (growsElsewhere) found.push({ node: store, ...GROWS });
+      }
       const called = vectorMethodCall(node);
       if (called && RESIZES.has(called.method.effect) && isVector(called.receiver))
         found.push({ node, ...RESIZES.get(called.method.effect)! });
+      else if (growsElsewhere && ts.isCallOrNewExpression(node)) found.push({ node, ...GROWS });
       forEachChild(node, visit);
     };
     visit(enclosingFunction(allocation)!);
@@ -83,7 +95,7 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
 
   const leastGrowth = (loop: ts.IterationStatement, { declaration: allocation }: Length): number => {
     const isReceiver = (vector: ts.Expression): boolean => allocationOf(vector) === allocation;
-    return leastPushes({ oracle }, { allocation, isReceiver }, [loop]);
+    return leastPushes({ oracle }, { isReceiver }, [loop]);
   };
 
   const proof: IndexProof = indexProof({
@@ -125,7 +137,12 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
   };
 }
 
-const RESIZES: ReadonlyMap<string, Pick<Change & { kind: "resizes" }, "kind" | "least" | "most">> = new Map([
+type Resize = Pick<Change & { kind: "resizes" }, "kind" | "least" | "most">;
+
+/** Code out of sight adds any number of elements. */
+const GROWS: Resize = { kind: "resizes", least: 0, most: GREATEST_LENGTH };
+
+const RESIZES: ReadonlyMap<string, Resize> = new Map([
   ["appends", { kind: "resizes", least: 1, most: 1 }],
   ["shrinks", { kind: "resizes", least: -1, most: 0 }],
 ]);

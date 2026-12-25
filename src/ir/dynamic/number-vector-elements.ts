@@ -5,22 +5,24 @@
  * that no function captures it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStoreTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
 import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
-import { vectorIndexProof, type VectorIndexProgram } from "./vector-index-proof.js";
+import { vectorIndexProof, type VectorIndexProgram, type VectorOrigin } from "./vector-index-proof.js";
 
 /** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
 export type VectorGroup = EmptyArrayInferenceResult;
 
-export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf"> {
+export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf" | "isShared"> {
   readonly oracle: TypeOracle;
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
-  /** The body of the function every use of the group is in. */
+  /** The body of the function every use of the group is in. A parameter of it may hold the group, too. */
   readonly bodyOf: (group: VectorGroup) => ts.Node;
+  /** (#9302) The groups of other functions that hold the same vectors. None of them takes elements away. */
+  readonly sharedWith: (group: VectorGroup) => readonly VectorGroup[];
   readonly solved: FixpointQuestions;
   /** The number may stand for a missing element. */
   readonly mayBeMissing: (value: ts.Expression) => boolean;
@@ -47,17 +49,20 @@ export interface VectorElements {
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
 export function vectorElements(program: VectorGroups): VectorElements {
-  const { oracle, groupOf, bodyOf, solved, mayBeMissing } = program;
+  const { oracle, groupOf, bodyOf, sharedWith, solved, mayBeMissing } = program;
 
   /**
-   * The declaration that allocates the vector: each name of one is initialized by the literal or by a name declared
-   * before it. A name that only shares the text of one (a `catch` binding, a `for-of` head) has none.
+   * The declaration that the vector comes from: each name of one is initialized by the literal, by a call or by a name
+   * declared before it, or it is (#9302) a parameter. A name that only shares the text of one (a `catch` binding, a
+   * `for-of` head) has none.
    */
-  const allocationOf = (vector: ts.Expression): ts.VariableDeclaration | undefined => {
+  const allocationOf = (vector: ts.Expression): VectorOrigin | undefined => {
     let name = sameVector(vector);
     let end = Infinity;
     for (;;) {
       const declaration = oracle.variableDeclarationOf(name);
+      const parameter = declaration ? undefined : oracle.valueDeclarationOf(name);
+      if (parameter && ts.isParameter(parameter)) return parameter;
       if (declaration?.initializer === undefined || declaration.pos >= end) return undefined;
       const value = sameVector(declaration.initializer);
       if (!ts.isIdentifier(value)) return declaration;
@@ -68,13 +73,14 @@ export function vectorElements(program: VectorGroups): VectorElements {
   const arrayOf = (vector: ts.Expression): LocalArray | undefined => {
     const group = groupOf(vector);
     const allocation = allocationOf(vector);
-    if (allocation === undefined) return undefined;
+    if (allocation === undefined || !ts.isVariableDeclaration(allocation)) return undefined;
     // Two blocks may each declare the name for an array of their own: the inference groups by the name's text.
     const isReceiver = (expression: ts.Expression): boolean =>
       groupOf(expression) === group && allocationOf(expression) === allocation;
     return { allocation, isReceiver };
   };
-  const { isWithin, isUpTo } = vectorIndexProof({ ...program, allocationOf });
+  const isShared = (vector: ts.Expression): boolean => sharedWith(groupOf(vector)!).length > 0;
+  const { isWithin, isUpTo } = vectorIndexProof({ ...program, allocationOf, isShared });
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isWithin(element, -1);
 
@@ -82,23 +88,25 @@ export function vectorElements(program: VectorGroups): VectorElements {
    * A store goes past the end, something puts what may be a missing element of an array into the vector, or (#8537) a
    * method makes the vector out of one with a gap.
    */
-  const opensGap = solved((group: VectorGroup): boolean =>
-    someVectorUse(groupOf, group, bodyOf(group), {
+  const opensGap = solved((group: VectorGroup): boolean => sharedWith(group).some(opensGap) || opensGapItself(group));
+  const opensGapItself = (group: VectorGroup): boolean =>
+    someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
       store: (element) => !isWithin(element, 0) || storedInto(element).some(mayBeMissing),
       literal: ({ elements }) => elements.some(mayBeMissing),
       call: ({ call, receiver, method }) =>
         call.arguments.some((argument, index) => method.arguments[index] === "stored" && mayBeMissing(argument)) ||
         (method.result === "vector" && groupOf(call) === group && !isGapless(receiver)),
-    }),
-  );
+    });
   const isGapless = (vector: ts.Expression): boolean => {
     const group = groupOf(vector);
     return group !== undefined && !opensGap(group);
   };
 
   const roomOf: VectorElements["roomOf"] = (literal, completesNormally) => {
-    const { name } = ts.findAncestor(literal, ts.isVariableDeclaration)!;
-    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!, completesNormally), MAX_ELEMENTS_AHEAD);
+    const named = outermostParenthesized(literal).parent;
+    if (!ts.isVariableDeclaration(named)) return 0;
+    const array = arrayOf(named.name as ts.Identifier)!;
+    return Math.min(surePushes({ oracle }, array, completesNormally), MAX_ELEMENTS_AHEAD);
   };
 
   return {
@@ -110,26 +118,30 @@ export function vectorElements(program: VectorGroups): VectorElements {
   };
 }
 
-/** (#8537) Whether code in `root` stores into the group's vectors, allocates one or calls a method on one, as asked. */
+/** (#8537) Whether code in `root` stores into vectors of the groups `isOf` accepts, allocates one or calls a method on one, as asked. */
 export function someVectorUse(
   groupOf: VectorGroups["groupOf"],
-  group: VectorGroup,
+  isOf: (group: VectorGroup) => boolean,
   root: ts.Node,
   asked: {
     readonly store?: (element: ts.ElementAccessExpression) => boolean;
     readonly literal?: (literal: ts.ArrayLiteralExpression) => boolean;
-    /** Also for a call that makes a vector of the group out of another one. */
+    /** Also for a call that makes a vector of such a group out of another one. */
     readonly call: (call: VectorMethodCall) => boolean;
   },
 ): boolean {
+  const isUsed = (vector: ts.Expression): boolean => {
+    const group = groupOf(vector);
+    return group !== undefined && isOf(group);
+  };
   const isAsked = (node: ts.Node): boolean => {
     if (ts.isElementAccessExpression(node)) {
-      if (asked.store && groupOf(node.expression) === group && isStoreTarget(node) && asked.store(node)) return true;
+      if (asked.store && isUsed(node.expression) && isStoreTarget(node) && asked.store(node)) return true;
     } else if (ts.isArrayLiteralExpression(node)) {
-      if (asked.literal && groupOf(node) === group && asked.literal(node)) return true;
+      if (asked.literal && isUsed(node) && asked.literal(node)) return true;
     } else {
       const called = vectorMethodCall(node);
-      const ofGroup = called && [called.receiver, called.call].some((vector) => groupOf(vector) === group);
+      const ofGroup = called && [called.receiver, called.call].some(isUsed);
       if (ofGroup && asked.call(called)) return true;
     }
     return forEachChild(node, isAsked) === true;

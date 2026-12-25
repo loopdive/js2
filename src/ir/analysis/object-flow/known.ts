@@ -52,6 +52,8 @@ export interface Known {
 
 /** An object whose properties are not told apart. */
 export const OBJECT = "Record<string, any>";
+/** An array, whose elements are asked for apart. */
+export const ARRAY = "any[]";
 
 export const NONE: Known = { types: new Set() };
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
@@ -76,6 +78,9 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
 export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
+/** Every value it can be has such a type, and it can be one. */
+export const onlyHolds = ({ types, open }: Known, isSuch: (type: Type) => boolean): boolean =>
+  !open && types.size > 0 && [...types].every(isSuch);
 export const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
 
 export const open = (reason: string, at: ts.Node, from: number = From.reached): Known => ({
@@ -84,6 +89,8 @@ export const open = (reason: string, at: ts.Node, from: number = From.reached): 
 });
 
 export const objectsOf = ({ types }: Known): AbstractObject[] => [...types].filter((type) => typeof type !== "string");
+
+export const isArray = (type: Type): boolean => typeof type !== "string" && type.name === ARRAY && !type.isBuiltIn;
 
 /** The objects that the file creates. */
 export const ownObjects = (known: Known): AbstractObject[] => objectsOf(known).filter(({ isBuiltIn }) => !isBuiltIn);

@@ -36,6 +36,7 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import {
@@ -71,6 +72,10 @@ export const isDeclaredNumber = ({ type, questionToken }: ts.ParameterDeclaratio
 /** The parameter has no type yet, and one of its own takes no member of the realm away from it. */
 export const takesProvenType = ({ parent, name, type }: ts.ParameterDeclaration): boolean =>
   ts.isIdentifier(name) && !type && !readsRealmMember(name.text, parent);
+
+/** It takes a proven type and keeps what it got: a value stored into it later would need a conversion of its own. */
+export const takesConstantType = (parameter: ts.ParameterDeclaration): boolean =>
+  takesProvenType(parameter) && !parameterIsWritten(parameter);
 
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 

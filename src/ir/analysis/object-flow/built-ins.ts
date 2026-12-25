@@ -5,6 +5,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import {
+  ARRAY,
   From,
   BOOLEAN,
   isNumber,
@@ -135,7 +136,7 @@ export class BuiltIns {
 
   #arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
     const array = this.machine.objectAt(at, role, {
-      name: "any[]",
+      name: ARRAY,
       prototype: this.prototype("Array"),
       isIterable: true,
     });
@@ -222,7 +223,7 @@ export class BuiltIns {
     const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
     const above = path === "Object.prototype" ? NONE : this.prototype(inheritsCall ? "Function" : "Object");
     return this.machine.objectAt(path, "built-in", {
-      name: isFunction ? "Function" : path === "Array.prototype" ? "any[]" : OBJECT,
+      name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: above,
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,

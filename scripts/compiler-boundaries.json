@@ -6454,6 +6454,14 @@
       "nextBoundary": "Names a declaration of the TS tree with its proven type (#9065); moves with src/checker/declared-types.ts."
     },
     {
+      "path": "src/shared/known-closures.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9173",
+      "nextBoundary": "Names calls and function literals of the TS tree with what they pass (#9173); moves with src/shared/proven-types.ts."
+    },
+    {
       "path": "src/shared/contracts/source-origin.ts",
       "state": "clean",
       "layer": "foundation"
@@ -7507,6 +7515,14 @@
       "nextBoundary": "Checker-and-source proof of which code surely completes normally (#8666); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/vector-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9302",
+      "nextBoundary": "Checker-and-source answer where an array goes from one function to another (#9302); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/source-number-buffers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7675,6 +7691,14 @@
       "nextBoundary": "Checker-and-source proof that every call gives a parameter a number (#8886); moves under frontend/ts."
     },
     {
+      "path": "src/ir/functions/known-closures.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9173",
+      "nextBoundary": "Object-flow proof of which function literals a call reaches (#9173); moves under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/proven-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7705,6 +7729,14 @@
       "destination": "frontend-ts",
       "owner": "9091",
       "nextBoundary": "The syntax that allocates memory of numbers (#8886, #9091); moves with source-number-buffers.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/function-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9302",
+      "nextBoundary": "Syntax of a value that goes into a function or comes out of it (#9091, #9302); moves with calls-in-sight.ts under frontend/ts."
     },
     {
       "path": "src/ir/functions/typed-array-flow.ts",

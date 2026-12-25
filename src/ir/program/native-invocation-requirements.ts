@@ -151,7 +151,7 @@ function packedAllocation(
 
 /**
  * (#7354 F2, O2) The source closures the dispatcher can call, and a gap for each one it cannot, in one pass. A dynamic
- * callee may be any source closure, so each one must be dispatchable: the fixed-parameter contract the dispatcher
+ * callee may be any source closure but one whose calls are all known (#9173), so each of them must be dispatchable: the fixed-parameter contract the dispatcher
  * reads its arity from, and carrier (externref) parameters and result. The realm's accessor calls take the
  * dispatchable ones.
  */
@@ -161,9 +161,12 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
   const index = indexNativeStringValueOwners(source.demands);
-  for (const { unitId } of source.units)
-    if (dispatchable(index.owners.get(unitId))) result.dispatchable.push(unitId);
+  for (const { unitId } of source.units) {
+    const owner = index.owners.get(unitId);
+    if (owner?.projectedFunction.closureSubtype?.isOnlyCalledDirectly) continue;
+    if (dispatchable(owner)) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
+  }
   return result;
 }
 function dispatchable(owner: NativeStringValueOwner | undefined): boolean {

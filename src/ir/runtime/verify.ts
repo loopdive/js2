@@ -2134,10 +2134,10 @@ function checkCallableProjection(
     closureSignatureEquals(input.signature, result.signature)
   )
     return;
+  const isExternal = input?.kind === "val" && !input.typeRef && input.val.kind === "externref";
+  if (isExternal && instr.isKnownCallable) return;
   if (
-    input?.kind === "val" &&
-    !input.typeRef &&
-    input.val.kind === "externref" &&
+    isExternal &&
     definition?.kind === "call" &&
     definition.args.length === 3 &&
     definition.target.binding.kind === "intrinsic" &&

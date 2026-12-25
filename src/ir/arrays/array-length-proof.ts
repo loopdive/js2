@@ -29,7 +29,11 @@ export function surePushes(
 }
 
 /** How many elements `statements` push if all of them complete normally. */
-export function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statements: readonly ts.Node[]): number {
+export function leastPushes(
+  ctx: StaticIntegerRangeContext,
+  array: Pick<LocalArray, "isReceiver">,
+  statements: readonly ts.Node[],
+): number {
   let pushes = 0;
   for (const statement of statements) {
     if (ts.isExpressionStatement(statement) && isPush(array, statement.expression)) pushes++;
@@ -40,7 +44,7 @@ export function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, s
   return pushes;
 }
 
-function isPush({ isReceiver }: LocalArray, expression: ts.Expression): boolean {
+function isPush({ isReceiver }: Pick<LocalArray, "isReceiver">, expression: ts.Expression): boolean {
   const called = vectorMethodCall(expression);
   return called?.method.effect === "appends" && isReceiver(called.receiver);
 }

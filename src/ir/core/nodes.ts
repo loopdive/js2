@@ -1332,6 +1332,8 @@ export interface IrInstrForOfVec extends IrInstrBase {
 export interface IrInstrCoerceToExternref extends IrInstrBase {
   readonly kind: "coerce.to_externref";
   readonly value: IrValueId;
+  /** (#9173) `value` is a function of the result's signature: every one that can reach here was made with it. */
+  readonly isKnownCallable?: true;
   /**
    * (#8348) The result is the view a native frame holds of a reference (`frame-forms.ts`), read only by
    * {@link IrInstrCoerceFromExternref}: it is no value of the language, so no carrier kind has to admit it.
@@ -2048,6 +2050,8 @@ export interface IrFunction extends IrFunctionIdentity {
       readonly publicLength: number;
     };
     readonly hostOneShot?: boolean;
+    /** (#9173) Every call of it is a `closure.call` of its signature: the dispatcher need not find it. */
+    readonly isOnlyCalledDirectly?: true;
     readonly domCallbackAuthority?: IrDomCallbackAuthority;
   };
   /**
