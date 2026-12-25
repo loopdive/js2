@@ -1,9 +1,10 @@
 ---
 id: 4769
 title: "ES2015 standalone: remaining C02 native-generator parameter and self-binding residuals (27 rows)"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: gpt-5.6-luna
@@ -314,3 +315,7 @@ three pre-existing failures documented above.
 Root created this separate task after the bounded frame-carried `arguments`
 fix completed on PR #5035. This worktree owns only #4769; it must not amend or
 push to #5035.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5118e8c612` (2026-08-27); 27 of the 27 test262 files it names pass in the standalone baseline of 2026-12-25.

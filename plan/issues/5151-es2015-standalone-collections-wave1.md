@@ -1,10 +1,10 @@
 ---
 id: 5151
 title: "ES2015 standalone: collections conformance wave 1"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-28
-updated: 2026-09-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -916,3 +916,7 @@ map to their own brand offset. Nothing outside the collections uses that arm.
 - **Symbol keys** (`iterable-with-symbol-*`, 2 rows) — the adder now fires but
   the key arrives as its internal numeric id, so Step G's
   `coerceMapKeyToAnyref` symbol arm is still the blocker.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-28. The open points above are unchanged.

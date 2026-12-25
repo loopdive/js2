@@ -1,11 +1,12 @@
 ---
 id: 3711
 title: "yield* delegation to an inner generator traps with 'illegal cast'"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: current
 blocked_on: 1687
 created: 2026-07-27
-updated: 2026-07-27
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -71,3 +72,7 @@ than just producing an incorrect-but-valid one.
 **Not fixed here** — same architecturally-significant, multi-phase
 compiler-lowering scope as #3710. Keeping open as a minimal repro +
 differential-corpus regression pin.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3711.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

@@ -1,10 +1,10 @@
 ---
 id: 6865
 title: "IR source maps: complete unmapped interval recording and safe VLQ rendering"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-06
-updated: 2026-10-08
+updated: 2026-12-25
 assignee: ttraenkler/codex-ir-source-map-unmapped-emission-20261006
 branch: codex/3525-source-map-unmapped-emission-20261006
 priority: high
@@ -455,3 +455,7 @@ Tests for relocated function identities prove a single authority. Independent of
 Root adopts this whole plan, records exact source/test/registry/preservation owners and resolves donor/A2 hunk overlap. Use a new isolated worktree from freshly verified main. Publish the complete A contract only with old planner delegation and compatibility, then provide B its exact source commit and the three import recipes. B qualifies its retargeted leaves and reports complete head-specific results; root owns merge/queue and signing resolution. No whole-file transplant from A2, W1/D1/R1, S, or an older B runtime.ts.
 
 The full native goal remains unchanged: genuine none/WASI public caller, array source facts and real memory resources, allocation and forwarder correctness, exact source binding, lossless UTF-16, startup/TDZ/error identity and standard exception behavior. This finite contract publication removes a real value-edge blocker. It is not allocator completion, native array admission, Unicode parity, SOURCE/PROGRAM JS-host permission, retirement evidence or an all-checks-green report.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

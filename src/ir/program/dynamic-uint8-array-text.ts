@@ -35,6 +35,7 @@ import {
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
+import { byLiteral } from "./string-operands.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -66,18 +67,8 @@ const oneOf = (name: string, values: readonly string[]): OptionValue => ({
   absent: (result) => i32Const(0, result),
   of: (b, instr, value, result) => {
     const invalid = typeErrorSelection(b, instr, `The ${name} option must be one of: ${values.join(", ")}`, I32);
-    const matched = values.reduceRight<Arm>(
-      (otherwise, text, position) => (r) => {
-        const [native, candidate, same] = [b.fresh(), b.fresh(), b.fresh()];
-        return [
-          b.text(text, native),
-          carried(native, candidate),
-          b.intrinsic(instr, "js.value.strict_eq", [value, candidate], same),
-          b.branch(same, (s) => [i32Const(position, s)], otherwise, r, I32),
-        ];
-      },
-      invalid,
-    );
+    const positions = values.map((text, position): [string, Arm] => [text, (r) => [i32Const(position, r)]]);
+    const matched = byLiteral(b, instr, value, positions, invalid, I32);
     return b.answeringProxies.kindChain(
       instr,
       value,

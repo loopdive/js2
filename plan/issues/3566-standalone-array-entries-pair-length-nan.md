@@ -1,7 +1,9 @@
 ---
 id: 3566
 title: "standalone: arr.entries() for-of — pair.length reads NaN (value-rep carrier regression, #1320 guard silently red)"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-07-24
 priority: medium
@@ -194,3 +196,7 @@ was rerun after the source change and is green.
 The timestamped Test262 report JSONL/JSON and standalone report symlinks from
 run `20260827-054015` were removed after recording evidence; committed report
 mirrors remain unchanged. PR #5026 can be marked ready from this checkpoint.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `fea8a0a23c` (2026-08-27); the test262 file it names passes in the standalone baseline of 2026-12-25.

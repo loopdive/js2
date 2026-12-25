@@ -1,10 +1,11 @@
 ---
 id: 5359
 title: "standalone/wasi: spreading a packed-byte TypedArray emits invalid wasm (array.get on a packed array, and the element is dropped)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-06
-updated: 2026-09-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -113,3 +114,7 @@ minimal one is the four-line program at the top of this issue.
   unmoved.
 - A pin in `tests/` covering at least the minimal repro and one signed packed
   view.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5359.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

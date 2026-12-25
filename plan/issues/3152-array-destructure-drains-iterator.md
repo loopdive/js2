@@ -1,10 +1,11 @@
 ---
 id: 3152
 title: "array-pattern destructuring DRAINS the source iterator (materialize-then-index) instead of per-element IteratorStep — observable side-effect over-stepping"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-11
-updated: 2026-07-17
+updated: 2026-12-25
 priority: medium
 horizon: xl
 feasibility: hard
@@ -128,3 +129,7 @@ IteratorClose-sensitive tests.
 - The repro returns 10 (second stays 0) for all three shapes (var-decl,
   function param, object-method param).
 - The 3 listed test262 files pass; no regressions in the dstr families.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3152.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

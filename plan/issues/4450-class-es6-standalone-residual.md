@@ -1,10 +1,10 @@
 ---
 id: 4450
 title: "standalone: class ES6 semantics residual (~321 non-generator tests) — dstr params dominate (112), subclass (46), definition (36)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-15
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -230,3 +230,7 @@ passed 4/4 and the authoritative standalone runner was repeated on the final
 delivery code. Run `20260827-045029` passed the exact four rows 4/4 with zero
 failures, compile errors, compile timeouts, or skips. This clean-base result is
 the final acceptance evidence for the ready checkpoint PR.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-27. The open points above are unchanged.

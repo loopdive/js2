@@ -1,10 +1,11 @@
 ---
 id: 3797
 title: "IR stable this-call selector preclaim"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-30
-updated: 2026-07-30
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -125,3 +126,7 @@ issue can be marked done.
   at the exact `b1304d81e2722e0d4ee975518e2478f2c7c5ef9f` stack base.
 - Typecheck, Prettier, IR fallback, issue-integrity, optimization-retirement,
   LOC, and function-budget gates pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3839 (`4146013f92`, 2026-07-30).
