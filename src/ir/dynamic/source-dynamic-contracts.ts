@@ -30,8 +30,8 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
-import type { SourceNumberBuffers } from "./source-number-buffers.js";
-import type { TypedArrayPlace } from "../functions/typed-array-flow.js";
+import type { SourceNumberVectors } from "./source-number-vectors.js";
+import type { VectorPlace } from "./vector-places.js";
 import { typedArrayType } from "../arrays/number-memory-access.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -39,7 +39,7 @@ import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
-import type { IrClosureSignature, IrType } from "../core/types.js";
+import { type IrClosureSignature, irVal, irVec, type IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
@@ -327,10 +327,11 @@ function sourceBooleanResult(
     : undefined;
 }
 
-/** The type of a parameter or result that holds a typed array as a value. */
-const typedArrayTypes =
-  (buffers: SourceNumberBuffers) =>
-  (place: TypedArrayPlace): IrType | undefined => {
+/** The type of a parameter or result that holds a typed array or (#9302) a number vector. */
+const arrayTypes =
+  ({ buffers, holdsVectors }: SourceNumberVectors) =>
+  (place: VectorPlace): IrType | undefined => {
+    if (holdsVectors(place)) return irVec(irVal({ kind: "f64" }), true);
     const memory = buffers.memoryOf(place);
     return memory && typedArrayType(memory);
   };
@@ -938,7 +939,7 @@ export function programDynamicContracts(
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
-  const memoryType = typedArrayTypes(provenance.numberVectors.buffers);
+  const memoryType = arrayTypes(provenance.numberVectors);
   return {
     ...provenance,
     conversions,

@@ -5,7 +5,7 @@
  * that no function captures it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStoreTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
@@ -22,6 +22,8 @@ export interface VectorGroups {
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
   /** The body of the function every use of the group is in. */
   readonly bodyOf: (group: VectorGroup) => ts.Node;
+  /** (#9302) The groups of other functions that hold the same vectors. None of them takes elements away. */
+  readonly sharedWith: (group: VectorGroup) => readonly VectorGroup[];
   readonly solved: FixpointQuestions;
   /** The number may stand for a missing element. */
   readonly mayBeMissing: (value: ts.Expression) => boolean;
@@ -47,7 +49,14 @@ export interface VectorElements {
  */
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
-export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }: VectorGroups): VectorElements {
+export function vectorElements({
+  oracle,
+  groupOf,
+  bodyOf,
+  sharedWith,
+  solved,
+  mayBeMissing,
+}: VectorGroups): VectorElements {
   const shrinking = new Map<VectorGroup, boolean>();
 
   /** An upper bound of an index that is an integer and not negative. */
@@ -103,23 +112,25 @@ export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }
    * A store goes past the end, something puts what may be a missing element of an array into the vector, or (#8537) a
    * method makes the vector out of one with a gap.
    */
-  const opensGap = solved((group: VectorGroup): boolean =>
+  const opensGap = solved((group: VectorGroup): boolean => sharedWith(group).some(opensGap) || opensGapItself(group));
+  const opensGapItself = (group: VectorGroup): boolean =>
     someVectorUse(groupOf, group, bodyOf(group), {
       store: (element) => !isBelowLength(element, 0) || storedInto(element).some(mayBeMissing),
       literal: ({ elements }) => elements.some(mayBeMissing),
       call: ({ call, receiver, method }) =>
         call.arguments.some((argument, index) => method.arguments[index] === "stored" && mayBeMissing(argument)) ||
         (method.result === "vector" && groupOf(call) === group && !isGapless(receiver)),
-    }),
-  );
+    });
   const isGapless = (vector: ts.Expression): boolean => {
     const group = groupOf(vector);
     return group !== undefined && !opensGap(group);
   };
 
   const roomOf: VectorElements["roomOf"] = (literal, completesNormally) => {
-    const { name } = ts.findAncestor(literal, ts.isVariableDeclaration)!;
-    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!, completesNormally), MAX_ELEMENTS_AHEAD);
+    const named = outermostParenthesized(literal).parent;
+    if (!ts.isVariableDeclaration(named)) return 0;
+    const array = arrayOf(named.name as ts.Identifier)!;
+    return Math.min(surePushes({ oracle }, array, completesNormally), MAX_ELEMENTS_AHEAD);
   };
 
   return {

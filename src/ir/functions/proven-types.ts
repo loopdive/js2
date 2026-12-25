@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9065) The parameters and results without an annotation that only ever hold a number, or only a string, or (#9091,
- * `typed-array-flow.ts`) typed arrays of one type.
+ * `typed-array-flow.ts`) typed arrays of one type, or (#9302) arrays of numbers.
  *
  * Two proofs answer for the primitives. `number-parameters.ts` knows where a missing element may pass for NaN, and
  * follows calls from module to module. The object flow (`object-flow/known-types.ts`) follows values through properties,
@@ -14,7 +14,8 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { aliasedSymbol } from "../../shared/aliased-symbol.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
-import { isNumber, type Known } from "../analysis/object-flow/known.js";
+import { isArray, isNumber, type Known } from "../analysis/object-flow/known.js";
+import { INDEX } from "../analysis/object-flow/objects.js";
 import { type KnownTypes, knownTypes } from "../analysis/object-flow/known-types.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
@@ -130,18 +131,26 @@ function onlyPassesValues(source: ts.SourceFile, checker: ts.TypeChecker): boole
 function typesInFunction(fn: NamedFunction, types: KnownTypes, calls: CallsInSight): readonly ProvenDeclaration[] {
   const parameters = fn.parameters.filter(
     (parameter) =>
-      takesProvenType(parameter) &&
+      ts.isIdentifier(parameter.name) &&
       // A value stored into it later would need a conversion of its own.
       !parameterIsWritten(parameter) &&
       passedArguments(parameter, calls) !== undefined,
   );
-  return [...parameters, ...(fn.type ? [] : [fn])].flatMap((declaration) => {
-    const type = provenType(types.declared(declaration));
-    return type ? [{ declaration, type }] : [];
+  return [...parameters, fn].flatMap((declaration) => {
+    if (declaration.type) return [];
+    const type = provenType(types.declared(declaration), types, declaration);
+    const isTaken = type && (type === "number[]" || !ts.isParameter(declaration) || takesProvenType(declaration));
+    return isTaken ? [{ declaration, type }] : [];
   });
 }
 
-function provenType({ types, open }: Known): ProvenType | undefined {
+function provenType(known: Known, { flow }: KnownTypes, at: ts.Node): ProvenType | undefined {
+  const type = primitiveType(known);
+  if (type || known.open || !known.types.size || ![...known.types].every(isArray)) return type;
+  return primitiveType(flow.stored(known, INDEX, at)) === "number" ? "number[]" : undefined;
+}
+
+function primitiveType({ types, open }: Known): "number" | "string" | undefined {
   if (open || types.size === 0) return undefined;
   const held = [...types];
   if (held.every(isNumber)) return "number";

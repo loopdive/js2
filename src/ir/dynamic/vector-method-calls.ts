@@ -18,6 +18,10 @@ import { someVectorUse, type VectorGroup } from "./number-vector-elements.js";
 export interface VectorProof {
   readonly oracle: TypeOracle;
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
+  /** (#9302) A parameter or a result holds the group's vectors, so that another group may hold them, too. */
+  readonly isShared: (group: VectorGroup) => boolean;
+  /** (#9302) The call may hand an array to a function that changes it. */
+  readonly passesArray: (call: ts.CallExpression) => boolean;
   readonly holdsNumbers: (vector: ts.Expression) => boolean;
   readonly isGapless: (vector: ts.Expression) => boolean;
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -39,7 +43,7 @@ export interface VectorMethodCalls {
 }
 
 export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
-  const { oracle, groupOf, holdsNumbers, isGapless, isNumber, isConsumedAsNumber } = proof;
+  const { oracle, groupOf, isShared, passesArray, holdsNumbers, isGapless, isNumber, isConsumedAsNumber } = proof;
   /** The call of a vector's method that `fn` takes the place of. */
   const placeOf = (fn: ts.Node | undefined): InPlaceCall | undefined => {
     const place = fn && inPlaceCall(fn);
@@ -51,6 +55,15 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
 
   const changes = (group: VectorGroup, body: ts.Node): boolean =>
     someVectorUse(groupOf, group, body, { store: () => true, call: ({ method }) => method.effect !== "reads" });
+  /** (#9302) Two parameters may hold one vector, and a function called there may change it. */
+  const mayChangeShared = (body: ts.Node): boolean => {
+    const isChange = (node: ts.Node): boolean => {
+      if (ts.isCallExpression(node) && passesArray(node)) return true;
+      const group = ts.isExpression(node) ? groupOf(node) : undefined;
+      return (group && isShared(group) && changes(group, body)) || forEachChild(node, isChange) === true;
+    };
+    return isChange(body);
+  };
   /**
    * A read of a function's `let`, `const` or class whose declaration `call` comes before throws, which only a closure's
    * read does.
@@ -76,6 +89,7 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
     return (
       place !== undefined &&
       !changes(group, place.callback.body) &&
+      !(isShared(group) && mayChangeShared(place.callback.body)) &&
       !readsLaterDeclaration(place.call)(place.callback.body) &&
       (place.shape.returns !== "number" || answersNumber(place.callback.body))
     );
@@ -99,7 +113,7 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
         (method.result !== "vector" || holdsNumbers(call)) &&
         (method.result !== "nothing" || isDiscarded(call)) &&
         // The loops that prove an index below the length know the vector by one name.
-        (method.effect !== "shrinks" || group.aliases.length === 1)
+        (method.effect !== "shrinks" || (group.aliases.length === 1 && !isShared(group)))
       );
     },
     argumentOf: (value) => {

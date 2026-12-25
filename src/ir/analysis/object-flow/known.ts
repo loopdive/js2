@@ -52,6 +52,8 @@ export interface Known {
 
 /** An object whose properties are not told apart. */
 export const OBJECT = "Record<string, any>";
+/** An array, whose elements are asked for apart. */
+export const ARRAY = "any[]";
 
 export const NONE: Known = { types: new Set() };
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
@@ -84,6 +86,8 @@ export const open = (reason: string, at: ts.Node, from: number = From.reached): 
 });
 
 export const objectsOf = ({ types }: Known): AbstractObject[] => [...types].filter((type) => typeof type !== "string");
+
+export const isArray = (type: Type): boolean => typeof type !== "string" && type.name === ARRAY && !type.isBuiltIn;
 
 /** The objects that the file creates. */
 export const ownObjects = (known: Known): AbstractObject[] => objectsOf(known).filter(({ isBuiltIn }) => !isBuiltIn);
