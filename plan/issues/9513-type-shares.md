@@ -72,7 +72,7 @@ Acceptance: the shares are in the report, in `explain` and on `/packages/`; the
 emitted bytes are the same as before and with or without the report; no new
 module over 200 lines.
 
-## Result (2026-12-25, branch on 7d194cd966)
+## Result (2026-12-25, branch on 552b9ba5a3)
 
 From `website/public/packages/*.performance.json`: proven / guessed / dynamic in
 percent, once per operation and weighted by how often the examples run it. The
@@ -80,17 +80,17 @@ last column: dynamic operations that ran more than once and always saw one type.
 
 | Package | In the source | Weighted | Always one type |
 | --- | --- | --- | --- |
-| acorn | 5 / 11 / 84 | 4 / 10 / 86 | 486 of 534 |
-| decimal.js | 16 / 21 / 63 | 18 / 42 / 40 | 350 of 363 |
-| js-yaml | 21 / 16 / 63 | 24 / 19 / 57 | 598 of 676 |
-| json5 | 38 / 16 / 47 | 12 / 14 / 74 | 108 of 121 |
-| markdown-it | 15 / 20 / 64 | 11 / 40 / 48 | 812 of 824 |
-| papaparse | 4 / 12 / 84 | 3 / 23 / 73 | 178 of 208 |
-| semver | 8 / 13 / 79 | 4 / 23 / 73 | 458 of 473 |
-| tinycolor2 | 24 / 14 / 62 | 16 / 11 / 73 | 110 of 123 |
-| uuid | 34 / 27 / 39 | 45 / 23 / 33 | 30 of 30 |
+| acorn | 5 / 12 / 83 | 4 / 11 / 85 | 480 of 528 |
+| decimal.js | 16 / 23 / 61 | 18 / 43 / 39 | 330 of 345 |
+| js-yaml | 21 / 18 / 61 | 24 / 18 / 58 | 591 of 674 |
+| json5 | 38 / 17 / 45 | 12 / 22 / 66 | 99 of 112 |
+| markdown-it | 15 / 23 / 62 | 11 / 45 / 44 | 783 of 796 |
+| papaparse | 4 / 16 / 80 | 3 / 32 / 65 | 153 of 184 |
+| semver | 8 / 15 / 77 | 4 / 24 / 72 | 451 of 466 |
+| tinycolor2 | 24 / 15 / 61 | 16 / 13 / 71 | 101 of 114 |
+| uuid | 34 / 34 / 32 | 45 / 27 / 28 | 26 of 26 |
 
-So the lever for these packages is guessing, above all the fields of objects: 86
+So the lever for these packages is guessing, above all the fields of objects: 83
 to 100 % of the dynamic operations that repeat would have been guessed right. The
 examples are small, so a larger run can see more types.
 
@@ -105,6 +105,6 @@ the lines of slow places in #9476 were those of the instruction before it. Store
 of numbers, strings and booleans by name (`js.object.set-primitive`) were missing
 from the slow places and are now listed.
 
-Bytes of acorn and uuid are the same as on 7d194cd966, with and without the
-report. Compile time of acorn 27 to 31 s in five runs, in which the report cannot
-be told from the noise; its own analysis takes 0.4 s.
+Bytes of acorn and uuid are the same as on that commit, with and without the
+report. Compile time of acorn 27 to 31 s in five runs (on 7d194cd966), in which the
+report cannot be told from the noise; its own analysis takes 0.4 s.
