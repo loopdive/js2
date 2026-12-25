@@ -5,10 +5,17 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { classify } from "../scripts/check-compiler-boundaries.mjs";
 
 const repository = resolve(import.meta.dirname, "..");
 const startup = "src/ir/program/startup.ts";
-const foundation = ["src/shared/contracts/ir-identity.ts", "src/shared/contracts/source-origin.ts"];
+const foundation = [
+  "ir-identity",
+  "ir-preparation-failure",
+  "ir-unit-inventory",
+  "provided-global-name",
+  "source-origin",
+].map((name) => `src/shared/contracts/${name}.ts`);
 const clean = [...foundation, startup];
 const old = "src/ir/module-init-plan.ts";
 const roots: string[] = [];
@@ -103,12 +110,12 @@ function fixture() {
 function positive(f: ReturnType<typeof fixture>) {
   const result = f.run();
   expect(result.status, JSON.stringify(result.report.errors)).toBe(0);
-  expect(result.report.counts.total).toBe(4);
-  expect(result.report.resolvedEdgeCount).toBe(2);
+  expect(result.report.counts.total).toBe(clean.length + 1);
+  expect(result.report.resolvedEdgeCount).toBe(7);
   expect(result.report.unknownEdges).toEqual([]);
   expect(result.report.unresolvedEdges).toEqual([]);
   expect(result.report.activatedRoots).toEqual([
-    expect.objectContaining({ layer: "foundation", modules: 2, visitedEntries: foundation }),
+    expect.objectContaining({ layer: "foundation", modules: foundation.length, visitedEntries: foundation }),
     expect.objectContaining({ layer: "program", modules: 1, visitedEntries: [startup] }),
   ]);
   return result;
@@ -181,16 +188,14 @@ describe("#3518 startup contract: actual D0 boundary enforcement", () => {
     expect(policy.activationHistory).toContainEqual(
       expect.objectContaining({ layer: "ir-program", entries: expect.arrayContaining([startup]) }),
     );
-    expect(policy.files.find((file: { path: string }) => file.path === startup)).toEqual({
+    expect(classify(policy, startup)).toEqual({
       path: startup,
       state: "clean",
       layer: "ir-program",
     });
-    const program = policy.files.find((file: { path: string }) => file.path === "src/ir/prepared-program/program.ts");
+    const program = classify(policy, "src/ir/prepared-program/program.ts");
     expect(program.state).toBe("unmigrated");
     expect(program.nextBoundary).toContain("src/ir/program/index.ts");
-    expect(
-      policy.files.find((file: { path: string }) => file.path === "src/ir/modules/module-init-plan.ts").state,
-    ).toBe("unmigrated");
+    expect(classify(policy, "src/ir/modules/module-init-plan.ts").state).toBe("unmigrated");
   });
 });

@@ -186,8 +186,8 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 - **The pre-push hook is the only check of your code before the merge queue
   (#7558).** PR CI runs the cheap gate and `cla-check`. The hook runs typecheck,
   lint, format, the ratchets, size budgets, issue-id checks against main and open
-  PRs, the compiler boundary inventory (a new `src/` file needs a row in
-  `scripts/compiler-boundaries.json`), and each added or changed root test file
+  PRs, the compiler boundary inventory (a new `src/` file takes the
+  rule of its folder in `scripts/compiler-boundaries.json`; only an exception needs a row), and each added or changed root test file
   in isolation. The time bound scales with the number of files and timing out fails the push (#7669).
   `CHANGED_ROOT_TESTS_JOBS=<n>` sets the test concurrency. The hook has no skip
   flag. It skips deletes and tags, and refuses a non-HEAD pushed branch, a dirty

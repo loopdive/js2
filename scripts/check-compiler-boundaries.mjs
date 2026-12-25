@@ -106,6 +106,7 @@ function validatePolicy(policy, error) {
     error("policy-path", "sourceRoot and tsconfig must be relative paths");
   for (const key of ["layers", "files", "nonModules", "externalPackages", "moves", "evidence", "activationHistory"])
     if (!Array.isArray(policy[key])) error("policy-shape", key + " must be an array");
+  if (policy.folders !== undefined && !Array.isArray(policy.folders)) error("policy-shape", "folders must be an array");
   if (
     !Array.isArray(policy.moduleExtensions) ||
     ![".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"].every((extension) =>
@@ -119,6 +120,20 @@ function validatePolicy(policy, error) {
     if (!safePath(asset.path) || !asset.reason || !Array.isArray(asset.layers) || !asset.path.endsWith(".json"))
       error("external-asset-policy", "only explicitly classified JSON metadata may escape the source root");
   }
+}
+
+/** The classification of `path`: its own row in `files`, else the rule of the nearest folder above it. */
+export function classify(policy, path) {
+  const folders = new Map((policy.folders ?? []).map((rule) => [rule.path, rule]));
+  return policy.files.find((entry) => entry.path === path) ?? classifyByFolder(folders, path);
+}
+
+function classifyByFolder(folders, path) {
+  for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
+    const rule = folders.get(folder);
+    if (rule) return { ...rule, path };
+  }
+  return undefined;
 }
 
 function buildPolicyIndex(policy, error) {
@@ -143,16 +158,24 @@ function buildPolicyIndex(policy, error) {
     layers.set(layer.id, layer);
   }
   const files = new Map();
-  for (const entry of policy.files) {
-    if (!safePath(entry.path) || !entry.path.startsWith(policy.sourceRoot + "/"))
-      error("classification-path", entry.path);
-    if (files.has(entry.path)) error("duplicate-classification", entry.path);
-    if (!layers.has(entry.layer) || !["unmigrated", "clean", "compatibility-adapter"].includes(entry.state))
-      error("invalid-classification", entry.path);
-    if (entry.layer === "mixed-needs-split" && (!entry.owner || !entry.nextBoundary || !layers.has(entry.destination)))
-      error("mixed-owner-required", entry.path);
-    files.set(entry.path, entry);
-  }
+  const folders = new Map();
+  for (const [index, entries] of [
+    [files, policy.files],
+    [folders, policy.folders ?? []],
+  ])
+    for (const entry of entries) {
+      if (!safePath(entry.path) || !entry.path.startsWith(policy.sourceRoot + "/"))
+        error("classification-path", entry.path);
+      if (index.has(entry.path)) error("duplicate-classification", entry.path);
+      if (!layers.has(entry.layer) || !["unmigrated", "clean", "compatibility-adapter"].includes(entry.state))
+        error("invalid-classification", entry.path);
+      if (
+        entry.layer === "mixed-needs-split" &&
+        (!entry.owner || !entry.nextBoundary || !layers.has(entry.destination))
+      )
+        error("mixed-owner-required", entry.path);
+      index.set(entry.path, entry);
+    }
   for (const [from, targets] of Object.entries(policy.allowedEdges)) {
     if (!layers.has(from) || !Array.isArray(targets) || targets.some((target) => !layers.has(target)))
       error("invalid-allowed-edge", from);
@@ -177,7 +200,7 @@ function buildPolicyIndex(policy, error) {
     )
       error("activation-demoted", activation.layer);
   }
-  return { layers, files, packages };
+  return { layers, files, folders, packages };
 }
 
 function inventory(root, policy, error) {
@@ -388,7 +411,7 @@ export function checkCompilerBoundaries({
   }
   validatePolicy(policy, error);
   if (errors.length) return { report, exitCode: 2 };
-  const { layers, files, packages } = buildPolicyIndex(policy, error);
+  const { layers, files, folders, packages } = buildPolicyIndex(policy, error);
   if (errors.length) return { report, exitCode: 2 };
   const requestedBase = base ?? "HEAD";
   const baseRevision = git(root, ["rev-parse", "--verify", "--end-of-options", requestedBase + "^{commit}"])?.trim();
@@ -453,8 +476,15 @@ export function checkCompilerBoundaries({
     }
   }
   const { modules, assets } = inventory(root, policy, error);
-  for (const path of modules.keys()) if (!files.has(path)) error("unclassified-module", path);
   for (const path of files.keys()) if (!modules.has(path)) error("stale-classification", path);
+  for (const folder of folders.keys())
+    if (![...modules.keys()].some((path) => path.startsWith(folder + "/"))) error("stale-classification", folder);
+  for (const path of modules.keys()) {
+    if (files.has(path)) continue;
+    const byFolder = classifyByFolder(folders, path);
+    if (byFolder) files.set(path, byFolder);
+    else error("unclassified-module", path);
+  }
   const activatedRoots = [];
   const plannedLayers = [];
   for (const layer of layers.values()) {
