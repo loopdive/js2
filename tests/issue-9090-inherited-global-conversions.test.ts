@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9090 — `toString`, `valueOf` and the other methods the global object inherits, by their bare names, in programs that
+// #9090 — `toString`, `valueOf` and the other properties the global object inherits, by their bare names, in programs that
 // may write a member under a computed key.
 import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
@@ -11,7 +11,7 @@ import {
   unboundProgramGlobal,
 } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 const PUT = `function put(o, k, v) { o[k] = v; return o; }\n`;
@@ -48,13 +48,21 @@ function drop(o, k) { delete o[k]; } drop(Object.prototype, "to" + "String");
 var out = typeof toString; try { toString; } catch (e) { out += e instanceof ReferenceError; }
 Object.defineProperty(Object.prototype, "to" + "String", saved);`,
   ],
+  // (#9169) The read asks the global object when it runs.
+  ...["toString", "constructor"].map((name) => [
+    `${name}, shadowed on the global object`,
+    `function f(g) { this["${name}"] = g; } f(function () { return "mine"; });
+var out = ${name}(); delete globalThis["${name}"];`,
+  ]),
+  // (#9244) The property that is no method.
+  ["the constructor", `var out = typeof constructor + constructor.name + (constructor === {}.constructor);`],
+  [
+    "the constructor of a with statement's object",
+    `var out = ""; with ([]) { out += constructor.name; }
+with (Promise.resolve()) { out += constructor.name; } with (Object.create(null)) { out += constructor.name; }`,
+  ],
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
-
-it("a program that can put the name on the global object is refused, not answered from Object.prototype", async () => {
-  const shadowed = `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`;
-  expect(await refusal(shadowed, runnerOptions())).toContain("toString");
-});
 
 it("importing or exporting under such a name holds no more than another name does", () => {
   const holds = (entry: string) => {
