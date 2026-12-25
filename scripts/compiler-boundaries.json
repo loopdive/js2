@@ -2453,6 +2453,14 @@
       "nextBoundary": "Source positions of the AST lowering, split out of src/ir/from-ast.ts (#9286); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/lowering/ast-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Options, context and result types of the AST lowering, split out of src/ir/from-ast.ts (#9398); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/control-flow/switch-dispatch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
