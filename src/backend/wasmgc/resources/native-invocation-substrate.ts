@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
@@ -227,13 +228,12 @@ export function reserveNativeInvocationSubstrateResources(
 function current(tx: PhysicalModuleReservations, pack: NativeInvocationSubstrateReservations): Owner {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied substrate owner");
+  for (const role of [...roles, "errorCreate"] as const)
+    if (owner.sourceDependencies[role] !== owner.dependencies[role]) fail("substituted dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   const { d, name } = dependencies(tx, owner.sourceDependencies);
-  if (
-    roles.some((role) => d[role] !== owner.dependencies[role]) ||
-    d.errorCreate !== owner.dependencies.errorCreate ||
-    name !== owner.name
-  )
-    fail("substituted dependency identity");
+  if (name !== owner.name) fail("changed dependency name");
   const plan = declareNativeInvocationSubstrateResources(
     owner.requirements,
     d.vectors.base ? { vectorBaseKey: d.vectors.base.key } : {},
@@ -259,6 +259,7 @@ export function requireNativeInvocationSubstrateReservations(
   return pack;
 }
 function completedBodies(tx: PhysicalModuleReservations, pack: NativeInvocationSubstrateReservations): void {
+  if (!preparedValidationEnabled()) return;
   const v = pack.arguments;
   for (const token of [v.newVector, v.push]) tx.assertCompletedReservation(token);
   same(
