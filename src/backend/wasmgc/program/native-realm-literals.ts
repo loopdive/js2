@@ -85,7 +85,6 @@ export function planNativeRealmLiterals(
       ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldCatalogRowTexts(heldRows),
-      ...Object.values(requirements.description.ownMisses ?? {}).flat(),
     ]),
   ];
   const selected = texts.map((value) =>
