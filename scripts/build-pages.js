@@ -614,6 +614,7 @@ for (const file of [
   "perf-benchmark-chart.js",
   "benchmark-speeds.js",
   "benchmark-speed-data.js",
+  "benchmark-trends.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",
 ]) {

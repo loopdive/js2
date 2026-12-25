@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { joinMethodCandidates } from "../../shared/contracts/method-candidates.js";
 import { ts } from "../../ts-api.js";
+
+/** A call tests its candidates one after the other. With more of them the dispatcher is as good. */
+const MOST_CANDIDATES = 5;
 
 interface Method {
   readonly owner: string;
@@ -70,9 +74,9 @@ function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
             ? candidates.filter((row) => row.owner === method.owner)
             : [];
         const list = own.length ? own : candidates;
-        if (list.length === 1) {
-          result.set(access, list[0]!.id);
-          used.add(list[0]!);
+        if (list.length <= MOST_CANDIDATES) {
+          result.set(access, joinMethodCandidates(list.map((row) => row.id)));
+          for (const row of list) used.add(row);
         }
       }
     }
