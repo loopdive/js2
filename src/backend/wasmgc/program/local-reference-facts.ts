@@ -117,9 +117,10 @@ function join(a: State | undefined, b: State | undefined): State | undefined {
   return out;
 }
 
-function record(label: Label, s: State | undefined, value?: Value, fallthrough = false) {
+/** `owned`: the caller gives `s` up, so the label may keep it. */
+function record(label: Label, s: State | undefined, value?: Value, owned = false) {
   if (!s || label.loop) return;
-  label.incoming = join(label.incoming, fallthrough ? s : copy(s));
+  label.incoming = join(label.incoming, owned || label.incoming ? s : copy(s));
   if (label.floor) {
     const proof = value ? fact(s, value) : label.floor;
     label.result = label.result ? common(label.result, proof) : proof;
@@ -529,9 +530,10 @@ function referenceAnalysis(mod: PhysicalModuleStorage<NeutralInstr>) {
   }
   const excludes = (proof: Proof, type: number | undefined) =>
     disjoint(proof.type, type) || proof.rejects?.some((rejected) => subtype(type, rejected)) === true;
-  function refined(s: State, c: Condition | undefined, taken: boolean): State | undefined {
+  /** The state on one side of `c`. `owned`: the caller gives `s` up, so its facts are refined in place. */
+  function refined(s: State, c: Condition | undefined, taken: boolean, owned = false): State | undefined {
     if (c?.known !== undefined && c.known !== taken) return;
-    const out = copy(s);
+    const out = owned ? s : copy(s);
     if (!c?.value) return out;
     const hit = taken !== !!c.inverted;
     const old = fact(s, c.value);
@@ -1070,7 +1072,7 @@ function referenceScanner(ctx: FunctionFacts) {
           labels.push(target);
           if (op.op === "if") {
             const yes = scan(op.then, refined(state, condition, true));
-            const noState = refined(state, condition, false);
+            const noState = refined(state, condition, false, true);
             const no = op.else ? scan(op.else, noState) : { state: noState, ops: undefined, last: undefined };
             record(exit, yes.state, yes.last, true);
             record(exit, no.state, no.last, true);
@@ -1090,16 +1092,16 @@ function referenceScanner(ctx: FunctionFacts) {
         case "br_on_non_null": {
           const c: Condition | undefined =
             op.op === "br_if" ? condition : last && { value: last, test: "null", inverted: true };
-          const taken = refined(state, c, true);
+          const target = label(op.depth);
+          const taken = target?.loop ? undefined : refined(state, c, true);
           if (taken) {
-            const target = label(op.depth);
             // br_on_non_null transfers the tested reference itself. For
             // br_if the condition was on top and the prior result is unknown.
             const payload = op.op === "br_on_non_null" ? last : undefined;
-            if (target) record(target, taken, payload);
+            if (target) record(target, taken, payload, true);
             else result(payload && fact(taken, payload));
           }
-          state = refined(state, c, false);
+          state = refined(state, c, false, true);
           break;
         }
         case "br":
@@ -1107,7 +1109,7 @@ function referenceScanner(ctx: FunctionFacts) {
           for (const depth of op.op === "br" ? [op.depth] : [op.defaultDepth, ...op.targets]) {
             const target = label(depth);
             const payload = op.op === "br" ? last : undefined;
-            if (target) record(target, state, payload);
+            if (target) record(target, state, payload, op.op === "br");
             else result(payload && fact(state, payload));
           }
           state = undefined;

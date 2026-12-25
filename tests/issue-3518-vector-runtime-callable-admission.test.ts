@@ -141,9 +141,9 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the nine runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the ten runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(9);
+    expect(Object.keys(canonical)).toHaveLength(10);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });
@@ -344,6 +344,12 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "slice.f64": "__ir_vec_slice_f64",
       "fill.f64": "__ir_vec_fill_f64",
       "reverse.f64": "__ir_vec_reverse_f64",
+      // (#9091) the zeros of a typed array
+      "new-typed.i8": "__ir_typed_array_new_i8",
+      "new-typed.i16": "__ir_typed_array_new_i16",
+      "new-typed.i32": "__ir_typed_array_new_i32",
+      "new-typed.f32": "__ir_typed_array_new_f32",
+      "new-typed.f64": "__ir_typed_array_new_f64",
     };
     const features = Object.keys(symbols).map((callable) => `js.vector.${callable}`);
     expect([...VECTOR_CALLABLE_RUNTIME_FEATURES].sort()).toEqual([...features].sort());
