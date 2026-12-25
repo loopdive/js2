@@ -2,7 +2,7 @@
 /** (#9577) The declarations nothing reaches leave a program, and nothing else changes. */
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { withoutUnreachedDeclarations } from "../src/compiler/unreached-declarations.js";
+import { withoutUnreachedDeclarations } from "../src/unreached-declarations.js";
 import type { CompileOptions } from "../src/index.js";
 import { compileMulti, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 

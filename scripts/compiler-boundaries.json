@@ -9426,7 +9426,7 @@
       "nextBoundary": "The timer libraries' supplies (#9351), taken out of global-libraries.ts; moves with it."
     },
     {
-      "path": "src/compiler/unreached-declarations.ts",
+      "path": "src/unreached-declarations.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

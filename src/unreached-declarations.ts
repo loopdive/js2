@@ -13,11 +13,11 @@
  * name counts for every module that exports one like it. A script keeps all it has, since its functions are properties
  * of the global object, and so does a file that names `eval`, whose text can also name any export.
  */
-import { type Blank, isPureInitializer, withBlanks } from "../deadcode-elide.js";
-import { directExportNames, hasModifier } from "../resolve/module-specifiers.js";
-import { isBindingSiteName, isNonReferenceName } from "../shared/binding-writes.js";
-import { isDecorated, isStaticElement } from "../shared/class-syntax.js";
-import { forEachChild, ts } from "../ts-api.js";
+import { type Blank, isPureInitializer, withBlanks } from "./deadcode-elide.js";
+import { directExportNames, hasModifier } from "./resolve/module-specifiers.js";
+import { isBindingSiteName, isNonReferenceName } from "./shared/binding-writes.js";
+import { isDecorated, isStaticElement } from "./shared/class-syntax.js";
+import { forEachChild, ts } from "./ts-api.js";
 
 /** A module's namespace object is used as a value, which reaches every export. */
 const EVERY_EXPORT = "export *";

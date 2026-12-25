@@ -31,7 +31,7 @@ By doing so a second fault showed: `let i = 0; i = s.indexOf("b")` in a function
 
 ## Implementation Plan
 
-- `src/compiler/unreached-declarations.ts`, a pass of its own over the parsed modules: follow names from what runs by
+- `src/unreached-declarations.ts`, a pass of its own over the parsed modules: follow names from what runs by
   itself and from the exports of the entry, and blank out the declarations, and the names of imports and exports, that
   nothing reaches. No checker, one walk of each file. `elideDeadTopLevelBindings` (#3418) stays what it is, a pass over
   the variables of a one-source program that also handles scripts and dynamic code; both share `isPureInitializer`.

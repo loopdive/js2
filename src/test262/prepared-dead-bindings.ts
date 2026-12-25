@@ -10,7 +10,7 @@ import { heldConstructorTexts } from "../ir/eval/function-constructor-calls.js";
 import { functionSubclassTexts } from "../ir/eval/function-subclasses.js";
 import { literalFunctionSiteTexts } from "../ir/eval/function-site-texts.js";
 import { literalEvalSite, rejectsEvalSite } from "../ir/eval/literal-eval-site.js";
-import { withoutUnreachedDeclarations } from "../compiler/unreached-declarations.js";
+import { withoutUnreachedDeclarations } from "../unreached-declarations.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
 import { type CompileTargetProfile, preparedBackendTarget } from "../target-profile.js";
