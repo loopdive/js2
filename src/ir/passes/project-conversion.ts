@@ -5,7 +5,6 @@ import { irValueTypes } from "../analysis/value-types.js";
 import {
   collectTerminatorUses,
   directUses,
-  forEachInstrDeep,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -14,23 +13,29 @@ import {
   type IrInstrIntrinsic,
   type IrValueId,
 } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
-const carrier = (t: IrType | null | undefined) => t?.kind === "val" && t.val.kind === "externref" && !t.typeRef;
+/** (#9048) ToNumber of a value that is no object, or of one as NaN: the unbox runs no code of the program. */
+export type ProjectedConversion = "js.value.to_boolean" | "js.number.unbox";
 
-// Propagate demand backwards only when every use can consume a bit. A second
+export const isPlainCarrier = (t: IrType | null | undefined) =>
+  t?.kind === "val" && t.val.kind === "externref" && !t.typeRef;
+
+/** A pass can append to an arm. A labeled exit must stay the last instruction of its own. */
+export const endsInLabeledExit = (i: IrInstrIf) =>
+  i.then.at(-1)?.kind === "br.label" || i.else.at(-1)?.kind === "br.label";
+
+// Propagate demand backwards only when every use is the conversion. A second
 // arm using the same value counts twice. A mixed use or an ungrounded cycle
 // leaves an outstanding use and keeps the full value.
-function truthDemand(fn: IrFunction, nativeBoolean: boolean) {
+function conversionDemand(fn: IrFunction, id: ProjectedConversion, nativeBoolean: boolean) {
   const boxes = new Map<IrValueId, IrValueId>();
   const canonical = new Set<IrValueId>();
   const candidates = new Map<IrValueId, { join: IrInstrIf; remaining: number }>();
   const tests = new Set<IrInstrIntrinsic>();
   let types: ReturnType<typeof irValueTypes> | undefined;
-  const scan = (visit: (i: IrInstr) => void) => {
-    for (const b of fn.blocks) for (const root of b.instrs) forEachInstrDeep(root, visit);
-  };
-  scan((i) => {
+  forEachBodyInstruction(fn, (i) => {
     if (i.kind === "raw.wasm") nativeBoolean = false;
     if (i.result === null || i.alloc !== undefined) return;
     if (nativeBoolean) {
@@ -52,17 +57,11 @@ function truthDemand(fn: IrFunction, nativeBoolean: boolean) {
       )
         canonical.add(i.result);
     }
-    if (
-      i.kind === "if" &&
-      carrier(i.resultType) &&
-      // Projecting an arm can append an operation. A labeled exit must remain last.
-      i.then.at(-1)?.kind !== "br.label" &&
-      i.else.at(-1)?.kind !== "br.label"
-    )
+    if (i.kind === "if" && isPlainCarrier(i.resultType) && !endsInLabeledExit(i))
       candidates.set(i.result, { join: i, remaining: 0 });
     if (
       i.kind === "intrinsic" &&
-      i.id === "js.value.to_boolean" &&
+      i.id === id &&
       !i.provider &&
       !verifyIrIntrinsicSignature(i, (types ??= irValueTypes(fn))).length &&
       types.has(i.args[0]!)
@@ -73,7 +72,7 @@ function truthDemand(fn: IrFunction, nativeBoolean: boolean) {
   const demand = new Map<IrValueId, IrInstrIntrinsic>();
   for (const b of fn.blocks) for (const v of collectTerminatorUses(b)) candidates.delete(v);
   if (!tests.size || !candidates.size) return { tests, demand, boxes, canonical };
-  scan((i) => {
+  forEachBodyInstruction(fn, (i) => {
     for (const v of directUses(i)) {
       const entry = candidates.get(v);
       if (entry) entry.remaining++;
@@ -85,7 +84,8 @@ function truthDemand(fn: IrFunction, nativeBoolean: boolean) {
     if (entry && --entry.remaining === 0) {
       // A legal join can hide an arm with a different logical carrier. Both
       // new intrinsic arguments must satisfy the direct externref contract.
-      if (!carrier(types!.get(entry.join.thenValue)) || !carrier(types!.get(entry.join.elseValue))) return;
+      if (!isPlainCarrier(types!.get(entry.join.thenValue)) || !isPlainCarrier(types!.get(entry.join.elseValue)))
+        return;
       demand.set(v, test);
       pending.push([entry.join, test]);
     }
@@ -98,12 +98,12 @@ function truthDemand(fn: IrFunction, nativeBoolean: boolean) {
   return { tests, demand, boxes, canonical };
 }
 
-/** A truth conversion observes the evaluated SSA snapshot. Each nested arm,
+/** Such a conversion is pure and observes the evaluated SSA snapshot. Each nested arm,
  * loop or exception buffer can reuse dominating tests but publishes no facts
  * to its siblings. A fresh read of a mutable location has its own SSA id. */
-export function projectTruth(fn: IrFunction, nativeBoolean = false): IrFunction {
+export function projectConversion(fn: IrFunction, id: ProjectedConversion, nativeBoolean = false): IrFunction {
   if (fn.asyncPlan) return fn;
-  const { tests, demand, boxes, canonical } = truthDemand(fn, nativeBoolean);
+  const { tests, demand, boxes, canonical } = conversionDemand(fn, id, nativeBoolean);
   if (!tests.size || (tests.size < 2 && !demand.size && !boxes.size)) return fn;
   const rename = new Map<IrValueId, IrValueId>();
   const facts = new Map<IrValueId, IrValueId>();
@@ -147,9 +147,9 @@ export function projectTruth(fn: IrFunction, nativeBoolean = false): IrFunction 
     for (const i of ops) {
       if (i.kind === "intrinsic" && tests.has(i)) {
         const input = i.args[0]!;
-        const bit = demand.has(input) ? input : facts.get(input);
-        if (bit !== undefined) {
-          rename.set(i.result!, bit);
+        const converted = demand.has(input) ? input : facts.get(input);
+        if (converted !== undefined) {
+          rename.set(i.result!, converted);
           continue;
         }
         const emitted = emitTest(i, input, i.result!, out);

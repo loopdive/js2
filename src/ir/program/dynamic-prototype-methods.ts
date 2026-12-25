@@ -95,7 +95,6 @@ import {
   isError,
   isView,
   heldStringFunction,
-  jsonParse,
   mathFixed,
   mathRandom,
   mathExtrema,
@@ -105,6 +104,7 @@ import {
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { jsonParse } from "./dynamic-json-parse.js";
 import { stringMethod } from "./string-method-algorithms.js";
 import { charCodeSiteTests } from "./dynamic-string-statics.js";
 import {
@@ -119,7 +119,7 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
+import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
@@ -138,6 +138,7 @@ import { isArray } from "./dynamic-array-species.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
+  canMakeWrapper,
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
@@ -189,6 +190,7 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
 import { regexpEscape } from "./regexp-escape.js";
@@ -547,6 +549,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
+          // (#8994) The conversion of a Symbol object calls it.
+          ...(canMakeWrapper(objects, "Symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
           ...SYMBOL_STATICS.map((name) =>
             identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
               name,

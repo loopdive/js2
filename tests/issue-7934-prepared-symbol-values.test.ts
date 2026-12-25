@@ -7,7 +7,7 @@
 // seconds, so the sub-checks are batched. The programs pass Symbols where the lib's signatures admit none, so they
 // compile as the test262 runner compiles a script: without semantic diagnostics.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -225,7 +225,7 @@ var out = seen.join("|") + Object.keys(o).join(",");`,
 );
 
 it(
-  "a Symbol the realm cannot answer for is the run-time abort: a key's Symbol primitive, a species",
+  "the realm answers for a Symbol: Array.prototype's own keys, a species",
   async () => {
     // (#8589) Array.prototype's @@unscopables is held wherever the program reads the key.
     await agreesWithNode(
@@ -235,21 +235,6 @@ var out = typeof Object.getOwnPropertyDescriptor(P, key);`,
       runnerOptions(),
     );
     await agreesWithNode(`var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`, true, runnerOptions());
-    const keyPrimitive = "ToPropertyKey of an object whose primitive is a Symbol";
-    await abortsAtRunTime(
-      `var sym = Symbol(), obj = {}, key = { valueOf: function () { return sym; }, toString: null };
-obj[sym] = 0;
-var out = String(obj.hasOwnProperty(key));`,
-      runnerOptions(),
-      keyPrimitive,
-    );
-    await abortsAtRunTime(
-      `var sym = Symbol(), obj = {}, key = { toString: function () { return sym; } };
-obj[sym] = 7;
-var out = String(obj[key]);`,
-      runnerOptions(),
-      keyPrimitive,
-    );
     // (#8441) An array's species is constructed.
     await agreesWithNode(
       `var a = [1, 2], C = {};

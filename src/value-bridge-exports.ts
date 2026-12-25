@@ -34,6 +34,10 @@ export interface BridgedExport {
   readonly plainNumbers: boolean;
   /** Set when only strings, numbers and booleans cross, so that typed parameters carry them. */
   readonly scalars?: { readonly params: readonly Scalar[]; readonly result: Scalar };
+  /** The function, or its longest overload. */
+  readonly declaration?: ts.SignatureDeclaration | ts.JSDocSignature;
+  /** The result may be of another type than `scalars` says, which the checker only infers (`ir-option/result-types.ts`). */
+  readonly mayAnswerOther?: boolean;
 }
 
 export type Scalar = "string" | "number" | "boolean" | "void";
@@ -253,7 +257,7 @@ function describeCall(
   oracle: TypeOracle,
   js: boolean,
   claims: readonly (DtsSeedAtom | null)[] | undefined,
-): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars"> {
+): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars" | "declaration"> {
   const longest = signatures.reduce((a, b) => (b.parameters.length > a.parameters.length ? b : a));
   const readsArguments = longest.parameters.length > declaredParameters(longest).length;
   const hasRest =
@@ -284,6 +288,7 @@ function describeCall(
     required,
     hasRest,
     scalars: scalarSignature(signatures, typeOf, required, hasRest),
+    declaration: longest.declaration,
   };
 }
 
