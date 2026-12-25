@@ -55,16 +55,16 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
 
 /**
  * Undefined where no constructor is sealed; the storage is then as it was. The analysis reads one file and takes it for
- * the whole program, so a program of several, or one that imports, has none.
+ * the whole program, so a program of several, one that imports, a library and a program on one (#8635) have none.
  */
 export function prepareSealedProgram(
   sources: readonly ts.SourceFile[],
-  { checker, entrySourceGoal }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal">,
+  { checker, entrySourceGoal, libraryRole }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal" | "libraryRole">,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
 ): SealedProgram | undefined {
   const [source, ...others] = sources;
-  if (!source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
+  if (libraryRole || !source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
   const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" || undefined };
   const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
   const facts = known && sealedFacts(source, known);
