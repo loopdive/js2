@@ -23,6 +23,7 @@ import {
   typedEntryProgram,
 } from "../src/benchmarks/prepared-compile.js";
 import { ts } from "../src/ts-api.js";
+import { addColdTimes } from "./cold-times.js";
 import { calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "./timing.js";
 
 // ---------------------------------------------------------------------------
@@ -56,6 +57,8 @@ export interface BenchmarkResult {
   avgMs: number;
   medianMs: number;
   p95Ms: number;
+  /** (#9435) A fresh process, from the module bytes or the program text to the first result. */
+  coldMs?: number;
   binarySize?: number;
   /** (#8054) The Prepared compile alone; wasm-opt is `optimizeMs`. Before the switch this was one figure for both. */
   compileMs?: number;
@@ -254,16 +257,29 @@ const PREPARED_TARGET: Record<Exclude<Strategy, "js">, PreparedBenchmarkTarget> 
 /** Results, never rejected promises: `compilePreparedBenchmark` reports a throw as a refusal. */
 const compileCache = new Map<string, Promise<PreparedBenchmarkBuild>>();
 
-/** The def's workload as JS behind a typed `run(): number` entry, compiled once per target. */
+/** The def's workload as JS behind a typed `run(): number` entry. */
+const defProgram = (source: string) => typedEntryProgram(stripTypes(source), [{ name: "run", arity: 0 }]);
+
+/** The def's program, compiled once per target. */
 function compileDef(source: string, target: PreparedBenchmarkTarget): Promise<PreparedBenchmarkBuild> {
   const key = `${target}:${source}`;
   let build = compileCache.get(key);
   if (!build) {
-    const program = typedEntryProgram(stripTypes(source), [{ name: "run", arity: 0 }]);
-    build = compilePreparedBenchmark(program, { target, optimizeLevel: 4 });
+    build = compilePreparedBenchmark(defProgram(source), { target, optimizeLevel: 4 });
     compileCache.set(key, build);
   }
   return build;
+}
+
+/** Cold times of the lanes that ran warm: a failed or paused lane has none. */
+async function measureColdRows(def: BenchmarkDef, results: BenchmarkResult[]): Promise<void> {
+  const measured = results.filter(isMeasured);
+  const js = measured.find((row) => row.strategy === "js");
+  const wasm = measured.flatMap((row) =>
+    row.strategy === "js" ? [] : [{ row, target: PREPARED_TARGET[row.strategy] }],
+  );
+  const builds = wasm.map(async ({ row, target }) => ({ row, build: await compileDef(def.source, target) }));
+  await addColdTimes(defProgram(def.source), js, await Promise.all(builds));
 }
 
 /** Per source, the verdict of {@link nonNumericSourceResult}: the JS workload runs once, not once per Wasm lane. */
@@ -391,16 +407,13 @@ async function runStrategy(
     if (mismatch) return failedRow(def.name, strategy, "cross-lane", mismatch);
   }
 
-  // Linear-memory benchmarks may use a bump allocator whose state persists
-  // between calls, so retain their historical single-call samples. Other
-  // strategies are safe to batch: the harness already invokes each function
-  // repeatedly and observes timing rather than individual return values.
-  let batchSize = 1;
+  // Every strategy is safe to batch: the harness already invokes each function
+  // repeatedly and observes timing rather than individual return values, and
+  // linear memory gives back what a call allocated when it ends (#8513).
+  let batchSize: number;
   try {
-    if (strategy !== "linear-memory") {
-      batchSize = calibrateBenchmarkBatchSize(fn);
-      timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
-    }
+    batchSize = calibrateBenchmarkBatchSize(fn);
+    timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
   } catch (err) {
     return failedResult(def.name, strategy, "calibration", err, wasm);
   }
@@ -484,12 +497,13 @@ export async function runSuite(
   for (const def of defs) {
     process.stdout.write(`  ${def.name} ...`);
     const results = await runBenchmark(def, strategies);
+    await measureColdRows(def, results);
     all.push(...results);
 
     // Inline summary
     const cols = results.map((r) =>
       isMeasured(r)
-        ? `${r.strategy}: ${r.medianMs.toFixed(3)}ms`
+        ? `${r.strategy}: ${r.medianMs.toFixed(3)}ms, cold ${r.coldMs?.toFixed(2) ?? "-"}ms`
         : `${r.strategy}: ${r.pausedUntil ? `paused until ${r.pausedUntil}` : "FAILED"}`,
     );
     console.log(` ${cols.join("  |  ")}`);

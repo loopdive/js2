@@ -4,11 +4,11 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
-import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { KEYED_COLLECTIONS, MAP_GROUP_BY, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { abstractConstructorRungs } from "./dynamic-abstract-constructors.js";
-import { collectionMethod } from "./dynamic-collections.js";
+import { collectionMethod, mapGroupBy } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
@@ -199,6 +199,7 @@ import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string
 import {
   GLOBAL_FUNCTION_IDS,
   GLOBAL_NUMBER_PREDICATES,
+  MAP_GROUP_BY_ID,
   REGEXP_ESCAPE_ID,
   REGEXP_ESCAPE_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -429,6 +430,38 @@ const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
     ),
 ];
 
+/** The statics and methods of the TypedArrays, and those Uint8Array has of its own. */
+const typedArrayRungs = (): BuiltinRung[] => [
+  ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
+    identityRung(realmMethodId("TypedArray", name), TYPED_ARRAY_STATIC_ALGORITHMS[name], { name }),
+  ),
+  ...BUILTIN_RUNG_NAMES.typedArray.map((name) =>
+    identityRung(realmMethodId("TypedArray.prototype", name), (b, call, r) => typedArrayMethod(b, call, name, r), {
+      name,
+    }),
+  ),
+  ...BUILTIN_RUNG_NAMES.uint8ArrayStatics.map((name) =>
+    identityRung(realmMethodId("Uint8Array", name), UINT8_ARRAY_STATIC_ALGORITHMS[name], { name }),
+  ),
+  ...BUILTIN_RUNG_NAMES.uint8Array.map((name) =>
+    identityRung(realmMethodId("Uint8Array.prototype", name), UINT8_ARRAY_METHOD_ALGORITHMS[name], { name }),
+  ),
+];
+
+/** (#7933) The methods of the keyed collections, and (#9201) Map.groupBy. */
+const collectionRungs = (): BuiltinRung[] => [
+  ...KEYED_COLLECTIONS.flatMap((collection) =>
+    nativeCollectionMembers(collection).map(([name, method]) =>
+      identityRung(
+        realmMethodId(`${collection.name}.prototype`, method),
+        (b, call, r) => collectionMethod(b, collection, method, call, r),
+        { name },
+      ),
+    ),
+  ),
+  identityRung(MAP_GROUP_BY_ID, mapGroupBy, { name: MAP_GROUP_BY, thisless: true }),
+];
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
@@ -501,26 +534,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "sharedBuffer")
       ? [bufferSliceRung("SharedArrayBuffer"), bufferResizeRung("SharedArrayBuffer")]
       : []),
-    ...(holdsFamily(program, "typedArray")
-      ? [
-          ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
-            identityRung(realmMethodId("TypedArray", name), TYPED_ARRAY_STATIC_ALGORITHMS[name], { name }),
-          ),
-          ...BUILTIN_RUNG_NAMES.typedArray.map((name) =>
-            identityRung(
-              realmMethodId("TypedArray.prototype", name),
-              (b, call, r) => typedArrayMethod(b, call, name, r),
-              { name },
-            ),
-          ),
-          ...BUILTIN_RUNG_NAMES.uint8ArrayStatics.map((name) =>
-            identityRung(realmMethodId("Uint8Array", name), UINT8_ARRAY_STATIC_ALGORITHMS[name], { name }),
-          ),
-          ...BUILTIN_RUNG_NAMES.uint8Array.map((name) =>
-            identityRung(realmMethodId("Uint8Array.prototype", name), UINT8_ARRAY_METHOD_ALGORITHMS[name], { name }),
-          ),
-        ]
-      : []),
+    ...(holdsFamily(program, "typedArray") ? typedArrayRungs() : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
       object.methods.flatMap((name) => {
         const id = realmMethodId(object.name, name);
@@ -617,17 +631,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
-    ...(holdsFamily(program, "collection")
-      ? KEYED_COLLECTIONS.flatMap((collection) =>
-          nativeCollectionMembers(collection).map(([name, method]) =>
-            identityRung(
-              realmMethodId(`${collection.name}.prototype`, method),
-              (b, call, r) => collectionMethod(b, collection, method, call, r),
-              { name },
-            ),
-          ),
-        )
-      : []),
+    ...(holdsFamily(program, "collection") ? collectionRungs() : []),
     ...(holdsFamily(program, "weakHolder")
       ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
           methods.map(([name]) =>

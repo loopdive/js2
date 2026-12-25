@@ -56,6 +56,7 @@ export function erasedModuleSyntax(checker: ts.TypeChecker, source: ts.SourceFil
       const erased = bindings.filter(({ name }) => !used.has(checker.getSymbolAtLocation(name!)!));
       return erased.map((binding) => (ts.isImportClause(binding) ? binding.name! : binding));
     }
+    if (ts.isExportAssignment(statement)) return exportsType(checker, statement) ? [statement] : [];
     if (!ts.isExportDeclaration(statement)) return [];
     if (statement.isTypeOnly || !requests(statement)) return [statement];
     const { exportClause } = statement;
@@ -63,6 +64,9 @@ export function erasedModuleSyntax(checker: ts.TypeChecker, source: ts.SourceFil
     return exportClause.elements.filter(({ name }) => !namesValue(checker, checker.getSymbolAtLocation(name)));
   });
 }
+
+const exportsType = (checker: ts.TypeChecker, { expression }: ts.ExportAssignment): boolean =>
+  ts.isIdentifier(expression) && !namesValue(checker, checker.getSymbolAtLocation(expression));
 
 function importedBindings(clause: ts.ImportClause): (ts.ImportClause | ts.NamespaceImport | ts.ImportSpecifier)[] {
   const { namedBindings } = clause;

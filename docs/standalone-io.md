@@ -113,6 +113,20 @@ tail calls, and exception handling**. The flags differ per runtime:
 > **STDIN/STDOUT/STDERR** map to WASI fds 0/1/2 in every runtime above — the I/O
 > patterns on this page are runtime-independent. Only the launch flags differ.
 
+### As a component of WASI 0.3
+
+`--target wasi` writes a module for WASI 0.1. To run it on a host of the Component Model,
+turn it into a component of WASI 0.3, in a checkout of this repository:
+
+```bash
+node scripts/wasi-p3-component.mjs program.wasm -o program.p3.wasm
+wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y --dir . program.p3.wasm
+```
+
+It asks the host only for the 0.3 interfaces the program can use, needs Wasmtime 46 or later
+and answers as the module does. How fast it is:
+[examples/native-messaging](../examples/native-messaging/README.md#wasi-03).
+
 ### The `node:fs` host variant (`--link node:fs`)
 
 If you compiled a `node:fs` host module instead of a pure WASI command (i.e. the

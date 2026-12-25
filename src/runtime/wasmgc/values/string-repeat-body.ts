@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { i32Const, localGet, localSet, localTee, whileLoopInstrs } from "./emit-idioms.js";
-import { castFlatReads, flatStringParams } from "./string-flat-params.js";
+import { flatStringParams } from "./string-flat-params.js";
 import {
   NATIVE_STR_FIELD_DATA,
   NATIVE_STR_FIELD_LEN,
@@ -85,5 +85,5 @@ export function buildStringRepeatDefinition(
     { op: "record.new", type: flat },
     { op: "value.from_object" },
   ];
-  return { locals: params.locals, body: [...params.preamble, ...castFlatReads(body, flat)] };
+  return { locals: params.locals, body: [...params.preamble, ...body] };
 }

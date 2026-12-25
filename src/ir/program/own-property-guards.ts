@@ -19,7 +19,13 @@ import { stringObjectOwnsIndex, stringOwnsKey } from "./string-own-properties.js
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldSpelledValues, readSpelledValues, unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  holdsFamily,
+  isKernelObject,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 
@@ -42,6 +48,23 @@ export interface OwnPropertyQuery extends OwnPropertyKey {
   readonly object: IrValueId;
   readonly enumerable: boolean;
 }
+
+/**
+ * `object` where the once-evaluated `value` holds an object the kernel serves, emitted once for objects and functions,
+ * else `other` with its kind.
+ */
+export const byKernelObject =
+  (b: ChainBuilders, instr: IrInstr) =>
+  (value: IrValueId, object: Arm, other: (kind: CarrierKind, r: IrValueId) => IrInstr[], r: IrValueId): IrInstr[] =>
+    b.splitKinds(
+      instr,
+      value,
+      isKernelObject,
+      object,
+      (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER),
+      r,
+      CARRIER,
+    );
 
 /**
  * The answer of `query` where its object holds `kind`, never `undefined` or `null` (the caller's ToObject threw), as a
