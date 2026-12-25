@@ -91,7 +91,10 @@ describeVectorPrograms(
 
 /** The proof walks from place to place. A function of any length has to compile, whether its array is a vector or not. */
 it.each<readonly [string, string]>([
-  ["statements between an index and its use", `let j = 3; ${"s += 1;".repeat(3000)} return a[j] * 1 + s;`],
+  [
+    "statements between an index and its use",
+    `const add = (x) => { s = s + x; }; let j = 3; ${"add(1);".repeat(3000)} return a[j] * 1 + s;`,
+  ],
   [
     "steps that depend on each other",
     `let i = 0; ${"if (i < a.length - 1) i++; s += a[i] * 1;".repeat(400)} return s;`,
