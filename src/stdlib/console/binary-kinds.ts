@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) TypedArrays, ArrayBuffer and DataView. */
 import { getPrototypeOf, getter, isInstance } from "./built-ins.js";
-import { classPrefix } from "./class-name.js";
+import { classPrefix } from "./class-prefix.js";
 import { describeList, inspectValue } from "./inspect.js";
 import { primitiveText } from "./primitive.js";
 import { type Inspected, KINDS, firstEntries, nested } from "./printer.js";

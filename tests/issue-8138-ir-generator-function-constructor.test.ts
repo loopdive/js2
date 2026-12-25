@@ -107,10 +107,21 @@ var out = String(${walk});`;
     SLOW,
   );
 
+  it(
+    "is the [[Prototype]] a function can be given (#9020)",
+    () =>
+      agreesWithNode(
+        `${generators}var f = Object.setPrototypeOf(function () {}, GF);
+var out = [typeof f, Object.getPrototypeOf(f) === GF, f instanceof Function, f.prototype === GF.prototype].join();`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
   it.each([
     ["a call of %GeneratorFunction%", "GF('yield 1')"],
     ["a construction of %GeneratorFunction%", "new GF('yield 1')"],
-    ["a function whose [[Prototype]] is set to %GeneratorFunction%", "Object.setPrototypeOf(function () {}, GF)"],
   ])(
     "ends at the run-time abort for %s",
     async (_, call) => {

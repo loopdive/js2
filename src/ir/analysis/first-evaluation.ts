@@ -6,6 +6,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import { isInertStatement } from "../../shared/inert-statement.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { namesBeforeScript } from "./ast-scope.js";
 
@@ -57,11 +58,12 @@ function evaluatesFirst(parent: ts.Node, child: ts.Node): boolean {
 }
 
 /**
- * A top-level statement that runs no code: a function declaration, an empty statement, `var`s without initializers,
- * or a string literal statement (a directive such as `"use strict";` among them), whose evaluation reads nothing.
+ * A top-level statement that runs no code: a function declaration, an empty or `debugger` statement, `var`s without
+ * initializers, or a string literal statement (a directive such as `"use strict";` among them), whose evaluation reads
+ * nothing.
  */
 function runsNothing(statement: ts.Statement): boolean {
-  if (ts.isFunctionDeclaration(statement) || ts.isEmptyStatement(statement)) return true;
+  if (ts.isFunctionDeclaration(statement) || isInertStatement(statement)) return true;
   if (ts.isExpressionStatement(statement)) return ts.isStringLiteral(statement.expression);
   return (
     ts.isVariableStatement(statement) &&

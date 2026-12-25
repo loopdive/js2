@@ -247,7 +247,8 @@ it("inserts only sorted if and br_if hints before code with offsets relative to 
     ...payload,
     ...evaluation.code,
   ]);
-  expect(() => withBranchHints(training.bytes, bytes, paired)).toThrow(/already present/);
+  // Hints that are already in the module, static or trained, make room for the new ones.
+  expect([...withBranchHints(training.bytes, bytes, paired).bytes]).toEqual([...bytes]);
 });
 
 it("requires every lane to have 32 observations and 95% agreement, including the last warm call", () => {
@@ -331,6 +332,12 @@ it("round-trips an opt-in profile without a training binary or executing the eva
     expect(unchanged.hints).toBe(0);
     expect(unchanged.functions).toBe(0);
   }
+});
+it("trains on a module that already carries hints", () => {
+  const profile = recordBranchProfile(training.bytes, paired);
+  const hinted = applyWasmBranchProfile(training.bytes, profile);
+  expect(hinted.hints).toBeGreaterThan(0);
+  expect(recordBranchProfile(hinted.binary, paired)).toEqual(profile);
 });
 it("rejects malformed, duplicate or unsupported profiles before writing metadata", () => {
   const profile = recordBranchProfile(training.bytes, paired);
