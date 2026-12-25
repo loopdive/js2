@@ -20,6 +20,7 @@ import { collectUses, forEachInstrDeep, type IrInstr, type IrValueId } from "../
 import { irTypeEquals, type IrType } from "../core/types.js";
 import {
   asyncPlanLiveIn,
+  handlerLiveValues,
   sameValueSet,
   suspendLiveValues,
   stateEdges,
@@ -298,8 +299,8 @@ function phiValues(plan: IrAsyncPlan): Set<IrValueId> {
 }
 
 /**
- * Each suspend declares exactly its live-out values, and the spill table holds exactly the values live across one and
- * (#8128) the phis, which `updates` write.
+ * Each suspend declares exactly its live-out values, each handler its entry's live-in ones, and the spill table holds
+ * exactly those and (#8128) the phis, which `updates` write.
  */
 function verifyLiveSpills(
   plan: IrAsyncPlan,
@@ -315,31 +316,37 @@ function verifyLiveSpills(
       addError(errors, "missing-value-definition", `value ${value} is live into the entry state`, plan.entry);
 
   const requiredSpills = phiValues(plan);
-  for (const state of plan.states) {
-    const terminator = state.terminator;
-    if (terminator.kind !== "suspend") continue;
-    const expected = suspendLiveValues(state, liveIn, handlers);
-    const declared = new Set(terminator.live);
-    if (declared.size !== terminator.live.length) {
-      addError(errors, "liveness-mismatch", `state ${state.id} declares duplicate live values`, state.id);
-    }
-    for (const value of declared) checkValue(value, `state ${state.id} liveness`, state.id);
+  const compare = (
+    owner: string,
+    live: readonly IrValueId[],
+    expected: Set<IrValueId>,
+    state: IrAsyncStateId,
+  ): void => {
+    const declared = new Set(live);
+    if (declared.size !== live.length)
+      addError(errors, "liveness-mismatch", `${owner} declares duplicate live values`, state);
+    for (const value of declared) checkValue(value, `${owner} liveness`, state);
     if (!sameValueSet(expected, declared)) {
-      addError(
-        errors,
-        "liveness-mismatch",
-        `state ${state.id} live set ${describeValues(declared)} must equal ${describeValues(expected)}`,
-        state.id,
-      );
+      const message = `${owner} live set ${describeValues(declared)} must equal ${describeValues(expected)}`;
+      addError(errors, "liveness-mismatch", message, state);
     }
     for (const value of expected) requiredSpills.add(value);
-  }
+  };
+  for (const state of plan.states)
+    if (state.terminator.kind === "suspend")
+      compare(`state ${state.id}`, state.terminator.live, suspendLiveValues(state, liveIn, handlers), state.id);
+  for (const handler of plan.handlers)
+    compare(`handler ${handler.id}`, handler.live, handlerLiveValues(handler, plan.states, liveIn), handler.entry);
   for (const value of requiredSpills) {
     if (!spillByValue.has(value)) addError(errors, "missing-spill", `live value ${value} has no frame spill`);
   }
   for (const value of spillByValue.keys()) {
     if (!requiredSpills.has(value))
-      addError(errors, "unused-spill", `spill value ${value} is neither updated nor live across suspension`);
+      addError(
+        errors,
+        "unused-spill",
+        `spill value ${value} is neither updated nor live across a suspension or into a handler`,
+      );
   }
 }
 
@@ -613,7 +620,9 @@ function canonicalPlanInput(plan: IrAsyncPlan): IrAsyncPlan {
     values: [...plan.values].sort((left, right) => compareNumber(left.value, right.value)),
     spills: [...plan.spills].sort((left, right) => compareNumber(left.value, right.value)),
     states,
-    handlers: [...plan.handlers].sort((left, right) => compareNumber(left.id, right.id)),
+    handlers: [...plan.handlers]
+      .sort((left, right) => compareNumber(left.id, right.id))
+      .map((handler) => ({ ...handler, live: [...handler.live].sort(compareNumber) })),
     runtimeIntents: sortPromiseRuntimeIntents(plan.runtimeIntents),
   };
 }

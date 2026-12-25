@@ -1,0 +1,56 @@
+# `src/frontend/python/`: Python on the shared IR
+
+A second source language on the IR of the Prepared path, as a proof of concept
+([#9491](../../../plan/issues/9491-python-frontend-poc.md)). It produces a
+`TypedIrProgramInput` (`src/ir/program/input-contracts.ts`), the point where the
+compiler stops knowing the source language, and does not load TypeScript.
+
+Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory).
+
+## What is shared, and what is not
+
+| Part | Python | JavaScript |
+| --- | --- | --- |
+| Tokens, syntax tree, types, scopes | this folder | TypeScript, `src/ir/from-ast.ts` |
+| Instructions of the core (`src/ir/core/nodes.ts`) | the same | the same |
+| Instructions of `src/ir/core/dialect/js.ts` | none | yes |
+| Verifier, optimizer, WasmGC and linear backends, emitter | the same | the same |
+| Strings, number vectors, shortest number text, output, `fmod` | the same | the same |
+| Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
+
+Python's own rules are built from core instructions, and those that need a
+function of their own are written in Python (`prelude.ts`). No instruction kind
+was added for Python.
+
+## The rule
+
+A program does what CPython 3.13 does, or the compiler refuses it with the
+line and the reason. Known differences:
+
+- An `int` is exact up to ±(2^53 − 1). Beyond that it raises `OverflowError`,
+  where Python goes on with a longer integer.
+- Recursion that is too deep is a host error, not `RecursionError`.
+- A list literal has at most 10,000 elements. A chain of many hundred `elif`
+  can end the compiler with a stack overflow.
+- The host has to start the module before it calls a function. A function it
+  calls reads a module variable that was never assigned as zero or a trap, not
+  as `NameError`.
+- The code has to be valid Python; not every syntax error is reported.
+
+Types come from the annotations of parameters and results and from the first
+assignment of a variable, and do not change after that.
+
+Supported: `int`, `float`, `bool`, `str`, `list[int]`, `list[float]`; functions
+and module variables; `if`, `while`, `for` over `range`, lists and strings;
+`raise` of a built-in exception; f-strings without a format; `print`, `len`,
+`abs`, `min`, `max`, `int`, `float`, `str`, `bool`, `math.sqrt`, `math.floor`.
+Not supported: classes, `try`, dictionaries, tuples, nested lists, closures,
+generators, slices, and everything else.
+
+## Modules
+
+`tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
+`lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
+`containers.ts`, `builtins.ts`, `runtime-calls.ts`; state: `body.ts`,
+`module.ts`; types: `types.ts`) → `program.ts`, the whole program.
+`src/compiler/python-program.ts` compiles and runs it.

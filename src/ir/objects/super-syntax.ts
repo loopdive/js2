@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8901) The syntax of `super`: its two forms, and the element whose [[HomeObject]] a use of it reads. */
 import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
+import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 
 /** `super.x` or `super[x]` (§13.3.7 SuperProperty). */
@@ -33,12 +34,12 @@ const isHomeElement = (node: ts.Node): node is HomeElement =>
 
 /**
  * The element whose code `use` belongs to, through arrows; none in the text of an `eval`, which is a source of its own.
- * An element's computed name is code of the element around it.
+ * An element's computed name and (#9161) its decorators are code of the element around it.
  */
 export function homeElement(use: ts.Node): HomeElement | undefined {
   for (let node = use; node.parent; node = node.parent) {
     const { parent } = node;
-    if (isHomeElement(parent) && !("name" in parent && parent.name === node)) return parent;
+    if (isHomeElement(parent) && !isDefinitionPart(node)) return parent;
   }
   return undefined;
 }

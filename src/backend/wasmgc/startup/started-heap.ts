@@ -86,12 +86,15 @@ export function readStartedHeap(
   let left = room;
   const readObject = (object: object): boolean => {
     const type = reader.typeOf(object);
+    const definition = types.get(type)!;
     const length = reader.lengthOf(type, object);
     left -= 1 + length;
     if (left < 0) return false;
     const values: StartedValue[] = [];
     for (let position = 0; position < length; position++) {
-      const value = read(slotAt(types.get(type)!, position).type, reader.slot(type, object, position));
+      const slot = slotAt(definition, position);
+      const isEmptied = definition.isCache && nullOf(slot.type);
+      const value = read(slot.type, isEmptied ? null : reader.slot(type, object, position));
       if (value === undefined) return false;
       values.push(value);
     }
