@@ -17,6 +17,7 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
@@ -517,10 +518,11 @@ const familyIntrinsics = (names: readonly string[]): readonly string[] =>
 const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /**
  * (#7934) `Symbol`, its prototype and the prototype's native methods and `description` getter, which every Symbol's
- * member access reads through; (#7732) `BigInt`, its prototype and the prototype's native methods, without the statics.
+ * member access reads through, without (#8994) the @@toPrimitive only a Symbol object's conversion calls; (#7732) `BigInt`,
+ * its prototype and the prototype's native methods, without the statics.
  */
 const PRIMITIVE_FAMILY_BASE = {
-  Symbol: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+  Symbol: [...familyIntrinsics(["Symbol"]).filter((id) => id !== SYMBOL_TO_PRIMITIVE_ID), SYMBOL_DESCRIPTION_GETTER_ID],
   BigInt: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
 };
 /** (#8752) What an object made of a Symbol or a BigInt inherits. */
@@ -835,6 +837,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       STRING_ITERATOR_ID,
       HAS_INSTANCE_ID,
+      SYMBOL_TO_PRIMITIVE_ID,
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
     ],
     contracts: new Set<string>(),

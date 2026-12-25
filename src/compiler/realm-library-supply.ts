@@ -34,15 +34,17 @@ export interface DemandedLibraries {
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
-/** The libraries of `supplies` that the entry or a literal dynamic-code text of it names. */
+/** The libraries of `supplies` that a source of the program or a literal dynamic-code text of it names. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
-  { checker, entryFile }: MultiTypedAST,
+  { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
   dynamicCodeTexts: readonly string[],
 ): DemandedLibraries {
   const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
-  const demanded = supplies.filter(({ library }) => namesLibrary(checker, entryFile, texts, scriptGoal, library));
+  const demanded = supplies.filter(({ library }) =>
+    sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
+  );
   const sources = demanded.filter((supply) => supply.kind === "source");
   const [compiled, ...others] = demanded.filter((supply) => supply.kind === "compiled");
   if (compiled === undefined) return { sources };

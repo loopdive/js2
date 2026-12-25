@@ -593,7 +593,6 @@ for (const file of [
   "t262-charts.js",
   "t262-conformance-trend.js",
   "t262-es5-checkpoints.js",
-  "t262-path-comparison.js",
   "t262-view-state.js",
   "trend-chart.js",
   "perf-benchmark-chart.js",

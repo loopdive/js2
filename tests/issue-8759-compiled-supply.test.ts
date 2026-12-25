@@ -18,6 +18,11 @@ export {};
 const library = { name: "temporal", globals: ["Temporal"], members: [] };
 const OPTIONS: Test262CompileOptions = { ...runnerOptions(), exceptionKindExport: true };
 
+function start(binary: Uint8Array): void {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {});
+  (exports.__module_init as () => void)();
+}
+
 /** Each throws unless the library is there as the program expects. */
 const PROGRAMS = {
   "reads the library": "if (new Temporal.Point(3).x + Temporal.Point.origin().x !== 3) throw 1;",
@@ -45,16 +50,20 @@ describe("a realm library, as text and compiled", { timeout: 120_000 }, () => {
       it(`${form}: a program ${what}`, async () => {
         const result = await compile(source, { ...OPTIONS, realmLibraries: [supplies[form]] });
         expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
-        const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
-        (exports.__module_init as () => void)();
+        start(result.binary);
       });
 
-    it(`${form}: a program of several sources compiles as without the supply, with the self-checks on`, async () => {
+    it(`${form}: a program of several modules reads the library, with the self-checks on`, async () => {
       setPreparedValidation(true);
       try {
-        const files = { "test.js": "1;", "other.js": "2;" };
-        const result = await compileMulti(files, "test.js", { ...OPTIONS, realmLibraries: [supplies[form]] });
+        const files = {
+          "test.js": 'import { x } from "./other.js"; if (x !== 3 || Temporal.Point.origin().x !== 0) throw 1;',
+          "other.js": "export const x = new Temporal.Point(3).x;",
+        };
+        const modules = { ...OPTIONS, scriptGoal: false, moduleGoal: true, realmLibraries: [supplies[form]] };
+        const result = await compileMulti(files, "test.js", modules);
         expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+        start(result.binary);
       } finally {
         setPreparedValidation(false);
       }
