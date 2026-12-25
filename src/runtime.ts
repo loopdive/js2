@@ -4472,7 +4472,7 @@ export function wrapExports(
     return closureVerdictKnown ? true : hasVecLen;
   };
 
-  const { wrapped, remaining } = splitValueBridge(rawExports, marshal === "copy");
+  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy");
   for (const key of remaining) {
     const val = (rawExports as Record<string, any>)[key];
     // Pass non-callable exports (Globals, Memory, Tag) through unchanged.
@@ -4542,6 +4542,7 @@ export function wrapExports(
       try {
         result = (val as Function).apply(this, marshalled);
         scheduleNativeMicrotaskCheckpoint(exportsForMarshal); // (#6982)
+        afterCall();
       } catch (error) {
         throw moduleExceptionToHost(error, exportsForMarshal);
       }
