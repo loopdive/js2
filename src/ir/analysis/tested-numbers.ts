@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isLoop } from "../core/node-questions.js";
+import { calledIntrinsic, isLoop } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -36,14 +36,47 @@ export interface NumberTests {
   readonly of: ReadonlyMap<IrValueId, readonly IrValueId[]>;
 }
 
+const ELEMENT_CALLS = ["js.object.typed-array-read-number", "js.object.typed-array-write-number"];
+
+/**
+ * (#9058) The key and the value of an access where its object turned out to have no typed array element there
+ * (`dynamic-typed-element-sites.ts`). The general access that follows takes them boxed. An ordinary array's key is a
+ * number there too and gets its box, which costs little next to that access. Where `typedElementOr` writes other
+ * instructions than {@link note} knows, only this estimate is off: every use still gets the box it needs.
+ */
+class ElementMisses {
+  /** By a number that an `if` makes of a tested value (`numberOrNaN`): that value. */
+  readonly #numbersOf = new Map<IrValueId, readonly IrValueId[]>();
+  /** By the result of an element call, and by each condition made of it: the values that take the general access. */
+  readonly #misses = new Map<IrValueId, readonly IrValueId[]>();
+
+  constructor(private readonly testsOf: ReadonlyMap<IrValueId, readonly IrValueId[]>) {}
+
+  of(cond: IrValueId): readonly IrValueId[] {
+    return this.#misses.get(cond) ?? [];
+  }
+
+  note(instr: IrInstr): void {
+    if (instr.kind === "if") {
+      const tests = this.testsOf.get(instr.cond) ?? [];
+      const misses = this.of(instr.thenValue);
+      this.#numbersOf.set(instr.result!, tests);
+      if (misses.length > 0) this.#misses.set(instr.result!, [...misses, ...tests]);
+    } else if (instr.kind === "call" && ELEMENT_CALLS.includes(calledIntrinsic(instr) ?? ""))
+      this.#misses.set(instr.result!, this.#numbersOf.get(instr.args[1]!) ?? []);
+    else if (instr.kind === "binary" && instr.op === "f64.eq" && instr.lhs === instr.rhs)
+      this.#misses.set(instr.result!, this.of(instr.lhs));
+  }
+}
+
 /** A loop counts as this many passes, an arm of an `if` as run this often, so that both arms together run once. */
 const LOOP_WEIGHT = 8;
 const ARM_WEIGHT = 0.5;
 
 /**
  * (#9048) Which of `candidates` a number test, an unbox or an instruction that `isCopy` reads, and what the other uses
- * cost when a candidate has its number apart: one behind a failed test in the same region hardly ever makes a box, any
- * other makes one each time it runs, which the loops and arms around it tell (#9066).
+ * cost when a candidate has its number apart: one behind a failed test or a missed typed array element in the same
+ * region hardly ever makes a box, any other makes one each time it runs, which the loops and arms around it tell (#9066).
  */
 export function testedAsNumbers(
   fn: IrFunction,
@@ -51,6 +84,7 @@ export function testedAsNumbers(
   isCopy: (instr: IrInstr) => boolean = () => false,
 ): NumberTests {
   const testsOf = new Map<IrValueId, readonly IrValueId[]>();
+  const misses = new ElementMisses(testsOf);
   const tested = new Set<IrValueId>();
   const boxes = new Map<IrValueId, number>();
   const copies = new Map<IrInstr, number>();
@@ -80,7 +114,7 @@ export function testedAsNumbers(
       instr.then.forEach(visit);
       if (instr.kind === "if") use(instr.thenValue);
       const depth = failed.length;
-      failed.push(...(testsOf.get(instr.cond) ?? []));
+      failed.push(...(testsOf.get(instr.cond) ?? []), ...misses.of(instr.cond));
       instr.else.forEach(visit);
       if (instr.kind === "if") use(instr.elseValue);
       failed.length = depth;
@@ -95,6 +129,7 @@ export function testedAsNumbers(
       if (isLoop(instr)) weight *= LOOP_WEIGHT;
       forEachNestedBuffer(instr, visitRegion);
     }
+    misses.note(instr);
     weight = outside;
     if (instr.result !== null && candidates.has(instr.result)) homes.set(instr.result, region);
   };

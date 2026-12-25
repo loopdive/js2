@@ -105,6 +105,8 @@ export const SHARED_LOOSE_EQUALITY_HELPER = "__ir_dyn_loose_eq_shared";
 
 /** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
 export const CONSTRUCT_HELPER = "__ir_construct:";
+/** (#9328) {@link CONSTRUCT_HELPER} of a callee that is no source function. */
+export const CONSTRUCT_OTHER_HELPER = "__ir_construct_other:";
 /** (#9073) CreateDataPropertyOrThrow of an element on an object that may be a proxy: the object, the index, the value. */
 export const CREATE_INDEX_HELPER = "__ir_create_index_or_throw";
 

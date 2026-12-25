@@ -7677,6 +7677,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/forwarded-arguments.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/fresh-ordinary-record-plan.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -7773,6 +7778,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-content.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-element-sites.ts",
       "state": "clean",
       "layer": "ir-program"
     },

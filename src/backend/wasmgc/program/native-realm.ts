@@ -1165,6 +1165,7 @@ export function fillNativeRealmResources(
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        arrays: k.arrays,
         bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
         storage: k.storage,
@@ -1314,6 +1315,7 @@ export function requireCompletedNativeRuntimeSlots(
       ? {
           constructible,
           closureLayout: intrinsicIndex("js.object.has-source-closure-layout"),
+          isOrdinary: intrinsicIndex("js.object.is-ordinary-carrier"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(

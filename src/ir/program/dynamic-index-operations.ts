@@ -177,6 +177,43 @@ function andOrdinary(
   ];
 }
 
+/** `ofNumber` where `value` is a Number, else `other`, which a proxy takes too. */
+export const whereNumber = (
+  b: Pick<MemberAccessBuilders, "answeringProxies">,
+  instr: IrInstr,
+  value: IrValueId,
+  ofNumber: Arm,
+  other: Arm,
+  result: IrValueId,
+  type: IrType,
+): IrInstr[] =>
+  b.answeringProxies.splitKinds(
+    instr,
+    value,
+    (kind) => kind === "number",
+    ofNumber,
+    () => other,
+    result,
+    type,
+  );
+
+/** The Number that `key` is into `number`, or NaN, which is no index. */
+export const numberOrNaN = (
+  b: Pick<MemberAccessBuilders, "answeringProxies" | "intrinsic">,
+  instr: IrInstr,
+  key: IrValueId,
+  number: IrValueId,
+): IrInstr[] =>
+  whereNumber(
+    b,
+    instr,
+    key,
+    (r) => [b.intrinsic(instr, "js.number.unbox", [key], r)],
+    (r) => [numberConst(NaN, r)],
+    number,
+    F64,
+  );
+
 /**
  * `element` of the once-evaluated `key` where it holds an integer index, else `other`: a Number that is none (1.5, -1,
  * 2^53) is a key by its text, like any other value. (#8954) With `object`, `element` where that is an ordinary object
@@ -197,15 +234,7 @@ export function whereIndex(
   const [holds, ofObject] = object === undefined ? [isIndex, []] : andOrdinary(b, isIndex, object);
   // One comparison: |key|, at most 2^53 - 1 and without its fraction, equals the key only where that is an index.
   return [
-    ...b.answeringProxies.splitKinds(
-      instr,
-      key,
-      (kind) => kind === "number",
-      (r) => [b.intrinsic(instr, "js.number.unbox", [key], r)],
-      () => (r) => [numberConst(NaN, r)],
-      number,
-      F64,
-    ),
+    ...numberOrNaN(b, instr, key, number),
     { kind: "unary", op: "f64.abs", rand: number, result: magnitude, resultType: F64 },
     numberConst(Number.MAX_SAFE_INTEGER, limit),
     b.intrinsic(instr, "math.min", [magnitude, limit], bounded),

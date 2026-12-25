@@ -223,6 +223,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
+  // write of a Number to it was one of an element.
+  "js.object.typed-array-read-number": declaration("js.object.typed-array-read-number", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.typed-array-write-number": declaration(
+    "js.object.typed-array-write-number",
+    [EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",
