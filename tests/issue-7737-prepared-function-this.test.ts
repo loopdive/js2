@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it.each([
   '"use strict"; function f(){function g(){return typeof this;}return g()+":"+typeof this;}var out=f();',
@@ -31,11 +31,11 @@ it.each([
   await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 });
 
-it("guards the host-specific tag of the implicit global receiver", async () => {
-  await abortsAtRunTime(
+it("(#9254) tags the implicit global receiver as an ordinary object", async () => {
+  await agreesWithNode(
     "function f(){return Object.prototype.toString.call(this);}var out=f();",
+    true,
     runnerOptions(),
-    "Object.prototype.toString of the global object",
     freshRealmOut,
   );
 });

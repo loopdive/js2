@@ -62,8 +62,19 @@ export function preparedSourceOptions(
     inferModuleStrictArguments,
     wit,
     omitFunctionSource,
+    guardKeys,
+    freezeBuiltIns,
     prefer,
-  }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource" | "prefer">,
+  }: Pick<
+    CompileOptions,
+    | "scriptGoal"
+    | "inferModuleStrictArguments"
+    | "wit"
+    | "omitFunctionSource"
+    | "guardKeys"
+    | "freezeBuiltIns"
+    | "prefer"
+  >,
   lane: Parameters<typeof exportCarrierProjection>[0],
   entry?: ts.SourceFile,
 ) {
@@ -73,6 +84,8 @@ export function preparedSourceOptions(
     entrySourceGoal,
     codeStrictness: preparedCodeStrictness(inferModuleStrictArguments, entry),
     omitsFunctionSource: omitFunctionSource === true,
+    guardsKeys: Boolean(guardKeys),
+    freezesBuiltIns: Boolean(freezeBuiltIns),
     prefer,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };

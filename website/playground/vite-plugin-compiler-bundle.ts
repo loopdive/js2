@@ -32,7 +32,7 @@ const STUBS: Readonly<Record<string, string>> = {
 const REDIRECTED_SOURCES = new Set(["../../src/index.js", "../../src/optimize.js", "../../src/runtime.js"]);
 
 /** The values that the playground's files import from the compiler. */
-function playgroundImports(): string[] {
+export function playgroundImports(): string[] {
   const names = readdirSync(import.meta.dirname)
     .filter((file) => file.endsWith(".ts"))
     .flatMap((file) => [

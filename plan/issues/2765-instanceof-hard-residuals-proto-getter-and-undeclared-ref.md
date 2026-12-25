@@ -1,10 +1,10 @@
 ---
 id: 2765
 title: "instanceof hard residuals: Function.prototype getter / WasmGC array proto-chain + undeclared-global ReferenceError"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-06-28
-updated: 2026-08-27
+updated: 2026-12-25
 priority: low
 horizon: l
 feasibility: hard
@@ -240,3 +240,7 @@ report mirror were restored. PR #5023 remains a draft issue-backed handoff. The
 next implementation must first prove why the Test262 fixture bypasses the
 direct reduction's carrier/classifier path before changing shared closure,
 prototype, or `instanceof` machinery again.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-27. The open points above are unchanged.

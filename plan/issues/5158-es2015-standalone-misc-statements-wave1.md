@@ -1,10 +1,11 @@
 ---
 id: 5158
 title: "ES2015 standalone: misc-statements conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -393,3 +394,7 @@ its 40 entries already failed on this branch *and* at the plan's measured base
 - **Deferred per the plan (5 of the 4 CEs + 1):** `for/head-lhs-let`,
   `annexB/.../labeled/function-declaration`, `annexB/.../function-redeclaration-switch`,
   `annexB/.../regexp/identity-escape`, `harness/testTypedArray`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2de5c31ac7` (2026-08-28); 27 of the 31 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

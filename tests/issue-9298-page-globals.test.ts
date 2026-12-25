@@ -51,9 +51,9 @@ export function sizes(): string {
 export function resized(): void {
   window.addEventListener("resize", () => { document.body.title = "resized"; });
 }
-export function outside(): string {
+export function outside(): string[] {
   const tries = [() => { window.name = "x"; }, () => window.alert("x"), () => new XMLHttpRequest()];
-  return tries.map((go) => { try { go(); return "done"; } catch (error) { return (error as Error).name; } }).join();
+  return tries.map((go) => { try { go(); return "done"; } catch (error) { return String(error); } });
 }
 export function start(): void {
   fetch("/data", { method: "POST", headers: { a: "b" }, body: "sent" })
@@ -129,7 +129,11 @@ describe.each(["standalone", "linear"] as const)("#9298 the globals of a page on
   });
 
   it("keeps a program in an element from the rest of the window", () => {
-    expect(page.api.outside!()).toBe("Error,TypeError,TypeError");
+    expect(page.api.outside!()).toEqual([
+      expect.stringMatching(/^Error: /),
+      "TypeError: alert is not a function of what the program has of its window",
+      expect.stringMatching(/^TypeError: /),
+    ]);
     expect(page.window.name).toBe("");
   });
 
