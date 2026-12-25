@@ -9,6 +9,6 @@ export function defineToStringTag(target: object, tag: string): void {
 }
 
 /** A property as the specification gives it to every function and object of a namespace: it is not enumerable. */
-export function defineMember(target: object, name: string, value: unknown): void {
+export function defineMember(target: object, name: PropertyKey, value: unknown): void {
   defineProperty(target, name, { value, writable: true, configurable: true });
 }
