@@ -10,7 +10,7 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type ArrayMethod, type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { type ArrayKind, type ArrayMethod, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
@@ -44,8 +44,7 @@ export interface SealedConstruction {
 }
 
 /** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
-export interface SealedArray {
-  readonly elements: ElementKind;
+export interface SealedArray extends ArrayKind {
   /** What a read under any index gives. */
   readonly element: FieldType;
   readonly mayBeNullish: boolean;
@@ -159,9 +158,9 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   };
   const arrayAt = (node: ts.Expression): SealedArray | undefined => {
     const value = known.expression(node);
-    const elements = arrays.kindOf(value);
+    const kind = arrays.kindOf(value);
     const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
-    return elements && { elements, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+    return kind && { ...kind, element: element(), mayBeNullish: [...value.types].some(isNullish) };
   };
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);

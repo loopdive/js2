@@ -10,7 +10,7 @@ import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import { type AbstractObject, canNameSlot } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
+import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
@@ -18,7 +18,7 @@ type Nullable = "never" | "null" | "undefined" | "both";
 /** `array`: one of `proven-arrays.ts`. */
 export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "int32" | "number" | "boolean" | "string" | "dynamic" }
-  | { readonly kind: "array"; readonly elements: ElementKind }
+  | ({ readonly kind: "array" } & ArrayKind)
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
@@ -109,8 +109,8 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     if (present.every(isNumber)) return { kind: "number", nullable };
     const [first, ...others] = present;
     if (others.length === 0 && (first === "boolean" || first === "string")) return { kind: first, nullable };
-    const elements = arrays?.kindOf(value);
-    if (elements) return { kind: "array", elements, nullable };
+    const array = arrays?.kindOf(value);
+    if (array) return { kind: "array", ...array, nullable };
     const held = objectsOf({ types: new Set(present) }).map(layout);
     const isSealed = held.length === present.length && held.every((each) => each !== undefined);
     return isSealed ? { kind: "instance", nullable, layouts: held } : dynamic;

@@ -4,6 +4,7 @@
  * `this.v1`. The fields that all of them have come first in their structs, in a struct type that theirs extend. So such
  * an access reads one slot, and needs no test which constructor made the instance.
  */
+import { isSameKind } from "../analysis/object-flow/proven-arrays.js";
 import type { Field, FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
@@ -25,7 +26,7 @@ function joined(one: FieldType, other: FieldType): FieldType | undefined {
   if (kinds.has("int32") && kinds.has("number")) return { kind: "number", nullable };
   if (one.kind === "instance" && other.kind === "instance")
     return { kind: "instance", nullable, layouts: [...new Set([...one.layouts, ...other.layouts])] };
-  if (one.kind === "array" && other.kind === "array") return one.elements === other.elements ? one : undefined;
+  if (one.kind === "array" && other.kind === "array") return isSameKind(one, other) ? one : undefined;
   return one.kind === other.kind ? one : undefined;
 }
 

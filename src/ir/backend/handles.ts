@@ -190,6 +190,8 @@ export interface IrVecLowering {
   readonly dataFieldIdx: number;
   readonly arrayTypeIdx: number;
   readonly elementValType: ValType;
+  /** (#9480) The value is the array itself, and no struct holds it: it has its length for good. */
+  readonly isBare?: true;
 }
 
 /**

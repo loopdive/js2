@@ -154,6 +154,10 @@ export class NeutralEmitter implements BackendEmitter {
   // ---- vec (array) ----------------------------------------------------
 
   emitVecLen(layout: IrVecLowering, out: LoweredInstr[]): void {
+    if (layout.isBare) {
+      out.push({ op: "sequence.length" });
+      return;
+    }
     out.push({
       op: "record.get",
       type: layout.vecStructTypeIdx,
@@ -162,6 +166,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitVecDataPtr(layout: IrVecLowering, out: LoweredInstr[]): void {
+    if (layout.isBare) return;
     out.push({
       op: "record.get",
       type: layout.vecStructTypeIdx,
@@ -213,6 +218,7 @@ export class NeutralEmitter implements BackendEmitter {
     } else {
       throw new Error(`NeutralEmitter: vec capacity ${capacity} unsupported for logical length ${count}`);
     }
+    if (layout.isBare) return;
     out.push({ op: "local.set", index: dataScratchLocal });
     out.push({ op: "i32.const", value: count });
     out.push({ op: "local.get", index: dataScratchLocal });

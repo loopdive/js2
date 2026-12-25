@@ -4,6 +4,7 @@
  */
 import { asVal, type IrInstr, type IrType } from "../nodes.js";
 import type { IrVecLowering } from "../backend/handles.js";
+import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { lowerIrTypeToValType } from "./value-types.js";
 
@@ -78,6 +79,15 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
     default:
       unhandledInstruction(instr, "emitVecInstr");
   }
+}
+
+/** (#9480) The array that a class instance is whose shape has `elements`. */
+export function bareArrayLowering(type: IrType, resolver: IrLowerResolver, funcName: string): IrVecLowering | null {
+  if (type.kind !== "class" || !type.shape.elements) return null;
+  const { typeIdx } = resolver.resolveClassRecord!(type.shape);
+  const elementValType = lowerIrTypeToValType(type.shape.elements, resolver, funcName);
+  const fields = { vecStructTypeIdx: typeIdx, lengthFieldIdx: 0, dataFieldIdx: 0 };
+  return { ...fields, arrayTypeIdx: typeIdx, elementValType, isBare: true };
 }
 
 /** (#9091) The element of a Float32Array is a JavaScript number outside of it. */

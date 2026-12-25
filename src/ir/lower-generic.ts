@@ -109,7 +109,7 @@ import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
 import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
 import { emitBufferInstr } from "./lowering/buffer-instructions.js";
-import { emitVecInstr } from "./lowering/vec-instructions.js";
+import { bareArrayLowering, emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
  * Validate the one semantic-to-physical parameter exception currently owned by
@@ -804,7 +804,7 @@ export function lowerIrFunctionBody<S, Slot>(
       return resolver.resolveVecForElement?.(elementValType, alloc) ?? null;
     }
     const valType = asVal(type);
-    return valType ? (resolver.resolveVec?.(valType) ?? null) : null;
+    return valType ? (resolver.resolveVec?.(valType) ?? null) : bareArrayLowering(type, resolver, func.name);
   };
 
   // #3733 — best-effort constant-value peek, same defensive shape as
