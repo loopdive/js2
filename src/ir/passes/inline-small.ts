@@ -192,22 +192,16 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(mod.functions.filter(hasCountedStringAppend).map((fn) => fn.unitId));
 
+  const staysCalled = ({ unitId }: IrFunction): boolean =>
+    provenanceBearingUnitIds.has(unitId) ||
+    recursiveSet.has(unitId) ||
+    // Import/capability boundaries stay shared across multiple local call sites.
+    ((localUnitCallSiteCounts.get(unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(unitId));
   const bodiesUpTo = (limit: number) => {
     const bodies = new Map<IrUnitId, InlineBody | undefined>();
     return (callee: IrFunction): InlineBody | undefined => {
       if (!bodies.has(callee.unitId))
-        bodies.set(
-          callee.unitId,
-          inlineBody(
-            callee,
-            recursiveSet,
-            localUnitCallSiteCounts,
-            externalCapabilityBoundaryUnits,
-            provenanceBearingUnitIds,
-            limit,
-            options.cfg,
-          ),
-        );
+        bodies.set(callee.unitId, staysCalled(callee) ? undefined : inlineBody(callee, limit, options.cfg));
       return bodies.get(callee.unitId);
     };
   };
@@ -294,7 +288,7 @@ interface InlineSites {
   readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
 }
 
-function inlineIntoFunction(
+export function inlineIntoFunction(
   caller: IrFunction,
   isRecursive: boolean,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
@@ -436,26 +430,8 @@ function finishInlineClone(
 // ---------------------------------------------------------------------------
 
 /** What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay. */
-function inlineBody(
-  callee: IrFunction,
-  recursiveSet: ReadonlySet<IrUnitId>,
-  localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
-  externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
-  provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-  limit: number,
-  cfg = false,
-): InlineBody | undefined {
-  if (
-    provenanceBearingUnitIds.has(callee.unitId) ||
-    recursiveSet.has(callee.unitId) ||
-    callee.closureSubtype !== undefined ||
-    callee.asyncRuntime !== undefined ||
-    suspendsFunction(callee)
-  )
-    return;
-  // Import/capability boundaries stay shared across multiple local call sites.
-  if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId))
-    return;
+export function inlineBody(callee: IrFunction, limit: number, cfg = false): InlineBody | undefined {
+  if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
   if (!body) return;
   let operations = 0;
@@ -596,9 +572,13 @@ function reachesSelf(start: IrUnitId, edges: ReadonlyMap<IrUnitId, ReadonlySet<I
 // Value-id remapping helpers
 // ---------------------------------------------------------------------------
 
-function countInstrs(fn: IrFunction): number {
+/** The instructions of `fn`, nested ones included, that `counts` accepts. */
+export function countInstrs(fn: IrFunction, counts: (instr: IrInstr) => boolean = () => true): number {
   let count = 0;
-  for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, () => count++);
+  const visit = (instr: IrInstr): void => {
+    if (counts(instr)) count++;
+  };
+  for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, visit);
   return count;
 }
 

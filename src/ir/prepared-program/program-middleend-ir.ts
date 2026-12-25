@@ -21,6 +21,7 @@ import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
@@ -95,7 +96,7 @@ export function optimizePreparedIrProgramIr(
   const validatesSteps =
     preparedValidationEnabled() || controls.verifyIntermediateAllocations || controls.verifyDominanceNaive;
   const validateStep = (fn: IrFunction): IrFunction => (validatesSteps ? validate(fn) : fn);
-  const { jamsLoops } = buildLimits(controls.prefer);
+  const { jamsLoops, recursionLevels } = buildLimits(controls.prefer);
   const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
     runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
@@ -178,7 +179,8 @@ export function optimizePreparedIrProgramIr(
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
       const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(batched))));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
+      const unfolded = hygiene(unfoldRecursion(hoisted, recursionLevels, allocations));
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(unfolded) : unfolded));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

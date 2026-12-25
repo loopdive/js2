@@ -16668,6 +16668,14 @@
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
+      "path": "src/ir/passes/unfold-recursion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9381",
+      "nextBoundary": "The pass takes the copying of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that copying to the core node module first."
+    },
+    {
       "path": "src/ir/passes/unroll-and-jam.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
