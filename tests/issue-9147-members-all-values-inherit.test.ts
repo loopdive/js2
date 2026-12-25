@@ -54,8 +54,9 @@ var out = make(new P(1))(4).a + "," + new P(1).copy().a;`,
 describe("#9147 the prototypes a member read holds", () => {
   const owners = (source: string): readonly string[] => {
     const { checker, sourceFiles } = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-    let access: ts.PropertyAccessExpression | undefined;
+    let access: ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined;
     const visit = (node: ts.Node): void => {
+      if (ts.isElementAccessExpression(node)) access = node;
       if (ts.isPropertyAccessExpression(node) && node.name.text === "toString") access = node;
       ts.forEachChild(node, visit);
     };
@@ -69,5 +70,7 @@ describe("#9147 the prototypes a member read holds", () => {
     ["a union", "function f(x: string | boolean | {}[]) { return x.toString(); }", ["String", "Boolean"]],
     ["an array", "function f(x: string[]) { return x.toString(); }", []],
     ["a type parameter", "function f<T>(x: T) { return x!.toString(); }", ["String", "Number", "Boolean"]],
+    ["(#9149) an untyped key", "function f(x, k) { return x[k]; }", ["String", "Number", "Boolean"]],
+    ["(#9149) a number as the key", "function f(x, k: number) { return x[k]; }", []],
   ])("%s", (_what, source, expected) => expect(owners(source)).toEqual(expected));
 });

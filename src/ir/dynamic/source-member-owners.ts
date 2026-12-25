@@ -75,8 +75,8 @@ const ANY_VALUE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instant
 
 /**
  * (#9147) The wrapper constructors whose prototype a member read may reach from a primitive: `programObjects`'
- * `primitiveOwners`. All where the receiver's value may not have its checked type; (#9149) none for a number as the key,
- * which names no member of theirs.
+ * `primitiveOwners`. All where the receiver's value may not have its checked type; (#9149) none where the
+ * key's type is a number, on trust: a primitive's member under a key of another type is the run-time abort by name.
  */
 export const primitiveOwnersOf =
   (checker: ts.TypeChecker) =>

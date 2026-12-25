@@ -1,9 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9149) A read by a key that no source text spells, off a value that turns out to be a primitive. */
 import { it } from "vitest";
+import { abortsAtRunTime, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { modulesPrintAsNode } from "./helpers/prepared-module-agreement.js";
 
 const READ = `const read = (o, k) => o[k]; const print = (...xs) => console.log(xs.map(String).join());`;
+
+it("#9149 a method whose name the source never spells is the run-time abort", async () => {
+  const source = `function read(o, k) { return o[k]; } var out = typeof read(5, ["to", "Fixed"].join(""));`;
+  await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut);
+}, 120_000);
 
 it.each([
   ["a key the string lacks", `print(read("abc", "user"), read("abc", "length"), read("abc", "1"));`],

@@ -35,8 +35,8 @@ export function readsRootMember(access: MemberAccess, name: MemberKey, mayReadRo
 /**
  * (#9147) The wrapper constructors from whose prototype `access` may read a member that all values inherit, or (#9149)
  * one that no `name` spells, where its receiver is a primitive; `ownersOf` narrows them by the types of the access. A
- * read off a primitive `this` stays the run-time abort, and so does `toLocaleString`, which the realm answers without a
- * number's digit grouping.
+ * read off a primitive `this` stays the run-time abort. `toLocaleString`, which the realm answers without a number's
+ * digit grouping, holds none by itself.
  */
 export function wrappersReadFrom(
   access: MemberAccess,
