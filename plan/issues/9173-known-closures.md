@@ -64,8 +64,8 @@ a function costs up to 5 % more to compile, for the object flow now runs in ever
 A generator declaration that returns a number was refused where nothing in it was dynamic. Known calls made that common,
 so it has the dynamic contract like the others: the call answers the generator object, whatever the body returns.
 
-Programs whose functions are not all known keep their bytes: the first 400 programs of
-`scripts/prepared-byte-identity.mts` are identical.
+Programs without such functions keep their bytes: the 805 programs of `scripts/prepared-byte-identity.mts` are
+identical.
 
 ## Review
 
