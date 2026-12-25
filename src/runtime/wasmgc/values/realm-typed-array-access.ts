@@ -10,8 +10,8 @@
  * [[Set]] of a value that is no Number, or (#8653) not of the TypedArray's [[ContentType]], refuses by name: its
  * conversion may call the program, which the kernel does not (the IR converts first, `typedArrayElementWrite`). What the
  * realm does not model of a TypedArray refuses by name instead of answering as an ordinary object would: a definition
- * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value), and a TypedArray as
- * another object's [[Prototype]] (whose [[Get]] would read elements the ordinary walk cannot see).
+ * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value). (#9247) A TypedArray as
+ * another object's [[Prototype]] is `realm-typed-array-chain.ts`'s.
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -21,6 +21,7 @@ import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./em
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { isOfContentType } from "./realm-bigint-array-bodies.js";
 import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
+import { elementHolderArm, recordTypedArrayLink, type TypedArrayChainOperands } from "./realm-typed-array-chain.js";
 import {
   ELEMENT_INDEX,
   INTEGRITY,
@@ -29,18 +30,19 @@ import {
   type RealmTypedArrayOperands,
 } from "./realm-typed-array-bodies.js";
 
-/** The entries that refuse a TypedArray as the prototype they link, by the parameter it is. */
-const UNMODELLED = { "object-unmodelled": 0, "prototype-unmodelled": 1 } as const;
+/** The entries that link an object to a [[Prototype]], by the parameter it is. */
+export const PROTOTYPE_LINK = { "prototype-of-new": 0, "prototype-of-object": 1 } as const;
 
 /** How a TypedArray changes a kernel entry `(object, key, …)` or `(object, …)`. */
 export type TypedArrayAccess =
   | "get"
   | "set"
   | "has"
+  | "has-own"
   | "delete"
   | "integrity"
   | "element-unmodelled"
-  | keyof typeof UNMODELLED;
+  | keyof typeof PROTOTYPE_LINK;
 
 /** What the write of a converted value to an element reads. */
 export interface ElementSetOperands extends CarrierOperands {
@@ -60,6 +62,8 @@ export interface TypedArrayAccessOperands extends ElementSetOperands {
   readonly unmodelled: FuncHandle;
   /** (#8902) {@link buildElementIntegrityDefinition}, where the program sets an integrity level. */
   readonly integrity?: FuncHandle;
+  /** (#9247) Where the program links objects to a [[Prototype]]. */
+  readonly chain?: TypedArrayChainOperands;
 }
 
 const [OBJECT, KEY, VALUE] = [0, 1, 2];
@@ -245,7 +249,7 @@ export function buildElementIntegrityDefinition(d: RealmTypedArrayOperands, prev
 /** The arm of `access` on an element key, whose f64 index (-1 past the elements) is in the local `index`. */
 function elementArm(
   d: TypedArrayAccessOperands,
-  access: Exclude<TypedArrayAccess, "integrity" | keyof typeof UNMODELLED>,
+  access: Exclude<TypedArrayAccess, "integrity" | keyof typeof PROTOTYPE_LINK>,
   index: number,
 ): NeutralInstr[] {
   const valid = isValidIndex(d, carrierOf(d, OBJECT), index);
@@ -255,6 +259,7 @@ function elementArm(
     case "set":
       return elementSetArm(d, index);
     case "has":
+    case "has-own":
       return valid;
     case "delete":
       return [...valid, { op: "i32.eqz" }];
@@ -265,9 +270,10 @@ function elementArm(
 
 /**
  * `definition`, the body of a kernel entry with `params` parameters, behind the arm of `access`: where the object is a
- * realm TypedArray and (but for the {@link UNMODELLED}) the key names an element. (#8782) The arm stands after the
+ * realm TypedArray and the key, where the entry has one, names an element. (#8782) The arm stands after the
  * definition's `ordinaryHits`, the leading instructions that return only what is right for a TypedArray too. (#9036)
- * With `indexed`, the entry takes an integer index where others take a key, and that names an element of every TypedArray.
+ * With `indexed`, the entry takes an integer index where others take a key, and that names an element of every TypedArray;
+ * for any other object it asks the entry of the key, so only that one has the {@link elementHolderArm}.
  */
 export function withTypedArrayAccess(
   d: TypedArrayAccessOperands,
@@ -277,14 +283,10 @@ export function withTypedArrayAccess(
 ): Definition {
   if (access === "integrity")
     return { ...definition, body: [get(OBJECT), get(1), { op: "call", funcIdx: d.integrity! }, ...definition.body] };
-  if (access === "object-unmodelled" || access === "prototype-unmodelled")
+  if (access === "prototype-of-new" || access === "prototype-of-object")
     return {
       ...definition,
-      body: [
-        ...isBranded(d, UNMODELLED[access], REALM_BRAND.typedArray),
-        ifEmpty(abort(d.unmodelled)),
-        ...definition.body,
-      ],
+      body: [...recordTypedArrayLink(d, d.chain!.linked, PROTOTYPE_LINK[access]), ...definition.body],
     };
   const { locals, body, ordinaryHits = 0 } = definition;
   const elementIndex = params + locals.length;
@@ -296,13 +298,20 @@ export function withTypedArrayAccess(
     f64(-2),
     { op: "f64.gt" },
   ];
+  const holder = elementIndex + 1;
+  const inherits = !indexed && d.chain && (access === "get" || access === "has" || access === "set");
   const [test, index] = indexed ? [isBranded(d, OBJECT, REALM_BRAND.typedArray), KEY] : [byKey, elementIndex];
   return {
-    locals: indexed ? locals : [...locals, { name: "elementIndex", type: { kind: "f64" } }],
+    locals: [
+      ...locals,
+      ...(indexed ? [] : [{ name: "elementIndex", type: { kind: "f64" } as const }]),
+      ...(inherits ? [{ name: "elementHolder", type: { kind: "externref" } as const }] : []),
+    ],
     body: [
       ...body.slice(0, ordinaryHits),
       ...test,
       ifEmpty([...elementArm(d, access, index), { op: "return" }]),
+      ...(inherits ? elementHolderArm(d.chain!, access, holder) : []),
       ...body.slice(ordinaryHits),
     ],
   };

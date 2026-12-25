@@ -4,7 +4,7 @@
 // levels, and a [[Set]] whose Receiver is another object. Each program computes `out` from many sub-checks and is
 // checked against node, with a wrong answer that must throw (tests/helpers/prepared-node-agreement.ts).
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 
@@ -156,13 +156,5 @@ var f=Object.freeze({}); log(t(function(){ return Reflect.defineProperty(f,"a",{
 var u=new Uint8Array(2), n=[]; log(Reflect.defineProperty(u,"0",{ get value(){ n.push("v"); return {valueOf:function(){ n.push("c"); return 4; }}; }, get writable(){ n.push("w"); return true; } }), n, u[0]);
 log(t(function(){ return Object.defineProperty(u,"7",{value:1}); }), Object.defineProperty(u,"1",{value:"3"})[1]);
 log(Reflect.defineProperty({}, "a", { value: 1, get writable(){ return 1; } }), Object.isSealed(Object.seal({a:1})));`),
-  );
-});
-
-describe("#8902 — what the realm does not model stops by name", () => {
-  it("a TypedArray as another object's prototype", { timeout: SLOW }, async () =>
-    expect(await abortsAtRunTime("Object.create(new Uint8Array(1))[0];", runnerOptions())).toBe(
-      "__realm_buffer_typed-array-internal-method-the-realm-does-not-model",
-    ),
   );
 });

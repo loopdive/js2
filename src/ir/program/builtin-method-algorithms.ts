@@ -196,7 +196,7 @@ export function ownProperty(
   const { instr } = call;
   const argument = call.args[0];
   const [text, key] = [b.fresh(), b.fresh()];
-  const known = argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument);
+  const known = constantArgumentOf(b.definitions, argument);
   const enumerable = method === "propertyIsEnumerable";
   const ofObject =
     (object: IrValueId): Arm =>

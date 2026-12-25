@@ -10,6 +10,7 @@ import {
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_CONVERTING_STATICS, DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -314,6 +315,11 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
+/** (#9162) §19.2.2, §19.2.3: the global functions that ask one of {@link NUMBER_PREDICATES} of their argument's ToNumber. */
+export const GLOBAL_NUMBER_PREDICATES = [
+  "isNaN",
+  "isFinite",
+] as const satisfies readonly (typeof NUMBER_PREDICATES)[number][];
 /** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
 export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
 /** (#7352, #8083, #8415) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -411,8 +417,6 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 ] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
-/** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
-const DATE_PARSE_METHOD = "parse";
 const html = (tag: string, attribute?: string) => ({ tag, attribute });
 /**
  * (#3069, #8588) §B.2.2.2–§B.2.2.14: the Annex B String.prototype HTML methods, each CreateHTML of its tag and, for a
@@ -461,6 +465,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "startsWith",
   "endsWith",
   "at",
+  "normalize",
   "repeat",
   "isWellFormed",
   "toWellFormed",
@@ -535,7 +540,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Error: [ERROR_IS_ERROR],
-  Date: [DATE_UTC_METHOD],
+  Date: DATE_CONVERTING_STATICS,
   "Date.prototype": DATE_METHODS,
   BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -809,15 +814,15 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
-// (#8213) These rows supply the function values. Calls through an alias retain the
-// named unavailable algorithm until the realm has that call implementation.
+// (#8213) These rows supply the function values. A call through an alias of an "unavailable" one aborts.
 // Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
   callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
-  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
-  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+  ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+    callable(intrinsicId(name), name, 1, name, ["ToNumber"], [], false, "native"),
+  ),
 ].map((row) => ({ ...row, heldWith: row.id }));
 export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
   globalFunctions.map((row) => [row.callable!.initialName, row.id]),
@@ -1357,7 +1362,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...familyConstructor("Date", 7, ["TimeClip"], statics),
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD, DATE_PARSE_METHOD],
+      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, ...DATE_CONVERTING_STATICS],
     },
     {
       ...prototype,
