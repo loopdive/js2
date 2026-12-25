@@ -7,7 +7,9 @@
  * (#8427) A `number` and a `boolean` hold their one field, so a value can be the field. The record of `undefined` is
  * never null and has one instance.
  *
- * (#9414) A `cache` holds what the program can make again, or null. One that was filled while compiling begins empty.
+ * (#9414, #9469) A `cache` holds what the program can make again, or null. One that was filled while compiling begins
+ * empty. A record of this role is what an immutable global starts with, and a backend may empty it whenever memory is
+ * freed.
  */
 export type RecordRole =
   | "string"

@@ -1,9 +1,9 @@
 ---
 id: 7455
 title: "Ordinary pipeline: `everyUseIsServed` is a third name-based whole-program scan of script-binding writes"
-status: in-progress
+status: ready
 created: 2026-11-23
-updated: 2026-11-23
+updated: 2026-12-25
 priority: medium
 horizon: s
 goal: core-semantics
@@ -192,3 +192,7 @@ After #7354 H2 the Prepared path's soundness depends on the two agreeing (#7457)
 - The differential found 0 disagreements in 24,949 checks over 1,160 function declarations.
 - Output stays byte-identical to PR 1: the 7,182 equivalence compiles and the 848 o411 and playground rows.
 - The var-merge case is #7480; see #7457's issue file.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-30. The open points above are unchanged.

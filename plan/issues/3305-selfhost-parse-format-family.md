@@ -1,7 +1,7 @@
 ---
 id: 3305
 title: "Self-host stdlib: convert parse-number-native.ts + number-format-native.ts hand-emitted Instr[] to TS (family #2)"
-status: in-progress
+status: ready
 sprint: current
 priority: high
 horizon: xl
@@ -13,7 +13,7 @@ area: codegen, stdlib, ir
 language_feature: compiler-internals
 goal: ir-full-coverage
 created: 2026-07-16
-updated: 2026-08-26
+updated: 2026-12-25
 assignee: ttraenkler/codex
 branch: codex/3305-parsefloat-plan
 depends_on: [3256]
@@ -512,3 +512,7 @@ ordinary source, move executable text into tests/generated data, grant a LOC
 allowance, or silently add `__str_to_number`/`parseInt` to amortize a positive
 result. If correctness and performance pass but LOC is still nonnegative,
 record the exact residual and amend the issue before changing unit scope.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-26. The open points above are unchanged.

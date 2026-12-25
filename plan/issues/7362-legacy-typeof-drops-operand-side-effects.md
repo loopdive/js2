@@ -1,10 +1,11 @@
 ---
 id: 7362
 title: "Legacy `typeof` drops its operand's side effects when the answer is static"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -45,3 +46,7 @@ position.
 - The three programs answer like node on both targets.
 - The operand still runs exactly once (pin a call counter).
 - JS-environment output for programs whose `typeof` operand has no side effects stays byte-identical.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7362.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

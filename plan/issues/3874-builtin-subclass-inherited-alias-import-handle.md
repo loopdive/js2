@@ -1,7 +1,9 @@
 ---
 id: 3874
 title: "Subclassing a builtin whose plain form is also used registers an import handle as an inherited class callable — ProgramAbiInvariantError"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-31
 priority: high
 horizon: m
@@ -78,3 +80,7 @@ is a budget on an early abort.
 - The ESLint `linter.js` graph gets past this abort (it will surface whatever is
   next; that is expected and should be recorded, not treated as a failure of this
   fix).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3874.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).
