@@ -5,6 +5,8 @@ import { counterRelationOf, mirroredRelation, negatedRelation, type CounterRelat
 
 /** `slot ** power <relation> bound` holds, where neither is NaN. */
 export interface SlotTest {
+  /** The answer of the operator that compared them. */
+  readonly comparison: IrValueId;
   readonly slot: number;
   /** What the comparison read. A square is two reads. */
   readonly reads: readonly IrValueId[];
@@ -48,16 +50,17 @@ export function decidedComparisons(
 }
 
 function testsOfComparison(
-  { op, lhs, rhs }: IrInstrBinary,
+  { op, lhs, rhs, result }: IrInstrBinary,
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
   const asked = counterRelationOf(op);
   if (!asked) return [];
   const relation = holds ? asked : negatedRelation(asked);
+  const comparison = result!;
   return [
-    { ...slotPowerOf(lhs, defs), relation, bound: rhs },
-    { ...slotPowerOf(rhs, defs), relation: mirroredRelation(relation), bound: lhs },
+    { ...slotPowerOf(lhs, defs), comparison, relation, bound: rhs },
+    { ...slotPowerOf(rhs, defs), comparison, relation: mirroredRelation(relation), bound: lhs },
   ].filter((test): test is SlotTest => "slot" in test);
 }
 

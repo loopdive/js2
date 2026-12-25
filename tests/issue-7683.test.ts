@@ -34,7 +34,7 @@ import {
   jump,
   whileLoop,
   forLoop,
-  inTry,
+  inForOf,
   switchOn,
   fn,
 } from "./helpers/slot-ir.js";
@@ -110,8 +110,7 @@ describe("#7683 SSA view over slots", () => {
   });
 
   it("a slot written inside an unmodelled instruction reads as unknown, inside and after", () => {
-    const tryInstr = { kind: "try", body: [num(1, 5), write(1), read(2)], result: null, resultType: null } as IrInstr;
-    const f = fn([tryInstr, read(3)]);
+    const f = fn([...inForOf([num(1, 5), write(1), read(2)]), read(3)], 4);
     expect(reaching(f, 2)).toEqual({ kind: "unknown" });
     expect(reaching(f, 3)).toEqual({ kind: "unknown" });
   });
@@ -143,7 +142,7 @@ describe("#7683 SSA view over slots", () => {
   });
 
   it("a jump out of an unmodelled instruction carries unknown for what that instruction writes", () => {
-    const f = fn([whileLoop([], 90, inTry([num(1, 5), write(1), jump("break")])), read(2)]);
+    const f = fn([whileLoop([], 90, inForOf([num(1, 5), write(1), jump("break")])), read(2)], 4);
     expect(leaves(reaching(f, 2))).toContain("unknown");
   });
 
@@ -197,17 +196,20 @@ function counted(shape: LoopShape): IrFunction {
   const deltaId = delta === "param" ? 90 : 6;
   const compare = shape.boundFirst ? bin(4, relation, boundId, 2) : bin(4, relation, 2, boundId);
   const stepInstrs = [read(5), ...(delta === "param" ? [] : [num(6, delta)]), bin(7, step, 5, deltaId), write(7)];
-  return fn([
-    num(1, init),
-    write(1),
-    whileLoop(
-      [read(2), ...(bound === "param" ? [] : [num(3, bound)]), compare],
-      4,
-      shape.wrapStep ? shape.wrapStep(stepInstrs) : stepInstrs,
-      postCond,
-    ),
-    ...(shape.after ?? []),
-  ]);
+  return fn(
+    [
+      num(1, init),
+      write(1),
+      whileLoop(
+        [read(2), ...(bound === "param" ? [] : [num(3, bound)]), compare],
+        4,
+        shape.wrapStep ? shape.wrapStep(stepInstrs) : stepInstrs,
+        postCond,
+      ),
+      ...(shape.after ?? []),
+    ],
+    4,
+  );
 }
 
 /** `counted`, with the loop's bound replaced by a string length. */
@@ -256,7 +258,7 @@ describe("#7683 counter proof", () => {
     ["a lower bound the step can cross", { init: 0, relation: "f64.ge", bound: -2147483648, step: "f64.sub" }],
     ["a step away from the bound", { relation: "f64.lt", step: "f64.sub" }],
     ["a condition that is not an ordering", { relation: "f64.ne" }],
-    ["a step inside an instruction the view does not model", { wrapStep: inTry }],
+    ["a step inside an instruction the view does not model", { wrapStep: inForOf }],
     ["a sum that is neither an int32 nor a uint32", { init: -5, bound: 6, step: "f64.sub", delta: -2147483653 }],
     ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
     ["another write that is not a constant", { after: [write(90), read(20), bin(21, "f64.lt", 20, 20)] }],
