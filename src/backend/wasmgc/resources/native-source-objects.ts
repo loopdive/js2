@@ -595,7 +595,7 @@ const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = [])
 });
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 /** (#9262) A row over the built-ins as the realm stores them. */
-const builtInRow = (signature: Signature, build: typeof buildBuiltInLinkDefinition): Row => ({
+const builtInRow = (signature: Signature, build: typeof buildFreezeBuiltInsDefinition): Row => ({
   signature,
   body: ({ kernel }, tx) => build(nativeBuiltinFunctionOperands(tx, kernel)),
 });
