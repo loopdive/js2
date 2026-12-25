@@ -266,14 +266,15 @@ describe("#9542 where the run time decides", () => {
     );
   });
 
-  it("allows the use of an evaluated module above one that is still being evaluated", async () => {
+  it("throws a TypeError where a deferred import closes the cycle of an evaluated module", async () => {
     await modulesPrint(
       {
         "done.mjs": `import defer * as a from "./tla.mjs"; export const x = 1; export const use = () => a;`,
-        "tla.mjs": `import "./done.mjs"; import defer * as ns from "./done.mjs"; await 0; console.log(String(ns.x));`,
+        "tla.mjs": `import "./done.mjs"; import defer * as ns from "./done.mjs"; await 0;
+          try { ns.x; } catch (error) { console.log(error instanceof TypeError); }`,
         "entry.mjs": `import "./tla.mjs";`,
       },
-      ["1"],
+      ["true"],
     );
   });
 
@@ -303,6 +304,35 @@ describe("#9542 where the run time decides", () => {
         "entry.mjs": `import "./x.mjs";`,
       },
       ["true"],
+    );
+  });
+
+  it("throws a TypeError where the cycle of an evaluated module below is still being evaluated", async () => {
+    await modulesPrint(
+      {
+        "m.mjs": `import "./r.mjs"; export const k = 1;`,
+        "r.mjs": `import "./m.mjs"; import "./tla.mjs";`,
+        "d.mjs": `import "./m.mjs"; console.log("d runs"); export const x = 1;`,
+        "tla.mjs": `
+          import defer * as ns from "./d.mjs";
+          await 0;
+          try { ns.x; } catch (error) { console.log(error instanceof TypeError); }
+        `,
+        "entry.mjs": `import "./r.mjs";`,
+      },
+      ["true"],
+    );
+  });
+
+  it("starts all that import.defer() waits for before it waits", async () => {
+    await modulesPrint(
+      {
+        "a.mjs": `console.log("a0"); await 0; console.log("a1");`,
+        "b.mjs": `console.log("b0"); await 0; console.log("b1");`,
+        "d.mjs": `import "./a.mjs"; import "./b.mjs"; export const x = 1;`,
+        "entry.mjs": `const ns = await import.defer("./d.mjs"); console.log(String(ns.x));`,
+      },
+      ["a0", "b0", "a1", "b1", "1"],
     );
   });
 

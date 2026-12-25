@@ -158,6 +158,19 @@ describe("#9209 import() of a module that awaits", () => {
       `,
     });
   });
+
+  it("starts nothing behind a request whose cycle has failed", async () => {
+    await modulesPrintAsNode({
+      "member.mjs": `import "./root.mjs"; export {};`,
+      "root.mjs": `import "./member.mjs"; throw new RangeError("root");`,
+      "after.mjs": `console.log("after runs"); await 0; export {};`,
+      "both.mjs": `import "./member.mjs"; import "./after.mjs";`,
+      "entry.mjs": `
+        await import("./root.mjs").catch((error) => console.log("" + error.message));
+        await import("./both.mjs").catch((error) => console.log("" + error.message));
+      `,
+    });
+  });
 });
 
 describe("#9209 what is known of a graph before it runs", () => {

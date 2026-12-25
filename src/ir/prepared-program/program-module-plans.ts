@@ -31,9 +31,14 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
     return irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName });
   };
   const graph = imports.asyncGraph;
-  const startable = (module: ts.SourceFile) => ({ source: indexOf(module), evaluation: evaluationOf(module) });
-  const below = (module: ts.SourceFile) =>
-    graph!.reachableFrom(module).map((other) => ({ ...startable(other), awaits: suspendsAtAwait(other) }));
+  const startable = (module: ts.SourceFile) => ({
+    source: indexOf(module),
+    evaluation: evaluationOf(module),
+    awaits: suspendsAtAwait(module),
+  });
+  const cycleOf = (module: ts.SourceFile) => graph!.cycleOf(module).map(evaluationOf);
+  const requested = (module: ts.SourceFile) => ({ ...startable(module), cycle: cycleOf(module) });
+  const below = (module: ts.SourceFile) => graph!.reachableFrom(module).map(requested);
   return {
     importsOf: (source, phase) => {
       const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
@@ -59,14 +64,13 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
       return {
         ...startable(module),
         initializer: initializerOf(module),
-        awaits: suspendsAtAwait(module),
         requests: graph!
           .requestsOf(module)
-          .map((request) => (request.deferred ? { deferred: below(request.module) } : startable(request.module))),
+          .map((request) => (request.deferred ? { deferred: below(request.module) } : requested(request.module))),
         waits: graph!.waitsOf(module).map((wait) => ({ evaluation: evaluationOf(wait.module), inCycle: wait.inCycle })),
       };
     },
-    cycleOf: (source) => graph!.cycleOf(sourceAt(source)).map(evaluationOf),
+    cycleOf: (source) => cycleOf(sourceAt(source)),
     asyncModules: () => graph!.modules.map(startable),
   };
 }

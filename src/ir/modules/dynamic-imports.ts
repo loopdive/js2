@@ -221,7 +221,7 @@ function evaluatedModules(
   ]);
 }
 
-/** The variable `name` that a statement of `source` exports. */
+/** The names that an import statement takes from its module. */
 const importedNames = (statement: ts.Statement): readonly string[] => {
   const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
   return bindings && ts.isNamedImports(bindings)
@@ -229,6 +229,7 @@ const importedNames = (statement: ts.Statement): readonly string[] => {
     : [];
 };
 
+/** The variable `name` that a statement of `source` exports. */
 const exportedVariable = (source: ts.SourceFile, name: string): ts.VariableDeclaration | undefined =>
   source.statements
     .filter(ts.isVariableStatement)

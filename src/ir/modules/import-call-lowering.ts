@@ -203,9 +203,9 @@ function loadModule(
       const { evaluates } = module;
       if ("graphFrom" in evaluates) {
         const evaluation = emitGraphEvaluation(builder, evaluates.graphFrom);
-        const wait = (promise: IrValueId): void => void builder.emitGenYield(promise);
-        if (evaluates.deferred) emitDeferredEvaluations(builder, evaluates.deferred, wait);
-        else wait(evaluation);
+        if (evaluates.deferred)
+          emitDeferredEvaluations(builder, evaluates.deferred, (promise) => builder.emitGenYield(promise));
+        else builder.emitGenYield(evaluation);
       } else
         for (const evaluated of evaluates)
           builder.emitCall(irRuntimeFuncRef(moduleHelper("evaluate", evaluated)), [], null);

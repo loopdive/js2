@@ -55,12 +55,17 @@ is a gap of its own.
 
 A program without a deferred import and without a module that awaits takes the same path as before.
 
+Tests: `tests/issue-9336-deferred-modules.test.ts` and `tests/issue-9209-async-module-graphs.test.ts`.
+
 Known limits, each outside test262:
 
-- `import.defer()` waits for several modules one after the other, not with `Promise.all`. It never rejects if the first
-  one never settles and the second one fails.
-- A module of a cycle that has run while the cycle's root still awaits counts as evaluated for a use of its deferred
-  namespace. The proposal throws a TypeError.
+- `import.defer()` starts everything it has to wait for and then waits for one after the other, not with `Promise.all`: it
+  never rejects if the first one never settles and the second one fails.
+- What a module waits for in place of a deferred import is the static list of the modules below it that await, although
+  the search that starts them happens at run time. The two differ where a module below the import has already failed
+  through an awaiting module of its own, and where a cycle closes through a deferred import of a module that does not await
+  itself. The importer then fails, or runs a moment too late or too early. An exact list needs a store for each pair.
+- Of several awaiting modules below one deferred import, those that a cycle leads to may start in another order.
 
 `await import.defer("./self.mjs")` in a module that awaits never settles. That follows from the proposal: the module is
 ~evaluating-async~, so the call waits for its evaluation, as `await import("./self.mjs")` does.

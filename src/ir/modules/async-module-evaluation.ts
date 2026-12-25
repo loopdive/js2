@@ -28,14 +28,15 @@ import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorAlways } from "../realm/throw-type-error.js";
 
 const DYNAMIC = irDynamic();
-const EXTERNAL = irVal({ kind: "externref" });
+const EXTERNREF = { kind: "externref" } as const;
+const EXTERNAL = irVal(EXTERNREF);
 const I32 = irVal({ kind: "i32" });
 
 /**
  * How far a module has come: `entered` while those it requests start, which is before its own start and has no place;
  * `waiting` for another one; `running` until its body's last `await`.
  */
-const STATE = Object.freeze({ entered: 1, waiting: 2, running: 3, evaluated: 4, failed: 5 } as const);
+const STATE = Object.freeze({ unstarted: 0, entered: 1, waiting: 2, running: 3, failed: 4, evaluated: 5 } as const);
 type State = keyof typeof STATE;
 const STATE_BITS = 7;
 const MET = STATE_BITS + 1;
@@ -48,17 +49,22 @@ const WHOLE_GRAPH = 0;
 export interface StartableModule {
   readonly source: number;
   readonly evaluation: ModuleBindingGlobal;
+  /** The body awaits, so the initializer passes its promise to the `watch` helper. */
+  readonly awaits: boolean;
+}
+
+/** One that another module requests, with the evaluations of its cycle: how that has come is how its root has. */
+export interface RequestedModule extends StartableModule {
+  readonly cycle: readonly ModuleBindingGlobal[];
 }
 
 /** What `AsyncModuleGraph.reachableFrom` a deferred module, itself first. */
-export type DeferredGraph = readonly (StartableModule & Pick<AsyncModule, "awaits">)[];
+export type DeferredGraph = readonly RequestedModule[];
 
 export interface AsyncModule extends StartableModule {
   readonly initializer: IrFuncRef;
-  /** The body awaits, so the initializer passes its promise to the `watch` helper. */
-  readonly awaits: boolean;
   /** `AsyncModuleGraph.requestsOf`, each with the module, or for a deferred one what is below it. */
-  readonly requests: readonly (StartableModule | { readonly deferred: DeferredGraph })[];
+  readonly requests: readonly (RequestedModule | { readonly deferred: DeferredGraph })[];
   /** `ModuleWait` with the evaluation of the module waited for. */
   readonly waits: readonly { readonly evaluation: ModuleBindingGlobal; readonly inCycle: boolean }[];
 }
@@ -157,7 +163,7 @@ function settle(builder: IrFunctionBuilder, evaluation: ModuleBindingGlobal, err
 
 /** Run `body` and complete the evaluation with what it throws. */
 function settlingErrors(builder: IrFunctionBuilder, evaluation: ModuleBindingGlobal, body: () => void): void {
-  const payloadSlot = builder.declareSlot("__evaluation_error", { kind: "externref" });
+  const payloadSlot = builder.declareSlot("__evaluation_error", EXTERNREF);
   const caught = (): void => settle(builder, evaluation, builder.emitSlotReadAs(payloadSlot, DYNAMIC));
   builder.emitTry({
     body: builder.collectBodyInstrs(body),
@@ -174,7 +180,7 @@ export const liftGraphEvaluation = (
   liftFunction(host, "__evaluate_graph", [], [DYNAMIC], (builder) => {
     callModuleHelper(builder, "start", source);
     const last = builder.declareSlot("__last_progress", { kind: "i32" });
-    const promise = builder.declareSlot("__root_promise", { kind: "externref" });
+    const promise = builder.declareSlot("__root_promise", EXTERNREF);
     for (const member of cycle) {
       const progress = readProgress(builder, member);
       emitIf(builder, builder.emitBinary("i32.gt_s", progress, builder.emitSlotRead(last), irBool()), () => {
@@ -228,19 +234,26 @@ function forEachMet(
   });
 }
 
-/** (#9542) Call `evaluate` for each module below a deferred one that an `import.defer()` of it has to wait for. */
-export const emitDeferredEvaluations = (
+/** (#9542) Evaluate what an `import.defer()` has to wait for below the first module of `graph`, then `wait` for each. */
+export function emitDeferredEvaluations(
   builder: IrFunctionBuilder,
   graph: DeferredGraph,
-  evaluate: (promise: IrValueId) => void,
-): void =>
-  forEachMet(builder, graph, ({ source, evaluation, awaits }) => {
-    const wait = (): void => evaluate(emitGraphEvaluation(builder, source));
-    ifModuleIs(builder, evaluation, EVALUATING, wait);
-    if (!awaits) return;
-    ifModuleIs(builder, evaluation, FAILED, wait);
-    emitIf(builder, isUnstarted(builder, evaluation), wait);
-  });
+  wait: (promise: IrValueId) => void,
+): void {
+  const promises = new Map(graph.map(({ source }) => [source, builder.declareSlot(`__deferred_${source}`, EXTERNREF)]));
+  forEachMet(builder, graph, ({ source, evaluation, awaits }) =>
+    ifModuleIs(builder, evaluation, awaits ? ["unstarted", "failed"] : EVALUATING, () =>
+      builder.emitSlotWrite(promises.get(source)!, emitGraphEvaluation(builder, source)),
+    ),
+  );
+  for (const slot of promises.values())
+    emitIf(
+      builder,
+      builder.emitRefIsNull(builder.emitSlotRead(slot)),
+      () => {},
+      () => wait(builder.emitSlotReadAs(slot, DYNAMIC)),
+    );
+}
 
 /**
  * (#9542) EvaluateSync for a use of a deferred namespace: a TypeError unless the module is ready for it
@@ -250,9 +263,9 @@ export const liftSyncEvaluation = (host: LiftedFunctionHost, { graph, namespace 
   liftFunction(host, "__evaluated_namespace", [], [DYNAMIC], (builder) => {
     const refuse = (): void =>
       emitThrowTypeErrorAlways(builder, "The deferred module is still being evaluated", REALM_TYPE_ERROR);
-    forEachMet(builder, graph, ({ evaluation, awaits }) => {
-      ifModuleIs(builder, evaluation, EVALUATING, refuse);
-      if (awaits) emitIf(builder, isUnstarted(builder, evaluation), refuse);
+    forEachMet(builder, graph, ({ evaluation, awaits, cycle }) => {
+      for (const member of cycle) ifModuleIs(builder, member, EVALUATING, refuse);
+      if (awaits) ifModuleIs(builder, evaluation, ["unstarted", "unstarted"], refuse);
     });
     const { source, evaluation } = graph[0]!;
     emitGraphEvaluation(builder, source);
@@ -294,9 +307,9 @@ export const liftModuleStart = (host: LiftedFunctionHost, module: AsyncModule): 
 /** Start what a module requests, up to one that has failed: the module then fails as it resumes. */
 const liftRequestsStart = (host: LiftedFunctionHost, { requests }: AsyncModule): IrFuncRef =>
   liftFunction(host, "__start_requests", [], [], (builder) => {
-    const start = ({ source, evaluation }: StartableModule): void => {
+    const start = ({ source, cycle }: RequestedModule): void => {
       callModuleHelper(builder, "start", source);
-      ifModuleIs(builder, evaluation, FAILED, () => builder.emitEarlyReturn(null));
+      for (const member of cycle) ifModuleIs(builder, member, FAILED, () => builder.emitEarlyReturn(null));
     };
     for (const request of requests) {
       if ("deferred" in request) forEachMet(builder, request.deferred, (module) => module.awaits && start(module));
