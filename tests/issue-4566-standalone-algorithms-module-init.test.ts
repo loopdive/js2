@@ -540,15 +540,14 @@ describe("#4566 standalone Algorithms compile-once component", () => {
     }
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(result.irPostClaimErrors?.map((error) => error.func).sort()).toEqual(["<module-init>", "read"]);
-    for (const observed of [outcome(result, "module-init", "<module-init>"), outcome(result, "function", "read")]) {
-      expect(observed).toMatchObject({
-        kind: "unsupported",
-        code: "late-preparation-unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-    }
+    // The module body alone withdraws; `read` keeps its IR body, whose guard the calls below test.
+    expect(outcome(result, "module-init", "<module-init>")).toMatchObject({
+      kind: "unsupported",
+      code: "late-preparation-unsupported",
+      legacyBodyEmitted: true,
+      irBodyEmitted: false,
+    });
+    expect(outcome(result, "function", "read")).toMatchObject({ kind: "emitted", irBodyEmitted: true });
     const moduleExports = WebAssembly.Module.exports(new WebAssembly.Module(result.binary));
     expect(moduleExports.filter((entry) => entry.name === "__module_init")).toEqual([
       { name: "__module_init", kind: "function" },
