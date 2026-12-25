@@ -16,7 +16,7 @@ import {
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { mayImportNodeModule } from "../node-library/shipped-modules.js";
+import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
@@ -211,13 +211,6 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
       statement.name?.text === name &&
       statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
   );
-}
-
-/** `program` with the Node modules it imports. Their texts load only for a program that may import one. */
-async function withNodeModules(program: IrPathProgram): Promise<IrPathProgram> {
-  if (!mayImportNodeModule(program.files)) return program;
-  const { joinNodeModules } = await import("../node-library/module-files.js");
-  return { ...program, ...joinNodeModules(program) };
 }
 
 interface DefinedProgram {
