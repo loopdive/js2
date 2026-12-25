@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type CompiledLibrary, decodeLibrary } from "../../src/compiler/program-library.ts";
-import { compileLibrary } from "../../tests/helpers/program-on-library.ts";
+import { compileRealmLibrary } from "../../src/test262/compile-realm-library.ts";
 import { nodeLibraryScript, type NodeParts } from "../node-lib/commonjs.mts";
 import { NodeLibrary } from "../node-lib/lib-source.mts";
 import { CHECKOUT } from "./fetch.mjs";
@@ -59,6 +59,8 @@ if (process.argv[1] === SELF) {
   const [out, list] = process.argv.slice(2) as [string, string];
   const library = new NodeLibrary(CHECKOUT);
   const builtins = builtinsOf(library, readFileSync(list, "utf8").split("\n").filter(Boolean));
-  writeFileSync(out, await compileLibrary(nodeLibraryScript(library, builtins, CHECKOUT)));
+  // A program on it is a script with this name, too (`compileOnLibrary`).
+  const names = { fileName: "test.js", scriptGoal: true };
+  writeFileSync(out, await compileRealmLibrary(nodeLibraryScript(library, builtins, CHECKOUT), names));
   writeFileSync(`${out}.json`, JSON.stringify(builtins));
 }

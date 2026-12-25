@@ -4,6 +4,8 @@
 // its native stdout sink(s). Shared by the sharded worker (scripts/test262-worker.mjs), the in-process runner
 // (tests/test262-runner.ts) and the multi-module fixture path (tests/test262-shared.ts), which each carried a copy.
 
+import { printedText } from "../src/shared/contracts/native-output.ts";
+
 /**
  * Export objects of the linked provider instances of a row (standalone linked-harness lane, #6723). Empty for every
  * unlinked row and off standalone.
@@ -59,23 +61,10 @@ export function drainAndCaptureNativeStdout(exports, peers, append) {
   return drainError;
 }
 
-/** Mirror one module's native `__stdout_*` sink into `append`, line by line. */
+/**
+ * Mirror one module's native `__stdout_*` sink into `append`, line by line: the console proxy's per-call entries, as each
+ * console.log emitted a trailing "\n".
+ */
 export function captureNativeStdout(exports, append) {
-  if (typeof exports.__stdout_prepare === "function" && typeof exports.__stdout_char === "function") {
-    let len = 0;
-    try {
-      len = exports.__stdout_prepare() | 0;
-    } catch {
-      len = 0;
-    }
-    if (len > 0) {
-      let out = "";
-      for (let i = 0; i < len; i++) out += String.fromCharCode(exports.__stdout_char(i) & 0xffff);
-      // Split into lines matching the console proxy's per-call entries (each console.log emitted a trailing "\n").
-      // Drop the empty tail.
-      for (const line of out.split("\n")) {
-        if (line.length > 0) append(line);
-      }
-    }
-  }
+  for (const line of printedText(exports).split("\n")) if (line.length > 0) append(line);
 }

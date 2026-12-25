@@ -8,7 +8,6 @@ import {
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildLinkConstructorHeritageDefinition,
-  buildOwnsReadOnlyDefinition,
   buildSourceFunctionIsConstructorDefinition,
   sourceTextBody,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
@@ -82,10 +81,6 @@ export function sourceFunctionRows(
     "js.object.is-constructor": {
       signature: { params: [EXTERNREF], results: [I32] },
       body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-    },
-    "js.object.owns-read-only": {
-      signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-      body: ({ kernel }, tx) => buildOwnsReadOnlyDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.inherits": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },

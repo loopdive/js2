@@ -156,6 +156,9 @@ export function staticFixtureSpecifiers(source) {
   return [...new Set(specifiers)];
 }
 
+/** An `import(` up to its specifier, (#9323) in any phase. */
+const IMPORT_CALL = String.raw`\bimport(?:\s*\.\s*(?:defer|source))?\s*\(\s*`;
+
 /**
  * Return literal dynamic-import fixture specifiers. They are recorded
  * separately, since treating them as eager static edges would silently change
@@ -163,7 +166,7 @@ export function staticFixtureSpecifiers(source) {
  */
 export function dynamicFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
-  const dynamicImport = /\bimport\s*\(\s*(['"])([^'"]*_FIXTURE\.js)\1(?:\s*,[^)]*)?\)/gms;
+  const dynamicImport = new RegExp(`${IMPORT_CALL}(['"])([^'"]*_FIXTURE\\.js)\\1(?:\\s*,[^)]*)?\\)`, "gms");
   return [...new Set([...masked.matchAll(dynamicImport)].map((match) => match[2]))];
 }
 
@@ -190,7 +193,7 @@ export function typedFixtureRequests(source) {
  */
 export function computedFixtureSpecifiers(source, siblings = () => []) {
   const masked = maskCommentsAndTemplates(source);
-  if (!/\bimport\s*\(\s*[^'"\s]/.test(masked)) return [];
+  if (!new RegExp(`${IMPORT_CALL}[^'"\\s]`).test(masked)) return [];
   const spelled = [...masked.matchAll(/(['"])([^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]);
   const [whole, ends] = [spelled.filter(isRelative), spelled.filter((text) => !isRelative(text))];
   const completed = ends.length === 0 ? [] : siblings().filter((name) => ends.some((end) => name.endsWith(end)));

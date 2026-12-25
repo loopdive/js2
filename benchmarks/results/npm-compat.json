@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-25T03:23:38.793Z",
+  "generatedAt": "2026-12-25T11:30:37.820Z",
   "measuredRange": {
     "oldest": "2026-12-24T08:52:42.722Z",
-    "newest": "2026-12-25T03:22:40.192Z"
+    "newest": "2026-12-25T11:29:27.086Z"
   },
   "correctness": {
     "definition": {
@@ -163,11 +163,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 15683,
+        "durationMs": 16371,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 368969,
+        "binaryBytes": 371881,
         "categories": {}
       },
       "validation": {
@@ -617,63 +617,160 @@
         "sampleOp": "validate(uuid) + version(uuid)",
         "lanes": {
           "standalone": {
-            "status": "runtime-error",
+            "status": "measured",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "RuntimeError: unreachable",
+            "sampleOp": "validate(uuid) + version(uuid)",
+            "wasmUs": 0.17520838074392064,
+            "nodeUs": 0.1884074255834742,
+            "wasmStdUs": 0.001490498154407618,
+            "nodeStdUs": 0.0010648104813627173,
+            "ratio": 1.0753648820219601,
+            "ratioStd": 0.012814686799187102,
+            "ratioSamples": [
+              1.0859626689620603,
+              1.0485687086172253,
+              1.0697790471141038,
+              1.0743299489042697,
+              1.0942233297745247,
+              1.0873351479920104,
+              1.0669257162305708,
+              1.0753648820219601,
+              1.0824421294915783
+            ],
+            "measurementOrder": "alternating-paired",
+            "ratioEstimator": "median-of-paired-ratios",
+            "iters": 690774,
+            "warmupRounds": 2,
+            "measuredRounds": 9,
+            "wasmSamplesUs": [
+              0.17480729587390526,
+              0.1784990402070724,
+              0.17538591058725445,
+              0.17505978511061748,
+              0.172538255637878,
+              0.17539475863306841,
+              0.17588897237012485,
+              0.17520838074392064,
+              0.1740577352361266
+            ],
+            "nodeSamplesUs": [
+              0.18983419758126668,
+              0.1871685080793441,
+              0.18762417230527248,
+              0.18807196999308212,
+              0.18879538459756703,
+              0.19071288583531038,
+              0.1876604678230545,
+              0.1884129396879449,
+              0.1884074255834742
+            ],
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 14473.287863999998,
+            "preparedCompileDurationMs": 8618.093687,
+            "binaryBytes": 240240,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "compilerPath": "prepared-ir",
-            "phase": "instantiate",
-            "compileDurationMs": 23971.985713000002,
-            "preparedCompileDurationMs": 10271.184299,
-            "binaryBytes": 239141,
             "optimizationLevel": 4,
             "optimizationLevelRequested": 4,
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 13695
+                "durationMs": 5816
               }
             ],
-            "rawBinaryBytes": 596964,
-            "optimizeDurationMs": 13695,
+            "rawBinaryBytes": 398443,
+            "optimizeDurationMs": 5816,
             "optimizationOmittedPasses": [
               "flatten"
-            ]
+            ],
+            "moduleCompileDurationMs": 6.221775000001799,
+            "instantiateDurationMs": 2.727480999998079,
+            "firstBatchDurationMs": 1.355929000001197,
+            "expectedChecksum": 2,
+            "actualChecksum": 2
           },
           "standaloneDynamic": {
-            "status": "runtime-error",
+            "status": "measured",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "RuntimeError: unreachable",
+            "sampleOp": "validate(uuid) + version(uuid)",
+            "wasmUs": 0.18221943223816028,
+            "nodeUs": 0.19122871413223047,
+            "wasmStdUs": 0.007808912433733832,
+            "nodeStdUs": 0.0009496701136847544,
+            "ratio": 1.0543812723062875,
+            "ratioStd": 0.04200727931334266,
+            "ratioSamples": [
+              1.0570186152559287,
+              1.0292628595952822,
+              1.050416555970959,
+              1.0386471343862276,
+              1.0752833965972348,
+              1.058910184270887,
+              1.0543812723062875,
+              0.9271126252500937,
+              1.0685197834335312
+            ],
+            "measurementOrder": "alternating-paired",
+            "ratioEstimator": "median-of-paired-ratios",
+            "iters": 672923,
+            "warmupRounds": 2,
+            "measuredRounds": 9,
+            "wasmSamplesUs": [
+              0.18045933338584233,
+              0.18425458336243558,
+              0.18251411974326964,
+              0.18411326407330256,
+              0.1775011762118396,
+              0.18221943223816028,
+              0.18176205598560413,
+              0.20567299676188744,
+              0.18017250859311063
+            ],
+            "nodeSamplesUs": [
+              0.19074887468551102,
+              0.18964639936515773,
+              0.1917158530767965,
+              0.19122871413223047,
+              0.1908640676570712,
+              0.1929540125690467,
+              0.19164650784710796,
+              0.1906820319709675,
+              0.1925178898625866
+            ],
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 14992.552494,
+            "preparedCompileDurationMs": 9202.511354000002,
+            "binaryBytes": 240707,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "compilerPath": "prepared-ir",
-            "phase": "instantiate",
-            "compileDurationMs": 23963.55774,
-            "preparedCompileDurationMs": 10213.091421000001,
-            "binaryBytes": 239597,
             "optimizationLevel": 4,
             "optimizationLevelRequested": 4,
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 13678
+                "durationMs": 5785
               }
             ],
-            "rawBinaryBytes": 597051,
-            "optimizeDurationMs": 13678,
+            "rawBinaryBytes": 398929,
+            "optimizeDurationMs": 5785,
             "optimizationOmittedPasses": [
               "flatten"
-            ]
+            ],
+            "moduleCompileDurationMs": 4.132391999999527,
+            "instantiateDurationMs": 2.481336000000738,
+            "firstBatchDurationMs": 1.3174550000003364,
+            "expectedChecksum": 2,
+            "actualChecksum": 2,
+            "runtimeArgumentSuppliedAfterCompile": true
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:11:37.329Z",
+      "measuredAt": "2026-12-25T11:17:15.386Z",
       "esEdition": {
         "required": 2021,
         "requiredLabel": "ES2021",
@@ -761,7 +858,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 600137,
+        "durationMs": 600224,
         "timedOut": true,
         "timeoutMs": 600000,
         "errorCount": 0,
@@ -2186,7 +2283,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 30060.799633000002,
+            "compileDurationMs": 46185.060549,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -2197,13 +2294,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 29832.632707,
+            "compileDurationMs": 46058.761851999996,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:22:40.192Z",
+      "measuredAt": "2026-12-25T11:29:27.086Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -2456,13 +2553,13 @@
       "shape": "esm-direct",
       "compile": {
         "success": true,
-        "durationMs": 20532,
+        "durationMs": 17636,
         "errorCount": 5,
-        "binaryBytes": 2765175,
+        "binaryBytes": 2768302,
         "categories": {
           "other": {
             "count": 5,
-            "sample": "IR path failed for isInAstralSet: function typeIdx parity mismatch: IR=666, legacy=129 — keeping legacy body [IR-FALLBACK]",
+            "sample": "IR path failed for isInAstralSet: function typeIdx parity mismatch: IR=666, legacy=128 — keeping legacy body [IR-FALLBACK]",
             "buckets": {
               "IR path failed for isInAstralSet: function typeIdx parity mismatch: IR=N, legacy=N — keeping legacy body [IR-FALLBACK]": 1,
               "IR path failed for isIdentifierStart: function typeIdx parity mismatch: IR=N, legacy=N — keeping legacy body [IR-FALLBACK]": 1,
@@ -2683,54 +2780,54 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "parse(unchanged dist/acorn.mjs loaded after instantiation).body.length",
-            "wasmUs": 23025.45799999886,
-            "nodeUs": 7916.942333332069,
-            "wasmStdUs": 1034.9601366455959,
-            "nodeStdUs": 558.604679274006,
-            "ratio": 0.34321529376367194,
-            "ratioStd": 0.028918487005213794,
+            "wasmUs": 16299.823333333026,
+            "nodeUs": 7042.590333333162,
+            "wasmStdUs": 530.886798133998,
+            "nodeStdUs": 253.2244295540515,
+            "ratio": 0.43492863262267084,
+            "ratioStd": 0.02559041169028447,
             "ratioSamples": [
-              0.4011957402396886,
-              0.3362043410149698,
-              0.33600220684680426,
-              0.38483124848945777,
-              0.38673151089414154,
-              0.35432521728382954,
-              0.30876750220139604,
-              0.3322087525302784,
-              0.34321529376367194
+              0.4027963267504853,
+              0.44937460467363494,
+              0.43974675018601783,
+              0.43492863262267084,
+              0.45315113457428025,
+              0.39662148818770315,
+              0.4529756266743643,
+              0.3836338717624675,
+              0.4048929777839933
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 3,
+            "iters": 9,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              23025.45799999886,
-              23398.598333335638,
-              24064.50166666764,
-              22350.861666665878,
-              23304.94433332933,
-              21838.101333332208,
-              25640.464999999193,
-              22968.657333335916,
-              22696.711000001716
+              17484.24666666769,
+              16299.823333333026,
+              16109.802333332482,
+              16128.354111110739,
+              16194.556777777809,
+              17085.64233333325,
+              15986.871444445569,
+              16958.070444444373,
+              17145.396555555635
             ],
             "nodeSamplesUs": [
-              9237.715666667404,
-              7866.710333333079,
-              8085.725666668926,
-              8601.309999998193,
-              9012.756333332314,
-              7737.789999999222,
-              7916.942333332069,
-              7630.389000002954,
-              7789.858333334753
+              7042.590333333162,
+              7324.726666666619,
+              7084.233222222086,
+              7014.682999999625,
+              7338.581777777614,
+              6776.532888889455,
+              7241.6631111102315,
+              6505.690222222863,
+              6942.050666666343
             ],
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 56314.515639,
-            "preparedCompileDurationMs": 30403.356542,
-            "binaryBytes": 1702122,
+            "compileDurationMs": 46308.055079,
+            "preparedCompileDurationMs": 23612.198524,
+            "binaryBytes": 1721797,
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
@@ -2739,20 +2836,20 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 25899
+                "durationMs": 22684
               }
             ],
-            "rawBinaryBytes": 1910168,
-            "optimizeDurationMs": 25899,
+            "rawBinaryBytes": 1914654,
+            "optimizeDurationMs": 22684,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "moduleCompileDurationMs": 7.823358000008739,
-            "instantiateDurationMs": 8.494697000001906,
+            "moduleCompileDurationMs": 16.545687000005273,
+            "instantiateDurationMs": 106.01318499998888,
             "runtimeArgumentSuppliedAfterCompile": true,
             "runtimeInput": "external-utf16-before-timing",
             "runtimeInputCodeUnits": 230947,
-            "firstBatchDurationMs": 167.28419599999324,
+            "firstBatchDurationMs": 100.58413000000292,
             "expectedChecksum": 422,
             "actualChecksum": 422
           },
@@ -2761,54 +2858,54 @@
             "placement": "linear",
             "inputMode": "runtime-dynamic",
             "sampleOp": "parse(unchanged dist/acorn.mjs loaded after instantiation).body.length",
-            "wasmUs": 22339.475545455403,
-            "nodeUs": 7829.471181816189,
-            "wasmStdUs": 320.35197048680647,
-            "nodeStdUs": 119.82787954552568,
-            "ratio": 0.34963643912074005,
-            "ratioStd": 0.00617339727314737,
+            "wasmUs": 16274.70858333254,
+            "nodeUs": 6777.399166666631,
+            "wasmStdUs": 232.02408079666782,
+            "nodeStdUs": 123.24857713371996,
+            "ratio": 0.4175131019850444,
+            "ratioStd": 0.010196191996270348,
             "ratioSamples": [
-              0.3522225816274682,
-              0.3474922801350923,
-              0.3379257237075136,
-              0.3379649736659348,
-              0.35388992579707945,
-              0.34963643912074005,
-              0.35646679196272313,
-              0.34777248715962944,
-              0.3518413498088998
+              0.4262257629877856,
+              0.4060103482680314,
+              0.4175131019850444,
+              0.4085720258954844,
+              0.4176532393467512,
+              0.39751238712786835,
+              0.42833936678147067,
+              0.4019886060350497,
+              0.4207601367872991
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 11,
+            "iters": 12,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              22510.256181817647,
-              22455.43881818197,
-              23272.966090909904,
-              22269.50409091131,
-              22125.897636364574,
-              22384.996727272995,
-              22339.475545455403,
-              22214.776545453456,
-              22252.84545454567
+              16274.70858333254,
+              16631.382333333022,
+              16232.781999999133,
+              16412.48541666573,
+              16264.725000000908,
+              16906.69683333302,
+              16276.094083334709,
+              16228.503499999835,
+              16127.952499999083
             ],
             "nodeSamplesUs": [
-              7928.620545455487,
-              7803.091636364115,
-              7864.533909091154,
-              7526.312363638268,
-              7830.132272726834,
-              7826.61054545315,
-              7963.281181818192,
-              7725.688090907749,
-              7829.471181816189
+              6936.700083334775,
+              6752.513333335325,
+              6777.399166666631,
+              6705.682416667211,
+              6793.015083334467,
+              6720.621416665381,
+              6971.691833331231,
+              6523.673499999859,
+              6785.999499998677
             ],
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 56836.51969300001,
-            "preparedCompileDurationMs": 28194.811350999997,
-            "binaryBytes": 2067491,
+            "compileDurationMs": 48880.103671000004,
+            "preparedCompileDurationMs": 22896.718983,
+            "binaryBytes": 2095589,
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
@@ -2817,20 +2914,20 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 28633
+                "durationMs": 25975
               }
             ],
-            "rawBinaryBytes": 2461004,
-            "optimizeDurationMs": 28633,
+            "rawBinaryBytes": 2475136,
+            "optimizeDurationMs": 25975,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "moduleCompileDurationMs": 3.525774999987334,
-            "instantiateDurationMs": 0.9638670000131242,
+            "moduleCompileDurationMs": 3.393943000002764,
+            "instantiateDurationMs": 0.7528850000235252,
             "runtimeArgumentSuppliedAfterCompile": true,
             "runtimeInput": "external-utf16-before-timing",
             "runtimeInputCodeUnits": 230947,
-            "firstBatchDurationMs": 119.23049899999751,
+            "firstBatchDurationMs": 85.92748899999424,
             "expectedChecksum": 422,
             "actualChecksum": 422
           }
@@ -2842,7 +2939,7 @@
           "summary": "runtime-dynamic Acorn remains slower than native Node"
         }
       ],
-      "measuredAt": "2026-12-25T03:08:22.942Z",
+      "measuredAt": "2026-12-25T11:14:22.483Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -2925,9 +3022,9 @@
       "shape": "esm-direct",
       "compile": {
         "success": true,
-        "durationMs": 1968,
+        "durationMs": 1818,
         "errorCount": 52,
-        "binaryBytes": 249056,
+        "binaryBytes": 249528,
         "categories": {
           "other": {
             "count": 52,
@@ -3148,54 +3245,54 @@
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "parseCookie(8-pair header); verify a/h",
-            "wasmUs": 5.7861891077990855,
-            "nodeUs": 0.4335268732135353,
-            "wasmStdUs": 0.017260508424512152,
-            "nodeStdUs": 0.0060688236739708384,
-            "ratio": 0.07502615324937523,
-            "ratioStd": 0.001158096363764705,
+            "wasmUs": 2.6498065464053586,
+            "nodeUs": 0.4507700242281382,
+            "wasmStdUs": 0.007323057776599879,
+            "nodeStdUs": 0.0035041739603982776,
+            "ratio": 0.16969668744344357,
+            "ratioStd": 0.0015514159440303509,
             "ratioSamples": [
-              0.07446304720749787,
-              0.0743894401189317,
-              0.07514021348056245,
-              0.0783185707050128,
-              0.07474625491989471,
-              0.0747039220526647,
-              0.07502615324937523,
-              0.07515103007536826,
-              0.07611132983216597
+              0.169396038517175,
+              0.17385556161272667,
+              0.17111006060736303,
+              0.1690614120120668,
+              0.17136262212532258,
+              0.16940755766633755,
+              0.17038112454929802,
+              0.16969668744344357,
+              0.1683721171936558
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 39184,
+            "iters": 83374,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              5.780641231114792,
-              5.801805303184904,
-              5.769572019191583,
-              5.7679040169457645,
-              5.789760488975108,
-              5.797355425683918,
-              5.8195886586362535,
-              5.7861891077990855,
-              5.762881635361338
+              2.6416757622280245,
+              2.6418944635018367,
+              2.6528225585913936,
+              2.655532732026703,
+              2.641941084750655,
+              2.660861359656502,
+              2.6498065464053586,
+              2.645459183918305,
+              2.6602718113560737
             ],
             "nodeSamplesUs": [
-              0.4304441608821094,
-              0.4315930481829738,
-              0.4335268732135353,
-              0.4517339985708942,
-              0.43276291343406764,
-              0.43308518783188416,
-              0.4366213505511696,
-              0.4348380716619773,
-              0.43862058493271877
+              0.447489409168266,
+              0.459308045673665,
+              0.45392462878115325,
+              0.44894811332069573,
+              0.45272995178349135,
+              0.4507700242281382,
+              0.4514770192146366,
+              0.44892566027777187,
+              0.44791559718862384
             ],
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 6526.346242,
-            "preparedCompileDurationMs": 2946.6066530000026,
-            "binaryBytes": 110327,
+            "compileDurationMs": 5832.217116,
+            "preparedCompileDurationMs": 2530.527114999997,
+            "binaryBytes": 115428,
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
@@ -3204,17 +3301,17 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 3577
+                "durationMs": 3299
               }
             ],
-            "rawBinaryBytes": 149763,
-            "optimizeDurationMs": 3577,
+            "rawBinaryBytes": 155005,
+            "optimizeDurationMs": 3299,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "moduleCompileDurationMs": 0.9013010000053328,
-            "instantiateDurationMs": 0.7579460000051768,
-            "firstBatchDurationMs": 2.2724039999957313,
+            "moduleCompileDurationMs": 0.8239430000030552,
+            "instantiateDurationMs": 0.6331019999997807,
+            "firstBatchDurationMs": 1.8048540000017965,
             "expectedChecksum": 1,
             "actualChecksum": 1
           },
@@ -3223,54 +3320,54 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "parseCookie(8-pair runtime-generated header); verify a/h",
-            "wasmUs": 6.183443010516522,
-            "nodeUs": 0.5814108020537697,
-            "wasmStdUs": 0.12242170010661457,
-            "nodeStdUs": 0.001875106508832761,
-            "ratio": 0.09429207442301539,
-            "ratioStd": 0.0017759535549419082,
+            "wasmUs": 2.8015437418529525,
+            "nodeUs": 0.5921752256573684,
+            "wasmStdUs": 0.018179301589991412,
+            "nodeStdUs": 0.007041863061845602,
+            "ratio": 0.21137461350708778,
+            "ratioStd": 0.0030012386817095675,
             "ratioSamples": [
-              0.09453304542647693,
-              0.091340864245083,
-              0.09471236963261559,
-              0.09558614428865038,
-              0.09381227261049856,
-              0.09429207442301539,
-              0.09446908964104347,
-              0.0914559016622191,
-              0.09016292690112579
+              0.21015586010727674,
+              0.20682552970163673,
+              0.21755477802691464,
+              0.20940195479684448,
+              0.21043944189745878,
+              0.21509251518297598,
+              0.2125608597097107,
+              0.21137461350708778,
+              0.21294061345280188
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 36419,
+            "iters": 81318,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              6.136564787610836,
-              6.3711998956588225,
-              6.1317952442408155,
-              6.131383316400749,
-              6.183443010516522,
-              6.185127076525953,
-              6.154508361020209,
-              6.356784013838941,
-              6.477528735000837
+              2.80214922895306,
+              2.851867421727014,
+              2.7989733023439163,
+              2.816159546471841,
+              2.7954726874738283,
+              2.800535145970114,
+              2.8333256597555003,
+              2.8015437418529525,
+              2.8002137657099047
             ],
             "nodeSamplesUs": [
-              0.5801081578297339,
-              0.5819509047476595,
-              0.5807568576840505,
-              0.5860752903705057,
-              0.5800828413740579,
-              0.5832084626155928,
-              0.5814108020537697,
-              0.5813654136576206,
-              0.5840329498338223
+              0.5888880813595727,
+              0.5898389901375307,
+              0.608930015494691,
+              0.5897093140509985,
+              0.5882777121915816,
+              0.6023741484050347,
+              0.6022541380752124,
+              0.5921752256573684,
+              0.5962792370692476
             ],
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 5471.021382999999,
-            "preparedCompileDurationMs": 2118.2891569999992,
-            "binaryBytes": 114245,
+            "compileDurationMs": 4872.590876000002,
+            "preparedCompileDurationMs": 1774.098954000001,
+            "binaryBytes": 119348,
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
@@ -3279,17 +3376,17 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 3351
+                "durationMs": 3096
               }
             ],
-            "rawBinaryBytes": 149785,
-            "optimizeDurationMs": 3351,
+            "rawBinaryBytes": 155027,
+            "optimizeDurationMs": 3096,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "moduleCompileDurationMs": 0.9213109999982407,
-            "instantiateDurationMs": 0.6831210000018473,
-            "firstBatchDurationMs": 2.6724450000037905,
+            "moduleCompileDurationMs": 0.8682770000013988,
+            "instantiateDurationMs": 0.688585999996576,
+            "firstBatchDurationMs": 2.442417000005662,
             "expectedChecksum": 1,
             "actualChecksum": 1,
             "runtimeArgumentSuppliedAfterCompile": true
@@ -3302,7 +3399,7 @@
           "summary": "a property assigned dynamically inside a loop/switch onto an object is silently dropped"
         }
       ],
-      "measuredAt": "2026-12-25T03:06:49.241Z",
+      "measuredAt": "2026-12-25T11:12:48.026Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -3373,11 +3470,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": true,
-        "durationMs": 24917,
+        "durationMs": 45823,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 4063385,
+        "binaryBytes": 4054047,
         "categories": {}
       },
       "validation": {
@@ -3697,7 +3794,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 67621.549302,
+            "compileDurationMs": 60435.758344,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -3708,13 +3805,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 68089.13360799999,
+            "compileDurationMs": 60127.42831599999,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:10:19.588Z",
+      "measuredAt": "2026-12-25T11:17:11.297Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -3850,11 +3947,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": true,
-        "durationMs": 14188,
+        "durationMs": 14273,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 2,
-        "binaryBytes": 1351629,
+        "binaryBytes": 1352411,
         "categories": {
           "compiler-diagnostic": {
             "count": 2,
@@ -4924,26 +5021,23 @@
             "optimizationVerified": true,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 43560.394546,
-            "preparedCompileDurationMs": 30610.399011,
-            "binaryBytes": 1088289,
-            "optimizationLevel": 2,
+            "compileDurationMs": 36191.090328,
+            "preparedCompileDurationMs": 17939.102301,
+            "binaryBytes": 1181975,
+            "optimizationLevel": 4,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O4 skipped: needs at least 36758 ms, 33475 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
-                "outcome": "skipped",
-                "detail": "needs at least 36758 ms, 33475 ms available"
-              },
-              {
-                "level": 2,
                 "outcome": "optimized",
-                "durationMs": 12940
+                "durationMs": 18243
               }
             ],
-            "rawBinaryBytes": 1470309,
-            "optimizeDurationMs": 12940
+            "rawBinaryBytes": 1409639,
+            "optimizeDurationMs": 18243,
+            "optimizationOmittedPasses": [
+              "flatten"
+            ]
           },
           "standaloneDynamic": {
             "status": "runtime-error",
@@ -4954,31 +5048,28 @@
             "optimizationVerified": true,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 44195.878668,
-            "preparedCompileDurationMs": 31050.201689999998,
-            "binaryBytes": 1088587,
-            "optimizationLevel": 2,
+            "compileDurationMs": 34768.264014,
+            "preparedCompileDurationMs": 17170.109365,
+            "binaryBytes": 1182282,
+            "optimizationLevel": 4,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O4 skipped: needs at least 36767 ms, 33249 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
-                "outcome": "skipped",
-                "detail": "needs at least 36767 ms, 33249 ms available"
-              },
-              {
-                "level": 2,
                 "outcome": "optimized",
-                "durationMs": 13136
+                "durationMs": 17589
               }
             ],
-            "rawBinaryBytes": 1470680,
-            "optimizeDurationMs": 13136
+            "rawBinaryBytes": 1410013,
+            "optimizeDurationMs": 17589,
+            "optimizationOmittedPasses": [
+              "flatten"
+            ]
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:11:01.423Z",
+      "measuredAt": "2026-12-25T11:16:59.054Z",
       "esEdition": {
         "required": 2021,
         "requiredLabel": "ES2021",
@@ -5120,7 +5211,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 133802,
+        "durationMs": 142846,
         "timedOut": false,
         "timeoutMs": 180000,
         "errorCount": 1,
@@ -5128,18 +5219,18 @@
         "categories": {
           "compiler-diagnostic": {
             "count": 1,
-            "sample": "<--- Last few GCs --->\n\n[2524:0x2a37e000]   118213 ms: Scavenge 2028.9 (2051.1) -> 2022.5 (2050.7) MB, pooled: 0.0 MB, 3.60 / 0.00 ms (average mu = 0.257, current mu = 0.217) allocation failure; \n[2524:0x2a37e000]   118893 ms: Mark-Compact (reduce) 2037.8 (2060.2) -> 2016.6 (2032.4) MB, pooled: 0.0 MB, 231.01 / 0.00 ms (+ 424.7 ms in 211 steps since start of marking, biggest step 19.5 ms, walltime since start of marking 680 ms) (average mu = 0.259\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fe9f0e3aeb6"
+            "sample": "<--- Last few GCs --->\n\n[2447:0x24753000]   123623 ms: Scavenge 2017.0 (2035.4) -> 2009.3 (2035.6) MB, pooled: 0.0 MB, 3.16 / 0.00 ms (average mu = 0.291, current mu = 0.189) allocation failure; \n[2447:0x24753000]   124335 ms: Mark-Compact (reduce) 2026.0 (2045.4) -> 2005.4 (2021.1) MB, pooled: 0.0 MB, 218.90 / 0.00 ms (+ 473.9 ms in 229 steps since start of marking, biggest step 6.5 ms, walltime since start of marking 712 ms) (average mu = 0.279,\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7febe6e3aeb6"
           }
         },
         "errors": [
           {
-            "message": "<--- Last few GCs --->\n\n[2524:0x2a37e000]   118213 ms: Scavenge 2028.9 (2051.1) -> 2022.5 (2050.7) MB, pooled: 0.0 MB, 3.60 / 0.00 ms (average mu = 0.257, current mu = 0.217) allocation failure; \n[2524:0x2a37e000]   118893 ms: Mark-Compact (reduce) 2037.8 (2060.2) -> 2016.6 (2032.4) MB, pooled: 0.0 MB, 231.01 / 0.00 ms (+ 424.7 ms in 211 steps since start of marking, biggest step 19.5 ms, walltime since start of marking 680 ms) (average mu = 0.259\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fe9f0e3aeb6"
+            "message": "<--- Last few GCs --->\n\n[2447:0x24753000]   123623 ms: Scavenge 2017.0 (2035.4) -> 2009.3 (2035.6) MB, pooled: 0.0 MB, 3.16 / 0.00 ms (average mu = 0.291, current mu = 0.189) allocation failure; \n[2447:0x24753000]   124335 ms: Mark-Compact (reduce) 2026.0 (2045.4) -> 2005.4 (2021.1) MB, pooled: 0.0 MB, 218.90 / 0.00 ms (+ 473.9 ms in 229 steps since start of marking, biggest step 6.5 ms, walltime since start of marking 712 ms) (average mu = 0.279,\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7febe6e3aeb6"
           }
         ]
       },
       "validation": {
         "validates": false,
-        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[2524:0x2a37e000]   118213 ms: Scavenge 2028.9 (2051.1) -> 2022.5 (2050.7) MB, pooled: 0.0 MB, 3.60 / 0.00 ms (average mu = 0.257, current mu = 0.217) allocation failure; \n[2524:0x2a37e000]   118893 ms: Mark-Compact (reduce) 2037.8 (2060.2) -> 2016.6 (2032.4) MB, pooled: 0.0 MB, 231.01 / 0.00 ms (+ 424.7 ms in 211 steps since start of marking, biggest step 19.5 ms, walltime since start of marking 680 ms) (average mu = 0.259\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fe9f0e3aeb6"
+        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[2447:0x24753000]   123623 ms: Scavenge 2017.0 (2035.4) -> 2009.3 (2035.6) MB, pooled: 0.0 MB, 3.16 / 0.00 ms (average mu = 0.291, current mu = 0.189) allocation failure; \n[2447:0x24753000]   124335 ms: Mark-Compact (reduce) 2026.0 (2045.4) -> 2005.4 (2021.1) MB, pooled: 0.0 MB, 218.90 / 0.00 ms (+ 473.9 ms in 229 steps since start of marking, biggest step 6.5 ms, walltime since start of marking 712 ms) (average mu = 0.279,\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7febe6e3aeb6"
       },
       "capabilities": null,
       "tests": {
@@ -5224,7 +5315,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 17756.596815,
+            "compileDurationMs": 22886.862449999997,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -5235,7 +5326,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 17730.168679000002,
+            "compileDurationMs": 23077.425565,
             "optimizationLevel": 4
           }
         }
@@ -5246,7 +5337,7 @@
           "summary": "the real multi-file Linter graph is still beyond the bounded mainline compile/runtime integration frontier"
         }
       ],
-      "measuredAt": "2026-12-25T03:08:51.166Z",
+      "measuredAt": "2026-12-25T11:15:31.731Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -12020,11 +12111,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 35805,
+        "durationMs": 21787,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 1,
-        "binaryBytes": 3344599,
+        "binaryBytes": 3345524,
         "categories": {
           "compiler-diagnostic": {
             "count": 1,
@@ -12094,7 +12185,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 9053.945112000001,
+            "compileDurationMs": 4982.809198000001,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -12105,13 +12196,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 9067.489620999999,
+            "compileDurationMs": 5358.883943000001,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:08:54.124Z",
+      "measuredAt": "2026-12-25T11:13:37.697Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -12356,7 +12447,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 44029,
+        "durationMs": 31511,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 2,
@@ -12364,12 +12455,12 @@
         "categories": {
           "compiler-diagnostic": {
             "count": 2,
-            "sample": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099255},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6167},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":782},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5066},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":457},{\"op\":\"global.set\",\"index\":5339}]},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"struct.new\",\"typeIdx\":1285},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5340}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097306},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:332:13)"
+            "sample": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099254},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6167},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":782},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5066},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":457},{\"op\":\"global.set\",\"index\":5339}]},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"struct.new\",\"typeIdx\":1285},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5340}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097305},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:333:13)"
           }
         },
         "errors": [
           {
-            "message": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099255},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6167},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":782},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5066},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":457},{\"op\":\"global.set\",\"index\":5339}]},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"struct.new\",\"typeIdx\":1285},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5340}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097306},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:332:13)",
+            "message": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099254},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6167},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":782},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5066},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":457},{\"op\":\"global.set\",\"index\":5339}]},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"struct.new\",\"typeIdx\":1285},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5340}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097305},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:333:13)",
             "line": 493,
             "column": 20,
             "severity": "error",
@@ -12386,7 +12477,7 @@
       },
       "validation": {
         "validates": false,
-        "firstError": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099255},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6167},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":782},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5066},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":457},{\"op\":\"global.set\",\"index\":5339}]},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"struct.new\",\"typeIdx\":1285},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5340}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097306},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:332:13)"
+        "firstError": "Codegen error: stack-balance invariant (entry): '__anon_88_parseCandidate' references local 7, but only 2 params + 2 locals are declared (locals: 2:__fnmemo_s_0, 3:__tdz_box_i; body: [{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"ref.func\",\"funcIdx\":2099254},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"ref.null.extern\"},{\"op\":\"local.get\",\"index\":7},{\"op\":\"global.get\",\"index\":6167},{\"op\":\"ref.as_non_null\"},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"struct.new\",\"typeIdx\":782},{\"op\":\"local.tee\",\"index\":3},{\"op\":\"i32.const\",\"value\":1},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"ref.is_null\"},{\"op\":\"if\",\"blockType\":{\"kind\":\"empty\"},\"then\":[{\"op\":\"global.get\",\"index\":5066},{\"op\":\"extern.convert_any\"},{\"op\":\"i32.const\",\"value\":2},{\"op\":\"struct.new\",\"typeIdx\":457},{\"op\":\"global.set\",\"index\":5339}]},{\"op\":\"global.get\",\"index\":5339},{\"op\":\"struct.new\",\"typeIdx\":1285},{\"op\":\"local.tee\",\"index\":2},{\"op\":\"extern.convert_any\"},{\"op\":\"global.set\",\"index\":5340}],\"else\":[]},{\"op\":\"local.get\",\"index\":2},{\"op\":\"ref.as_non_null\"},{\"op\":\"extern.convert_any\"},{\"op\":\"local.get\",\"index\":1},{\"op\":\"return_call\",\"funcIdx\":2097305},{\"op\":\"ref.null.extern\"}]) (at src/codegen/stack-balance.ts:333:13)"
       },
       "capabilities": {
         "nodeFs": false
@@ -12712,7 +12803,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 6457.159343,
+            "compileDurationMs": 3880.897941,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -12723,13 +12814,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 6590.558696000001,
+            "compileDurationMs": 3789.596672,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:17:48.291Z",
+      "measuredAt": "2026-12-25T11:24:09.076Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -12974,7 +13065,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 80881,
+        "durationMs": 78075,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 76,
@@ -13167,111 +13258,6 @@
             "column": 20,
             "severity": "error",
             "file": "lib/helpers/trackStream.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_stream\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_util\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_path\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_http\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_https\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_url\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_fs\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_crypto\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_process\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_os\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_tty\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_events\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_assert\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_http2\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_zlib\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 24,
-            "column": 5,
-            "severity": "warning",
-            "file": "index.js"
           },
           {
             "message": "Host import leak (warning, #2961): host import \"env.Blob_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
@@ -13517,6 +13503,111 @@
             "column": 5,
             "severity": "warning",
             "file": "index.js"
+          },
+          {
+            "message": "Node's module 'stream' is not available without a JavaScript host: the program uses it through 'env.__node_stream', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'util' is not available without a JavaScript host: the program uses it through 'env.__node_util', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'path' is not available without a JavaScript host: the program uses it through 'env.__node_path', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'http' is not available without a JavaScript host: the program uses it through 'env.__node_http', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'https' is not available without a JavaScript host: the program uses it through 'env.__node_https', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'url' is not available without a JavaScript host: the program uses it through 'env.__node_url', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'fs' is not available without a JavaScript host: the program uses it through 'env.__node_fs', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'crypto' is not available without a JavaScript host: the program uses it through 'env.__node_crypto', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'process' is not available without a JavaScript host: the program uses it through 'env.__node_process', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'os' is not available without a JavaScript host: the program uses it through 'env.__node_os', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'tty' is not available without a JavaScript host: the program uses it through 'env.__node_tty', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'events' is not available without a JavaScript host: the program uses it through 'env.__node_events', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'assert' is not available without a JavaScript host: the program uses it through 'env.__node_assert', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'http2' is not available without a JavaScript host: the program uses it through 'env.__node_http2', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
+          },
+          {
+            "message": "Node's module 'zlib' is not available without a JavaScript host: the program uses it through 'env.__node_zlib', which nothing provides on --target standalone.",
+            "line": 24,
+            "column": 5,
+            "severity": "warning",
+            "file": "index.js"
           }
         ]
       },
@@ -13593,7 +13684,7 @@
             "status": "compile_error",
             "passed": 0,
             "total": 3,
-            "error": "Host import leak (warning, #2961): host import \"env.__node_util/types\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
+            "error": "Host import leak (warning, #2961): host import \"env.__js_array_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
             "tests": [
               {
                 "name": "returns the default message when message is not specified",
@@ -13654,7 +13745,7 @@
             "status": "compile_error",
             "passed": 0,
             "total": 28,
-            "error": "Host import leak (warning, #2961): host import \"env.__node_util/types\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
+            "error": "Host import leak (warning, #2961): host import \"env.__js_array_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
             "tests": [
               {
                 "name": "creates an error with message, config, code, request, response, stack and isAxiosError",
@@ -14898,7 +14989,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 2555.369506,
+            "compileDurationMs": 3021.926491,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -14909,13 +15000,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 2565.4760229999993,
+            "compileDurationMs": 2928.9308790000005,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:17:21.686Z",
+      "measuredAt": "2026-12-25T11:22:28.486Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -15175,9 +15266,9 @@
       "shape": "esm-driver-epilogue",
       "compile": {
         "success": true,
-        "durationMs": 1782,
+        "durationMs": 1591,
         "errorCount": 0,
-        "binaryBytes": 137261,
+        "binaryBytes": 137975,
         "categories": {}
       },
       "validation": {
@@ -15360,54 +15451,54 @@
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "op_two_strings.length (driver compiled to Wasm)",
-            "wasmUs": 0.10746848959707474,
-            "nodeUs": 0.01669599359819837,
-            "wasmStdUs": 0.0008268061678975931,
-            "nodeStdUs": 0.00007062105198715427,
-            "ratio": 0.1553919847228459,
-            "ratioStd": 0.00113047640412708,
+            "wasmUs": 0.11528563860692567,
+            "nodeUs": 0.015784424715766864,
+            "wasmStdUs": 0.0017881063107620676,
+            "nodeStdUs": 0.0006795126690354018,
+            "ratio": 0.13656258915230982,
+            "ratioStd": 0.0048761331193542985,
             "ratioSamples": [
-              0.15541419776412813,
-              0.15651741248288195,
-              0.15561372251205266,
-              0.15518537089004947,
-              0.15277852025095975,
-              0.15351088836703214,
-              0.1553919847228459,
-              0.15440378555715623,
-              0.15597967776401586
+              0.13614131767823145,
+              0.14604948376469234,
+              0.13656258915230982,
+              0.13263312505610042,
+              0.13831300449099707,
+              0.13995136958168972,
+              0.13251352064368985,
+              0.1326040022018328,
+              0.14522462212336973
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 1137180,
+            "iters": 1697022,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.10742901123832875,
-              0.1073308842927203,
-              0.10714565943825971,
-              0.10746848959707474,
-              0.1099825797147361,
-              0.10826368121141997,
-              0.10749284897729516,
-              0.10746198754814651,
-              0.10753473240823251
+              0.11594147158964029,
+              0.11441304826926403,
+              0.11498142569748632,
+              0.11528563860692567,
+              0.11771040858633457,
+              0.11941707768078334,
+              0.11333609876595808,
+              0.11401699035133335,
+              0.11601328091208865
             ],
             "nodeSamplesUs": [
-              0.01669599359819837,
-              0.01679915228899618,
-              0.016673334916196242,
-              0.016677537417115466,
-              0.016802975782200604,
-              0.016619653880650245,
-              0.01670352714609503,
-              0.016592537680929807,
-              0.016773232909475782
+              0.015784424715766864,
+              0.01670996663567084,
+              0.015702161197672662,
+              0.015290694522524772,
+              0.016280880271438793,
+              0.01671258357286866,
+              0.015018565463498059,
+              0.015119109239594558,
+              0.016847984881750416
             ],
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 4417.780679000003,
-            "preparedCompileDurationMs": 1443.7298840000003,
-            "binaryBytes": 47792,
+            "compileDurationMs": 4239.951774999994,
+            "preparedCompileDurationMs": 1297.953813,
+            "binaryBytes": 51475,
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
@@ -15416,17 +15507,17 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 2972
+                "durationMs": 2940
               }
             ],
-            "rawBinaryBytes": 59238,
-            "optimizeDurationMs": 2972,
+            "rawBinaryBytes": 62988,
+            "optimizeDurationMs": 2940,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "moduleCompileDurationMs": 0.8039399999979651,
-            "instantiateDurationMs": 0.41165799999726005,
-            "firstBatchDurationMs": 0.6816919999982929,
+            "moduleCompileDurationMs": 0.7649400000009337,
+            "instantiateDurationMs": 0.4326020000007702,
+            "firstBatchDurationMs": 0.7485450000021956,
             "expectedChecksum": 7,
             "actualChecksum": 7
           },
@@ -15435,54 +15526,54 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "op_two_strings.length (runtime-generated arguments; driver compiled to Wasm)",
-            "wasmUs": 0.3187408046145466,
-            "nodeUs": 0.05701632090790475,
-            "wasmStdUs": 0.00440412700707534,
-            "nodeStdUs": 0.0009674851982934865,
-            "ratio": 0.1793453732330241,
-            "ratioStd": 0.0031873765234770608,
+            "wasmUs": 0.2952898828474449,
+            "nodeUs": 0.05161282208028026,
+            "wasmStdUs": 0.0013361960492249139,
+            "nodeStdUs": 0.0007128344682650483,
+            "ratio": 0.1747201584387108,
+            "ratioStd": 0.002651754371701786,
             "ratioSamples": [
-              0.17968158332766235,
-              0.1793453732330241,
-              0.17711831450352675,
-              0.18284519112713776,
-              0.18057009548905975,
-              0.17563370428959424,
-              0.17116308541928474,
-              0.17890613602076286,
-              0.1799869647891382
+              0.1762071098222217,
+              0.17145570450014247,
+              0.1801649226891949,
+              0.17199455946763312,
+              0.1747201584387108,
+              0.1741185157223795,
+              0.17693069643681356,
+              0.17305803574765743,
+              0.17730319747678444
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 852955,
+            "iters": 896438,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.32066256836526924,
-              0.3179135311944916,
-              0.3187408046145466,
-              0.32666865309424276,
-              0.31693485471098076,
-              0.32123284229531296,
-              0.3301866089066798,
-              0.31739659536552683,
-              0.317233116635692
+              0.2949247399150844,
+              0.29806448410263603,
+              0.2949813662517624,
+              0.29502696561278846,
+              0.2952898828474449,
+              0.29642351283635743,
+              0.29298450199568027,
+              0.2955560429165215,
+              0.2967100870333448
             ],
             "nodeSamplesUs": [
-              0.05761715799778635,
-              0.05701632090790475,
-              0.056454834076826436,
-              0.05972979231026148,
-              0.057228956978973074,
-              0.05641931403180086,
-              0.056515758744597994,
-              0.05678419846299197,
-              0.05709782579385686
+              0.05196783603550745,
+              0.05110485610828897,
+              0.05314529504550186,
+              0.0507430329816441,
+              0.05159309511645392,
+              0.05161282208028026,
+              0.0518379519832887,
+              0.05114834824048355,
+              0.05260764715462703
             ],
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 3489.6730089999983,
-            "preparedCompileDurationMs": 819.4841159999996,
-            "binaryBytes": 47849,
+            "compileDurationMs": 3431.0826030000026,
+            "preparedCompileDurationMs": 719.8916640000025,
+            "binaryBytes": 51532,
             "optimizationRequested": true,
             "optimizationVerified": true,
             "optimizationLevel": 4,
@@ -15491,17 +15582,17 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 2669
+                "durationMs": 2710
               }
             ],
-            "rawBinaryBytes": 59297,
-            "optimizeDurationMs": 2669,
+            "rawBinaryBytes": 63048,
+            "optimizeDurationMs": 2710,
             "optimizationOmittedPasses": [
               "flatten"
             ],
-            "moduleCompileDurationMs": 4.547685999998066,
-            "instantiateDurationMs": 0.9250459999966552,
-            "firstBatchDurationMs": 1.7892080000019632,
+            "moduleCompileDurationMs": 1.1263849999959348,
+            "instantiateDurationMs": 0.4538570000004256,
+            "firstBatchDurationMs": 1.269442999997409,
             "expectedChecksum": 14,
             "actualChecksum": 14,
             "runtimeArgumentSuppliedAfterCompile": true
@@ -15514,7 +15605,7 @@
           "summary": "for...in over an array of heterogeneously-shaped object literals derefs null"
         }
       ],
-      "measuredAt": "2026-12-25T03:06:29.548Z",
+      "measuredAt": "2026-12-25T11:12:43.004Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -15547,7 +15638,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 134614,
+        "durationMs": 173935,
         "timedOut": false,
         "timeoutMs": 180000,
         "errorCount": 1,
@@ -15555,18 +15646,18 @@
         "categories": {
           "compiler-diagnostic": {
             "count": 1,
-            "sample": "<--- Last few GCs --->\n\n[3042:0x34d59000]   118290 ms: Scavenge 1948.4 (2031.3) -> 1882.9 (2026.9) MB, pooled: 0.0 MB, 2.53 / 0.00 ms (average mu = 0.350, current mu = 0.323) allocation failure; \n[3042:0x34d59000]   118913 ms: Mark-Compact (reduce) 1892.5 (2027.5) -> 1842.1 (1884.7) MB, pooled: 0.0 MB, 171.53 / 0.00 ms (+ 442.6 ms in 137 steps since start of marking, biggest step 26.4 ms, walltime since start of marking 623 ms) (average mu = 0.365\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7f3775e3aeb6"
+            "sample": "<--- Last few GCs --->\n\n[2439:0x9b75000]   155715 ms: Scavenge 1968.4 (2012.7) -> 1936.3 (2011.3) MB, pooled: 0.0 MB, 3.40 / 0.00 ms (average mu = 0.334, current mu = 0.327) allocation failure; \n[2439:0x9b75000]   156645 ms: Mark-Compact (reduce) 1937.4 (2011.3) -> 1900.7 (1940.6) MB, pooled: 0.0 MB, 834.65 / 0.00 ms (+ 88.1 ms in 15 steps since start of marking, biggest step 6.9 ms, walltime since start of marking 930 ms) (average mu = 0.313, cu\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7f0072e3aeb6"
           }
         },
         "errors": [
           {
-            "message": "<--- Last few GCs --->\n\n[3042:0x34d59000]   118290 ms: Scavenge 1948.4 (2031.3) -> 1882.9 (2026.9) MB, pooled: 0.0 MB, 2.53 / 0.00 ms (average mu = 0.350, current mu = 0.323) allocation failure; \n[3042:0x34d59000]   118913 ms: Mark-Compact (reduce) 1892.5 (2027.5) -> 1842.1 (1884.7) MB, pooled: 0.0 MB, 171.53 / 0.00 ms (+ 442.6 ms in 137 steps since start of marking, biggest step 26.4 ms, walltime since start of marking 623 ms) (average mu = 0.365\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7f3775e3aeb6"
+            "message": "<--- Last few GCs --->\n\n[2439:0x9b75000]   155715 ms: Scavenge 1968.4 (2012.7) -> 1936.3 (2011.3) MB, pooled: 0.0 MB, 3.40 / 0.00 ms (average mu = 0.334, current mu = 0.327) allocation failure; \n[2439:0x9b75000]   156645 ms: Mark-Compact (reduce) 1937.4 (2011.3) -> 1900.7 (1940.6) MB, pooled: 0.0 MB, 834.65 / 0.00 ms (+ 88.1 ms in 15 steps since start of marking, biggest step 6.9 ms, walltime since start of marking 930 ms) (average mu = 0.313, cu\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7f0072e3aeb6"
           }
         ]
       },
       "validation": {
         "validates": false,
-        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[3042:0x34d59000]   118290 ms: Scavenge 1948.4 (2031.3) -> 1882.9 (2026.9) MB, pooled: 0.0 MB, 2.53 / 0.00 ms (average mu = 0.350, current mu = 0.323) allocation failure; \n[3042:0x34d59000]   118913 ms: Mark-Compact (reduce) 1892.5 (2027.5) -> 1842.1 (1884.7) MB, pooled: 0.0 MB, 171.53 / 0.00 ms (+ 442.6 ms in 137 steps since start of marking, biggest step 26.4 ms, walltime since start of marking 623 ms) (average mu = 0.365\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7f3775e3aeb6"
+        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[2439:0x9b75000]   155715 ms: Scavenge 1968.4 (2012.7) -> 1936.3 (2011.3) MB, pooled: 0.0 MB, 3.40 / 0.00 ms (average mu = 0.334, current mu = 0.327) allocation failure; \n[2439:0x9b75000]   156645 ms: Mark-Compact (reduce) 1937.4 (2011.3) -> 1900.7 (1940.6) MB, pooled: 0.0 MB, 834.65 / 0.00 ms (+ 88.1 ms in 15 steps since start of marking, biggest step 6.9 ms, walltime since start of marking 930 ms) (average mu = 0.313, cu\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xd44f1b  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0x1269c4e  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0x7f0072e3aeb6"
       },
       "capabilities": {
         "nodeFs": false
@@ -15737,7 +15828,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 58688.023408,
+            "compileDurationMs": 90648.742425,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -15748,13 +15839,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 59180.971692,
+            "compileDurationMs": 86813.115041,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:13:49.079Z",
+      "measuredAt": "2026-12-25T11:21:53.026Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -16034,9 +16125,9 @@
       "shape": "esm-direct",
       "compile": {
         "success": true,
-        "durationMs": 8938,
+        "durationMs": 8241,
         "errorCount": 53,
-        "binaryBytes": 1705820,
+        "binaryBytes": 1705022,
         "categories": {
           "other": {
             "count": 53,
@@ -16159,64 +16250,161 @@
         "sampleOp": "marked(markdown).length",
         "lanes": {
           "standalone": {
-            "status": "runtime-error",
+            "status": "measured",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "RuntimeError: unreachable",
+            "sampleOp": "marked(markdown).length",
+            "wasmUs": 46.05566282165279,
+            "nodeUs": 3.4213362910433367,
+            "wasmStdUs": 1.3173213342793035,
+            "nodeStdUs": 0.39462881977880643,
+            "ratio": 0.07355292456918144,
+            "ratioStd": 0.009611002234783426,
+            "ratioSamples": [
+              0.07355292456918144,
+              0.07494249115559547,
+              0.10226864997153286,
+              0.07104487534263512,
+              0.06935258251104036,
+              0.07280113441748529,
+              0.07856873242298751,
+              0.07471185860583344,
+              0.0691026513748037
+            ],
+            "measurementOrder": "alternating-paired",
+            "ratioEstimator": "median-of-paired-ratios",
+            "iters": 1127,
+            "warmupRounds": 2,
+            "measuredRounds": 9,
+            "wasmSamplesUs": [
+              48.62682342502517,
+              46.0609680567851,
+              44.2020461401963,
+              47.75075332741745,
+              44.823449866901676,
+              46.297800354926835,
+              46.05566282165279,
+              45.793751552798355,
+              45.02878881987655
+            ],
+            "nodeSamplesUs": [
+              3.576645075419782,
+              3.4519236912137825,
+              4.52048358473728,
+              3.392446317663292,
+              3.108622005323779,
+              3.3705323868729264,
+              3.6185350487977717,
+              3.4213362910433367,
+              3.111608695649588
+            ],
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 53397.294827,
+            "preparedCompileDurationMs": 40385.351188,
+            "binaryBytes": 1203045,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "compilerPath": "prepared-ir",
-            "phase": "instantiate",
-            "compileDurationMs": 59723.113664,
-            "preparedCompileDurationMs": 43178.32155,
-            "binaryBytes": 1133635,
             "optimizationLevel": 2,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O4 skipped: needs at least 39004 ms, 25721 ms available",
+            "optimizationLevelReason": "-O4 skipped: needs at least 37572 ms, 27158 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 39004 ms, 25721 ms available"
+                "detail": "needs at least 37572 ms, 27158 ms available"
               },
               {
                 "level": 2,
                 "outcome": "optimized",
-                "durationMs": 16535
+                "durationMs": 13004
               }
             ],
-            "rawBinaryBytes": 1560161,
-            "optimizeDurationMs": 16536
+            "rawBinaryBytes": 1502861,
+            "optimizeDurationMs": 13004,
+            "moduleCompileDurationMs": 6.019694000002346,
+            "instantiateDurationMs": 3.0532810000004247,
+            "firstBatchDurationMs": 33.93508599999768,
+            "expectedChecksum": 46,
+            "actualChecksum": 46
           },
           "standaloneDynamic": {
-            "status": "runtime-error",
+            "status": "measured",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "RuntimeError: unreachable",
+            "sampleOp": "marked(markdown).length",
+            "wasmUs": 87.73471165129895,
+            "nodeUs": 5.219148365465131,
+            "wasmStdUs": 1.987825455593765,
+            "nodeStdUs": 1.111724729544742,
+            "ratio": 0.058439392852808615,
+            "ratioStd": 0.012435705449232769,
+            "ratioSamples": [
+              0.058439392852808615,
+              0.07333359166539294,
+              0.09496189564983874,
+              0.06684675803599568,
+              0.05448815917670786,
+              0.056276023654269806,
+              0.056552125309179406,
+              0.05945686143651539,
+              0.05500885147889081
+            ],
+            "measurementOrder": "alternating-paired",
+            "ratioEstimator": "median-of-paired-ratios",
+            "iters": 1193,
+            "warmupRounds": 2,
+            "measuredRounds": 9,
+            "wasmSamplesUs": [
+              92.03594467728648,
+              86.39689522212645,
+              88.01513243923202,
+              88.0754995808908,
+              87.73471165129895,
+              85.22233277451842,
+              86.19153227157997,
+              87.78042162615388,
+              84.99723302598645
+            ],
+            "nodeSamplesUs": [
+              5.3785247275753045,
+              6.335794635377159,
+              8.358083822301088,
+              5.887561609383247,
+              4.780502933778543,
+              4.795974015090851,
+              4.874314333612571,
+              5.219148365465131,
+              4.675600167643162
+            ],
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 53922.262438,
+            "preparedCompileDurationMs": 40916.033415,
+            "binaryBytes": 1203320,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "compilerPath": "prepared-ir",
-            "phase": "instantiate",
-            "compileDurationMs": 60332.844631,
-            "preparedCompileDurationMs": 44029.432731,
-            "binaryBytes": 1133903,
             "optimizationLevel": 2,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O4 skipped: needs at least 39011 ms, 25203 ms available",
+            "optimizationLevelReason": "-O4 skipped: needs at least 37578 ms, 26847 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 39011 ms, 25203 ms available"
+                "detail": "needs at least 37578 ms, 26847 ms available"
               },
               {
                 "level": 2,
                 "outcome": "optimized",
-                "durationMs": 16293
+                "durationMs": 12998
               }
             ],
-            "rawBinaryBytes": 1560430,
-            "optimizeDurationMs": 16294
+            "rawBinaryBytes": 1503131,
+            "optimizeDurationMs": 12999,
+            "moduleCompileDurationMs": 6.231262000001152,
+            "instantiateDurationMs": 2.7748739999951795,
+            "firstBatchDurationMs": 26.623045000000275,
+            "expectedChecksum": 75,
+            "actualChecksum": 75,
+            "runtimeArgumentSuppliedAfterCompile": true
           }
         }
       },
@@ -16226,7 +16414,7 @@
           "summary": "TS 'evolving array type' inference unimplemented — blocks compile entirely"
         }
       ],
-      "measuredAt": "2026-12-25T03:08:14.238Z",
+      "measuredAt": "2026-12-25T11:14:28.934Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -16429,7 +16617,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 35773,
+        "durationMs": 30765,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 1,
@@ -17066,30 +17254,28 @@
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "standalone-static lane exceeded the 120000ms harness budget before it recorded a phase (compile-budget)",
+            "diagnostic": "refused: class HookCodeFactory is in a program with dynamic code, whose text may read it (#7842)",
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 120124.15401299999,
-            "phase": "startup",
+            "compileDurationMs": 108253.795101,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
             "status": "compile-error",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "standalone-dynamic lane exceeded the 120000ms harness budget during codegen (started at 9272 ms) (compile-budget)",
+            "diagnostic": "refused: class HookCodeFactory is in a program with dynamic code, whose text may read it (#7842)",
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 120265.793974,
-            "phase": "codegen",
+            "compileDurationMs": 108236.553153,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:15:17.247Z",
+      "measuredAt": "2026-12-25T11:20:21.311Z",
       "esEdition": {
         "required": 2020,
         "requiredLabel": "ES2020",
@@ -17365,11 +17551,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 16126,
+        "durationMs": 22765,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 1254525,
+        "binaryBytes": 1255388,
         "categories": {}
       },
       "validation": {
@@ -18654,7 +18840,7 @@
             "status": "compile_error",
             "passed": 0,
             "total": 10,
-            "error": "Host import leak (warning, #2961): host import \"env.__node_crypto\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
+            "error": "Host import leak (warning, #2961): host import \"env.__js_array_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
             "tests": [
               {
                 "name": "should return true for identical ArrayBuffers",
@@ -18893,7 +19079,7 @@
             "status": "compile_error",
             "passed": 0,
             "total": 4,
-            "error": "Host import leak (warning, #2961): host import \"env.__node_crypto\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
+            "error": "Host import leak (warning, #2961): host import \"env.__js_array_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
             "tests": [
               {
                 "name": "sha256",
@@ -19423,7 +19609,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 872.1051630000006,
+            "compileDurationMs": 1149.2632050000002,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -19434,13 +19620,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 861.8110489999999,
+            "compileDurationMs": 1138.0025059999998,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:09:30.513Z",
+      "measuredAt": "2026-12-25T11:16:42.867Z",
       "esEdition": {
         "required": 2022,
         "requiredLabel": "ES2022",
@@ -19673,7 +19859,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 44396,
+        "durationMs": 34159,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 43,
@@ -19816,145 +20002,145 @@
             "severity": "warning"
           },
           {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_stream\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_util\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_string_decoder\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_path\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_url\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_fs\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_fs/promises\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_module\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_crypto\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_worker_threads\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_assert\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_process\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_os\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_tty\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_events\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_child_process\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_net\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.__node_buffer\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
             "message": "Host import leak (warning, #2961): host import \"env.Proxy_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
             "line": 0,
             "column": 0,
             "severity": "warning"
           },
           {
-            "message": "Host import leak (warning, #2961): host import \"env.events_EventEmitter_on\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.events_EventEmitter_emit\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.events_EventEmitter_off\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
-            "message": "Host import leak (warning, #2961): host import \"env.events_EventEmitter_removeAllListeners\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
-            "line": 0,
-            "column": 0,
-            "severity": "warning"
-          },
-          {
             "message": "Host import leak (warning, #2961): host import \"env.Range_new\" survives into the finished --target standalone binary and would fail instantiation in a runtime with no JS host (#2073/#2075). This is currently a warning; #2961 ratchets --target standalone to the same hard no-leak guarantee --target wasi already enforces. The name is not on the dual-mode allowlist (src/codegen/host-import-allowlist.ts). Add a Wasm-native fallback for this feature, or — for a transitional host import — add an allowlist entry citing the tracking issue and include \"[allowlist-grow]\" in your PR description.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'stream' is not available without a JavaScript host: the program uses it through 'env.__node_stream', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'util' is not available without a JavaScript host: the program uses it through 'env.__node_util', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'string_decoder' is not available without a JavaScript host: the program uses it through 'env.__node_string_decoder', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'path' is not available without a JavaScript host: the program uses it through 'env.__node_path', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'url' is not available without a JavaScript host: the program uses it through 'env.__node_url', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'fs' is not available without a JavaScript host: the program uses it through 'env.__node_fs', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'fs/promises' is not available without a JavaScript host: the program uses it through 'env.__node_fs/promises', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'module' is not available without a JavaScript host: the program uses it through 'env.__node_module', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'crypto' is not available without a JavaScript host: the program uses it through 'env.__node_crypto', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'worker_threads' is not available without a JavaScript host: the program uses it through 'env.__node_worker_threads', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'assert' is not available without a JavaScript host: the program uses it through 'env.__node_assert', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'process' is not available without a JavaScript host: the program uses it through 'env.__node_process', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'os' is not available without a JavaScript host: the program uses it through 'env.__node_os', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'tty' is not available without a JavaScript host: the program uses it through 'env.__node_tty', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'events' is not available without a JavaScript host: the program uses it through 'env.__node_events', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'child_process' is not available without a JavaScript host: the program uses it through 'env.__node_child_process', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'net' is not available without a JavaScript host: the program uses it through 'env.__node_net', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'buffer' is not available without a JavaScript host: the program uses it through 'env.__node_buffer', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'events' is not available without a JavaScript host: the program uses it through 'env.events_EventEmitter_on', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'events' is not available without a JavaScript host: the program uses it through 'env.events_EventEmitter_emit', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'events' is not available without a JavaScript host: the program uses it through 'env.events_EventEmitter_off', which nothing provides on --target standalone.",
+            "line": 0,
+            "column": 0,
+            "severity": "warning"
+          },
+          {
+            "message": "Node's module 'events' is not available without a JavaScript host: the program uses it through 'env.events_EventEmitter_removeAllListeners', which nothing provides on --target standalone.",
             "line": 0,
             "column": 0,
             "severity": "warning"
@@ -22271,7 +22457,7 @@
             "status": "compile_error",
             "passed": 0,
             "total": 12,
-            "error": "emitted WebAssembly failed validation — WebAssembly.Module(): Compiling function #88:\"deepCyclicCopy\" failed: type error in fallthru[0] (expected (ref null 71), got externref) @+357287",
+            "error": "emitted WebAssembly failed validation — WebAssembly.Module(): Compiling function #87:\"deepCyclicCopy\" failed: type error in fallthru[0] (expected (ref null 70), got externref) @+358019",
             "tests": [
               {
                 "name": "returns the same value for primitive or function values",
@@ -22811,7 +22997,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 86038.389943,
+            "compileDurationMs": 66421.615846,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -22822,13 +23008,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 89386.139182,
+            "compileDurationMs": 67222.910539,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:19:20.854Z",
+      "measuredAt": "2026-12-25T11:24:54.321Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -22884,11 +23070,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 53095,
+        "durationMs": 38534,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 6532300,
+        "binaryBytes": 6534525,
         "categories": {}
       },
       "validation": {
@@ -23208,7 +23394,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 7936.4937740000005,
+            "compileDurationMs": 5390.017063000001,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -23219,13 +23405,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 8116.729177000001,
+            "compileDurationMs": 5482.1396110000005,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:09:42.185Z",
+      "measuredAt": "2026-12-25T11:15:02.898Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -23357,11 +23543,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 16683,
+        "durationMs": 12425,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 1010268,
+        "binaryBytes": 1009956,
         "categories": {}
       },
       "validation": {
@@ -23838,63 +24024,160 @@
         "sampleOp": "dispatch(action) + getState().count",
         "lanes": {
           "standalone": {
-            "status": "runtime-error",
+            "status": "measured",
             "placement": "standalone",
             "inputMode": "compile-time-static",
-            "diagnostic": "RuntimeError: unreachable",
+            "sampleOp": "dispatch(action) + getState().count",
+            "wasmUs": 1.327850270031209,
+            "nodeUs": 0.15391529194191186,
+            "wasmStdUs": 0.03831126546279807,
+            "nodeStdUs": 0.003995057804619654,
+            "ratio": 0.11556775900467862,
+            "ratioStd": 0.002216337469784293,
+            "ratioSamples": [
+              0.11556775900467862,
+              0.11690261383883649,
+              0.11344522708486214,
+              0.11617340878682353,
+              0.11318108096626965,
+              0.11639851266069498,
+              0.10959968319035375,
+              0.11628941929607971,
+              0.11356814312508007
+            ],
+            "measurementOrder": "alternating-paired",
+            "ratioEstimator": "median-of-paired-ratios",
+            "iters": 74621,
+            "warmupRounds": 2,
+            "measuredRounds": 9,
+            "wasmSamplesUs": [
+              1.3975275994693332,
+              1.3482234625642424,
+              1.3567366022968625,
+              1.3187263504911393,
+              1.2955576044276895,
+              1.3134901703273942,
+              1.417828814944882,
+              1.327850270031209,
+              1.3208310395196392
+            ],
+            "nodeSamplesUs": [
+              0.16150913281785895,
+              0.15761084681260665,
+              0.15391529194191186,
+              0.15320093539356305,
+              0.14663261012319667,
+              0.1528883022205516,
+              0.15539358893611377,
+              0.15441493681407192,
+              0.15000432854021467
+            ],
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 33308.13222,
+            "preparedCompileDurationMs": 14021.432810000002,
+            "binaryBytes": 862294,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "compilerPath": "prepared-ir",
-            "phase": "instantiate",
-            "compileDurationMs": 61135.191420999996,
-            "preparedCompileDurationMs": 33394.535784,
-            "binaryBytes": 866708,
             "optimizationLevel": 4,
             "optimizationLevelRequested": 4,
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 27731
+                "durationMs": 19280
               }
             ],
-            "rawBinaryBytes": 1224805,
-            "optimizeDurationMs": 27731,
+            "rawBinaryBytes": 1084011,
+            "optimizeDurationMs": 19280,
             "optimizationOmittedPasses": [
               "flatten"
-            ]
+            ],
+            "moduleCompileDurationMs": 5.303167000005487,
+            "instantiateDurationMs": 2.8068740000016987,
+            "firstBatchDurationMs": 7.001012000000628,
+            "expectedChecksum": 1,
+            "actualChecksum": 1
           },
           "standaloneDynamic": {
-            "status": "runtime-error",
+            "status": "measured",
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
-            "diagnostic": "RuntimeError: unreachable",
+            "sampleOp": "dispatch(action) + getState().count",
+            "wasmUs": 1.4969422690977487,
+            "nodeUs": 0.16959793330198714,
+            "wasmStdUs": 0.012969194599956393,
+            "nodeStdUs": 0.0030664381825407333,
+            "ratio": 0.11374916547759703,
+            "ratioStd": 0.0017158644799774162,
+            "ratioSamples": [
+              0.11288340045699483,
+              0.11412925379983224,
+              0.11508601080777905,
+              0.11847163895210891,
+              0.1125283848416477,
+              0.11374916547759703,
+              0.11506037287851713,
+              0.11366585096998676,
+              0.11287663096416599
+            ],
+            "measurementOrder": "alternating-paired",
+            "ratioEstimator": "median-of-paired-ratios",
+            "iters": 70257,
+            "warmupRounds": 2,
+            "measuredRounds": 9,
+            "wasmSamplesUs": [
+              1.5074935735941337,
+              1.5070507422747745,
+              1.5098368988143072,
+              1.4969422690977487,
+              1.496947080006242,
+              1.4792293009950055,
+              1.473990819420095,
+              1.483581208989838,
+              1.4806633075708264
+            ],
+            "nodeSamplesUs": [
+              0.1701710007543728,
+              0.17199857665430332,
+              0.17376110565492697,
+              0.17734520403669915,
+              0.1684490371065232,
+              0.16826109853819107,
+              0.16959793330198714,
+              0.1686325206029117,
+              0.16713228575085357
+            ],
+            "compilerPath": "prepared-ir",
+            "compileDurationMs": 33588.87369,
+            "preparedCompileDurationMs": 14274.769366,
+            "binaryBytes": 862515,
             "optimizationRequested": true,
             "optimizationVerified": true,
-            "compilerPath": "prepared-ir",
-            "phase": "instantiate",
-            "compileDurationMs": 61160.866299999994,
-            "preparedCompileDurationMs": 33388.864742,
-            "binaryBytes": 866929,
             "optimizationLevel": 4,
             "optimizationLevelRequested": 4,
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 27762
+                "durationMs": 19307
               }
             ],
-            "rawBinaryBytes": 1225150,
-            "optimizeDurationMs": 27762,
+            "rawBinaryBytes": 1084357,
+            "optimizeDurationMs": 19307,
             "optimizationOmittedPasses": [
               "flatten"
-            ]
+            ],
+            "moduleCompileDurationMs": 6.074994000002334,
+            "instantiateDurationMs": 2.608540000001085,
+            "firstBatchDurationMs": 7.162311000000045,
+            "expectedChecksum": 7,
+            "actualChecksum": 7,
+            "runtimeArgumentSuppliedAfterCompile": true
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:15:09.433Z",
+      "measuredAt": "2026-12-25T11:21:06.324Z",
       "esEdition": {
         "required": 2018,
         "requiredLabel": "ES2018",
@@ -24031,11 +24314,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": true,
-        "durationMs": 17738,
+        "durationMs": 25860,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 1836160,
+        "binaryBytes": 1836970,
         "categories": {}
       },
       "validation": {
@@ -25115,7 +25398,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 28657.350227,
+            "compileDurationMs": 31610.673801000004,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -25126,13 +25409,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 28576.548926,
+            "compileDurationMs": 31521.276554000004,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:15:46.572Z",
+      "measuredAt": "2026-12-25T11:23:25.268Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -25196,7 +25479,7 @@
       "shape": "esm-direct",
       "compile": {
         "success": false,
-        "durationMs": 133911,
+        "durationMs": 103639,
         "timedOut": false,
         "timeoutMs": 180000,
         "errorCount": 1,
@@ -25204,18 +25487,18 @@
         "categories": {
           "compiler-diagnostic": {
             "count": 1,
-            "sample": "<--- Last few GCs --->\n\n[2811:0x26cdb000]   119809 ms: Scavenge 1823.1 (1856.2) -> 1823.1 (1856.2) MB, pooled: 0.0 MB, 1.04 / 0.00 ms (average mu = 0.310, current mu = 0.237) allocation failure; \n[2811:0x26cdb000]   120332 ms: Mark-Compact (reduce) 1949.6 (1982.7) -> 1778.2 (1811.1) MB, pooled: 0.0 MB, 316.44 / 0.00 ms (+ 103.9 ms in 23 steps since start of marking, biggest step 6.0 ms, walltime since start of marking 523 ms) (average mu = 0.319, \nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fb432e3aeb6"
+            "sample": "<--- Last few GCs --->\n\n[2437:0x406b5000]    88938 ms: Scavenge 1853.7 (1886.4) -> 1853.7 (1886.4) MB, pooled: 0.0 MB, 2.76 / 0.00 ms (average mu = 0.270, current mu = 0.207) allocation failure; \n[2437:0x406b5000]    89388 ms: Mark-Compact (reduce) 1951.3 (1984.1) -> 1773.4 (1805.6) MB, pooled: 0.0 MB, 341.30 / 0.00 ms (+ 61.8 ms in 18 steps since start of marking, biggest step 5.0 ms, walltime since start of marking 450 ms) (average mu = 0.251, c\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fc63fe3aeb6"
           }
         },
         "errors": [
           {
-            "message": "<--- Last few GCs --->\n\n[2811:0x26cdb000]   119809 ms: Scavenge 1823.1 (1856.2) -> 1823.1 (1856.2) MB, pooled: 0.0 MB, 1.04 / 0.00 ms (average mu = 0.310, current mu = 0.237) allocation failure; \n[2811:0x26cdb000]   120332 ms: Mark-Compact (reduce) 1949.6 (1982.7) -> 1778.2 (1811.1) MB, pooled: 0.0 MB, 316.44 / 0.00 ms (+ 103.9 ms in 23 steps since start of marking, biggest step 6.0 ms, walltime since start of marking 523 ms) (average mu = 0.319, \nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fb432e3aeb6"
+            "message": "<--- Last few GCs --->\n\n[2437:0x406b5000]    88938 ms: Scavenge 1853.7 (1886.4) -> 1853.7 (1886.4) MB, pooled: 0.0 MB, 2.76 / 0.00 ms (average mu = 0.270, current mu = 0.207) allocation failure; \n[2437:0x406b5000]    89388 ms: Mark-Compact (reduce) 1951.3 (1984.1) -> 1773.4 (1805.6) MB, pooled: 0.0 MB, 341.30 / 0.00 ms (+ 61.8 ms in 18 steps since start of marking, biggest step 5.0 ms, walltime since start of marking 450 ms) (average mu = 0.251, c\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fc63fe3aeb6"
           }
         ]
       },
       "validation": {
         "validates": false,
-        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[2811:0x26cdb000]   119809 ms: Scavenge 1823.1 (1856.2) -> 1823.1 (1856.2) MB, pooled: 0.0 MB, 1.04 / 0.00 ms (average mu = 0.310, current mu = 0.237) allocation failure; \n[2811:0x26cdb000]   120332 ms: Mark-Compact (reduce) 1949.6 (1982.7) -> 1778.2 (1811.1) MB, pooled: 0.0 MB, 316.44 / 0.00 ms (+ 103.9 ms in 23 steps since start of marking, biggest step 6.0 ms, walltime since start of marking 523 ms) (average mu = 0.319, \nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fb432e3aeb6"
+        "firstError": "compile probe failed: <--- Last few GCs --->\n\n[2437:0x406b5000]    88938 ms: Scavenge 1853.7 (1886.4) -> 1853.7 (1886.4) MB, pooled: 0.0 MB, 2.76 / 0.00 ms (average mu = 0.270, current mu = 0.207) allocation failure; \n[2437:0x406b5000]    89388 ms: Mark-Compact (reduce) 1951.3 (1984.1) -> 1773.4 (1805.6) MB, pooled: 0.0 MB, 341.30 / 0.00 ms (+ 61.8 ms in 18 steps since start of marking, biggest step 5.0 ms, walltime since start of marking 450 ms) (average mu = 0.251, c\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x90b25b node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 2: 0xb979ca  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 3: 0xdef715  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 4: 0xdf2e89  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 5: 0xe03498  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 6: 0xe02ddf  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 7: 0x17965a7  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 8: 0xded261  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n 9: 0xde1d77  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n10: 0xddf8bd  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n11: 0xdbe066  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n12: 0x126a0c1  [/opt/hostedtoolcache/node/25.9.0/x64/bin/node]\n13: 0x7fc63fe3aeb6"
       },
       "capabilities": {
         "nodeFs": false
@@ -26509,7 +26792,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 120230.07151800001,
+            "compileDurationMs": 120104.336373,
             "phase": "startup",
             "optimizationLevel": 4
           },
@@ -26521,14 +26804,14 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 120235.37645800004,
+            "compileDurationMs": 120354.129506,
             "phase": "startup",
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:21:29.508Z",
+      "measuredAt": "2026-12-25T11:28:06.136Z",
       "esEdition": {
         "required": "ESNext",
         "requiredLabel": "ESNext",
@@ -26772,15 +27055,15 @@
       "entryFile": "dist/styled-components.esm.js",
       "shape": "esm-project",
       "compile": {
-        "success": true,
-        "durationMs": 17637,
+        "success": false,
+        "durationMs": 17018,
         "timedOut": false,
         "timeoutMs": 120000,
-        "errorCount": 2,
-        "binaryBytes": 2683749,
+        "errorCount": 3,
+        "binaryBytes": 0,
         "categories": {
           "compiler-diagnostic": {
-            "count": 2,
+            "count": 3,
             "sample": "Unsupported new expression for class: ErrorEvent"
           }
         },
@@ -26798,12 +27081,19 @@
             "column": 29,
             "severity": "warning",
             "file": "node_modules/.pnpm/react@19.2.6/node_modules/react/cjs/react.development.js"
+          },
+          {
+            "message": "Internal error compiling expression: Cannot read properties of undefined (reading 'kind') (at src/checker/program-type-checker.ts:39:8)",
+            "line": 3,
+            "column": 25,
+            "severity": "error",
+            "file": "styled-components.esm.js"
           }
         ]
       },
       "validation": {
-        "validates": true,
-        "firstError": null
+        "validates": false,
+        "firstError": "Unsupported new expression for class: ErrorEvent"
       },
       "capabilities": {
         "nodeFs": false
@@ -27116,7 +27406,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 3355.2232279999994,
+            "compileDurationMs": 3246.294898,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -27127,13 +27417,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 3407.4576500000003,
+            "compileDurationMs": 3139.03283,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:13:10.661Z",
+      "measuredAt": "2026-12-25T11:20:07.844Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -27365,7 +27655,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 14597,
+        "durationMs": 15078,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 1,
@@ -27373,18 +27663,18 @@
         "categories": {
           "compiler-diagnostic": {
             "count": 1,
-            "sample": "/home/runner/work/js2/js2/src/target-profile.ts:43\n  return new Error(\n         ^\n\nError: Compile option allowFs: true needs the JS host mode, which left main with #8057. Compile for target \"standalone\" (the default), \"wasi\" or \"linear\", or use the JS host mode on branch js-host-mode (https://github.com/loopdive/js2/tree/js-host-mode).\n    at jsHostModeRemovedError (/home/runner/work/js2/js2/src/target-profile.ts:43:10)\n    at buildCodegenOptions (/home/runner/work/js2/js2/src/compiler.ts:869:30)\n    at compileMultiSource (/home/runner/work/js2/js2/src/compiler.ts:2074:25)\n    at compileProject (/home/runner/work/js2/js2/src/index.ts:1500:25)\n    at async <anonymous> (/home/runner/work/js2/js2/tests/helpers/compile-project-probe.ts:17:16)\n\nNode.js v25.9.0"
+            "sample": "/home/runner/work/js2/js2/src/target-profile.ts:43\n  return new Error(\n         ^\n\nError: Compile option allowFs: true needs the JS host mode, which left main with #8057. Compile for target \"standalone\" (the default), \"wasi\" or \"linear\", or use the JS host mode on branch js-host-mode (https://github.com/loopdive/js2/tree/js-host-mode).\n    at jsHostModeRemovedError (/home/runner/work/js2/js2/src/target-profile.ts:43:10)\n    at rejectRemovedOptions (/home/runner/work/js2/js2/src/target-profile.ts:65:30)\n    at buildCodegenOptions (/home/runner/work/js2/js2/src/compiler.ts:852:3)\n    at compileMultiSource (/home/runner/work/js2/js2/src/compiler.ts:2050:25)\n    at compileProjectDirectly (/home/runner/work/js2/js2/src/index.ts:1500:25)\n    at async onChosenPath (/home/runner/work/js2/js2/src/index.ts:1260:53)\n\nNode.js v25.9.0"
           }
         },
         "errors": [
           {
-            "message": "/home/runner/work/js2/js2/src/target-profile.ts:43\n  return new Error(\n         ^\n\nError: Compile option allowFs: true needs the JS host mode, which left main with #8057. Compile for target \"standalone\" (the default), \"wasi\" or \"linear\", or use the JS host mode on branch js-host-mode (https://github.com/loopdive/js2/tree/js-host-mode).\n    at jsHostModeRemovedError (/home/runner/work/js2/js2/src/target-profile.ts:43:10)\n    at buildCodegenOptions (/home/runner/work/js2/js2/src/compiler.ts:869:30)\n    at compileMultiSource (/home/runner/work/js2/js2/src/compiler.ts:2074:25)\n    at compileProject (/home/runner/work/js2/js2/src/index.ts:1500:25)\n    at async <anonymous> (/home/runner/work/js2/js2/tests/helpers/compile-project-probe.ts:17:16)\n\nNode.js v25.9.0"
+            "message": "/home/runner/work/js2/js2/src/target-profile.ts:43\n  return new Error(\n         ^\n\nError: Compile option allowFs: true needs the JS host mode, which left main with #8057. Compile for target \"standalone\" (the default), \"wasi\" or \"linear\", or use the JS host mode on branch js-host-mode (https://github.com/loopdive/js2/tree/js-host-mode).\n    at jsHostModeRemovedError (/home/runner/work/js2/js2/src/target-profile.ts:43:10)\n    at rejectRemovedOptions (/home/runner/work/js2/js2/src/target-profile.ts:65:30)\n    at buildCodegenOptions (/home/runner/work/js2/js2/src/compiler.ts:852:3)\n    at compileMultiSource (/home/runner/work/js2/js2/src/compiler.ts:2050:25)\n    at compileProjectDirectly (/home/runner/work/js2/js2/src/index.ts:1500:25)\n    at async onChosenPath (/home/runner/work/js2/js2/src/index.ts:1260:53)\n\nNode.js v25.9.0"
           }
         ]
       },
       "validation": {
         "validates": false,
-        "firstError": "compile probe failed: /home/runner/work/js2/js2/src/target-profile.ts:43\n  return new Error(\n         ^\n\nError: Compile option allowFs: true needs the JS host mode, which left main with #8057. Compile for target \"standalone\" (the default), \"wasi\" or \"linear\", or use the JS host mode on branch js-host-mode (https://github.com/loopdive/js2/tree/js-host-mode).\n    at jsHostModeRemovedError (/home/runner/work/js2/js2/src/target-profile.ts:43:10)\n    at buildCodegenOptions (/home/runner/work/js2/js2/src/compiler.ts:869:30)\n    at compileMultiSource (/home/runner/work/js2/js2/src/compiler.ts:2074:25)\n    at compileProject (/home/runner/work/js2/js2/src/index.ts:1500:25)\n    at async <anonymous> (/home/runner/work/js2/js2/tests/helpers/compile-project-probe.ts:17:16)\n\nNode.js v25.9.0"
+        "firstError": "compile probe failed: /home/runner/work/js2/js2/src/target-profile.ts:43\n  return new Error(\n         ^\n\nError: Compile option allowFs: true needs the JS host mode, which left main with #8057. Compile for target \"standalone\" (the default), \"wasi\" or \"linear\", or use the JS host mode on branch js-host-mode (https://github.com/loopdive/js2/tree/js-host-mode).\n    at jsHostModeRemovedError (/home/runner/work/js2/js2/src/target-profile.ts:43:10)\n    at rejectRemovedOptions (/home/runner/work/js2/js2/src/target-profile.ts:65:30)\n    at buildCodegenOptions (/home/runner/work/js2/js2/src/compiler.ts:852:3)\n    at compileMultiSource (/home/runner/work/js2/js2/src/compiler.ts:2050:25)\n    at compileProjectDirectly (/home/runner/work/js2/js2/src/index.ts:1500:25)\n    at async onChosenPath (/home/runner/work/js2/js2/src/index.ts:1260:53)\n\nNode.js v25.9.0"
       },
       "capabilities": {
         "nodeFs": true
@@ -29402,7 +29692,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 24524.043001,
+            "compileDurationMs": 31889.653525,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -29413,13 +29703,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 25257.555528,
+            "compileDurationMs": 32337.481087,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T03:19:04.889Z",
+      "measuredAt": "2026-12-25T11:26:50.138Z",
       "esEdition": {
         "required": 2025,
         "requiredLabel": "ES2025",

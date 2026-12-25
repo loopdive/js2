@@ -7,6 +7,7 @@ import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contr
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
+import { abstractConstructorRungs } from "./dynamic-abstract-constructors.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
@@ -95,7 +96,6 @@ import {
   isRawJson,
   isError,
   isView,
-  heldNumberParser,
   heldStringFunction,
   mathFixed,
   mathRandom,
@@ -184,7 +184,6 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
-import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { captureStackTrace, errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
@@ -195,10 +194,7 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
-import {
-  HELD_STRING_FUNCTION_NAMES,
-  NUMBER_STRING_FUNCTION_NAMES,
-} from "../../shared/contracts/realm-string-functions.js";
+import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
   GLOBAL_NUMBER_PREDICATES,
@@ -433,22 +429,6 @@ const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
 ];
 
 /**
- * The global functions of a string (#8572: `["%41"].map(decodeURI)`, #9206: `["1"].map(parseFloat)`) and (#9162) isNaN
- * and isFinite, called through a value.
- */
-const globalFunctionRungs = (): BuiltinRung[] => [
-  ...HELD_STRING_FUNCTION_NAMES.map((name) =>
-    identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
-  ),
-  ...NUMBER_STRING_FUNCTION_NAMES.map((name) =>
-    identityRung(GLOBAL_FUNCTION_IDS.get(name)!, heldNumberParser(name), { name, thisless: true }),
-  ),
-  ...GLOBAL_NUMBER_PREDICATES.map((name) =>
-    identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
-  ),
-];
-
-/**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
@@ -553,7 +533,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
-    ...iteratorConstructorRungs(program),
+    ...abstractConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [
@@ -569,7 +549,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    ...(holdsFamily(program, "globalFunction") ? globalFunctionRungs() : []),
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
+    ...(holdsFamily(program, "globalFunction")
+      ? [
+          ...REALM_STRING_FUNCTION_NAMES.map((name) =>
+            identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+          ),
+          ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
+          ),
+        ]
+      : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
       ? [

@@ -34,6 +34,7 @@ import {
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
+import { stepOf } from "./update-step.js";
 import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
 
 /** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
@@ -309,11 +310,8 @@ function integerLiteral(expression: ts.Expression): number | undefined {
  */
 function counterStep(node: ts.Node, name: string): number | undefined {
   const isCounter = (operand: ts.Expression): boolean => isNamed(operand, name);
-  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-    if (!isCounter(node.operand)) return undefined;
-    if (node.operator === ts.SyntaxKind.PlusPlusToken) return 1;
-    return node.operator === ts.SyntaxKind.MinusMinusToken ? -1 : undefined;
-  }
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+    return isCounter(node.operand) ? stepOf(node) : undefined;
   if (!ts.isBinaryExpression(node) || !isCounter(node.left)) return undefined;
   let { operatorToken, right } = node;
   if (operatorToken.kind === ts.SyntaxKind.EqualsToken) {

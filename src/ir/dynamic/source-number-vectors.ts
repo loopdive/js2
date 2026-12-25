@@ -176,7 +176,17 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     findsElement: (read) => (groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read)),
     mayHoldNonFinite: (array) => buffers.mayHoldNonFinite(array),
   });
-  const elements = vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing });
+  const elements = vectorElements({
+    oracle,
+    groupOf,
+    bodyOf,
+    solved,
+    mayBeMissing,
+    isNumber: (value) => isNumber(value),
+    otherWrites,
+    isPristineGlobal,
+    calls,
+  });
   const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
   const isVector = (expression: ts.Expression): boolean => {

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
@@ -68,7 +69,7 @@ export function groupRecordReads(
       const op = ops[i]!;
       if (op.op === "local.get" && ops[i + width + 3]?.op === "call") {
         const group = readGroup(ops, i, op.index, fused, layouts);
-        if (group?.every(({ key }) => literalPropertyKey(mod.globals[key.index], d.hashedString))) {
+        if (group?.every(({ key }) => literalPropertyKey(mod.globals[key.index], d.hashedString)) && !forcesMiss()) {
           const end = i + width * group.length;
           // Even a miss on the last key must run the first getter exactly once, in source order.
           const checks = guardExistingRecord(
@@ -232,7 +233,7 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
       if (key?.op !== "global.get") continue;
       if (!literalPropertyKey(mod.globals[key.index], d.hashedString)) continue;
       const position = prediction.position(key.index);
-      if (position === undefined) continue;
+      if (position === undefined || forcesMiss()) continue;
       const row = sites.get(ops) ?? new Map();
       sites.set(ops, row.set(i, { key: key.index, position }));
       counts.set(key.index, (counts.get(key.index) ?? 0) + 1);

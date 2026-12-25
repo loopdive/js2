@@ -29,7 +29,7 @@ export interface RealmLibrary {
  * identifier the entry declares nowhere but as a Script's `var`, any key as the name of a property it accesses, a member
  * by its literal or as the name of a property it defines, which no other data spells, and a global so where the code
  * holds the global object as a value. A key that is computed at run time (`"Tem" + "poral"`) names nothing: such a
- * program sees a realm without the library.
+ * program sees a realm without the library. (#9312) Nor does a property of an `absent` global object.
  */
 export function namesLibrary(
   checker: ts.TypeChecker,
@@ -37,6 +37,7 @@ export function namesLibrary(
   texts: readonly ts.SourceFile[],
   scriptGoal: boolean,
   { globals, members }: RealmLibrary,
+  absent: ReadonlySet<string>,
 ): boolean {
   // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
   const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
@@ -44,13 +45,13 @@ export function namesLibrary(
   let holdsGlobal: boolean | undefined;
   const namesKey = (node: ts.Node): boolean => {
     if (!(ts.isStringLiteralLike(node) || ts.isIdentifier(node)) || !keys.has(node.text)) return false;
-    if (isPropertyKey(node)) return true;
+    if (isPropertyKey(node)) return !isMemberOf(node, absent);
     // Data that code may use as a key.
     if ((ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeUsedAsKey(node.text)) return true;
     return ts.isIdentifier(node) && globals.includes(node.text) && readsGlobal(checker, entry, node, scriptGoal);
   };
   const mayBeUsedAsKey = (key: string): boolean =>
-    members.includes(key) || (holdsGlobal ??= files.some(holdsGlobalObject));
+    members.includes(key) || (holdsGlobal ??= files.some((file) => holdsGlobalObject(file, mayBeGlobalObject)));
   const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
   return (
     files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
@@ -59,18 +60,21 @@ export function namesLibrary(
 
 const topLevelThis = planTopLevelThis();
 
-/** Whether the code below `node` uses the global object as more than the receiver of a member it spells. */
-function holdsGlobalObject(node: ts.Node): boolean {
-  if (
-    (ts.isIdentifier(node) && node.text === "globalThis") ||
-    topLevelThis(node as ts.Expression) === "script" ||
-    globalFunctionThisBinder(node) !== undefined
-  ) {
+/** `globalThis`, or a Script's `this`. */
+export const isGlobalObject = (node: ts.Node): boolean =>
+  (ts.isIdentifier(node) && node.text === "globalThis") || topLevelThis(node as ts.Expression) === "script";
+
+const mayBeGlobalObject = (node: ts.Node): boolean =>
+  isGlobalObject(node) || globalFunctionThisBinder(node) !== undefined;
+
+/** Whether the code below `node` uses an `isGlobal` object as more than the receiver of a member it spells. */
+export function holdsGlobalObject(node: ts.Node, isGlobal: (node: ts.Node) => boolean): boolean {
+  if (isGlobal(node)) {
     const { parent } = outermostParenthesized(node as ts.Expression);
     const isReceiver = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
     if (!isReceiver || globalObjectEscapesAt(node as ts.Expression, () => true)) return true;
   }
-  return ts.forEachChild(node, holdsGlobalObject) === true;
+  return ts.forEachChild(node, (child) => holdsGlobalObject(child, isGlobal)) === true;
 }
 
 /** `o.k`, `o["k"]`, `{ k } = o`, `{ k: x } = o`: a property of some object is read or written by this name. */
@@ -81,6 +85,10 @@ function isPropertyKey(node: ts.Identifier | ts.StringLiteralLike): boolean {
   if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === name && !ts.isIdentifier(name);
   return takenPropertyName(parent) === name;
 }
+
+/** `window.k` for a `window` of `objects`. */
+const isMemberOf = ({ parent }: ts.Node, objects: ReadonlySet<string>): boolean =>
+  ts.isPropertyAccessExpression(parent) && ts.isIdentifier(parent.expression) && objects.has(parent.expression.text);
 
 /** `{ k: v }`, `{ k() {} }`, `class { k; }`: enumeration hands the name to code as a string. */
 const definesProperty = (node: ts.Identifier): boolean =>
