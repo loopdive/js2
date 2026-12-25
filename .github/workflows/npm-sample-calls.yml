@@ -1,0 +1,96 @@
+name: npm sample calls
+
+# (#9185) The sample calls of the npm corpus (scripts/npm-corpus), compared with Node once a day on main.
+# Red when a call that was right is not right any more, or when a call gives a wrong answer that it did not give:
+# a program notices an error, but not a wrong answer. The run after a red one still compares with the last green one.
+#
+# It gates nothing. The figures of the website stay a reviewed commit (`run.mts --publish`).
+on:
+  schedule:
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+    inputs:
+      accept:
+        description: "Take this run as the new reference, whatever it lost"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read # the artifact of the last green run
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  REFERENCE: .tmp/npm-sample-calls/reference
+  RUN: .tmp/npm-sample-calls/run
+  GREEN: npm-sample-calls-green
+
+concurrency:
+  group: npm-sample-calls
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    if: github.repository == 'loopdive/js2' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fetch the rows of the last green run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$REFERENCE"
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$GREEN&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].id // empty')
+          if [ -z "$artifact" ]; then echo "No green run yet."; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > .tmp/reference.zip
+          unzip -q .tmp/reference.zip -d "$REFERENCE"
+      - name: Did the compiler or the corpus change since?
+        id: change
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          base=$(cat "$REFERENCE/commit" 2>/dev/null || true)
+          if [ "$EVENT" = schedule ] && [ -n "$base" ] && git fetch -q --depth=1 origin "$base" \
+            && git diff --quiet "$base" HEAD -- src scripts/npm-corpus scripts/ir-census package.json pnpm-lock.yaml; then
+            echo "Nothing changed since $base." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "measure=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Setup Node and pnpm (cached)
+        if: steps.change.outputs.measure
+        uses: ./.github/actions/setup-node-pnpm
+      - name: Install the compiler and the packages
+        if: steps.change.outputs.measure
+        run: |
+          pnpm install --frozen-lockfile
+          node scripts/npm-corpus/install.mjs
+      - name: Compare every call with Node
+        id: compare
+        if: steps.change.outputs.measure
+        env:
+          ACCEPT: ${{ inputs.accept }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUN"
+          git rev-parse HEAD > "$RUN/commit"
+          compare=()
+          if [ "$ACCEPT" != true ] && [ -f "$REFERENCE/rows.jsonl" ]; then compare=(--compare "$REFERENCE/rows.jsonl"); fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          npx tsx scripts/npm-corpus/run.mts --out "$RUN/rows.jsonl" --jobs 3 "${compare[@]}" \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Keep the rows, of a green run as the reference of the next one
+        if: always() && steps.change.outputs.measure
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.compare.outcome == 'success' && env.GREEN || 'npm-sample-calls-red' }}
+          path: ${{ env.RUN }}
+          include-hidden-files: true
+          if-no-files-found: ignore
