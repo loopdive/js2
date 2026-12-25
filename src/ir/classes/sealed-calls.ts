@@ -7,11 +7,14 @@
  */
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionIdentity } from "../../shared/contracts/ir-identity.js";
-import type { IrFunctionBuilder } from "../builder.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { IrFunctionBuilder } from "../builder.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
+import type { IrFunction } from "../nodes.js";
+import { abortBody } from "../control-flow/abort-bodies.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { functionAround, spelledKey } from "./general-uses.js";
@@ -93,6 +96,13 @@ export function runBody(
   );
   if (signature.self) args.unshift(intoContent(builder, self!, signature.self));
   return givenBy(builder, signature, callBody(builder, irUnitFuncRef(identity), args, signature));
+}
+
+/** The body of a function that nothing can make. */
+export function unreachedBody({ identity, signature }: SealedBody, allocations: AllocSiteRegistry): IrFunction {
+  const builder = new IrFunctionBuilder(identity, resultTypesOf(signature), false, allocations);
+  inputsOf(signature).forEach(({ type }, index) => builder.addParam(`__input_${index}`, type));
+  return abortBody(builder, undefined);
 }
 
 /** What the call site's lowering supplies. */
