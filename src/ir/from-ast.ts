@@ -670,7 +670,7 @@ import {
   environmentRead,
   leadingEnvironment,
 } from "./functions/this-binding.js";
-import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
+import { derivedSuperCall, implicitResult, takesDerivedFrame } from "./classes/derived-constructors.js";
 import {
   lowerSuperReferenceForm,
   superReference,
@@ -1913,7 +1913,7 @@ export function lowerImplicitConstructorAstToIr(
  */
 function terminateTailFallOut(cx: LowerCtx): void {
   if (cx.returnType === null || cx.returnType.kind === "dynamic") {
-    const values = cx.returnType ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [];
+    const values = cx.returnType ? [implicitResult(cx)] : [];
     cx.builder.terminate({ kind: "return", values });
   } else cx.builder.terminate({ kind: "unreachable" });
 }
@@ -1939,7 +1939,7 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
-      terminateImplicitSourceReturn(cx, [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+      terminateImplicitSourceReturn(cx, [implicitResult(cx)]);
       return;
     }
     if (cx.returnType !== null)
@@ -2477,7 +2477,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   // implicit `return undefined` (the selector checked the same pair).
   if (cx.returnType?.kind === "dynamic" && ts.isExpressionStatement(stmt)) {
     if (!lowerStatementListPrefix([stmt], 0, cx)) {
-      terminateImplicitSourceReturn(cx, [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+      terminateImplicitSourceReturn(cx, [implicitResult(cx)]);
     }
     return;
   }
@@ -2517,7 +2517,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
       const implicitReturn = (): void =>
         cx.builder.terminate({
           kind: "return",
-          values: isDynamicReturn ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [],
+          values: isDynamicReturn ? [implicitResult(cx)] : [],
         });
       if (thenArmTerminates(stmt.thenStatement)) {
         // `if (c) { …; return x; }` as the tail: lower like an if/else whose
