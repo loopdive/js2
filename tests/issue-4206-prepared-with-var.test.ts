@@ -181,9 +181,9 @@ describe("Prepared with literal assignments and abrupt completions", () => {
     expect(await refusal(source, runnerOptions())).toContain('identifier "x" is not in scope in <module-init>');
   });
 
-  it("preserves the declaration guard for direct eval in the Script environment", async () => {
+  it("runs beside a var of a direct eval in the Script environment", async () => {
     const source = "this.x=7;eval('var x=6;');with({x:4}){x=8;}if(x!==6)throw 1;";
-    expect(await refusal(source, runnerOptions())).toContain("global eval declarations");
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
   });
 
   it.each([

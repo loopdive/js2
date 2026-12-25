@@ -188,7 +188,8 @@
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
-        "src/ir/analysis/number-loops.ts"
+        "src/ir/analysis/number-loops.ts",
+        "src/ir/analysis/steady-array-reads.ts"
       ],
       "required": true,
       "entries": [
@@ -4816,6 +4817,14 @@
       "nextBoundary": "New #8930 leaf of src/checker/fixed-width-types.ts (puts edits into a parsed file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
+      "path": "src/checker/written-default-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9034 leaf of src/checker/index.ts (edits a parsed file through source-edits.ts); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/ts5-trace.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7458,6 +7467,14 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/codegen/promise/event-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8917",
+      "nextBoundary": "The event loop of the ordinary pipeline's WASI commands (#8917); goes with that pipeline."
     },
     {
       "path": "src/codegen/exec-census.ts",
@@ -15773,6 +15790,22 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/modules/early-binding-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9042",
+      "nextBoundary": "Frontend analysis of the bindings that code may read before their module has run (#9042); needs the checker, and moves with the export resolution it reads."
+    },
+    {
+      "path": "src/ir/modules/export-resolution.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9042",
+      "nextBoundary": "What an export name resolves to (#9042); names ts.Declaration, and moves with the export resolution that answers it."
+    },
+    {
       "path": "src/ir/modules/heterogeneous-module-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16285,6 +16318,14 @@
       "nextBoundary": "Context-free half of codegen/stdlib-selfhost.ts (#8176): builds and lowers self-hosted library IR; still reaches the TypeScript frontend through frontend/builtins/build-ir.ts (#7809)."
     },
     {
+      "path": "src/ir/modules/inert-default-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8974",
+      "nextBoundary": "Frontend source-shape predicate that finds the default exports nobody can observe (#8974); moves with prepared-import-refusals.ts when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-binding-string.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16603,14 +16644,6 @@
       "destination": "frontend-ts",
       "owner": "8828",
       "nextBoundary": "Module evaluation order over the requests of the program's source files (#8828), pure apart from the TypeScript statement kinds; moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
-    },
-    {
-      "path": "src/ir/modules/early-module-reads.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "8828",
-      "nextBoundary": "Frontend source-shape refusal of reads that may run before their module on an import cycle (#8828); goes when the var and function homes are filled at link time (#8616), else moves with the other source-admission helpers."
     },
     {
       "path": "src/shared/var-declaration-lists.ts",
@@ -23724,6 +23757,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/steady-array-reads.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/slot-ssa.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -25055,6 +25093,14 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library as a source prelude of the ordinary pipeline (#7172); goes with that pipeline."
+    },
+    {
+      "path": "src/timers-prelude.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "Timer callbacks of the ordinary pipeline's WASI commands as a source prelude (#8917); goes with that pipeline."
     },
     {
       "path": "src/source-prelude.ts",
