@@ -19,6 +19,7 @@ import {
   PRIMITIVE_OBJECT_CONSTRUCTORS,
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
+import { functionPrototypeSurvey } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
@@ -659,6 +660,21 @@ function reserveObjectFamilies(
     if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
 }
 
+/** Holds the wrapper prototypes that the program reads through a primitive receiver, without making a wrapper object. */
+function holdReadWrappers(
+  wrappers: Set<PrimitiveObjectConstructor>,
+  realmFamilies: Set<RealmFamily>,
+  runsStringMethods: boolean,
+  readPrimitives: Iterable<PrimitiveObjectConstructor>,
+): void {
+  // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
+  // read its @@iterator), needs String.prototype held, but makes no String object.
+  if (runsStringMethods) holdWrapper(wrappers, realmFamilies, "String");
+  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype, (#9167) and
+  // `toString` / `valueOf` / `constructor` on the prototype of each primitive the receiver may be.
+  for (const wrapper of readPrimitives) holdWrapper(wrappers, realmFamilies, wrapper);
+}
+
 /** Whether `node` reads `Symbol` other than as the proven `Symbol.iterator` key or in `typeof Symbol`, which are folded. */
 const namesSymbolValue = (node: ts.Node, isolatedSymbolBinding: (node: ts.Identifier) => boolean): boolean =>
   ts.isIdentifier(node) &&
@@ -709,6 +725,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
+  const functionPrototypes = functionPrototypeSurvey();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
@@ -843,6 +860,7 @@ export function programObjects(
     if (deletesRootConversion(node) || takesConversion(node) || namesGlobalConversion(node))
       realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
+    functionPrototypes.note(node, objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : undefined);
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
@@ -951,16 +969,12 @@ export function programObjects(
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
   const mayHoldStringObjects = wrappers.has("String");
   holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects);
-  // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
-  // read its @@iterator), needs String.prototype held, but makes no String object.
-  if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
-  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype, (#9167) and
-  // `toString` / `valueOf` / `constructor` on the prototype of each primitive the receiver may be.
-  for (const wrapper of readPrimitives) holdWrapper(wrappers, realmFamilies, wrapper);
+  holdReadWrappers(wrappers, realmFamilies, callsStringMethods || iteratesString, readPrimitives);
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   present ||= functionValues.some(mayOwnPrototype);
   copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
+  if (functionPrototypes.mayLinkFunction()) realmFamilies.add("proxy");
   readsDescriptors ||=
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
   return {

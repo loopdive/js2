@@ -549,6 +549,7 @@ export function legalizeDynamicValues(
     program,
     objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
+    proxies: memberAccess.proxies,
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350

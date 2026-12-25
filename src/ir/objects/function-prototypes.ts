@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9007) Whether a program may make an object whose prototype is a function: it needs the proxy carrier, which links one
+ * (`prototype-chain-links.ts`). The creation of one that this misses aborts by name.
+ */
+import { assignedValue, isAssignmentOperator, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { ts } from "../../ts-api.js";
+import { literalFieldName } from "./literal-field-name.js";
+
+/** The static that `node` names as a member: `create` of `Object.create`. */
+const memberName = (node: ts.Node): string | undefined =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? literalFieldName(node) : undefined;
+
+/** The value of `F.prototype = value`, the prototype of what `new F` makes. */
+function instancePrototype(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isBinaryExpression(node) || !isAssignmentOperator(node.operatorToken.kind)) return undefined;
+  return memberName(skipOuterExpressions(node.left)) === "prototype" ? assignedValue(node) : undefined;
+}
+
+/** A function, or a call or `new` of `Function`, `Function.prototype`, or the prototype of another value. */
+function spellsFunction(value: ts.Expression): boolean {
+  if (ts.isFunctionExpression(value) || ts.isArrowFunction(value) || ts.isClassExpression(value)) return true;
+  const isFunction = (object: ts.Expression) => ts.isIdentifier(object) && object.text === "Function";
+  if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
+    const callee = skipOuterExpressions(value.expression);
+    return isFunction(callee) || memberName(callee) === "getPrototypeOf";
+  }
+  return memberName(value) === "prototype" && isFunction((value as ts.PropertyAccessExpression).expression);
+}
+
+/** Reads the nodes of a program one by one, then answers. `created` is the first argument of an `Object.create` call. */
+export function functionPrototypeSurvey() {
+  const functionNames = new Set<string>();
+  const givenNames = new Set<string>();
+  let [givesFunction, readsPrototypes, createIsValue] = [false, false, false];
+  return {
+    note(node: ts.Node, created: ts.Expression | undefined): void {
+      const given = created ?? instancePrototype(node);
+      if (given) {
+        const value = skipOuterExpressions(given);
+        givesFunction ||= spellsFunction(value);
+        if (ts.isIdentifier(value)) givenNames.add(value.text);
+      }
+      const isFunction =
+        ts.isFunctionDeclaration(node) ||
+        ts.isClassDeclaration(node) ||
+        (ts.isVariableDeclaration(node) &&
+          !!node.initializer &&
+          spellsFunction(skipOuterExpressions(node.initializer)));
+      if (isFunction && node.name && ts.isIdentifier(node.name)) functionNames.add(node.name.text);
+      const member = memberName(node);
+      readsPrototypes ||= member === "getPrototypeOf";
+      createIsValue ||= member === "create" && !(ts.isCallExpression(node.parent) && node.parent.expression === node);
+    },
+    /** Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. */
+    mayLinkFunction: (): boolean =>
+      givesFunction || (createIsValue && readsPrototypes) || [...givenNames].some((name) => functionNames.has(name)),
+  };
+}

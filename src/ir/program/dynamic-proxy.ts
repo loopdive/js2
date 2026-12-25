@@ -115,13 +115,13 @@ export interface InternalMethod {
   /** The internal method of the target (no proxy). */
   readonly forward: (target: IrValueId) => Arm;
   /**
-   * (#8596) Where the method looks at the prototype: its steps on an object whose prototype is a proxy
+   * (#8596) Where the method looks at the prototype: its steps on an object whose prototype is a proxy or a function
    * (`proxy-realm-bodies.ts`), by the object that holds its own properties and its prototype.
    */
   readonly linked?: (own: IrValueId, prototype: IrValueId) => Arm;
 }
 
-/** `linked` of the prototype of `proxy` where it is an object with a proxy as its prototype, else `unlinked`. */
+/** `linked` of the prototype of `proxy` where it is an object with a link (`prototype-chain-links.ts`), else `unlinked`. */
 export function byLink(
   b: ObjectStaticBuilders,
   proxy: IrValueId,
@@ -131,7 +131,7 @@ export function byLink(
 ): Arm {
   return (r) => {
     const [link, none] = [b.fresh(), b.fresh()];
-    b.kinds.learn(link, ["proxy"]);
+    b.kinds.learn(link, ["proxy", "function"]);
     return [
       realmCall("js.object.proxy-link", [proxy], link),
       { kind: "unary", op: "ref.is_null", rand: link, result: none, resultType: BOOLEAN },
@@ -183,7 +183,7 @@ export function unlessRevoked(
  * §10.5.1-10.5.11 steps 1-7 over a chain of proxies: from `proxy`, a proxy whose handler's trap `name`
  * (GetMethod(handler, trap)) is `undefined` or `null` forwards to its target (steps 6-7: the target's own internal
  * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, at a
- * target that is no proxy, or (`linked`) at an object whose prototype is a proxy: `reached`.
+ * target that is no proxy, or (`linked`) at an object with a link: `reached`.
  */
 function forwardingWalk(
   b: ObjectStaticBuilders,
