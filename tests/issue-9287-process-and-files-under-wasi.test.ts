@@ -161,7 +161,7 @@ describe("#9287 what a command does not have", () => {
   it.each([
     ["a member of process", "process.kill(1);", "'process.kill'"],
     ["a function of node:fs", `import { statSync } from "node:fs"; statSync("x");`, "'statSync' of 'node:fs'"],
-    ["another module", `import { join } from "node:path"; join("a");`, `the module "node:path"`],
+    ["another module", `import { cpus } from "node:os"; cpus();`, `the module "node:os"`],
   ])("refuses the program and names it: %s", async (_name, source, lack) => {
     expect(await lacks(source, "wasi")).toEqual([lack]);
   });
