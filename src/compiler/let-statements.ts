@@ -19,7 +19,7 @@ interface Gap {
 
 /**
  * `source`, a Script, with a `;` after each such `let` in place of the space or the comment there: every offset stays.
- * The `;` may stand where a line ends, so the caller takes the lines from `source` ({@link keepSourceLines}).
+ * The `;` may stand where a line ends, so the caller takes the lines from `source` (`keepSourcePlaces`).
  */
 export const maskLetStatements = (source: string): string => endLetStatements(source).masked;
 
@@ -29,14 +29,6 @@ export function insertLetSemicolons(source: string): { source: string; positionM
   const pieces = [0, ...ends].map((from, index) => source.slice(from, ends[index]));
   const edits = ends.map((end) => ({ origStart: end, origEnd: end, newLength: 1 }));
   return { source: pieces.join(";"), positionMap: ends.length ? new PositionMap(edits) : PositionMap.identity() };
-}
-
-/** Give `file`, parsed from a mask of `source` that keeps its offsets, the lines of `source`. */
-export function keepSourceLines(file: ts.SourceFile, source: string): void {
-  // `getLineStarts` caches its answer in this property, which TypeScript's own type leaves out.
-  (file as { lineMap?: readonly number[] }).lineMap = ts
-    .createSourceFile(file.fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
-    .getLineStarts();
 }
 
 /** One `let` for each parse: what TypeScript answers after the first is its recovery. */

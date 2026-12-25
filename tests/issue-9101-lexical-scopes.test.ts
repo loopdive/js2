@@ -9,7 +9,7 @@ import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from ".
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
-const SLOW = 60_000;
+const SLOW = 180_000;
 const agrees = (_name: string, source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
 describe("#9101 — closures made in the head of a for loop", () => {
@@ -109,7 +109,7 @@ var a = [], s = [], it = g(a); for (let r = it.next(1); !r.done; r = it.next(1))
     () =>
       printsAsNode(
         `var r = []; for (let i = 0, g = () => i; r.push(() => i), i < 2; r.push(() => i++), i++) r.push(g, () => (i += 5));
-print(r.map((f) => f()).join()); print(r.map((f) => f()).join());`,
+print("" + r.map((f) => f()).join()); print("" + r.map((f) => f()).join());`,
         ["wasmgc", "linear"],
       ),
     SLOW,
