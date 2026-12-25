@@ -1377,6 +1377,10 @@ export function requireCompletedNativeRuntimeSlots(
         getters: new Map(
           k.kernel.entries.map(({ getter, singleton }) => [tx.physicalIndex(getter), tx.physicalIndex(singleton)]),
         ),
+        ...(sourceTypes?.closures &&
+          initFunctions.length > 0 && {
+            functionObjects: { closureRoot: sourceTypes.closures.root.typeIndex, initializers: initFunctions },
+          }),
       },
     }),
     ...(pack &&

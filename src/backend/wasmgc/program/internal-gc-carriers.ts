@@ -21,6 +21,7 @@ import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
+import { postponeFunctionObjects } from "./pending-function-objects.js";
 import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
 type ClosedProjection = JavaScriptReadModule & {
@@ -75,7 +76,9 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
       ),
     ),
   );
-  return replaceTailFrames(projected);
+  return replaceTailFrames(
+    realm?.functionObjects ? postponeFunctionObjects(projected, realm.functionObjects) : projected,
+  );
 }
 
 const ANY: ValType = { kind: "anyref" };
