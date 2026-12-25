@@ -4,7 +4,7 @@ title: "A second realm on standalone: `$262.createRealm` starts a second copy of
 status: in-progress
 assignee: ttraenkler/claude-8781-second-realm
 created: 2026-12-23
-updated: 2026-12-24
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -423,3 +423,30 @@ own (a fresh `vm` context as the other realm).
 | 805 proving programs (`prepared-byte-identity.mts`, no prelude) | | same bytes (empty diff) |
 | the third review's 67 probe files (on 2840277e60) | | 38 agree, 29 stop by name after agreeing answers, 0 wrong (`qq/q6` is an async line node's oracle does not drain) |
 | `tests/issue-8781-second-realm.test.ts` | | 11/11 (also on 97f69f890c, before the merges) |
+
+## Merged with main after PR 8393, and Session E's array iteration (2026-12-25)
+
+Merged main 1684a0b177 (13 conflicts) and ea2e96f2b3 (1). What changed beyond keeping both sides:
+
+- The realm entry is a row of #8987's table of private entries (`functions/private-entries.ts`); `lowerCreateRealmCall`
+  refuses by name a call outside a Script's `$262.createRealm`.
+- Main moved `functionChainAnswer` to `program/prototype-chain.ts`; the walk over a function's links
+  (`functionChainWalk`, `__function_chain`) moved with it.
+- #9011 answers a realm's own global object's names from its key table, so another realm's version of
+  `js.object.own-names` walked a copy's global object as an ordinary object (`Object.getOwnPropertyNames(other).length`
+  4, node 63, no stop). Each realm's version now refuses every other realm's global object for a list of names
+  (`readsGlobalKeyTable`, `nativePartialReceiverRefusals`): it stops at `unmodelled:%GlobalObject%:realm-1`.
+- Session E's patch (#8775, 2026-12-24 17:04Z): where the program makes realms, the survey holds %Array.prototype.values%
+  and `next` and counts @@iterator as read, so another realm's AggregateError, Map, Set and Array.from iterate this
+  realm's arrays. Reviewed with 17 node probes (vm context as the other realm): 17 agree; `new other.Set("ab")` stops by
+  name in `__iterator_open:realm-1`. New test "iterates this realm's arrays in another realm's built-ins".
+
+Measured 2026-12-25, base main ea2e96f2b3 (a fresh worktree), branch 5f2729071f, `prepared-census.mts --harness real
+--jobs 1`:
+
+| What | Main | Branch |
+|---|---|---|
+| 188 createRealm files | 0 pass | **81 pass**, 0 lost (`Error/isError/errors-other-realm.js` among them) |
+| ES5 sample files naming `$262` or `global` (230 of `s5.txt`) | 187 | 187 (0 lost, 0 won) |
+| 805 proving programs (`prepared-byte-identity.mts`, without the prelude) | | same bytes (empty diff) |
+
