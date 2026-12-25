@@ -86,6 +86,8 @@ import {
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
+import type { SourceFunction } from "../ir/text/slow-spots.js";
+import { reportedFunctions } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
@@ -177,7 +179,10 @@ export type IrProgramPresentationStartup =
  * What a presented program still says about its source. (#9290) It has no bodies: the analyses of the acceptance live
  * as long as they do, and the stages behind the presentation read only the module.
  */
-export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi">;
+export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
+  /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
+  readonly sourceFunctions?: readonly SourceFunction[];
+};
 export type IrProgramPresentationResult =
   | {
       readonly kind: "prepared-presentation";
@@ -1005,7 +1010,9 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
-  const result = capture.backend.sourceMap ? loweringTrace.record(run) : run();
+  const isReported = capture.context.options.performanceReport === true;
+  const isTraced = capture.backend.sourceMap || isReported;
+  const result = isTraced ? loweringTrace.record(run) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1136,7 +1143,13 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const { inventory, units, derivedUnits, abi } = program;
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
-    program: Object.freeze({ inventory, units, derivedUnits, abi }),
+    program: Object.freeze({
+      inventory,
+      units,
+      derivedUnits,
+      abi,
+      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+    }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),
     startup,

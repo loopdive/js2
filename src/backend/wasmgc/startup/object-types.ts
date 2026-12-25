@@ -16,6 +16,8 @@ export interface ObjectType {
   readonly kind: "struct" | "array";
   /** An array has one slot here for all its elements. */
   readonly slots: readonly Slot[];
+  /** Whether its slots begin as null again, whatever the start put there. */
+  readonly isCache: boolean;
   /** How many types it extends. */
   readonly depth: number;
 }
@@ -31,9 +33,9 @@ export function objectTypes(types: readonly TypeDef[]): ObjectTypes {
   const found = new Map<number, ObjectType>();
   flat.forEach((definition, index) => {
     const type = definition.kind === "sub" ? definition.type : definition;
-    if (type.kind === "struct") found.set(index, { kind: "struct", slots: type.fields, depth: depth(index) });
-    if (type.kind === "array")
-      found.set(index, { kind: "array", slots: [{ type: type.element, mutable: type.mutable }], depth: depth(index) });
+    if (type.kind !== "struct" && type.kind !== "array") return;
+    const slots = type.kind === "struct" ? type.fields : [{ type: type.element, mutable: type.mutable }];
+    found.set(index, { kind: type.kind, slots, isCache: type.role === "cache", depth: depth(index) });
   });
   return found;
 }

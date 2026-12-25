@@ -128,7 +128,7 @@ function makePlan(): IrAsyncPlan {
         terminator: { kind: "reject", reason: rejection },
       },
     ],
-    handlers: [{ id: handler, kind: "catch", entry: caught, parent: null }],
+    handlers: [{ id: handler, kind: "catch", entry: caught, parent: null, live: [] }],
     runtimeIntents: [
       "promise.capability.create",
       "promise.resolve",
