@@ -64,7 +64,7 @@ Measured on 2026-12-25, main 89807192de against this change, with Node 24 for th
 | sync generator with 3,000,000 yields | 76,413 | 75,202 | 549-557 ms | 545-558 ms |
 
 - All print what Node prints.
-- `scripts/prepared-byte-identity.mts`: all 805 programs are byte-identical to main. None of them suspends.
+- `scripts/prepared-byte-identity.mts`: all 805 programs are byte-identical to main.
 - test262 on the IR path, 686 files drawn from the async, generator, `for await` and `Array.fromAsync` directories: 664
   pass. The other 22 fail on main e1e2de997b too, with the same status. The run was made before the fix of the review
   finding below.
