@@ -8,6 +8,7 @@ const BODIES = {
   declaredAgain: `var a = i; const read = () => a; var a = i + 1; return read();`,
   declaredAgainWithoutValue: `var a = i; const read = () => a; var a; return read();`,
   parameterDeclaredAgain: `const read = () => i; var i = 7; return read();`,
+  sameNameInAnArrowOfAnArrow: `const cap = (x) => () => { function g() { var x = 5; return x; } return x + g(); }; return cap(i)();`,
   writtenByASibling: `let a = i; const read = () => a; const write = () => { a++; }; write(); return read();`,
   writtenOnlyInside: `let a = i; const next = () => ++a; next(); return next();`,
   sameNameInASibling: `let a = i; const read = () => a; const other = () => { let a = 5; a++; return a; }; return other() + read();`,

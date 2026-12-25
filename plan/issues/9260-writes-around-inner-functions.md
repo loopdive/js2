@@ -33,8 +33,8 @@ A second repetition, in the same profile's predecessor 3.8 s of 20 s: each lower
 - `src/ir/bindings/const-binding-writes.ts` holds a table per scope of who writes which name. It keeps the writing
   identifiers now, not only their names, and every declaration. `writtenOutside` asks it for one name.
 - `src/ir/functions/closure-captures.ts`: `outerWrites` asks per captured name. Its own walk goes.
-- `src/frontend/builtins/prepare-number-conversion.ts`: a call in the set of admitted calls has been proven; the proof
-  is not repeated for each question.
+- `src/frontend/builtins/prepare-number-conversion.ts`: only an admitted call asks whether the library is still
+  current. Whether the call was admitted is asked first.
 
 Acceptance: the same bytes for every program; no walk of an outer body per inner function. Code quality: one table of
 writes, no second walk that collects the same.
@@ -44,3 +44,5 @@ writes, no second walk that collects the same.
 - A function with 800 functions inside that share two written variables: 10.2 s instead of 16.6 s, same bytes.
 - 805 of 805 programs of `scripts/prepared-byte-identity.mts` are the same as on main.
 - `tests/issue-9260-writes-around-inner-functions.test.ts`: nine functions same as Node. The 20 tests of #8489 pass.
+- One program more compiles: `(x) => () => { function g() { var x = 5; return x; } return x + g(); }`. The old walk took
+  the closure for the code around it, where it is all that the outer arrow does, and refused it.

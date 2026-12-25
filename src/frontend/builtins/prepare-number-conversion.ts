@@ -28,7 +28,7 @@ function ambientConversionCalls(
 ): (call: ts.CallExpression) => boolean {
   const calls = new WeakSet<ts.CallExpression>();
   const ambient = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
-  const canonical =
+  const canonical = (): boolean =>
     !!ambient?.declarations?.length &&
     ambient.declarations.every((node) => isCurrentCompilerLibrarySourceFile(node.getSourceFile()));
   const shape = (call: ts.CallExpression): boolean =>
@@ -39,7 +39,7 @@ function ambientConversionCalls(
     !call.typeArguments?.length &&
     !call.arguments.some(ts.isSpreadElement);
   const roots: readonly ts.Node[] = "kind" in declaration ? [declaration] : declaration;
-  let invalidated = roots.some((root) => !sourceFiles.includes(root.getSourceFile())) || !canonical;
+  let invalidated = roots.some((root) => !sourceFiles.includes(root.getSourceFile())) || !canonical();
   const pristine = binding === "unaliased" ? () => true : binding;
   const inspect = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) {
@@ -77,7 +77,8 @@ function ambientConversionCalls(
     ts.forEachChild(node, collect);
   };
   if (!invalidated) roots.forEach(collect);
-  return (call) => calls.has(call) && pristine(call.expression as ts.Identifier);
+  // An admitted call stays one while the library's files are current: preloading may replace them.
+  return (call) => calls.has(call) && canonical() && pristine(call.expression as ts.Identifier);
 }
 
 /** Source binding evidence only; native Number semantics require their own provider. */
