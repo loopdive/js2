@@ -182,8 +182,8 @@ describe("#4065 constructs outside the SIMPLE runtime grammar", () => {
     await expectMatchesNode(pattern, "", subject);
   });
 
-  it("still refuses what the full compiler cannot model (non-ASCII `i` folding)", async () => {
+  it("still refuses what the full compiler cannot model (a backreference that folds code points)", async () => {
     // A refusal is recoverable; a wrong match is not.
-    expect(await runDynamic("\u00e9", "i", "\u00c9")).toBe("REFUSED");
+    expect(await runDynamic("(\u00e9)\\1", "iu", "\u00c9\u00e9")).toBe("REFUSED");
   });
 });

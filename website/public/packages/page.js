@@ -1,11 +1,8 @@
 // The packages of index.json (scripts/package-modules/build.mts): to run here, and to download. What runs here is the
 // file that a visitor downloads.
 
-const element = (tag, properties = {}, ...children) => {
-  const node = Object.assign(document.createElement(tag), properties);
-  node.append(...children);
-  return node;
-};
+import { element } from "./element.js";
+import { performanceSection } from "./performance.js";
 
 const kilobytes = (bytes) => `${Math.round(bytes / 1000).toLocaleString("en-US")} kB`;
 const asText = (value) => (typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "undefined"));
@@ -89,6 +86,15 @@ EOF
 node try.mjs`;
 }
 
+function speed(pkg) {
+  const section = element("div", { textContent: "Loading the report …" });
+  performanceSection(pkg).then(
+    (content) => section.replaceChildren(content),
+    (error) => section.replaceChildren(String(error)),
+  );
+  return section;
+}
+
 function details(pkg) {
   const npm = element("a", {
     href: `https://www.npmjs.com/package/${pkg.name}/v/${pkg.version}`,
@@ -100,6 +106,8 @@ function details(pkg) {
     element("p", { className: "facts" }, npm, ` · ${pkg.about} · ${size} · ${pkg.license} · compiled ${pkg.built}`),
     element("h3", { textContent: "Run it here" }),
     ...functionTabs(pkg),
+    element("h3", { textContent: "Where its time goes" }),
+    speed(pkg),
     element("h3", { textContent: "Download it" }),
     element("div", { className: "actions" }, download(`${pkg.name}.wasm`), download(`${pkg.name}.mjs`)),
     element("h3", { textContent: "Use it in Node" }),

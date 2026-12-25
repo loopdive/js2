@@ -27,7 +27,7 @@ import { MATH_EXP, MATH_LOG } from "./exp-log.js";
 import { HYPERBOLIC_FUNCTIONS } from "./hyperbolic.js";
 import { INVERSE_TRIG_FUNCTIONS } from "./inverse-trig.js";
 import { MATH_POW, POW_STEPS } from "./pow.js";
-import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
+import { MATH_F16ROUND, MATH_ROUND, MATH_SIGN } from "./rounding.js";
 import { TRIG_FUNCTIONS } from "./trig.js";
 import {
   F64_FROM_WORDS,
@@ -87,6 +87,7 @@ export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   MATH_LOG2,
   MATH_LOG10,
   MATH_CBRT,
+  MATH_F16ROUND,
   MATH_ROUND,
   MATH_SIGN,
   MATH_EXPM1,

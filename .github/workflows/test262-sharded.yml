@@ -125,6 +125,10 @@ on:
         type: choice
         options: [ir]
         default: ir
+      queue_check:
+        description: "(#9498) With compiler_path_measurement: measure what a merge-queue run does, against main, and report it to the PR. Started by the label queue-check, see scripts/queue-check.mjs."
+        type: boolean
+        default: false
       measurement_target:
         description: "(#9211) What compiler_path_measurement compiles for: standalone (WasmGC) or linear (linear memory, 20 shards at a time)."
         type: choice
@@ -318,7 +322,7 @@ jobs:
     # same-named stub check can mask a failing real test262 run.
     if: |
       github.event_name == 'pull_request' ||
-      github.event_name == 'merge_group' ||
+      github.event_name == 'merge_group' || inputs.queue_check ||
       (github.event_name == 'push' && github.actor != 'github-actions[bot]')
     timeout-minutes: 10
     steps:
@@ -344,7 +348,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Check queue compiler boundaries and import cycles before fan-out
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || inputs.queue_check
         run: |
           # The PR gate can have tested an older base. Check the actual merge.
           if ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
@@ -1318,6 +1322,7 @@ jobs:
     #     `test262-ir-standalone-edition-measurement`. A queue run measures the
     #     exact tree that lands, so the push after it reuses that artifact and
     #     runs nothing.
+    #   workflow_dispatch with queue_check (#9498) → what merge_group measures.
     #   schedule (daily) / workflow_dispatch → the full corpus, 240 shards
     #     (1,414 runner-minutes on 2026-12-24); a dispatch can measure linear
     #     memory instead (#9211); uploaded as
@@ -1400,6 +1405,7 @@ jobs:
           FULL_RUN: ${{ inputs.full_run }}
           COMPILER_PATH: ${{ inputs.compiler_path }}
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
+          QUEUE_CHECK: ${{ inputs.queue_check }}
           RUN_SHARDS: ${{ steps.batch.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           QUEUE_RUN: ${{ steps.probe.outputs.run }}
           # What the queue measures; a full run with other inputs reuses none of it.
@@ -1424,9 +1430,13 @@ jobs:
             throw new Error('Only IR standalone and linear are supported; JS Host results are historical');
           const linear = target === 'linear';
           if (linear && fullRun) throw new Error('full_run measures what the daily run does, which is standalone');
+          // A queue check (#9498) measures a branch that is a PR merged into main, as the queue would.
+          const checked = manual && process.env.QUEUE_CHECK === 'true';
+          if (process.env.QUEUE_CHECK === 'true' && (!checked || linear || fullRun))
+            throw new Error('queue_check needs compiler_path_measurement and measures standalone only');
           const run = scheduled || queued || merged || manual;
           const current = JSON.parse(process.env.CURRENT_EDITION);
-          const perMerge = queued || merged;
+          const perMerge = queued || merged || checked;
           if (perMerge && !(typeof current.edition === 'string' && Number.isInteger(current.chunks) && current.chunks > 0))
             throw new Error('scripts/test262-current-edition.json needs an edition and a positive chunk count');
           const scope = perMerge ? 'edition' : 'full';
@@ -1476,7 +1486,7 @@ jobs:
     name: compile the Temporal library once
     if: |
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && inputs.measurement_target != 'linear' &&
+      (github.event_name == 'workflow_dispatch' && inputs.measurement_target != 'linear' && !inputs.queue_check &&
        (inputs.compiler_path_measurement || inputs.full_run))
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -1916,6 +1926,30 @@ jobs:
         run: |
           echo "::error::the edition report crashed (exit $REPORT_EXIT) — infrastructure, not a regression; see its step log"
           exit 1
+
+  report-queue-check:
+    name: report the queue check (#9498)
+    needs: [gate, merge-ir-measurement]
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.queue_check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # is the other workflow still running?
+      contents: write # delete the branch once both workflows have reported
+      statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/queue-check.mjs
+            scripts/lib/open-pr-issue-files.mjs
+          sparse-checkout-cone-mode: false
+      - name: Set the status of the PR's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/queue-check.mjs report test262-sharded.yml
 
   test262-shard:
     # The legacy standalone matrix (test262-legacy-shards.yml). It gates no PR:

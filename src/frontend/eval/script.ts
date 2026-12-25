@@ -90,7 +90,11 @@ export function htmlCommentsAsLineComments(text: string, startsLine: boolean): s
  * SyntaxError: a parse failure or an early error of the shared check.
  */
 export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boolean {
-  return hasParseDiagnostics(sourceFile) || staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined;
+  return (
+    hasParseDiagnostics(sourceFile) ||
+    hasUnfinishedVarList(sourceFile) ||
+    staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined
+  );
 }
 
 /**
@@ -162,6 +166,8 @@ const SYNTAX_ERROR_CODES = {
   strict: new Set([...SLOPPY_SYNTAX_ERROR_CODES, 1121]),
 };
 
+/** (#9279) A `#!` after the start of the file, where no token starts with it: the text is invalid whatever follows. */
+const MISPLACED_HASHBANG = 18026;
 const INVALID_CHARACTER = 1127;
 const IDENTIFIER_EXPECTED = 1003;
 const TOKEN_EXPECTED = 1005;
@@ -227,9 +233,17 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
   if (diagnostics.length > 0)
-    return diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict));
-  return staticEarlyError(sourceFile, goal) !== undefined;
+    return (
+      diagnostics[0]!.code === MISPLACED_HASHBANG ||
+      diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict))
+    );
+  return hasUnfinishedVarList(sourceFile) || staticEarlyError(sourceFile, goal) !== undefined;
 }
+
+/** `var` or `var a,`: TypeScript recovers a missing declarator without a parse diagnostic. */
+const hasUnfinishedVarList = (node: ts.Node): boolean =>
+  (ts.isVariableDeclarationList(node) && (node.declarations.length === 0 || !!node.declarations.hasTrailingComma)) ||
+  ts.forEachChild(node, hasUnfinishedVarList) === true;
 
 /**
  * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text naming

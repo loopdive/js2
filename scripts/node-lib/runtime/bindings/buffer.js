@@ -37,10 +37,14 @@ function slice(view, start, end) {
   return bytes.subarray(from, to);
 }
 
+/** The character of each byte. To look one up costs a fraction of `String.fromCharCode`. */
+const CHARACTERS = Array.from({ length: 256 }, (_, byte) => String.fromCharCode(byte));
+
 /** Bytes to string. */
 function charactersOf(bytes, mask) {
+  const { length } = bytes;
   let text = "";
-  for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i] & mask);
+  for (let i = 0; i < length; i++) text += CHARACTERS[bytes[i] & mask];
   return text;
 }
 
@@ -89,11 +93,15 @@ function utf8At(bytes, i) {
 }
 
 function utf8Of(bytes) {
+  const end = bytes.length;
   let text = "";
-  for (let i = 0; i < bytes.length; ) {
-    const { point, length } = utf8At(bytes, i);
-    text += String.fromCodePoint(point);
-    i += length;
+  for (let i = 0; i < end; ) {
+    if (bytes[i] < 0x80) text += CHARACTERS[bytes[i++]];
+    else {
+      const { point, length } = utf8At(bytes, i);
+      text += String.fromCodePoint(point);
+      i += length;
+    }
   }
   return text;
 }
@@ -167,7 +175,7 @@ function write(view, text, offset, length, encoded, size) {
   let count = Math.min(room, source.length);
   if (size === undefined) while (count < source.length && count > 0 && (source[count] & 0xc0) === 0x80) count--;
   else count -= count % size;
-  for (let i = 0; i < count; i++) bytes[from + i] = source[i];
+  bytes.set(count === source.length ? source : source.slice(0, count), from);
   return count;
 }
 

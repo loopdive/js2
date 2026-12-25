@@ -124,7 +124,7 @@ export class ObjectLowering {
       case "record.new": {
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
         const primitive = this.#types.primitive(instr.type);
-        const code = primitive ? PRIMITIVES[primitive].box() : [call(heap.record(instr.type))];
+        const code = primitive ? PRIMITIVES[primitive].box() : heap.record(instr.type);
         this.#produce(stack, code, reference(instr.type));
         break;
       }
