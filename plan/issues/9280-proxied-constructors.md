@@ -44,8 +44,11 @@ Code quality: one [[Construct]] over a list for both callers, and the abort of t
 
 - `Proxy/construct/trap-is-missing-target-is-proxy.js` and `Error/prototype/stack/getter-foreign-new-target.js` newly
   pass. Of 222 related files, run before and after, none is lost.
-- The 805 programs of `scripts/prepared-byte-identity.mts` are byte-identical. A program with a proxy that is constructed grows
-  by about 50 bytes, and by the constructions of the built-ins it reads as values (8 % with Map, Set and TypeError).
+- The 805 programs of `scripts/prepared-byte-identity.mts` are byte-identical. Where a proxy or a `Reflect.construct` may
+  have a built-in target, its program holds the constructions of every built-in it reads as a value: 8 % more bytes for
+  Map, Set and TypeError. A target written as a function, a class or a literal is none, so `new Proxy({}, …)` and the
+  usual IsConstructor test, `Reflect.construct(function () {}, [], f)`, cost under 50 bytes.
 
-Open: a class whose heritage is a proxy of a built-in, `RegExp` with another newTarget, and a bound function that ends
-at a proxy stop by name as before.
+Open, all stopping by name as before: a class whose heritage is a proxy of a built-in; `RegExp`, `Function` and `Proxy`
+behind a proxy or with another newTarget; a built-in that the program reaches only through a `constructor` property;
+`Reflect.construct` itself called through a variable; a bound function that ends at a proxy.

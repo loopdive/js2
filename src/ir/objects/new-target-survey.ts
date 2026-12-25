@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The realm constructors that a program runs with a newTarget of its own (`dynamic-builtin-construction.ts`). */
 import { classHeritage } from "../../shared/class-syntax.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import {
   type NamedConstructor,
@@ -26,7 +27,7 @@ export const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
 
 /**
  * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
- * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
+ * {@link newTargetCallee}: `Map`, `primordials.Map`.
  */
 function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
   const callee = newTargetCallee(node);
@@ -34,7 +35,28 @@ function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
   const name = access ? memberKeyOf(callee) : callee;
   const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
   if (builtin === undefined || !isNamedConstructor(builtin)) return undefined;
-  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
+  return ts.isCallExpression(node) && !isServedTarget(builtin) ? undefined : builtin;
+}
+
+/** `Reflect.construct(RegExp, …)` and a proxy's of it are not served (`constructBuiltin`). */
+const isServedTarget = ({ family }: RealmConstructor): boolean => family !== "regexp";
+
+/** Whether `value` may be a built-in: it is no function, class or object that it creates itself. */
+function mayBeBuiltin(value: ts.Expression): boolean {
+  const created = skipOuterExpressions(value);
+  return !(
+    ts.isFunctionLike(created) ||
+    ts.isClassLike(created) ||
+    ts.isObjectLiteralExpression(created) ||
+    ts.isArrayLiteralExpression(created)
+  );
+}
+
+/** (#9280) Whether `proxy`, a read of the global `Proxy`, may make a proxy of a built-in. */
+function mayProxyBuiltin(proxy: ts.Node): boolean {
+  const site = proxy.parent;
+  const target = ts.isNewExpression(site) && site.expression === proxy ? site.arguments?.[0] : undefined;
+  return target === undefined || mayBeBuiltin(target);
 }
 
 /** (#9040) Whether `node` is a class whose heritage is a parameter of a function around it: `(Base) => class extends Base {}`. */
@@ -51,27 +73,29 @@ function extendsParameter(node: ts.Node): boolean {
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
  * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. Each built-in that the
  * program reads as a value may be (#9040) a parameter that a class extends, and (#9280) the target of a proxy or of a
- * `Reflect.construct` under another name. A class heritage under another name still is the run-time abort.
+ * `Reflect.construct` under another name. Any other is the run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<NamedConstructor>();
   const read = new Set(byName);
   const values = new Set(byName.filter(isNamedConstructor));
-  let [anyHeritage, anyTarget] = [false, false];
+  let anyHeritage = false;
+  let anyTarget = false;
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
     note(node: ts.Node, global: RealmConstructor | undefined, asValue: boolean) {
       const target = newTargetConstructor(node);
       if (target !== undefined) targets.add(target);
       anyHeritage ||= extendsParameter(node);
-      anyTarget ||= global?.family === "proxy" || (target === undefined && reflectConstructTarget(node) !== undefined);
+      const reflected = target === undefined ? reflectConstructTarget(node) : undefined;
+      anyTarget ||= (reflected && mayBeBuiltin(reflected)) || (global?.family === "proxy" && mayProxyBuiltin(node));
       if (global === undefined) return;
       read.add(global);
       if (asValue && isNamedConstructor(global)) values.add(global);
     },
     held(): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));
-      const held = [...values].filter(({ family }) => anyHeritage || (anyTarget && family !== "regexp"));
+      const held = [...values].filter((ctor) => anyHeritage || (anyTarget && isServedTarget(ctor)));
       const newTargetConstructors = new Set([...named, ...held]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },
