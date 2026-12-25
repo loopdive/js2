@@ -21,8 +21,10 @@ import {
   type IrInstrCall,
   type IrInstrGlobalGet,
   type IrInstrIf,
+  type IrInstrSelect,
   type IrValueId,
 } from "../core/nodes.js";
+import { asVal } from "../core/types.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
 import {
   int32Range,
@@ -36,6 +38,7 @@ import {
 import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { numberChoiceOf } from "./number-choices.js";
 import { quotientOf, roundedQuotientOf, signedRemainderOf, type RoundedQuotient } from "./integer-divisions.js";
 import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import type { SlotTest } from "./slot-tests.js";
@@ -250,12 +253,25 @@ export class IntegerRanges {
         if (this.found(def.cond) === undefined) return undefined;
         return unionOfFound(this.answersOf(def).map((answer) => this.found(answer)));
       case "select":
-        return unionOfFound([this.found(def.whenTrue), this.found(def.whenFalse)]);
+        return this.rangeOfSelect(def);
       case "slot.read":
         return this.rangeOfRead(def.result!);
       default:
         return null;
     }
+  }
+
+  /** A choice that a magnitude or an extreme became has the range of that one. An i32 one past int32 wraps. */
+  private rangeOfSelect(select: IrInstrSelect): Found | undefined {
+    const [whenTrue, whenFalse] = [this.found(select.whenTrue), this.found(select.whenFalse)];
+    const either = unionOfFound([whenTrue, whenFalse]);
+    const choice = numberChoiceOf(select, this.defs);
+    if (!choice || whenTrue === undefined || whenFalse === undefined) return either;
+    const range =
+      choice.kind === "extreme"
+        ? intrinsicRange(choice.id, [whenTrue, whenFalse].map(withoutNaN))
+        : unaryRange("f64.abs", whenTrue ?? undefined, true);
+    return (asVal(select.resultType!)?.kind === "i32" ? int32Range(withoutNaN(range)) : range) ?? either;
   }
 
   private rangeOfQuotient({ rounding, lhs, rhs }: RoundedQuotient, areZerosAlike: boolean): Found | undefined {

@@ -20,6 +20,7 @@ import {
 } from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import { signedRemainderOf } from "./integer-divisions.js";
+import { numberChoiceOf } from "./number-choices.js";
 import {
   parameterPlace,
   placeReadBy,
@@ -130,6 +131,8 @@ class FunctionZeros {
       case "if":
         return { tells: NONE, passes: [instr.thenValue, instr.elseValue] };
       case "select":
+        // The difference that is taken for a zero is never `-0`.
+        if (numberChoiceOf(instr, this.defs)?.kind === "magnitude") return { tells: NONE, passes: NONE };
         return { tells: NONE, passes: [instr.whenTrue, instr.whenFalse] };
       case "intrinsic":
         if (PASSING_INTRINSICS.has(instr.id)) return { tells: NONE, passes: instr.args };

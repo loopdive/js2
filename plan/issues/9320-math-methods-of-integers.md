@@ -33,6 +33,9 @@ Since #9309 more variables are i32, so more negations need both conversions: dpl
    `select`, where their operands are int32. The existing passes make integers of these.
 2. `abs(x) > 0` stays, because that is how the truth of a number is asked for, and `narrowIntegers` makes one test of it. The question whether
    an instruction is that test moves from `WordValues` to `WordOperations`, where both ask it.
+3. `src/ir/analysis/number-choices.ts` knows the shape of such a choice. A `select` has the range of both of its arms, and hands both zeros on. So
+   a number between two bounds would lose them, and a magnitude would tell the zero of its operand. The ranges and the analysis of zeros
+   ask there what the choice stands for.
 
 Alternative: integer forms of the four operators in `WordValues` and in `wide-values.ts`. That is two more cases in every question of both
 analyses, where one rewrite in front of them does.
