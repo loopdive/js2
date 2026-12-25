@@ -35,12 +35,13 @@ function instancePrototype(node: ts.Node): ts.Expression | undefined {
   return memberName(skipOuterExpressions(node.left)) === "prototype" ? assignedValue(node) : undefined;
 }
 
-/** `Function` as a value: neither what a call or `new` calls nor the object of a member. */
+/** `Function` as a value: not what a call or `new` calls, the object of a member, or what `instanceof` asks. */
 function isFunctionValue(node: ts.Node): boolean {
   if (!ts.isIdentifier(node) || node.text !== "Function" || isNonReferenceName(node)) return false;
   const { parent } = node;
-  const reads = ts.isCallExpression(parent) || ts.isNewExpression(parent) || ts.isPropertyAccessExpression(parent);
-  return !(reads && parent.expression === node);
+  if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind !== ts.SyntaxKind.InstanceOfKeyword;
+  const isUsed = ts.isCallExpression(parent) || ts.isNewExpression(parent) || ts.isPropertyAccessExpression(parent);
+  return !(isUsed && parent.expression === node);
 }
 
 /** A function, or a call or `new` of `Function`, `Function.prototype`, or the prototype of another value. */

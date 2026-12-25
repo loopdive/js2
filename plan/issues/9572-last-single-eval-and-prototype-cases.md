@@ -33,12 +33,12 @@ Two test262 files that no other issue holds stop on the Prepared path (measured 
 
 ## Implementation Plan
 
-- `eval-name-places.ts`: one more place, `built-in`, for the name `eval` in a function: a `var` that starts as the realm's
-  function, which the name means until the text runs. Only where no other code gives the name a meaning, the call runs
-  once and nothing deletes the name.
-- `inline-eval-text.ts` writes that `var` at the start of the function; `eval-declaration-edits.ts` sets it to
-  `undefined` when the text runs, as §19.2.1.3 creates it. The calls ask for their callee as they do for a replaced
-  global `eval` (#9226).
+- `eval-name-places.ts`: one more place, `own-eval`, for the name `eval` in a function: a `var` that starts as the global
+  function, which the name means until the text runs. Only where the call is a statement of the function's body, nothing
+  deletes the name, and no other string of the script spells it (a text there could declare another `eval`).
+- `inline-eval-text.ts` writes that `var` at the start of the function. Its value comes from a function at the script's
+  start, so that a replaced global stays replaced; `eval-declaration-edits.ts` sets the `var` to `undefined` when the
+  text runs, as §19.2.1.3 creates it. The calls ask for their callee as they do for a replaced global `eval` (#9226).
 - `function-prototypes.ts`: `Reflect.construct` with a third argument in a program that uses `Function` as a value
   counts as making such an object.
 - Quality criterion: no new form of a written call, and no second survey.
@@ -46,10 +46,11 @@ Two test262 files that no other issue holds stop on the Prepared path (measured 
 ## Result
 
 - Both files pass, the first with test262's own number of tail calls (measured 2026-12-25, `standalone`, IR path).
-- `tests/issue-9572-own-eval-and-function-target.test.ts`: 7 programs agree with Node.
+- `tests/issue-9572-own-eval-and-function-target.test.ts`: 8 programs agree with Node, 6 stop where the name has a meaning that is not
+  modelled. The review with fresh context found these six as wrong answers of the first version.
 - 175 rows of the earlier `eval` issues (#8134, #8958, #9026, #9071, #9143, #9193, #9221, #9222, #9226) still pass.
 
 ## Left out
 
-A text that declares `eval` in a loop or twice, or beside a `delete eval`, stays refused, as before. `Reflect.construct`
+A text that declares `eval` in a loop, a condition or a parameter, twice, or beside a `delete eval`, stays refused, as before. `Reflect.construct`
 with an exotic object such as an array as the target and `Function` as the new target stops, as before.

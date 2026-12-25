@@ -17,6 +17,7 @@ import { isProvidedGlobalName } from "../../shared/contracts/provided-global-nam
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import type { InlineEvalFacts } from "./eval-rewrite.js";
 import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
@@ -25,11 +26,11 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  * - `fresh`: a `var` the caller gets, which nothing outside the text names, or only code after the call;
  * - `late`: a `let` at the call's statement, for a name that means nothing before it, so that a read there throws the
  *   same ReferenceError;
- * - `built-in`: the name `eval` as a `var` that starts as the realm's function, which the name means until the text runs;
+ * - `own-eval`: the name `eval` as a `var` that starts as the global one, which the name means until the text runs;
  * - `global`: a property the text creates on the global object;
  * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4).
  */
-export type NamePlace = "caller" | "fresh" | "late" | "built-in" | "global" | "hidden";
+export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden";
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
@@ -37,16 +38,14 @@ export type NamePlaces = ReadonlyMap<string, NamePlace>;
 /**
  * Undefined where a name has no such place. `freshBefore`: what earlier evals of the caller declared so.
  * `observesGlobalObject`: code may see a global the source does not spell. `atScript`: the text runs in a function of
- * the script's own level, where no binding around the call hides a global one. `evalIsBuiltin`: only this text may
- * give the name `eval` another meaning.
+ * the script's own level, where no binding around the call hides a global one.
  */
 export function placeNames(
   call: ts.CallExpression,
   site: EvalTextSite,
   freshBefore: ReadonlySet<string>,
-  observesGlobalObject: boolean,
+  { observesGlobalObject, isOnlyScript }: Pick<InlineEvalFacts, "observesGlobalObject" | "isOnlyScript">,
   atScript: boolean,
-  evalIsBuiltin: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
   const places = new Map<string, NamePlace>();
@@ -73,7 +72,7 @@ export function placeNames(
     if (!isSeen && !isHidden && !runsAgain) return "text";
     if (isCallers) return "caller";
     if (isGlobal) return "global";
-    if (name === "eval") return evalIsBuiltin && !runsAgain && !deletesName(owner) ? "built-in" : undefined;
+    if (name === "eval") return isOnlyScript && isGlobalEvalUntil(owner, call) ? "own-eval" : undefined;
     if (!isSeen || (namedOnlyAfter(owner, call, name) && !deletesName(owner))) return "fresh";
     return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
   };
@@ -148,6 +147,16 @@ export function namedOnlyAfter(
     return ts.forEachChild(node, (child) => early(child, hoisted || ts.isFunctionDeclaration(node))) === true;
   };
   return ts.forEachChild(owner, (child) => early(child, false)) !== true;
+}
+
+/**
+ * Whether `eval` means the global one in all of `owner` until its statement of `call` runs: no other text spells the
+ * name, so none declares another `eval` around `owner` or in it.
+ */
+function isGlobalEvalUntil(owner: ts.Node, call: ts.CallExpression): boolean {
+  const namesEval = (node: ts.Node): boolean =>
+    node !== call && (textMayName(heldString(node) ?? "", "eval") || ts.forEachChild(node, namesEval) === true);
+  return !!statementRunningOnce(owner, call) && !deletesName(owner) && !namesEval(owner.getSourceFile());
 }
 
 /** The statement of the script or function body `owner` itself that runs `call`, whatever else happens in it. */

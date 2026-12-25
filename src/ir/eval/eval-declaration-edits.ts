@@ -79,16 +79,17 @@ export function declarationEdits(
     const { text } = row.declaration.name;
     setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${text} = ${WRITTEN_VALUE}; };`);
   }
+  // A `var` that the text creates here is undefined, whatever its name meant before.
+  const reset = [...places].flatMap(([name, place]) => (place === "own-eval" ? [`${name} = void 0;`] : []));
   const globals = [...places].flatMap(([name, place]) => (place === "global" || place === "hidden" ? [name] : []));
   const checked = observesGlobalObject ? [...places.keys()] : globals;
   // §16.1.7 asks of every name whether it can be declared, then makes the functions, then the `var`s.
   const created = [
-    ...(places.get("eval") === "built-in" ? ["eval = void 0;"] : []),
     ...(held ? checked.map((name) => checkDeclarable(name, receiver, functions.has(name), held)) : []),
     ...globals.filter((name) => functions.has(name)).map((name) => createFunction(name, receiver, held)),
     ...globals.filter((name) => !functions.has(name)).map((name) => createVar(name, receiver, held)),
   ];
-  return { hoisted: [...created, ...functions.values(), ...new Set(setters)], edits };
+  return { hoisted: [...reset, ...created, ...functions.values(), ...new Set(setters)], edits };
 }
 
 const has = (test: string, global: string, name: string): string => `({}).${test}.call(${global}, "${name}")`;

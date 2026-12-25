@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9572) An eval text that declares `eval` in its caller, and `Function` as the new target of Reflect.construct.
-import { describe, it } from "vitest";
-import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { describe, expect, it } from "vitest";
+import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 describe("#9572 single cases of eval and Reflect.construct", () => {
   it.each<[string, string]>([
@@ -57,4 +57,28 @@ describe("#9572 single cases of eval and Reflect.construct", () => {
        for (var f of [Function, Object, eval, () => 1]) print(isConstructor(f));`,
     ],
   ])("%s", { timeout: 60_000 }, (_title, source) => printsAsNode(source));
+
+  // The review's programs: Node's answers need the name's meaning in a scope that the rewrite does not write.
+  const declares = `(function () { var kind = () => typeof eval; print(eval("var eval = 3; 1")); print(kind()); })();`;
+  it.each<[string, string]>([
+    ["a parameter declares it", `function f(p = eval("var eval = 3; 1")) { return typeof eval; } print(f());`],
+    ["the text is in an arrow's expression", `print((() => [eval("var eval = 3; 1"), typeof eval])()[1]);`],
+    [
+      "a function around declares another",
+      `(function () { eval("var eval = function () { return 'mine'; };"); ${declares} })();`,
+    ],
+    ["a text replaced the global", `(0, eval)("eval = function () { return 'R'; }"); ${declares}`],
+    ["a computed key replaced the global", `globalThis["ev" + "al"] = function () { return "R"; }; ${declares}`],
+    [
+      "Object.assign replaced the global",
+      `Object.assign(globalThis, { eval: function () { return "R"; } }); ${declares}`,
+    ],
+  ])("stops where %s", { timeout: 60_000 }, (_title, source) => expect(preparedLines(source)).rejects.toThrow());
+
+  it("leaves the other evals of the program", { timeout: 60_000 }, () =>
+    printsAsNode(
+      `var unused = () => [eval("var eval = 3; 1"), typeof eval];
+       print(eval("var w = 2; w + 1")); print(eval("1 + 1"));`,
+    ),
+  );
 });
