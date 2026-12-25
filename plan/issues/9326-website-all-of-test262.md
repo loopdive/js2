@@ -31,6 +31,8 @@ above does not count.
   The headline and its line keep their population, so no line mixes two totals.
 - `report.html`: a card per outside group, the draft labelled as such, and category and root-cause lists that show
   what the score above counts.
+- `report.html`: the root-cause list loses its filter "Standalone-only (not in JS host)". The JS host is retired, and
+  Thomas asked for no JS host switch on the site (2026-12-25).
 
 Acceptance: `tests/issue-9326.test.ts`; both pages checked in a browser with results of the old and of the new shape;
 no total typed into any text.
