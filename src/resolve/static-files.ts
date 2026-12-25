@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Relative imports of files that are no script: JSON, which becomes a module here, and Python (#9504). */
 import * as path from "path";
+import { isPythonFile } from "../compiler/python-modules.js";
 import type { ModuleResolutionDiagnostic } from "../resolve.js";
 
-export const PYTHON_FILE = /\.py$/;
 const STATIC_FILE = /^\.\.?\/.*\.(json|py)$/;
 
 export interface StaticFileHost {
@@ -23,7 +23,7 @@ export class StaticFiles {
   /** The file that `specifier` names; null and a diagnostic if it is missing or no JSON. */
   resolve(specifier: string, containingFile: string): string | null {
     const filePath = this.host.canonicalize(path.resolve(path.dirname(containingFile), specifier));
-    const isPython = PYTHON_FILE.test(filePath);
+    const isPython = isPythonFile(filePath);
     const fail = (what: string): null => {
       const message = `${isPython ? "Python import" : "Static JSON require"} '${specifier}' from '${containingFile}' ${what}`;
       this.host.diagnostics.push({ message, file: containingFile, line: 1, column: 1, severity: "error" });

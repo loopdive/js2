@@ -88,10 +88,13 @@ TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the 
 | `None` | `null` | `undefined` means None too |
 | an exception | an `Error` | with Python's name and message |
 
-A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started,
-unless a function changes it (`global`); names with `_` in front are not exported. The `name` of an imported function or
-class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method. Not
-supported yet: keyword arguments, callbacks, and using TypeScript from Python.
+A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
+Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
+then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
+accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of them. The `name` of an imported function
+or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
+Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments,
+callbacks, and using TypeScript from Python.
 
 ## Modules
 

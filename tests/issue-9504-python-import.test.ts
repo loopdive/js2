@@ -200,6 +200,39 @@ show(named.name, named.key, named.leftmost() === named, chain(1) instanceof Name
     ]);
   });
 
+  it("takes classes without __init__, a None default, and names that JavaScript uses", async () => {
+    const lines = await run(
+      `import { Plain, Empty, list0, first, text, copy } from "./m.py";
+console.log(new Plain().four(), String(new Empty() instanceof Empty), String(first(new list0(3))!.n), text());
+console.log(copy([new list0(5)]).map((item) => String(item!.n)).join(), String(first()));`,
+      {
+        "m.py": `# don't
+class Empty:
+    pass
+
+class Plain:
+    def four(self) -> int:
+        return 4
+
+class list0:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+def first(item: list0 = None) -> list0:
+    return item
+
+def copy(items: list[list0]) -> list[list0]:
+    return items
+
+def text() -> str:
+    return "DEBUG mode"
+`,
+      },
+      { define: { DEBUG: "1" } },
+    );
+    expect(lines).toEqual(["4 true 3 DEBUG mode", "5 null"]);
+  });
+
   it("starts the modules in the order of the imports, and passes on what a start throws", async () => {
     const python = {
       "a.py": 'print("a")\ndef a() -> int:\n    return 1\n',
@@ -247,6 +280,28 @@ describe("what the compiler reports", () => {
     });
     expect(result.success).toBe(false);
     expect(result.errors).toMatchObject([{ file: "m.py", line: 4, column: 10, severity: "error" }]);
+  });
+
+  it.each([
+    ["def f(x: int = 5.0) -> int:\n    return x\n", 1, "the default of 'x' has to be of type int, not float"],
+    ["class C:\n    x: int\n    def f(self) -> int:\n        return self.x\n", 1, "no __init__ that assigns them"],
+    ["a = 0\nif a > 1:\n    q = 1\ndef f() -> int:\n    return q\n", 4, "f() may run before 'q' has a value"],
+    ["class C:\n    def __init__(self) -> None:\n        self.constructor = 1\n", 1, "a member 'constructor'"],
+    [
+      "class C:\n    def toString(self) -> int:\n        return 1\n    def __str__(self) -> str:\n        return ''\n",
+      1,
+      "a member 'toString'",
+    ],
+  ])("refuses at the place in the Python file: %j", async (python, line, message) => {
+    const files = { "main.ts": 'import "./m.py";', "m.py": python };
+    const { success, errors } = await compileMulti(files, "main.ts", { ir: true });
+    expect(success).toBe(false);
+    expect(errors).toMatchObject([{ file: "m.py", line, message: expect.stringContaining(message) }]);
+  });
+
+  it("refuses a file that has the name of the module for a Python file", async () => {
+    const files = { "main.ts": 'import "./m.py";', "m.py": "", "m.py.ts": "export {};" };
+    expect((await compileMulti(files, "main.ts", { ir: true })).errors).toMatchObject([{ file: "m.py" }]);
   });
 
   it("finds the file on disk", async () => {

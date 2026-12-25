@@ -39,19 +39,19 @@ export class Entries {
   }
 
   call(callee: PythonFunction): string {
-    const { name, parameters, returns } = callee;
-    return this.values(`call ${name}`, parameters, returns, (body, args) => body.call(callee, args, NOWHERE));
+    const { name, parameters, returns, definition } = callee;
+    return this.values(`call ${name}`, parameters, returns, (body, args) => body.call(callee, args, definition));
   }
 
   construct(type: InstanceType): string {
     const parameters = type.method("__init__")?.parameters.slice(1) ?? [];
-    return this.values(`new ${type}`, parameters, type, (body, args) => construct(body, type, args, NOWHERE));
+    return this.values(`new ${type}`, parameters, type, (body, args) => construct(body, type, args, type.definition));
   }
 
   text(type: InstanceType): string {
     return this.values(`str ${type}`, [type], "str", (body, [self]) => ({
       type: "str",
-      id: textOf(body, self!, NOWHERE),
+      id: textOf(body, self!, type.definition),
     }));
   }
 

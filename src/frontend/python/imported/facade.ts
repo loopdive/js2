@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The TypeScript module that stands for an imported Python module: its exports, with the checks and copies at the
- * border. Its own names begin with `$`, and those that come from Python with `$_`, which no Python name does.
+ * border. Its own names begin with `$`, which no Python name does, and hold a Python name only at their end, after `_`;
+ * what is numbered instead has another `$` there.
  */
 import { type InstanceType, isInstance } from "../classes.js";
 import type { PythonCode } from "../code.js";
@@ -138,14 +139,17 @@ class FacadeText {
     return v instanceof $_${name} ? v.#self : $fail(what);
   }`,
     ];
+    const hasText = Boolean(type.method("__str__") ?? type.method("__repr__"));
+    const taken = hasText ? ["constructor", "toString"] : ["constructor"];
+    for (const member of taken)
+      if (type.knows(member) || type.method(member))
+        refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
     for (const field of type.fieldNames) if (isPublic(field)) members.push(...this.fieldText(type, field));
     for (const method of type.definition.methods) {
       if (method.name === "__str__" || method.name === "__repr__") continue;
-      if (method.name === "constructor") refuse("JavaScript has no place for a method 'constructor'", method);
       if (isPublic(method.name)) members.push(this.methodText(name, type.method(method.name)!));
     }
-    if (type.method("__str__") ?? type.method("__repr__"))
-      members.push(`toString(): string {\n    return ${entries.text(type)}(this.#self);\n  }`);
+    if (hasText) members.push(`toString(): string {\n    return ${entries.text(type)}(this.#self);\n  }`);
     this.parts.push(
       `class $_${name} {\n  ${members.join("\n  ")}\n}`,
       `function $out_${name}(v: any): any {
@@ -186,9 +190,12 @@ class FacadeText {
   private parametersOf({ definition, parameters }: FunctionSignature, name: string, first: number) {
     const own = definition.parameters.slice(first);
     const text = own.map((parameter, index) => {
-      const type = this.typeText(parameters[first + index]!, parameter.annotation);
-      const standard = parameter.standard ? ` = ${literal(parameter.standard)}` : "";
-      return `$_${parameter.name}: ${type}${standard}`;
+      const { standard } = parameter;
+      const type = this.typeText(
+        parameters[first + index]!,
+        standard?.kind === "none" ? undefined : parameter.annotation,
+      );
+      return `$_${parameter.name}: ${type}${standard ? ` = ${literal(standard)}` : ""}`;
     });
     const args = own.map((parameter, index) =>
       this.inward(parameters[first + index]!, `$_${parameter.name}`, `${name}(): '${parameter.name}'`),
@@ -220,7 +227,7 @@ class FacadeText {
   private inwardCarrier(type: ValueType): string {
     if (isInstance(type)) return `$_${type}.$in`;
     if (isList(type))
-      return this.listCarrier(type, "$in_list", (name) => {
+      return this.listCarrier(type, "$in_list$", (name) => {
         const { entries } = this;
         return `function ${name}(v: any, what: string): any {
   if (!Array.isArray(v)) $fail(what);
@@ -243,7 +250,7 @@ class FacadeText {
   private outward(type: ValueType, text: string): string {
     if (isInstance(type)) return `$out_${type}(${text})`;
     if (!isList(type)) return text;
-    const name = this.listCarrier(type, "$out_list", (carrier) => {
+    const name = this.listCarrier(type, "$out_list$", (carrier) => {
       const { entries } = this;
       return `function ${carrier}(items: any): any {
   const result: any[] = [];

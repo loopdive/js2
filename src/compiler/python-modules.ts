@@ -4,6 +4,8 @@ import type { ImportedPython } from "../frontend/python/imported/join.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import type { CompileResult } from "../index.js";
+import { failResult } from "./output.js";
 
 interface ProgramFiles {
   readonly files: Readonly<Record<string, string>>;
@@ -11,28 +13,28 @@ interface ProgramFiles {
 }
 
 /** A Python file that cannot be compiled. */
-export interface PythonFailure {
+interface PythonFailure {
   readonly message: string;
   readonly line: number;
   readonly column: number;
   readonly file: string;
 }
 
-export interface WithPythonModules<Program> {
+interface WithPythonModules<Program> {
   readonly program: Program;
   readonly failures: readonly PythonFailure[];
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
 }
 
-const isPython = (name: string): boolean => name.endsWith(".py");
+export const isPythonFile = (name: string): boolean => name.endsWith(".py");
 /** `import "./stats.py"` finds the module under this name, as every import finds a file by its name without the type. */
-const facadeName = (name: string): string => (isPython(name) ? `${name}.ts` : name);
+const facadeName = (name: string): string => (isPythonFile(name) ? `${name}.ts` : name);
 
 /** The frontend loads only for a program with a Python file. */
 export async function withPythonModules<Program extends ProgramFiles>(
   program: Program,
 ): Promise<WithPythonModules<Program>> {
-  const names = Object.keys(program.files).filter(isPython);
+  const names = Object.keys(program.files).filter(isPythonFile);
   if (names.length === 0) return { program, failures: [] };
   const [{ importedPython }, { PythonCompileError }] = await Promise.all([
     import("../frontend/python/imported/join.js"),
@@ -42,6 +44,11 @@ export async function withPythonModules<Program extends ProgramFiles>(
   const failures: PythonFailure[] = [];
   const modules: { readonly fileName: string; readonly module: ImportedPython }[] = [];
   for (const file of names) {
+    if (files[facadeName(file)] !== undefined) {
+      const message = `'${facadeName(file)}' has the name of the module that stands for this file`;
+      failures.push({ message, file, line: 1, column: 1 });
+      continue;
+    }
     try {
       const module = importedPython(files[file]!);
       delete files[file];
@@ -67,3 +74,10 @@ const facadeResolutions = (resolutions: ProjectModuleResolutions): ProjectModule
       Object.fromEntries(Object.entries(edges).map(([specifier, target]) => [specifier, facadeName(target)])),
     ]),
   );
+
+/** The direct path's answer for a program with a Python file. */
+export function refusedOnDirectPath(files: ProgramFiles["files"]): CompileResult | undefined {
+  const file = Object.keys(files).find(isPythonFile);
+  const message = "Only the IR path compiles Python files: leave out 'ir: false' (--no-ir)";
+  return file === undefined ? undefined : failResult([{ message, file, line: 1, column: 1, severity: "error" }]);
+}

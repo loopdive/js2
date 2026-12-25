@@ -11,10 +11,11 @@ import type { IrModuleInitPlan } from "../../ir/program/startup.js";
 import type { TypedIrProgramGlobal } from "../../ir/program/input-contracts.js";
 import type { IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { createIrClassId } from "../../shared/contracts/identity-values.js";
-import { type ModuleCall, PythonBody } from "./body.js";
+import { PythonBody } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { type PythonPosition, refuse } from "./diagnostics.js";
 import { none, present } from "./instances.js";
+import { lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
 import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
 import { parsePython } from "./parser.js";
@@ -66,6 +67,8 @@ export class PythonCode implements ModuleStorage {
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */
   private bound: ReadonlySet<string> = new Set();
+  /** The code that belongs to no function. */
+  private readonly moduleBodies: PythonBody[] = [];
 
   constructor(
     private readonly statements: readonly Statement[],
@@ -85,16 +88,16 @@ export class PythonCode implements ModuleStorage {
     // The module's own code comes first: it gives the variables their types.
     const start = this.start();
     module.requireAll();
-    this.translatePlaced();
-    checkModuleCalls(module, start.calls);
-    return start.function;
+    this.finish();
+    return start;
   }
 
-  /** Translate the functions that are placed and not translated yet, and those they call. */
-  translatePlaced(): void {
+  /** Translate the functions that are placed and not translated yet, with those they call, and check every call. */
+  finish(): void {
     // Translating one asks for the functions it calls.
     for (const needsLayout of [false, true])
       for (const placed of this.functions) if (placed.needsLayout === needsLayout) translate(placed);
+    for (const body of this.moduleBodies) checkModuleCalls(body);
   }
 
   functionRef(signature: FunctionSignature): IrFuncRef {
@@ -131,8 +134,14 @@ export class PythonCode implements ModuleStorage {
 
   /** Code that runs after the module's own and is no Python, to use what the module defines. */
   bodyAfterStart(builder: IrFunctionBuilder): PythonBody {
-    const body = new PythonBody(builder, this.module, this.prelude);
+    const body = this.moduleBody(builder);
     body.bound = this.bound;
+    return body;
+  }
+
+  private moduleBody(builder: IrFunctionBuilder): PythonBody {
+    const body = new PythonBody(builder, this.module, this.prelude);
+    this.moduleBodies.push(body);
     return body;
   }
 
@@ -172,15 +181,15 @@ export class PythonCode implements ModuleStorage {
     return placed;
   }
 
-  private start(): { function: IrFunction; calls: readonly ModuleCall[] } {
-    const { home, module, prelude, statements } = this;
+  private start(): IrFunction {
+    const { home, statements } = this;
     const builder = new IrFunctionBuilder(home.start, [], false, home.allocations);
     builder.openBlock();
-    const body = new PythonBody(builder, module, prelude);
+    const body = this.moduleBody(builder);
     lowerStatements(body, statements, false);
     this.bound = body.bound ?? this.bound;
     builder.terminate({ kind: "return", values: [] });
-    return { function: builder.finish(), calls: body.moduleCalls };
+    return builder.finish();
   }
 
   private lowerFunction({ module, name, element }: FunctionSignature, id: UnitName, exported: boolean): IrFunction {
@@ -198,6 +207,7 @@ export class PythonCode implements ModuleStorage {
       const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
       body.assign(parameter.name, self || { type: parameters[index]!, id }, parameter, true);
     });
+    checkDefaults(body, owner);
     lowerStatements(body, definition.body, false);
     body.initialization?.share(body.bound, definition);
     body.initialization?.check();
@@ -216,7 +226,7 @@ export class PythonCode implements ModuleStorage {
     const args = parameters.map((parameter, index) => builder.addParam(`arg${index}`, irTypeOf(parameter)));
     builder.openBlock();
     const { shape } = type.present;
-    if (!initializer && shape.fields.length)
+    if (!initializer && [...type.fieldNames].length)
       refuse(`${type} has fields but no __init__ that assigns them`, type.definition);
     const made = builder.emitClassNew(
       shape,
@@ -252,8 +262,17 @@ export function globalBindings(
   }));
 }
 
-function checkModuleCalls(module: PythonModule, calls: readonly ModuleCall[]): void {
-  for (const call of calls) {
+/** Python takes any default; here it has the type of its parameter, also where no call uses it. */
+function checkDefaults(body: PythonBody, { definition, parameters }: FunctionSignature): void {
+  body.builder.collectBodyInstrs(() =>
+    definition.parameters.forEach(({ name, standard }, index) => {
+      if (standard) lowerAs(body, standard, parameters[index]!, `the default of '${name}'`);
+    }),
+  );
+}
+
+function checkModuleCalls({ module, moduleCalls }: PythonBody): void {
+  for (const call of moduleCalls) {
     const unbound = module.unboundFor(call.name, call.bound);
     if (unbound !== undefined) refuse(`${call.name}() may run before '${unbound}' has a value`, call);
   }

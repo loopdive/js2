@@ -1225,7 +1225,8 @@ import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
-import { refusedOnDirectPath, usesIrPath } from "./ir-option/default-path.js";
+import { refusedOnDirectPath } from "./compiler/python-modules.js";
+import { usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1258,8 +1259,7 @@ async function onChosenPath(
   direct: () => CompileResult | Promise<CompileResult>,
 ): Promise<CompileResult> {
   if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
-  // Loaded on demand: the legacy compiler needs nothing of it.
-  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
   return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 

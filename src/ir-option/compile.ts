@@ -18,7 +18,7 @@ import { type BridgedExport, callableExports } from "../value-bridge-exports.js"
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
-import { withPythonModules } from "../compiler/python-modules.js";
+import { isPythonFile, withPythonModules } from "../compiler/python-modules.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { programNeeds } from "./program-needs.js";
@@ -147,11 +147,11 @@ interface DefinedProgram {
   locate<Row extends Place>(row: Row): Row;
 }
 
-/** The program with the values of `define` in its sources. */
+/** The program with the values of `define` in its scripts. */
 function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
   const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
     name,
-    define ? defineText(original, define) : { text: original },
+    define && !isPythonFile(name) ? defineText(original, define) : { text: original },
   ]);
   const placed = new Map(defined.map(([name, { locate }]) => [withoutRoot(name), { name, locate }]));
   return {
