@@ -25221,6 +25221,30 @@
       "nextBoundary": "The timer library's source (#8917), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/timers/microtasks.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9257",
+      "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/timers/performance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9257",
+      "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/timers/time-origin.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9257",
+      "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
       "state": "clean",
       "layer": "native-runtime"
