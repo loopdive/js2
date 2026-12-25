@@ -194,13 +194,17 @@ export const UINT8_ARRAY_TEXT_CONTRACTS = [
   "js.object.uint8-array-decode",
   "js.object.uint8-array-encode",
 ] as const;
+
+/** (#9450) Where `js.object.typed-array-copy` ends: in front of a count, or behind the last element of one of the two. */
+export const TYPED_ARRAY_COPY_END = { count: 0, "target length": 1, "source length": 2 } as const;
+
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element), (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number element of a value that may
- * be a TypedArray, and (#8332) a Uint8Array's text forms
+ * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#8168) IsTypedArrayOutOfBounds,
+ * the read and the write of a Number element of a value that may be a TypedArray, and (#8332) a Uint8Array's text forms
  * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
@@ -214,6 +218,7 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-element",
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
+  "js.object.typed-array-copy",
   "js.object.typed-array-out-of-bounds",
   "js.object.typed-array-read-number",
   "js.object.typed-array-write-number",
