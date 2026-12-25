@@ -30,13 +30,18 @@ import {
   RE_FLAG_S,
   RE_FLAG_U,
   RE_FLAG_V,
-  RE_MAX_PROGRAM_LENGTH,
   RE_MAX_REPEAT,
 } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { parsePattern, type ParsedRegex, type ReNode } from "./parse.js";
 import { foldCharUnitsLegacy, foldClassRangesLegacy, unitsToRanges } from "./casefold.js";
 import { dotCpRanges } from "./unicode.js";
+
+/**
+ * (#9409) The most instructions of a literal's program, since nested repetitions multiply: a Wasm function has at most
+ * 7,654,321 bytes, and the one that builds the program spends up to 13 on an instruction.
+ */
+const MAX_PROGRAM_LENGTH = 1 << 19;
 
 /** A lookaround body queued for sub-program emission after the main MATCH.
  *  Snapshot the modifier state (#1911) — the body compiles LATER but must see
@@ -94,7 +99,7 @@ class Emitter {
   /** Append an instruction, return its program-counter (instruction index). */
   emit(op: number, a = 0, b = 0): number {
     const pc = this.instrs.length;
-    if (pc === RE_MAX_PROGRAM_LENGTH) throw new RepeatTooLargeError(`a program over ${pc} instructions`);
+    if (pc === MAX_PROGRAM_LENGTH) throw new RepeatTooLargeError(`a program over ${pc} instructions`);
     this.instrs.push([op, a, b]);
     return pc;
   }
@@ -466,9 +471,10 @@ class Emitter {
    */
   private compileOptional(body: ReNode, greedy: boolean, count: number, follows: boolean): void {
     const nullable = canMatchEmpty(body);
+    // (#9409) One for all iterations: each saves its own start, and backtracking brings an earlier one back.
+    const guard = nullable ? this.allocScratch() : -1;
     const splits: number[] = [];
     for (let i = 0; i < count; i++) {
-      const guard = nullable ? this.allocScratch() : -1;
       if (guard >= 0) this.emit(ReOp.SAVE, guard);
       splits.push(this.emit(ReOp.SPLIT, this.here() + 1, this.here() + 1));
       if (follows || i > 0) this.emitClearForBody(body);

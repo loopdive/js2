@@ -112,7 +112,7 @@ describe("#8980 compile(source, { ir: true })", () => {
       const source = `interface Options { fast: boolean }
 
 export function parse(o: Options): string {
-  if (o.fast) return String(/a{1001}/);
+  if (o.fast) return String(/a{10001}/);
   return "slow";
 }
 export function caught(): string {

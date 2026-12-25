@@ -17,7 +17,7 @@ import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js"
 
 const SLOW = 180_000;
 /** A literal without a provider: its repetition is past what the RegExp engine unrolls. */
-const REFUSED = "/a{1001}/";
+const REFUSED = "/a{10001}/";
 const REASON = "RegExp literal has no provider";
 
 async function compileThrowing(source: string) {

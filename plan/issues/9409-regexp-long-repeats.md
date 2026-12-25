@@ -29,10 +29,13 @@ compiler out of memory.
 
 ## Implementation Plan
 
-- `src/runtime/contracts/regexp-bytecode.ts` holds the limits both compilers share, in place of two constants that had to
-  match: a bound of 10,000 (`RE_MAX_REPEAT`) and a program of 2^20 instructions (`RE_MAX_PROGRAM_LENGTH`), a little more
-  than the 1,000 x 1,000 copies that passed before.
-- The program limit is checked where an instruction is emitted: `compile.ts` and `regexp-pattern-compiler/core.ts`.
+- `src/runtime/contracts/regexp-bytecode.ts` holds the largest bound (`RE_MAX_REPEAT`, 10,000), in place of two constants
+  that had to match.
+- The length of the program is limited where an instruction is emitted. A literal's is 2^19 instructions
+  (`compile.ts`): one Wasm function builds it, and that has at most 7.6 MB. A run-time pattern's is 2^22
+  (`regexp-pattern-compiler/env.ts`), 48 MB.
+- The optional iterations of `{n,m}` share one scratch slot for "this iteration consumed nothing" in place of one each,
+  in both compilers. The matcher copies the slots at each save, so `/(?:x?){0,10000}y/` over 1000 characters took 25 s.
 
 A counting instruction in the matcher would need no copies, but every quantifier's state would then have to be undone on
 backtracking. No package needs it yet.
@@ -42,5 +45,10 @@ program that is too long is refused by name.
 
 ## Result
 
-2026-12-25, on main db5b051cd4. `tests/issue-9409-regexp-long-repeats.test.ts` compares 6 patterns over 18 texts with
-Node, each as a literal and as a run-time pattern.
+2026-12-25, on main db5b051cd4.
+
+- `tests/issue-9409-regexp-long-repeats.test.ts` compares 8 patterns over 18 texts with Node, each as a literal and as a
+  run-time pattern.
+- A literal such as `/(?:(?:ab){1000}){1000}/` was invalid Wasm for the whole program and is now refused by name.
+- A fresh-context review found the limit for literals too high, the one for run-time patterns too low, the slow optional
+  iterations and tests that took `/a{1001}/` for a literal the engine refuses. All are fixed.

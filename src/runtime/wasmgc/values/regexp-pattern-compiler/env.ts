@@ -105,6 +105,9 @@ export const ERR_UNSUPPORTED = 1;
 /** Definitely invalid pattern → SyntaxError. */
 export const ERR_SYNTAX = 2;
 
+/** (#9409) The most instructions of a program, 48 MB: nested repetitions multiply. */
+export const MAX_PROGRAM_LENGTH = 1 << 22;
+
 /**
  * Every helper function, in the order the linking module reserves their
  * indices: the order is part of the emitted module, so it does not change.

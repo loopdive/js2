@@ -16,6 +16,8 @@ const PATTERNS: readonly (readonly [string, string])[] = [
   ["^(?:x|(y)){1200}$", "i"],
   ["(?<=x{1100})y", ""],
   ["^x{10000}$", ""],
+  ["^(?:x?){0,1500}y", ""],
+  ["^(?:x|(z?)){2,1200}?y", ""],
 ];
 /** Lengths at, below and above each bound. */
 const LENGTHS = [1, 1024, 1025, 1100, 1200, 1500, 3001, 10000, 10001];
@@ -47,4 +49,8 @@ ${program(PATTERNS.map(([source, flags]) => `new RegExp(${JSON.stringify(source)
   it("refuses a program that nested repetitions make too long", () => {
     expect(() => compilePattern("(?:(?:a{1000}){1000}){1000}", 0)).toThrow(RepeatTooLargeError);
   });
+
+  it("runs a program beside a literal it cannot build", () =>
+    agrees(`function f(t) { return /^(?:[ab]{0,50}){10000}$/.test(t); }
+var out = "alive";`));
 });
