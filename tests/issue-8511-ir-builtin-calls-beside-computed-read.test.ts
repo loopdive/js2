@@ -11,6 +11,7 @@ import {
   NUMERIC_MATH_METHODS,
 } from "../src/shared/contracts/math-methods.js";
 import {
+  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   runnerOptions,
@@ -23,6 +24,7 @@ afterEach(yieldToRpc);
 afterAll(() => vi.restoreAllMocks());
 
 const UNKNOWN_KEY = `var o = { p: 1, q: 2 }, k = function (i) { return ["p", "q"][i]; }; for (var j = 0; j < 2; j++) o[k(j)];\n`;
+const ABORT = "__call_of_a_builtin_this_program_cannot_call_through_a_value";
 
 describe("#8511 a built-in called beside a read with an unknown key", () => {
   it("calls Math.floor in a loop beside the read", () =>
