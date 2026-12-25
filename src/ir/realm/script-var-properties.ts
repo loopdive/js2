@@ -93,7 +93,6 @@ export function scriptVarProperties({
     let dynamicScope = false;
     // (#8897) `with (globalThis)`: a name in its body reads the object, so every var is its property.
     let withGlobalObject = false;
-    let dynamicCode = false;
     let globalDescriptor = false;
     let globalEscapes = false;
     const spell = (key: string) => {
@@ -132,7 +131,6 @@ export function scriptVarProperties({
         globalDescriptor = true;
         for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
       }
-      if (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) dynamicCode = true;
       dynamicScope ||= ts.isWithStatement(node);
       withGlobalObject ||= ts.isWithStatement(node) && isGlobalObject(skipOuterExpressions(node.expression));
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
@@ -198,7 +196,7 @@ export function scriptVarProperties({
     for (const source of startup) visit(source);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
     // Script may declare the name; one in a function only there, where a read is refused (`resolvesImplicit`).
-    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some(inScriptActivation);
+    const scriptEval = sourceDirectEvalCallees(script).some(inScriptActivation);
     if (scriptEval) implicit.clear();
     for (const source of sources)
       if (!startup.includes(source) && mayUseGlobalObject(source.text, scriptReceiverWrites)) visit(source);
@@ -250,7 +248,7 @@ export function scriptVarProperties({
       names.add(declaration.name!.text);
     }
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
-    // These are property keys only. A reference to eval still prevents claiming bare identifiers.
+    // These are property keys only. A direct eval of the Script still prevents claiming bare identifiers.
     if (globalDescriptor && !dynamicScope) {
       for (const key of PROPERTY_DESCRIPTOR_FIELDS)
         if (
@@ -278,7 +276,7 @@ export function scriptVarProperties({
       if (symbol && (!symbol.declarations?.length || !symbol.declarations.every((d) => sites.has(d)))) continue;
       if (dynamicScope && (scriptEval || !symbol)) continue;
       receiverProperties.set(key, observedOnGlobal);
-      if (!observedOnGlobal || (!dynamicScope && dynamicCode)) continue;
+      if (!observedOnGlobal || scriptEval) continue;
       if (dynamicScope && symbol) withReceiverSymbols.set(key, symbol);
       else {
         implicit.add(key);
