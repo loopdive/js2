@@ -40,6 +40,25 @@ describe("#9313 keys that a loop moves", { timeout: 240_000 }, () => {
     same(program(["put"], [...STARTS.filter((start) => start !== "1e9"), "-3", "-4.5"])));
 });
 
+it("keeps the index beside its number through generators, exceptions, jumps and closures", { timeout: 240_000 }, () =>
+  same(`function V(n) { this.a = new Array(n); for (var i = 0; i < n; i++) this.a[i] = i + 0.5; }
+    function* give(v, i, n) { while (n-- > 0) { yield v.a[i]; i++; v.a[i] += 1; } return i; }
+    function caught(v, i, n) { var s = ""; for (; n > 0; n--) { try { s += v.a[i] + ","; i++; if (n % 2) throw i; s += "x"; } catch (e) { i += 1; s += v.a[i] + ";"; } finally { s += v.a[i - 1]; } } return s; }
+    function jumps(v, i, n) { var s = ""; next: for (; n > 0; n--) { switch (n % 3) { case 0: i++; break; case 1: i += 2; continue next; default: i--; } s += v.a[i] + ","; } return s; }
+    function shared(v, i, n) { var s = "", step = function () { i++; }; for (; n > 0; n--) { s += v.a[i] + ","; step(); i -= 0; } return s; }
+    function others(v, i) { var s = ""; for (var x of [1, 2, 3]) { s += v.a[i] + x; i++; } for (var k in { a: 1, b: 2 }) { s += v.a[i] + k; i--; } do { s += v.a[i--]; } while (i > -3); return s; }
+    function test() {
+      var s = "", v, starts = [0, 1, -2, 0.5, 9, 4294967295];
+      for (var at = 0; at < starts.length; at++) {
+        var i = starts[at], x;
+        v = new V(6);
+        for (var it = give(v, i, 4); !(x = it.next()).done; ) s += x.value + ",";
+        s += x.value + "|" + caught(v, i, 5) + "|" + jumps(v, i, 9) + "|" + shared(v, i, 5) + "|" + others(v, i > 9 ? 9 : i) + " ";
+      }
+      return s;
+    }`),
+);
+
 describe("#9313 ToInt32", { timeout: 240_000 }, () => {
   it("answers for numbers of every size", () => {
     const powers = [30, 31, 32, 33, 50, 51, 52, 53, 62, 63, 64, 83, 84, 100, 1023].map((power) => 2 ** power);

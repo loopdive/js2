@@ -16,6 +16,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import type { FunctionUses } from "./function-uses.js";
+import { hidesSlotUses } from "./slot-ssa.js";
 import { decidedComparisons } from "./slot-tests.js";
 import type { IrDefinitions } from "./value-ranges.js";
 
@@ -110,6 +111,7 @@ export function indexVariablesOf(
   { slots }: FunctionUses,
   conversions: ReadonlySet<IrInstrUnary>,
 ): ReadonlySet<number> {
+  if (hidesSlotUses(fn)) return new Set();
   /** The variable that `value` is some steps away from. */
   const variableOf = (value: IrValueId): number | undefined => {
     let def = defs.get(value);
