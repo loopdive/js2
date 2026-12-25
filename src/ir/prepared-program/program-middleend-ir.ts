@@ -21,6 +21,7 @@ import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
@@ -110,8 +111,11 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
+  /** The number passes, over what `prepare` makes of a function. */
+  const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction) =>
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
   const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
+    const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validateStep(clean);
   });
@@ -132,7 +136,8 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const next = hygiene(withoutLocalRecords(fn));
+        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
+        const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
       }),
     },
