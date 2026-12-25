@@ -5,10 +5,11 @@
 // answer that leaves a prototype out needs a receiver whose value has the type.
 
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { ts } from "../../ts-api.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
-import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { NATIVE_WRAPPER_CONSTRUCTORS, realmConstructorId } from "../program/builtin-prototype-keys.js";
 
 const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
 
@@ -58,11 +59,33 @@ export const mayReadRootOf =
     return !holdsItsType(checker, expression) || !hasOwnMember(checker, expression, name);
   };
 
-/** What `programObjects` asks `checker` of a member name. */
+const PRIMITIVE_FLAGS: Readonly<Record<NativeWrapperConstructor, ts.TypeFlags>> = {
+  String: ts.TypeFlags.StringLike,
+  Number: ts.TypeFlags.NumberLike,
+  Boolean: ts.TypeFlags.BooleanLike,
+};
+/** The types whose values may be primitives of any kind. */
+const ANY_PRIMITIVE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable;
+
+/**
+ * (#9167) The wrappers of the primitives `value` may be: `programObjects`' `wrappersOf`. An assertion around the value
+ * says nothing about it.
+ */
+const wrappersOf =
+  (checker: ts.TypeChecker) =>
+  (value: ts.Expression): readonly NativeWrapperConstructor[] => {
+    if (!holdsItsType(checker, value)) return NATIVE_WRAPPER_CONSTRUCTORS;
+    const type = checker.getTypeAtLocation(skipOuterExpressions(value));
+    const flags = (type.isUnion() ? type.types : [type]).reduce((all, member) => all | member.flags, 0);
+    return NATIVE_WRAPPER_CONSTRUCTORS.filter((name) => (flags & (PRIMITIVE_FLAGS[name] | ANY_PRIMITIVE)) !== 0);
+  };
+
+/** What `programObjects` asks `checker` of a member name and its receiver. */
 export const memberOwnersOf = (checker: ts.TypeChecker) => ({
   declaresMember: declaresMemberOf(checker),
   mayReadRoot: mayReadRootOf(checker),
   mayReadIteratorMember: mayReadIteratorMember(checker),
+  wrappersOf: wrappersOf(checker),
 });
 
 /** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */

@@ -61,7 +61,7 @@ Also generate a `<name>.wit` interface file alongside the binary. The WIT
 describes the module's exports for use with the WebAssembly Component Model.
 
 ```bash
-js2wasm api.ts --wit
+js2wasm api.ts --no-ir --wit
 ```
 
 ### `--wit-package <p>`
@@ -70,7 +70,7 @@ Package name for the `--wit` output, as `ns:name[@version]`. Implies `--wit`.
 Defaults to `js2wasm:<input-basename>`. `--wit-package=<p>` also works.
 
 ```bash
-js2wasm api.ts --wit-package acme:math@1.0.0
+js2wasm api.ts --no-ir --wit-package acme:math@1.0.0
 ```
 
 ## Optimization flags
@@ -151,7 +151,7 @@ them is an error, and so are `--allow-fs` and `--host-accelerator`. Release 0.71
 still has that mode and defaults to `web`, so pass `--target standalone` there.
 
 ```bash
-js2wasm hello.ts --target wasi
+js2wasm hello.ts --no-ir --target wasi
 ```
 
 To **run** the resulting `.wasm` — the exact Wasmtime `-W` proposal flags (and
@@ -171,26 +171,26 @@ and explicit `__arena_reset` / `__arena_used` exports are kept.
 
 ### `--ir`, `--no-ir`
 
-There are two compiler paths. The **IR path** is the new compiler core and the
-default. The **direct path** is the older one. From JavaScript:
-`compile(source, { ir: false })` chooses the direct path, `{ ir: true }` insists on
-the IR path; also for `compileMulti`, `compileFiles` and `compileProject`.
+There are two compilers. The **IR path** is the new compiler core and the default.
+The **legacy compiler**, also called the direct path, is the older one. It runs only
+when you ask for it: `--no-ir`, or `compile(source, { ir: false })` from JavaScript,
+also for `compileMulti`, `compileFiles` and `compileProject`.
 
-Without the flag, a request that needs something the IR path lacks is compiled on
-the direct path. The command line prints a note and the result lists the reasons in
-`irPathLacks`. That holds for:
+Where a request needs something the IR path does not support yet, it stops with an
+error that names it, the place in the source and `--no-ir`. That holds for:
 
-- `--target wasi` and `--target linear`, and the options in the list below;
+- `--target wasi` and the options in the list below;
 - a program that uses the web page (`document`, `window`), timers, `performance` or
   `process`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program;
 - an exported function that takes or returns something other than data, such as a
-  callback.
+  callback;
+- a generator function at the top of a module.
 
-An error in the program is never a reason: it is reported, and the direct path is
-not tried. With `--ir` such a request is an error, or a warning about code that
-throws when it is reached.
+With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
+that code throws when it is reached, and that export is left out. An option the IR path
+lacks stays an error.
 
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
@@ -212,7 +212,6 @@ What it does not do yet:
   without a message.
 - It lacks `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
-- A program with a generator function at the top of a module uses the direct path.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
@@ -298,10 +297,10 @@ float-formatting tables it never called.
 
 ```bash
 # a deployable pure-Wasm binary — the default for this target
-js2wasm hello.ts --target wasi -O3
+js2wasm hello.ts --no-ir --target wasi -O3
 
 # same program, but a JS harness will inspect it afterwards
-js2wasm hello.ts --target wasi -O3 --host-bridge always
+js2wasm hello.ts --no-ir --target wasi -O3 --host-bridge always
 ```
 
 If you instantiate a standalone module **from JavaScript** and read its values,
@@ -465,13 +464,13 @@ js2wasm add.ts
 Production build, optimized, with WIT interface:
 
 ```bash
-js2wasm src/api.ts -o dist/ -O3 --wit --mode production
+js2wasm src/api.ts -o dist/ -O3 --no-ir --wit --mode production
 ```
 
 WASI command-line tool:
 
 ```bash
-js2wasm tools/hello.ts --target wasi
+js2wasm tools/hello.ts --no-ir --target wasi
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 

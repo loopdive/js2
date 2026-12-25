@@ -188,7 +188,8 @@
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
-        "src/ir/analysis/number-loops.ts"
+        "src/ir/analysis/number-loops.ts",
+        "src/ir/analysis/steady-array-reads.ts"
       ],
       "required": true,
       "entries": [
@@ -20771,7 +20772,7 @@
       "nextBoundary": "Moves with the package entry it chooses for; it reads the environment only."
     },
     {
-      "path": "src/ir-option/host-needs.ts",
+      "path": "src/ir-option/program-needs.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -23576,6 +23577,11 @@
     },
     {
       "path": "src/ir/analysis/number-loops.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/steady-array-reads.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

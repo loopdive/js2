@@ -29,8 +29,6 @@ describe("#9177 the IR path is the default", () => {
     ];
     expect(left).toBe(ir);
     expect(left).not.toBe(direct);
-    expect((await compile(PROGRAM)).irPathLacks).toBeUndefined();
-    expect((await compile(PROGRAM, { ir: false })).irPathLacks).toBeUndefined();
   });
 
   it("serves compileMulti, compileFiles and compileProject alike", async () => {
@@ -61,16 +59,19 @@ describe("#9177 the IR path is the default", () => {
 
   it.each<[string, CompileOptions, string]>([
     ["wasi", { target: "wasi" }, "the target 'wasi'"],
-    ["linear", { target: "linear" }, "all of the target 'linear'"],
     ["source maps", { sourceMap: true }, "the option 'sourceMap'"],
     ["WIT", { wit: true }, "the option 'wit'"],
     ["UTF-8 storage", { utf8Storage: true }, "the option 'utf8Storage'"],
     ["the bridge", { hostBridge: "always" }, `the option 'hostBridge' with the value "always"`],
-  ])("sends an option the IR path lacks to the direct path: %s", async (_name, options, lack) => {
-    const result = await compile(PROGRAM, options);
-    expect(result.irPathLacks).toEqual([lack]);
-    const direct = await compile(PROGRAM, { ...options, ir: false });
-    expect(Buffer.from(result.binary).equals(Buffer.from(direct.binary))).toBe(true);
+  ])("refuses an option the IR path lacks and names the legacy compiler: %s", async (_name, options, lack) => {
+    const { success, binary, errors } = await compile(PROGRAM, options);
+    expect({ success, size: binary.length }).toEqual({ success: false, size: 0 });
+    expect(errors.map(({ message }) => message)).toEqual([expect.stringContaining(`does not support ${lack} yet. `)]);
+    expect((await compile(PROGRAM, { ...options, ir: false })).success).toBe(true);
+  });
+
+  it("compiles for linear memory", async () => {
+    expect(await bytes(PROGRAM, { target: "linear" })).toBe(await bytes(PROGRAM, { target: "linear", ir: true }));
   });
 
   it.each([
@@ -121,10 +122,78 @@ describe("#9177 the IR path is the default", () => {
     [
       "an export that takes a callback",
       "export function f(cb: () => number): number { return cb(); }",
-      "the export 'f'",
+      "the export 'f', which takes or returns more than data,",
     ],
-  ])("sends a program that needs its host to the direct path: %s", async (_name, source, lack) => {
-    expect((await compile(source)).irPathLacks).toEqual([lack]);
+    [
+      "such an export by another name",
+      "function f(cb: () => number): number { return cb(); } export { f as h };",
+      "the export 'h', which takes or returns more than data,",
+    ],
+    [
+      "such an arrow function",
+      "export const f = (cb: () => number): number => cb();",
+      "the export 'f', which takes or returns more than data,",
+    ],
+    [
+      "a property of a cast globalThis",
+      "export function f(): void { (globalThis as any).setTimeout(() => {}, 1); }",
+      "'setTimeout'",
+    ],
+    [
+      "a module of import()",
+      `export async function f(): Promise<number> { await import("elsewhere"); return 1; }`,
+      `the module "elsewhere"`,
+    ],
+    [
+      "a module imported for its effect",
+      `import "elsewhere"; export const f = (): number => 1;`,
+      `the module "elsewhere"`,
+    ],
+    [
+      "a global the program declares",
+      "declare global { function log(a: number): void; } export function f(): void { log(1); }",
+      "'log'",
+    ],
+    [
+      "a class of the page the program adds to",
+      "declare global { interface Event { own: number; } } export function f(): number { return new Event('x').own; }",
+      "'Event'",
+    ],
+    ["a global of Node", "export function f(): number { return Buffer.from('x').length; }", "'Buffer'"],
+  ])("refuses a program that needs what the IR path lacks: %s", async (_name, source, lack) => {
+    const { success, errors } = await compile(source);
+    expect(success).toBe(false);
+    expect(errors.map(({ message }) => message)).toEqual([
+      `The IR path does not support ${lack} yet. Use 'ir: false' (--no-ir) for the legacy compiler, or 'ir: true' (--ir) to compile the program without it.`,
+    ]);
+  });
+
+  it("names the place of each need, in its own file and once", async () => {
+    const files = {
+      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  document.title = "x";\n}`,
+      "./later.ts": "export const later = (): void => {\n  setTimeout(() => {}, 1);\n  setTimeout(() => {}, 2);\n};",
+    };
+    const { errors } = await compileMulti(files, "./main.ts");
+    expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
+      ["./later.ts", 2, 3, "error"],
+      ["./main.ts", 4, 3, "error"],
+    ]);
+  });
+
+  it("names a file above the entry's directory as the caller did", async () => {
+    const files = { "../b.ts": "export const g = (): void => close();", "./a.ts": `export { g } from "../b";` };
+    expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 30 }]);
+  });
+
+  it("names a file on disk by its full path, for a type error too", async () => {
+    const at = "/work/main.ts";
+    for (const source of ["export const f = (): void => close();", "export const f = (): number => 'x';"])
+      expect((await compile(source, { fileName: at })).errors).toMatchObject([{ file: at, line: 1 }]);
+  });
+
+  it("compiles the rest of such a program for who names the path", async () => {
+    const source = "export function f(): void { document.title = 'x'; } export function g(): number { return 1; }";
+    expect((await compile(source, { ir: true })).success).toBe(true);
   });
 
   it.each([
@@ -135,6 +204,21 @@ describe("#9177 the IR path is the default", () => {
       "a name asked for first",
       `export function f(): number { return typeof window === "undefined" ? 1 : window.length; }`,
     ],
+    [
+      "a name asked for before the function goes on",
+      `export function f(): number { if (typeof window === "undefined") return 1; return window.length; }`,
+    ],
+    ["a label", "export function f(): number { close: for (;;) { break close; } return 1; }"],
+    [
+      "an imported type",
+      `import { type Stats } from "node:fs"; export function f(a?: Stats): number { return a ? 1 : 2; }`,
+    ],
+    [
+      "an import used as a type",
+      `import { Stats } from "elsewhere"; export const f = (): number => { let a: Stats | undefined; return a ? 1 : 2; };`,
+    ],
+    ["a constant enum", "declare const enum E { A = 3 } export function f(): number { return E.A; }"],
+    ["a script's own name", `var name = "x"; console.log(name);`],
     ["a date, whose clock stands still on both paths", "export function f(): number { return new Date().getTime(); }"],
     [
       "an own Date",
@@ -144,13 +228,13 @@ describe("#9177 the IR path is the default", () => {
     ["newer built-ins", "export function f(): number { return new Set([1]).union(new Set([2])).size; }"],
   ])("keeps a program on the IR path that needs nothing: %s", async (_name, source) => {
     const result = await compile(source);
-    expect(result.irPathLacks).toBeUndefined();
+    expect(result.errors.filter(({ message }) => message.includes("IR path"))).toEqual([]);
     expect(result.success).toBe(true);
   });
 
-  it("reports an error in the program and does not try the direct path", async () => {
+  it("reports an error in the program as one", async () => {
     const result = await compile(`export function f(): number { const a: number = "x"; return a; }`);
     expect(result.success).toBe(false);
-    expect(result.irPathLacks).toBeUndefined();
+    expect(result.errors[0]!.message).toContain("not assignable");
   });
 });
