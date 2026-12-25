@@ -183,7 +183,7 @@ describe("#8802 generated primordials", () => {
 });
 
 /** What a program with `util` also holds: the files a deprecated function loads (#9079). */
-const WARNING_FILES = { events: "", path: "", "internal/process/warning": "" };
+const WARNING_FILES = { events: "", "internal/events/symbols": "", path: "", "internal/process/warning": "" };
 
 describe("#8802 Node's modules behind js2's loader", () => {
   it("runs each file once in Node's wrapper, also through a cycle", () => {
@@ -259,6 +259,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
       events: `const E = module.exports = function EventEmitter() { this.heard = {}; };
 E.prototype.on = function (name, f) { (this.heard[name] ??= []).push(f); return this; };
 E.prototype.emit = function (name, ...args) { for (const f of this.heard[name] ?? []) f(...args); };`,
+      "internal/events/symbols": "",
       path: "",
       "internal/process/warning": `const { error } = require("internal/console/global");
 exports.onWarning = (warning) => error("shown " + warning);
