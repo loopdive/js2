@@ -63,7 +63,7 @@ In Node 24.22.3 on js2's bindings, tests that pass (Node 24.24.0's own, 2026-12-
 
 On js2 itself, the sample of 150 files (seed 8549, 138 in scope, 2026-12-25): **35 pass, before 15**; 39 fail, 64 miss a
 module (`module` 15, `crypto` 11, `http2` 10, `vm` 8). 9 of the failures are HTTP tests that end where js2 lacks
-`Date.prototype.toUTCString` (#9406). This measurement was on a tree that also had tagged templates (PR 9005).
+`Date.prototype.toUTCString` (#9406); with that method they pass, which makes 44. This measurement was on a tree that also had tagged templates (PR 9005).
 
 - **Parser against Node's own**: 60,000 messages, whole and split, with random changes and leniencies: 35 differ. In most of these
   the other one of two errors is named or its place is off by a few bytes; four are a line end before the host of a
