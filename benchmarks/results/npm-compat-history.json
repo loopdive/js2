@@ -67685,6 +67685,15 @@
       },
       "compilerPath": "prepared-ir",
       "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-25T20:06:46.572Z",
+      "sourceRevision": "954f8c6c3a1a6298b631579d450b0d5d5ddf7234",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
     }
   ]
 }
