@@ -30,7 +30,7 @@ converts its i32 to an f64 for the call. In btree-index that is every function o
 ## Implementation Plan
 
 - `src/ir/analysis/known-callers.ts`: the functions that run by direct calls of the program only. One that is exported, that
-  something else names (a closure, a global), that suspends, that a suspending function calls or that nobody calls is not
+  something else names (a closure, a class), that suspends, that a suspending function calls or that nobody calls is not
   among them.
 - `ProgramRanges` already joins what is written to a global or a number buffer over the whole program. The parameters and the
   result of a function with known callers become two more kinds of places, with the arguments and the returned values
@@ -62,11 +62,25 @@ Time on linear memory compared with V8 running the same JavaScript, median ratio
 | raytracer | 0.66 | 0.65 |
 | nbody-sim | 1.05 | 1.05 |
 
-The module of btree-index is 6,898 bytes instead of 7,634. A program of 150 functions that hand int32 numbers to one another takes 1.65 s
+All modules shared one process here, where V8 takes longer for the JavaScript of lz77-codec than it does alone, so read the columns
+against each other. The module of btree-index is 6,898 bytes instead of 7,634. A program of 150 functions that hand int32 numbers to one another takes 1.65 s
 to compile, as before.
 
 ## Tests
 
 `tests/issue-8963-integers-between-functions.test.ts`: when all callers of a function are known, the signatures of six
-functions, and 13 programs against the JS engine on both backends, one of them with a generator as the caller. Each condition of
-the analysis was removed once to see that a test fails.
+functions, and 14 programs against the JS engine on both backends, one of them with a generator as the caller. 219 related test files
+answer as on main.
+
+## Review
+
+A review with fresh context compared 412 random programs and 65 written ones with Node on both backends and found no wrong answer that
+the change causes. A chain of 300 functions compiles in 9.3 s instead of 10.4 s, to an eighth of the size. Fixed after it:
+
+- The tests did not notice when a caller was not asked again after the result of its callee had grown, when a call of itself counted as a
+  known caller, and when a class named the function. There is a test for each now.
+- Which function a call names was looked up in two places, the arm for `early.return` repeated the one for `slot.write`, and `apply`
+  did too much at once.
+
+Numbers that a function needs as an f64 only, but that are integers in every call, are converted once for each call. The programs the review
+wrote to provoke that took between 0.29 and 1.08 times as long as before, where 1.08 is within the spread of the runs.
