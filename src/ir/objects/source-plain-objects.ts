@@ -743,21 +743,9 @@ export function programObjects(
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
-  // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
-  // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
-  // label, a type or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
-  // which reaches no object.
-  const realmRead = (node: ts.Identifier) => {
-    const ctor = realmConstructorId(node.text);
-    const object = realmObjectOf(node.text);
-    if (ctor === undefined && object === undefined) return undefined;
-    if (isNonReferenceName(node) || isTypePosition(node) || !globals.isPristineGlobal(node)) return undefined;
-    // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
-    if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
-    const { folded, member } = realmReceiverRead(node, globals);
-    if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
-    return folded ? undefined : { ctor, object, member };
-  };
+  const realmRead = realmReader(globals, isolatedSymbolBinding, () => {
+    foldsObjectStatic = true;
+  });
   const isFoldedTagName = foldedTagNameTest(globals);
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
@@ -956,11 +944,24 @@ export function programObjects(
   readsDescriptors ||=
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
   return {
-    ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
-    ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, redefinesRootProto, ...entryFacts(namedEntries) }),
-    ...whereTrue({ moduleNamespaces: lane.moduleNamespaces === true }),
-    ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
+    ...whereTrue({
+      argumentsObjects,
+      argumentLists,
+      listsOwnKeys,
+      iteratorKey,
+      delegatesYield,
+      ...iterators,
+      resizableBuffers,
+      derivedClasses,
+      readsDescriptors,
+      globalNames: globalNames === "all",
+      queriesOwnKeys: listsOwnKeys || copiesProperties,
+      redefinesRootProto,
+      ...entryFacts(namedEntries),
+      moduleNamespaces: lane.moduleNamespaces === true,
+      rawJson: methodNames.rawJson(),
+      recompilesRegExp: methodNames.recompilesRegExp(),
+    }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...newTargets.held(),
@@ -984,6 +985,26 @@ export function programObjects(
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
+
+/**
+ * (#7354 G1) The realm constructor or (#7709) plain object a name reads as the unchanged global (`identifier-read.ts`
+ * reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label,
+ * a type or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
+ * which reaches no object. `notesFoldedStatic` hears of each folded static of `Object`.
+ */
+const realmReader =
+  (globals: RealmGlobals, isolatedSymbolBinding: (node: ts.Identifier) => boolean, notesFoldedStatic: () => void) =>
+  (node: ts.Identifier) => {
+    const ctor = realmConstructorId(node.text);
+    const object = realmObjectOf(node.text);
+    if (ctor === undefined && object === undefined) return undefined;
+    if (isNonReferenceName(node) || isTypePosition(node) || !globals.isPristineGlobal(node)) return undefined;
+    // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
+    if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
+    const { folded, member } = realmReceiverRead(node, globals);
+    if (folded && ctor?.family === "object" && member !== "prototype") notesFoldedStatic();
+    return folded ? undefined : { ctor, object, member };
+  };
 
 /** Whether `node` reads the global object: a script's top-level `this`, `globalThis` or a script's property. */
 const readsGlobalObject = (
@@ -1029,7 +1050,9 @@ const mayParseJson = (node: ts.Node, read?: { readonly object?: RealmObject; rea
 
 /** The facts that hold, as the properties a {@link ProgramObjects} has only then. */
 const whereTrue = <Fact extends string>(facts: Readonly<Record<Fact, boolean>>): { readonly [F in Fact]?: true } =>
-  Object.fromEntries(Object.entries(facts).filter(([, holds]) => holds)) as { readonly [F in Fact]?: true };
+  Object.fromEntries(Object.entries(facts).filter(([, holds]) => holds)) as {
+    readonly [F in Fact]?: true;
+  };
 
 function holdWrapper(
   wrappers: Set<PrimitiveObjectConstructor>,
@@ -1103,7 +1126,9 @@ function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
 }
 
 /** What of the iterators the source may reach (`ProgramObjects`): an iterator object, and %Iterator%. */
-type IteratorReach = { readonly [reach in "holdsIterators" | "reachesIterator"]: boolean };
+type IteratorReach = {
+  readonly [reach in "holdsIterators" | "reachesIterator"]: boolean;
+};
 /**
  * (#8358) An iterator object: `holds` where the source shows one, else what `keys`, `values` or `entries` read as a
  * value answers. (#8361) An async function's frame, of the generator family too, is none the source can reach. (#8397)
@@ -1117,7 +1142,10 @@ function iteratorReach(
 ): IteratorReach {
   const named = realmFamilies.has("iterator");
   const holdsIterators = named || holds || ITERATION_KINDS.some((kind) => methodValues.has(kind));
-  return { holdsIterators, reachesIterator: named || (holdsIterators && readsConstructor) };
+  return {
+    holdsIterators,
+    reachesIterator: named || (holdsIterators && readsConstructor),
+  };
 }
 
 /**
