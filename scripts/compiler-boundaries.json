@@ -22005,6 +22005,14 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
     },
     {
+      "path": "src/test262/compile-realm-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8759",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it compiles through (#8759)."
+    },
+    {
       "path": "src/test262/prepared-dead-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
