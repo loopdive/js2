@@ -18,6 +18,7 @@ export type TypeTrust = (
   program: ts.Program,
   sources: readonly ts.SourceFile[],
   oracle: TypeOracle,
+  entry: ts.SourceFile,
 ) => {
   readonly annotations: ReadonlySet<ts.Node>;
   readonly converted: ReadonlyMap<ts.Expression, keyof typeof CONVERSIONS>;
@@ -41,8 +42,8 @@ export function withoutTypeHints(
   const editsOf = new Map(sources.map((source) => [source, planned.get(source) ?? new SourceEdits()]));
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
-  const called = !isParsedAsJs(entrySource) ? hostFunctions(checker, entrySource, sources) : { typed: [], entries: [] };
-  const trusted = trust?.(program, sources, checkerOracleOf(checker));
+  const called = !isParsedAsJs(entrySource) ? hostFunctions(checker, entrySource) : { typed: [], entries: [] };
+  const trusted = trust?.(program, sources, checkerOracleOf(checker), entrySource);
   const trustedKeys = new Map(sources.map((source) => [source, new Set<string>()]));
   for (const type of trusted?.annotations ?? []) trustedKeys.get(type.getSourceFile())!.add(keyOf(type));
   for (const [value, type] of trusted?.converted ?? [])

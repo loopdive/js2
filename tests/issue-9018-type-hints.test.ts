@@ -184,6 +184,10 @@ describe.each(MODES)("#9018 a declared type is a hint (%o)", (mode) => {
     expect((instance.exports.sq as (x: number) => number)(1.5)).toBe(2.25);
   });
 
+  it("the host gets a number where the function answers a string", async () => {
+    expect(await run({ "entry.ts": "export function run(): number { const n: any = '4'; return n; }" }, mode)).toBe(4);
+  });
+
   it("a recursive function of numbers needs no dynamic value", async () => {
     const source =
       "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); } export function run(): number { return fib(20); }";

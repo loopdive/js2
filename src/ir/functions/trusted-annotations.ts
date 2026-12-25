@@ -2,7 +2,7 @@
 /**
  * (#9019) What the option `trustTypes` lets the compiler rely on: the `string` and `boolean` annotations of functions
  * whose calls are all in sight, where every value the source passes or answers shows that type. Every other annotation
- * stays a hint (#9018).
+ * stays a hint (#9018). Strings that stay in one file are proven without the option (#9065).
  *
  * The proof is the one of `number-parameters.ts` for two more types: it stands on the syntax and on which binding a name
  * reads, never on the checker's types, and asks for what may be another value. It takes a value only in a form that the
@@ -24,13 +24,14 @@ const LITERALS: Readonly<Record<TrustedKind, ReadonlySet<ts.SyntaxKind>>> = {
   [ts.SyntaxKind.BooleanKeyword]: new Set([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword]),
 };
 
-/** The annotations of `sources`, all files of the program, that are surely right. */
+/** The annotations of `sources`, all files of the program with this `entry`, that are surely right. */
 export function trustedAnnotations(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   oracle: TypeOracle,
+  entry: ts.SourceFile,
 ): ReadonlySet<ts.Node> {
-  const calls = callsInSight(checker, sources);
+  const calls = callsInSight(checker, sources, entry);
   const trusted = [ts.SyntaxKind.StringKeyword, ts.SyntaxKind.BooleanKeyword] as const;
   return new Set(trusted.flatMap((kind) => annotationsOf(kind, checker, calls, oracle)));
 }

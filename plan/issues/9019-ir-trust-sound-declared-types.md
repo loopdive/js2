@@ -80,14 +80,15 @@ Node on a noisy VM, best of 60, `wasm-opt -O3`, standalone, 2026-12-24:
 
 | program | without the option | with it |
 | --- | --- | --- |
-| hash of a `string` parameter | 0.48 ms, 13,548 bytes | 0.45 ms, 522 bytes |
-| a `string` result | 0.05 ms, 22,048 bytes | 0.01 ms, 109 bytes |
-| number fields of a class | 39,201 bytes | 21,773 bytes |
-| vectors with methods | 153 ms, 41,951 bytes | 140 ms, 23,860 bytes |
-| linked list | 60 ms, 39,273 bytes | 58 ms, 21,807 bytes |
-| random numbers from a method | 15.4 ms, 39,708 bytes | 12.8 ms, 22,061 bytes |
-| matrix class | 22.9 ms, 55,543 bytes | 18.8 ms, 54,221 bytes |
-| B-tree, SHA-256 (#8953) | same bytes | same bytes |
+| number fields of a class | 0.30 ms, 37,987 bytes | 0.33 ms, 21,117 bytes |
+| a method with number parameters | 1.57 ms, 39,479 bytes | 1.45 ms, 20,942 bytes |
+| vectors with methods | 130 ms, 40,988 bytes | 120 ms, 23,088 bytes |
+| linked list | 51 ms, 38,651 bytes | 49 ms, 21,229 bytes |
+| random numbers from a method | 15.2 ms, 38,851 bytes | 16.4 ms, 21,320 bytes |
+| matrix class | 14.7 ms, 55,682 bytes | 13.6 ms, 54,397 bytes |
+
+Measured again on 2026-12-24, 23:58 UTC, with #9065 merged. That change proves strings inside one file without the
+option and took most of the speed gain: 0.91x to 1.16x over seven programs on both backends is within the noise.
 
 A small program can grow: `let n = o.v; n = a[0]` goes from 33,572 to 55,785 bytes, because the variable then starts as a
 number and becomes a dynamic value.

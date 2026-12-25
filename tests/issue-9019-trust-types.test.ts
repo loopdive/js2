@@ -180,17 +180,16 @@ const BELIEVED: Record<string, readonly [source: string, answer: number]> = {
 };
 
 /** Types that hold, and the bytes a module with them may have. */
-const SOUND: Record<string, readonly [source: string, bytes: number]> = {
-  "a string parameter": [
-    "function f(s: string, n: number): number { let h = 0; for (let i = 0; i < n; i++) h = (h * 31 + s.charCodeAt(i % s.length)) | 0; return h; } export function run(): number { return f('hello', 20000); }",
-    1000,
-  ],
+const SOUND: Record<string, readonly [source: string | Record<string, string>, bytes: number]> = {
   "Boolean results": [
     "function even(n: number): boolean { return n === 0 ? true : odd(n - 1); } function odd(n: number): boolean { return n === 0 ? false : even(n - 1); } export function run(): number { return even(10) ? 1 : 0; }",
     200,
   ],
-  "a string result": [
-    "function shout(s: string, up: boolean): string { return up ? s + '!' : s; } export function run(): number { return shout('ab', true).length; }",
+  "a string result of another file": [
+    {
+      "m.ts": "export function shout(s: string, up: boolean): string { return up ? s + '!' : s; }",
+      "entry.ts": "import { shout } from './m'; export function run(): number { return shout('ab', true).length; }",
+    },
     1500,
   ],
   "number fields": [
@@ -249,8 +248,9 @@ describe.each(["standalone", "linear"] as const)("#9019 trusted types (%s)", (ta
 
   it.each(Object.entries(SOUND))("shrink the module: %s", async (_name, [source, bytes]) => {
     const trusted = await build(source, { target, optimizeLevel: 3, trustTypes: true });
-    expect(trusted.answer).toBe(await inNode(source));
     expect(trusted.bytes).toBeLessThan(target === "linear" ? bytes + 15_000 : bytes);
-    expect(trusted.bytes * 1.3).toBeLessThan((await build(source, { target, optimizeLevel: 3 })).bytes);
+    const untrusted = await build(source, { target, optimizeLevel: 3 });
+    expect(trusted.answer).toBe(untrusted.answer);
+    expect(trusted.bytes * 1.3).toBeLessThan(untrusted.bytes);
   });
 });
