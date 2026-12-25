@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localSet as set, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -72,7 +73,8 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
             position !== undefined &&
             key?.op === "global.get" &&
             diag?.op === "i32.const" &&
-            literalPropertyKey(mod.globals[key.index], d.hashedString)
+            literalPropertyKey(mod.globals[key.index], d.hashedString) &&
+            !forcesMiss()
           ) {
             owner ??= local("inlineRecordOwner", nullableRef(d.record));
             out.push({
