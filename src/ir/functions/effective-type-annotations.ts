@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isProvenAnnotation } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrType } from "../core/types.js";
 
@@ -36,12 +37,14 @@ export function effectiveIrReturnTypeNode(fn: ts.SignatureDeclaration): ts.TypeN
 /**
  * (#7354 W2) What types a declaration on the native dynamic lane: its syntactic annotation only. A JSDoc tag is a
  * comment (JavaScript callers may pass anything), so it types no parameter, result or binding there. The parameter
- * and result contracts, provenance and the implicit-flow rule all read it.
+ * and result contracts, provenance and the implicit-flow rule all read it. (#9091) The typed array proven for one tells
+ * the checker what it holds, not how: that takes a proof of its uses (`dynamic/source-number-buffers.ts`).
  */
 export function syntacticAnnotation(
   declaration: ts.ParameterDeclaration | ts.VariableDeclaration | ts.SignatureDeclaration,
 ): ts.TypeNode | undefined {
-  return declaration.type;
+  const { type } = declaration;
+  return type && ts.isTypeReferenceNode(type) && isProvenAnnotation(type) ? undefined : type;
 }
 
 /** Whether no parameter and no result of `fn` has a syntactic annotation: a local function is then a dynamic value. */
