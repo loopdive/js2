@@ -199,20 +199,21 @@ export function installRecordShapes(
     { kind: "array", name: "$RecordLiterals", element: { kind: "eqref" }, mutable: false },
     { kind: "func", params: [ref(d.shape), nullableRef(d.hashedString), i32, i32], results: [nullableRef(d.shape)] },
   );
+  const keyless = (name: string): GlobalDef<NeutralInstr> => ({
+    name,
+    type: ref(d.shape),
+    mutable: false,
+    init: [
+      objectNull(d.shape),
+      objectNull(d.hashedString),
+      n(0),
+      ...recordSlots.map(() => objectNull(d.hashedString)),
+      ...(d.appendWitness ? [n(0)] : []),
+      { op: "record.new", type: d.shape },
+    ],
+  });
   globals.push(
-    {
-      name: "emptyRecordShape",
-      type: ref(d.shape),
-      mutable: false,
-      init: [
-        objectNull(d.shape),
-        objectNull(d.hashedString),
-        n(0),
-        ...recordSlots.map(() => objectNull(d.hashedString)),
-        ...(d.appendWitness ? [n(0)] : []),
-        { op: "record.new", type: d.shape },
-      ],
-    },
+    keyless("emptyRecordShape"),
     {
       name: "recordTransitions",
       type: ref(edges),
@@ -226,6 +227,7 @@ export function installRecordShapes(
       init: [...pool, { op: "sequence.new_fixed", type: literals, length: pool.length }],
     },
   );
+  if (d.leftShape !== d.emptyShape) globals.push(keyless("leftRecordShape"));
   functions.push(transition(d, edges, literals, bits));
   return () =>
     globals.push({

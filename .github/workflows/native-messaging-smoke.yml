@@ -45,15 +45,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # v46 is what the example was verified against; it supports the GC /
+      # v52 is what the example was verified against; it supports the GC /
       # function-references / tail-call / exceptions proposals the module uses
       # via the explicit -W flags the smoke script enables. (Do NOT bump to
       # all-proposals: it turns on stack-switching, which these modules don't use.)
       - name: Install wasmtime (pinned)
         uses: ./.github/actions/setup-wasmtime
         with:
-          version: "46.0.1"
-          sha256: "9ae0b17ea298bcc52277a8208d6ab7fae8e1a89579672f9d82f9d86c116edb62"
+          version: "52.0.1"
+          sha256: "d9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b"
 
       - name: Verify wasmtime is on PATH
         run: wasmtime --version
@@ -70,6 +70,9 @@ jobs:
 
       - name: Native Messaging round-trip smoke test
         run: ./examples/native-messaging/smoke-test.sh
+
+      - name: Programs as components of WASI 0.3 (#9442)
+        run: pnpm exec vitest run tests/issue-9442-wasi-0-3-component.test.ts
 
       - name: Native Messaging real-wasmtime SCALE test (all 4 variants, #2807)
         # bun-bundles each variant the reporter's way and round-trips it under
