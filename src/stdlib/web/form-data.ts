@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `FormData` (XMLHttpRequest Standard §5) and its text as `multipart/form-data` (RFC 7578). */
 import { Blob, contentOf, File } from "./blob.js";
-import { concatenate } from "./streams.js";
 import { utf8Bytes } from "../encoding/utf8.js";
 import { utf8Text } from "./utf8-text.js";
-import { argumentCount, defineClass, text } from "./values.js";
+import { concatenate, argumentCount, defineClass, text } from "./values.js";
 
 type FormValue = string | File;
 

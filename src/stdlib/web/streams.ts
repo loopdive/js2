@@ -3,7 +3,7 @@
  * (#9351) `ReadableStream` with its default reader (Streams Standard §4). Byte streams, `pipeTo` and `pipeThrough` are not
  * there.
  */
-import { defineClass, isObject, OWN } from "./values.js";
+import { concatenate, defineClass, isObject, OWN } from "./values.js";
 
 interface Source {
   readonly start?: (controller: ReadableStreamDefaultController) => unknown;
@@ -96,11 +96,23 @@ class Channel {
     const request = this.requests.shift();
     if (request) request.resolve({ value: chunk, done: false });
     else {
-      const size = Number(this.sizeOf(chunk));
+      const size = this.measure(chunk);
       this.chunks.push({ chunk, size });
       this.size += size;
     }
     this.pull();
+  }
+
+  /** What `chunk` takes of the queue; a strategy that cannot say ends the stream. */
+  private measure(chunk: unknown): number {
+    try {
+      const size = Number(this.sizeOf(chunk));
+      if (size >= 0 && size < Infinity) return size;
+      throw new RangeError(`The size of a chunk must not be ${size}`);
+    } catch (error) {
+      this.fail(error);
+      throw error;
+    }
   }
 
   close(): void {
@@ -185,7 +197,8 @@ class ReadableStreamDefaultController {
 
 class ReadableStreamDefaultReader {
   #channel: Channel | undefined;
-  readonly #closed: Promise<void>;
+  #closed: Promise<void>;
+  #leave!: (reason: unknown) => void;
 
   constructor(stream: ReadableStream) {
     const channel = channels.get(stream);
@@ -193,7 +206,11 @@ class ReadableStreamDefaultReader {
     if (channel.reader) throw invalidState("ReadableStream is locked");
     channel.reader = this;
     this.#channel = channel;
-    this.#closed = channel.closed;
+    this.#closed = new Promise((resolve, reject) => {
+      channel.closed.then(resolve, reject);
+      this.#leave = reject;
+    });
+    this.#closed.catch(() => {});
   }
 
   get closed(): Promise<void> {
@@ -209,15 +226,22 @@ class ReadableStreamDefaultReader {
   }
 
   releaseLock(): void {
-    this.#channel?.release();
+    if (this.#channel === undefined) return;
+    this.#channel.release();
     this.#channel = undefined;
+    const released = invalidState("Reader released");
+    this.#leave(released);
+    this.#closed = Promise.reject(released);
+    this.#closed.catch(() => {});
   }
 }
 
 class ReadableStream {
   constructor(source: Source | null = {}, strategy: Strategy | null = {}) {
     if (source?.type === "bytes") throw new TypeError("js2 has no byte streams: leave out type 'bytes'");
-    channels.set(this, new Channel(source ?? {}, Number(strategy?.highWaterMark ?? 1), strategy?.size ?? (() => 1)));
+    const highWaterMark = Number(strategy?.highWaterMark ?? 1);
+    if (!(highWaterMark >= 0)) throw new RangeError(`The highWaterMark of a stream must not be ${highWaterMark}`);
+    channels.set(this, new Channel(source ?? {}, highWaterMark, strategy?.size ?? (() => 1)));
   }
 
   static from(items: Iterable<unknown> | AsyncIterable<unknown>): ReadableStream {
@@ -320,16 +344,6 @@ export async function readBytes(stream: ReadableStream): Promise<Uint8Array<Arra
     if (!(value instanceof Uint8Array)) throw new TypeError("Received non-Uint8Array chunk");
     chunks.push(value);
   }
-}
-
-export function concatenate(chunks: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const joined = new Uint8Array(chunks.reduce((size, { length }) => size + length, 0));
-  let at = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, at);
-    at += chunk.length;
-  }
-  return joined;
 }
 
 /** A stream of one chunk, or of none if there are no bytes. */

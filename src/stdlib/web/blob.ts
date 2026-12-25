@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `Blob` and `File` (File API §3 and §4). */
-import { concatenate, type ReadableStream, streamOf } from "./streams.js";
+import { type ReadableStream, streamOf } from "./streams.js";
 import { utf8Bytes } from "../encoding/utf8.js";
-import { utf8Text } from "./utf8-text.js";
-import { argumentCount, bytesOf, defineClass, isObject, text } from "./values.js";
+import { utf8Document } from "./utf8-text.js";
+import { argumentCount, bytesOf, concatenate, defineClass, isObject, text } from "./values.js";
 
 interface BlobOptions {
   readonly type?: string;
@@ -64,7 +64,7 @@ class Blob {
   }
 
   async text(): Promise<string> {
-    return utf8Text(contentOf(this));
+    return utf8Document(contentOf(this));
   }
 
   stream(): ReadableStream {

@@ -5,7 +5,7 @@
  */
 import type { MultiTypedAST } from "../checker/index.js";
 import { ts } from "../ts-api.js";
-import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
+import { holdsGlobalObject, type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 
 export interface RealmLibrarySupply {
@@ -42,8 +42,13 @@ export function demandedLibraries(
   dynamicCodeTexts: readonly string[],
 ): readonly RealmLibrarySupply[] {
   const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
+  let holdsGlobal: boolean | undefined;
+  const holds = () =>
+    (holdsGlobal ??= [...sourceFiles, ...texts].some((file) => !file.isDeclarationFile && holdsGlobalObject(file)));
   const named = supplies.filter(({ library }) =>
-    sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
+    sourceFiles.some((source) =>
+      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, holds),
+    ),
   );
   const demanded = new Set(named.flatMap(withUses));
   return supplies.filter((supply) => demanded.has(supply));

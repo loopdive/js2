@@ -68,6 +68,9 @@ describe("#9351 the web platform's classes", () => {
         url.searchParams.append("n", "a&b"); url.protocol = "https"; url.hostname = "z"; return url.href;`,
       search: `const params = new URLSearchParams("?b=2&a=1&b=3+4&%zz"); params.sort(); params.set("c", "é"); params.delete("%zz");
         return [params.toString(), params.getAll("b"), params.get("none"), params.has("a", "1"), params.size, [...params.keys()]];`,
+      question: `const url = new URL("http://a/??q=1"); return [[...url.searchParams], url.href];`,
+      escapes: `return [[...new URLSearchParams("a=%C3%A9%zz%E2%82&b=%F0%9F%98%80%")], String(new URLSearchParams({ a: "é😀~*" })), new URL("http://a/é😀%zz").pathname];`,
+      badHosts: `return ["http://a\\ufffdb/", "http://a%b/", "http://1.2.3.256/"].map((from) => URL.canParse(from));`,
       errors: `return [await errorOf(() => new URL("a")), await errorOf(() => new URL("http://a b/")), URL.canParse("x:"), URL.canParse("x")];`,
     }));
 
@@ -87,6 +90,8 @@ describe("#9351 the web platform's classes", () => {
         controller.abort("why"); controller.abort("again");
         return [log.sort(), either.aborted, either.reason, AbortSignal.abort().reason.name, await errorOf(() => AbortSignal.abort().throwIfAborted())];`,
       timeout: `const signal = AbortSignal.timeout(5); await new Promise((resolve) => { signal.onabort = resolve; }); return signal.reason.name;`,
+      handler: `const log = []; const signal = new AbortController(); const note = () => log.push("x"); signal.signal.addEventListener("abort", note);
+        signal.signal.onabort = note; signal.signal.onabort = null; signal.abort(); return [log, await errorOf(() => AbortSignal.timeout(-1)), await errorOf(() => AbortSignal.timeout("5"))];`,
       exception: `const error = new DOMException("m", "NotFoundError");
         return [error.name, error.code, error.message, error instanceof Error, DOMException.NOT_FOUND_ERR, String(error)];`,
       base64: `return [btoa("a"), btoa("ab"), btoa("abc\\xff"), atob(" YW Jj/w=="), await errorOf(() => btoa("\\u20ac")), await errorOf(() => atob("a"))];`,
@@ -112,6 +117,22 @@ describe("#9351 the web platform's classes", () => {
         const [one, two] = stream.tee(); const seen = []; for await (const value of one) seen.push(value); for await (const value of two) seen.push(value);
         const bytes = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([104, 105])); controller.close(); } });
         return [seen, await new Response(bytes).text()];`,
+      used: `const response = new Response("abc"); await response.text(); const { body } = response;
+        return [response.bodyUsed, body.locked, await errorOf(() => body.getReader()), await errorOf(() => response.clone())];`,
+      reader: `const reader = new ReadableStream().getReader(); const before = reader.closed; reader.releaseLock();
+        return [await errorOf(() => before), await errorOf(() => reader.closed), await errorOf(() => reader.read())];`,
+      sizes: `const seen = []; for (const size of [() => NaN, () => -1, () => Infinity, () => { throw new SyntaxError("s"); }]) {
+          let inner; const stream = new ReadableStream({ start(controller) { inner = controller; } }, { size });
+          seen.push(await errorOf(() => inner.enqueue(1)), await errorOf(() => stream.getReader().read())); }
+        return [seen, await errorOf(() => new ReadableStream({}, { highWaterMark: NaN })), await errorOf(() => new ReadableStream({}, { highWaterMark: -1 }))];`,
+      settings: `const make = (init) => errorOf(() => new Request("http://a.b/", init)); const from = new Request("http://a.b/", { method: "POST", body: "x" });
+        const failed = await errorOf(() => new Request(from, { headers: { "a b": "c" } }));
+        return [await make({ mode: "navigate" }), await make({ cache: "x" }), await make({ redirect: "x" }), await make({ credentials: "x" }), await make({ referrerPolicy: "x" }),
+          await make({ cache: "only-if-cached" }), await make({ mode: "no-cors", method: "PUT" }), await make(5), await make({ method: "POST", body: new ReadableStream() }),
+          await make({ mode: "same-origin", cache: "only-if-cached", referrerPolicy: "" }), failed, from.bodyUsed];`,
+      immutable: `return [await errorOf(() => Response.redirect("http://a.b/").clone().headers.set("a", "b")), await errorOf(() => Response.error().clone().headers.set("a", "b"))];`,
+      mark: `const text = "\ufeffa=\ufeffb"; const type = "application/x-www-form-urlencoded"; const form = await new Response(text, { headers: { "content-type": type } }).formData();
+        return [(await new Response(text).text()).length, (await new Blob([text]).text()).length, [...form].flat().map((part) => part.length)];`,
       heirs: `class Mine extends Response { constructor(body) { super(body, { status: 202 }); this.own = 1; } get twice() { return this.status * 2; } }
         class Stop extends DOMException {} class Bus extends EventTarget {}
         const mine = new Mine("b"); return [mine.twice, mine.own, await mine.text(), mine instanceof Response, new Stop("m", "AbortError").code, new Bus() instanceof EventTarget];`,

@@ -36,20 +36,27 @@ globals the program names, with the parts those are built from.
 - `src/compiler/web-library.ts`: the table of parts. The parts a program needs become one module, so they share functions.
 - `src/compiler/global-libraries.ts`: `RUNS_LATER` follows from `uses` instead of a second list of names. The timer
   supplies move to `timer-libraries.ts`, which the web parts need.
+- `src/ir/realm-library/demand.ts`: a property named like a global (`api.Response`) demands its library only if the
+  receiver is the global object or the program holds the global object as a value.
 - `src/ir/classes/prepared-class-refusals.ts`: `class X extends Request` is a class like any other when a library of the
   program defines `Request`.
 - UTF-8 comes from `src/stdlib/encoding/utf8.ts` (#9339).
 
 Acceptance criteria: the same program gives the same answers in Node and compiled
-(`tests/issue-9351-web-classes.test.ts`); a program that names none of the classes does not change; no second UTF-8 coder
+(`tests/issue-9351-web-classes.test.ts`); a program that names none of the classes does
+not change (one that names one in a comment only may keep another choice of when it runs, as before); no second UTF-8 coder
 and no second list of the globals that defer work.
 
 ## Limits
 
 - No network: there is no `fetch`, and a `Request` only keeps its settings.
 - `ReadableStream` has the default reader only; no byte streams, no `pipeTo` or `pipeThrough`, no `WritableStream`.
-- `crypto.subtle` knows SHA-1, SHA-256 and HMAC. `crypto.getRandomValues` and `randomUUID` throw an error that says so:
-  a program has no source of random bytes yet.
+- `crypto.subtle` knows SHA-1, SHA-256 and HMAC, and `importKey` ignores a `length`. `crypto.getRandomValues` and
+  `randomUUID` are not defined, so that a program can test for them: there is no source of random bytes yet.
+- `AbortSignal.timeout` keeps the program waiting for its timer; in Node it does not.
+- The signal of `AbortSignal.any` stays reachable as long as its sources. An iterator of `Headers` does not see what
+  changes after it was made. `FormData.append(name, undefined)` takes no notice of a missing third argument.
+- The rules of UTS 46 for joiners and combining marks are not checked.
 - A domain with letters outside ASCII that `normalize` may change throws: the realm has no Unicode tables yet.
 - `URL.createObjectURL` is missing.
 - Error texts differ from Node's in places.

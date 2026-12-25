@@ -87,6 +87,10 @@ class Event {
     return !dispatchOf(this).isCanceled;
   }
 
+  set returnValue(value: boolean) {
+    if (!value) this.preventDefault();
+  }
+
   get cancelBubble(): boolean {
     return dispatchOf(this).isStopped;
   }

@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `Headers` (Fetch Standard §5.1). */
-import { argumentCount, defineClass, isObject, pairsOf } from "./values.js";
+import { argumentCount, defineClass, isObject, isToken, pairsOf } from "./values.js";
 
 const NOT_A_PAIR = "Headers constructor: expected name/value pair to be length 2.";
 
 /** `name`, in lower case. */
 function fieldName(name: unknown, member: string): string {
   const spelled = `${name as string}`;
-  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(spelled))
+  if (!isToken(spelled))
     throw new TypeError(`Headers.${member}: ${JSON.stringify(spelled)} is an invalid header name.`);
   return spelled.toLowerCase();
 }

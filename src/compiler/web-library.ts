@@ -25,8 +25,8 @@ const part = (name: string, text: string, globals: readonly string[], uses: read
   librarySupply(`web-${name}`, text, globals, { uses });
 
 const VALUES = part("values", WEB_VALUES, [], []);
-const URLS = part("urls", WEB_URLS, ["URL", "URLSearchParams"], [VALUES]);
 const UTF8 = part("utf8", WEB_UTF8, [], []);
+const URLS = part("urls", WEB_URLS, ["URL", "URLSearchParams"], [VALUES, UTF8]);
 const HEADERS = part("headers", WEB_HEADERS, ["Headers"], [VALUES]);
 const EXCEPTION = part("exception", WEB_EXCEPTION, ["DOMException"], [VALUES]);
 const BASE64 = part("base64", WEB_BASE64, ["btoa", "atob"], [EXCEPTION]);
@@ -47,13 +47,13 @@ const BLOBS = part("blobs", WEB_BLOBS, ["Blob", "File"], [UTF8, STREAMS]);
 const FORMS = part("forms", WEB_FORMS, ["FormData"], [BLOBS]);
 const MESSAGES = part("messages", WEB_MESSAGES, ["Request", "Response"], [URLS, HEADERS, ABORT, FORMS]);
 
-const CRYPTO = part("crypto", WEB_CRYPTO, ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"], [EXCEPTION, STREAMS]);
+const CRYPTO = part("crypto", WEB_CRYPTO, ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"], [EXCEPTION]);
 
 /** A part after those it uses. */
 export const WEB_LIBRARY_PARTS: readonly RealmLibrarySupply[] = [
   VALUES,
-  URLS,
   UTF8,
+  URLS,
   HEADERS,
   EXCEPTION,
   BASE64,

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9351) The host of a URL (URL Standard §3.5, §3.6), after the parser of `scripts/node-lib/runtime/bindings/url.js`. */
+/** (#9351) The host of a URL (URL Standard §3.5, §3.6). */
 import { asciiDomain } from "./domain.js";
 import { CONTROLS, escapeText, unescapeText } from "./percent-encoding.js";
 
@@ -76,6 +76,6 @@ export function parseHost(text: string, isSpecial: boolean): string | null {
   if (text.startsWith("[")) return text.endsWith("]") ? parseIpv6(text.slice(1, -1)) : null;
   if (!isSpecial) return FORBIDDEN_HOST.test(text) ? null : escapeText(text, CONTROLS);
   const domain = asciiDomain(unescapeText(text));
-  if (domain === "" || FORBIDDEN_DOMAIN.test(domain)) return null;
+  if (domain === null || domain === "" || FORBIDDEN_DOMAIN.test(domain)) return null;
   return /(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)\.?$/i.test(domain) ? parseIpv4(domain) : domain;
 }

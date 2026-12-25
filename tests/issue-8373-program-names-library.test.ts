@@ -142,11 +142,18 @@ it(
     for (const source of [
       `// Toolbox\nvar o = { a: 1 }; if (o.a !== 1) throw 1;`,
       `(function () { let Toolbox = 1; class C { m() { return Toolbox; } } if (new C().m() !== 1) throw 1; })();`,
+      `(function () { class Toolbox {} var api = {}; api.Toolbox = Toolbox; if (!new api.Toolbox()) throw 1; })();`,
       `var k = "Toolbox"; if (k.length !== 7) throw { label: "Toolbox" };`,
     ])
       expect((await binary(source, true)).equals(await binary(source, false)), source).toBe(true);
     const plain = (await binary(`0;`, false)).length;
-    for (const source of [`Toolbox;`, `this["Toolbox"];`, `"Toolbox" in this;`, `Date.prototype["toToolbox"];`])
+    for (const source of [
+      `Toolbox;`,
+      `this["Toolbox"];`,
+      `var g = globalThis; g.Toolbox;`,
+      `"Toolbox" in this;`,
+      `Date.prototype["toToolbox"];`,
+    ])
       expect((await binary(source, true)).length, source).toBeGreaterThan(plain);
   },
   TIMEOUT,

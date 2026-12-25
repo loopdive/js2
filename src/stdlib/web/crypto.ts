@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9351) `crypto.subtle` (Web Cryptography API §14) for digests and HMAC. Random numbers and ciphers are not there: a
- * program that asks for one gets an error that names it.
+ * (#9351) `crypto.subtle` (Web Cryptography API §14) for digests and HMAC; another algorithm is an error that names it.
+ * `getRandomValues` and `randomUUID` are not defined, so that a program that asks for them first takes its other way.
  */
 import { DIGESTS, type Digest, equalBytes, hmac } from "./digests.js";
 import { DOMException } from "./dom-exception.js";
@@ -102,7 +102,7 @@ class SubtleCrypto {
     requireHmac(algorithm);
     if (format !== "raw")
       throw new DOMException(`Unable to import HMAC key with format ${format}`, "NotSupportedError");
-    const usages = [...keyUsages];
+    const usages = [...new Set(keyUsages)];
     if (usages.some((usage) => usage !== "sign" && usage !== "verify"))
       throw new DOMException("Unsupported key usage for an HMAC key", "SyntaxError");
     if (usages.length === 0)
@@ -138,14 +138,6 @@ class Crypto {
 
   get subtle(): SubtleCrypto {
     return this.#subtle;
-  }
-
-  getRandomValues(): never {
-    throw notSupported("source of random numbers yet (crypto.getRandomValues)");
-  }
-
-  randomUUID(): never {
-    throw notSupported("source of random numbers yet (crypto.randomUUID)");
   }
 }
 

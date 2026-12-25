@@ -24,6 +24,12 @@ function parse(input: string, base: string | undefined): UrlRecord | null {
   return base !== undefined && baseRecord === null ? null : parseRecord(input, baseRecord);
 }
 
+/** `input` as a URL is written, or null if it is none. */
+export function normalUrl(input: string): string | null {
+  const record = parseRecord(input, null);
+  return record && serializeRecord(record);
+}
+
 /** What node throws for `input`. */
 function invalidUrl(input: string, base?: string): TypeError {
   const error = new TypeError("Invalid URL");
@@ -159,7 +165,8 @@ class URL {
 
   get searchParams(): URLSearchParams {
     if (this.#params === undefined) {
-      this.#params = new URLSearchParams(this.#record.query ?? "");
+      this.#params = new URLSearchParams();
+      this.#refreshParams();
       onChange(this.#params, (pairs) => {
         this.#record.query = pairs.length === 0 ? null : serializeForm(pairs as [string, string][]);
       });

@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) SHA-1 and SHA-256 (FIPS 180-4) and HMAC (FIPS 198-1). */
-import { concatenate } from "./streams.js";
+import { concatenate } from "./values.js";
 
 export interface Digest {
   readonly name: string;
-  readonly size: number;
   hash(bytes: Uint8Array): Uint8Array<ArrayBuffer>;
 }
 
@@ -96,7 +95,6 @@ function digest(
 ): Digest {
   return {
     name,
-    size: initial.length * 4,
     hash(bytes) {
       const words = paddedWords(bytes);
       const state = new Uint32Array(initial);

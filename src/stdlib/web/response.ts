@@ -2,8 +2,8 @@
 /** (#9351) `Response` (Fetch Standard §5.5). */
 import { Body, takeContent } from "./body.js";
 import { Headers, immutableHeaders } from "./headers.js";
-import { URL } from "./url.js";
-import { argumentCount, defineClass, text } from "./values.js";
+import { normalUrl } from "./url.js";
+import { argumentCount, defineClass, isObject, text } from "./values.js";
 
 interface ResponseOptions {
   readonly status?: number;
@@ -32,6 +32,7 @@ class Response extends Body {
   #type = "default";
 
   constructor(body: unknown = null, options: ResponseOptions | null = {}) {
+    if (options !== null && !isObject(options)) throw new TypeError("Response constructor: Argument 2 is no object.");
     const status = statusOf(options?.status ?? 200);
     const statusText = statusTextOf(options?.statusText ?? "");
     const headers = new Headers(options?.headers);
@@ -54,9 +55,10 @@ class Response extends Body {
   static redirect(url: string, status: number = 302): Response {
     argumentCount(arguments, 1, "Response.redirect: 1 argument required, but only 0 present.");
     const target = text(url);
-    if (!URL.canParse(target)) throw new TypeError(`Failed to parse URL from ${target}`);
+    const location = normalUrl(target);
+    if (location === null) throw new TypeError(`Failed to parse URL from ${target}`);
     if (!REDIRECT_STATUS.includes(status)) throw new RangeError(`Invalid status code ${status}`);
-    const response = new Response(null, { status, headers: { location: new URL(target).href } });
+    const response = new Response(null, { status, headers: { location } });
     immutableHeaders.add(response.headers);
     return response;
   }
@@ -98,6 +100,7 @@ class Response extends Body {
     const copy = new Response(body, { statusText: this.#statusText, headers: this.headers });
     copy.#status = this.#status;
     copy.#type = this.#type;
+    if (immutableHeaders.has(this.headers)) immutableHeaders.add(copy.headers);
     return copy;
   }
 }

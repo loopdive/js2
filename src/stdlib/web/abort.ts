@@ -12,6 +12,8 @@ class AbortSignal extends EventTarget {
   #isAborted = false;
   #reason: unknown = undefined;
   #handler: Handler = null;
+  /** Apart from the handler itself, which the program may also add as a listener. */
+  readonly #callHandler = (event: Event): unknown => this.#handler?.call(this, event);
   /** The signals of `AbortSignal.any` that wait for this one. */
   #dependents: AbortSignal[] = [];
 
@@ -28,6 +30,8 @@ class AbortSignal extends EventTarget {
   }
 
   static timeout(delay: number): AbortSignal {
+    if (typeof delay !== "number") throw new TypeError('The "delay" argument must be of type number.');
+    if (!(delay >= 0 && delay < 2 ** 32)) throw new RangeError(`The value of "delay" is out of range: ${delay}`);
     const signal = new AbortSignal(OWN);
     setTimeout(
       () => fireSignal(signal, new DOMException("The operation was aborted due to timeout", "TimeoutError")),
@@ -71,9 +75,9 @@ class AbortSignal extends EventTarget {
   }
 
   set onabort(handler: Handler) {
-    if (this.#handler) this.removeEventListener("abort", this.#handler);
     this.#handler = typeof handler === "function" ? handler : null;
-    if (this.#handler) this.addEventListener("abort", this.#handler);
+    if (this.#handler) this.addEventListener("abort", this.#callHandler);
+    else this.removeEventListener("abort", this.#callHandler);
   }
 
   throwIfAborted(): void {

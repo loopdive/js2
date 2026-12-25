@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9351) The parser of the URL Standard, its states written as one function for each part of a URL, after
- * `scripts/node-lib/runtime/bindings/url.js`.
+ * (#9351) The parser of the URL Standard (§4.4), its states written as one function for each part of a URL.
  */
 import { CONTROLS, escapeText, FRAGMENT, PATH, QUERY, SPECIAL_QUERY, USERINFO } from "./percent-encoding.js";
 import { parseHost } from "./url-host.js";
@@ -31,6 +30,8 @@ const DEFAULT_PORTS = new Map<string, number | null>([
 export const isSpecial = ({ scheme }: UrlRecord): boolean => DEFAULT_PORTS.has(scheme);
 const isSlash = (url: UrlRecord, char: string | undefined): boolean =>
   char === "/" || (char === "\\" && isSpecial(url));
+/** As a path holds it, with a colon. */
+const isDrive = (segment: string | undefined): boolean => /^[a-z]:$/i.test(segment ?? "");
 const isDriveLetter = (text: string): boolean => /^[a-z][:|]$/i.test(text);
 const startsWithDriveLetter = (text: string): boolean => /^[a-z][:|](?:[/\\?]|$)/i.test(text);
 const withoutTabs = (text: string): string => text.replace(/[\t\n\r]/g, "");
@@ -75,7 +76,7 @@ function setAuthority(url: UrlRecord, text: string): boolean {
 }
 
 function shortenPath(url: UrlRecord, path: string[]): void {
-  if (url.scheme !== "file" || path.length !== 1 || !/^[a-z]:$/i.test(path[0]!)) path.pop();
+  if (url.scheme !== "file" || path.length !== 1 || !isDrive(path[0])) path.pop();
 }
 
 /** `path` with the segments of `text`. */
@@ -150,9 +151,9 @@ function parseFile(url: UrlRecord, text: string, base: UrlRecord | null): boolea
   url.host = "";
   if (isSlash(url, text[0]) && isSlash(url, text[1])) {
     const [host, rest] = cut(text.slice(2), (char) => char === "?" || isSlash(url, char));
-    const isDrive = isDriveLetter(host);
-    if (!isDrive) url.host = parseFileHost(host);
-    setPath(url, takeQuery(url, isDrive ? text.slice(2) : rest));
+    const namesDrive = isDriveLetter(host);
+    if (!namesDrive) url.host = parseFileHost(host);
+    setPath(url, takeQuery(url, namesDrive ? text.slice(2) : rest));
     return url.host !== null;
   }
   if (base === null || base.scheme !== "file") setPath(url, takeQuery(url, text));
@@ -160,7 +161,7 @@ function parseFile(url: UrlRecord, text: string, base: UrlRecord | null): boolea
     url.host = base.host;
     if (isSlash(url, text[0])) {
       const before = takeQuery(url, text);
-      const keepsDrive = !startsWithDriveLetter(text.slice(1)) && /^[a-z]:$/i.test(base.path[0] ?? "");
+      const keepsDrive = !startsWithDriveLetter(text.slice(1)) && isDrive(base.path[0]);
       url.path = addToPath(url, keepsDrive ? [base.path[0]!] : [], before.slice(1));
     } else if (startsWithDriveLetter(text)) setPath(url, takeQuery(url, text));
     else addRelativePath(url, text, base);
@@ -224,7 +225,7 @@ export function serializeRecord(url: UrlRecord): string {
   return `${url.scheme}:${authority}${path}${query}${url.fragment === null ? "" : `#${url.fragment}`}`;
 }
 
-const hasCredentials = ({ username, password, port }: UrlRecord): boolean =>
+const hasCredentialsOrPort = ({ username, password, port }: UrlRecord): boolean =>
   username !== "" || password !== "" || port !== null;
 
 export const hasNoAuthority = ({ host, scheme }: UrlRecord): boolean =>
@@ -233,7 +234,7 @@ export const hasNoAuthority = ({ host, scheme }: UrlRecord): boolean =>
 export function updateProtocol(url: UrlRecord, value: string): void {
   const scheme = /^([a-z][a-z0-9+.-]*)(?::|$)/i.exec(withoutTabs(value))?.[1]!.toLowerCase();
   if (scheme === undefined || DEFAULT_PORTS.has(scheme) !== isSpecial(url)) return;
-  if ((scheme === "file" && hasCredentials(url)) || (url.scheme === "file" && url.host === "")) return;
+  if ((scheme === "file" && hasCredentialsOrPort(url)) || (url.scheme === "file" && url.host === "")) return;
   url.scheme = scheme;
   if (url.port === DEFAULT_PORTS.get(scheme)) url.port = null;
 }
@@ -244,7 +245,7 @@ export function updateHost(url: UrlRecord, value: string, withPort: boolean): vo
   const isFile = url.scheme === "file";
   const [name, port] = isFile ? [text, undefined] : splitPort(text);
   if (port !== undefined && (!withPort || name === "")) return;
-  if (name === "" && !isFile && (isSpecial(url) || hasCredentials(url))) return;
+  if (name === "" && !isFile && (isSpecial(url) || hasCredentialsOrPort(url))) return;
   const host = isFile ? parseFileHost(name) : name === "" ? "" : parseHost(name, isSpecial(url));
   if (host === null) return;
   url.host = host;

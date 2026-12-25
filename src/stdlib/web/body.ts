@@ -6,7 +6,7 @@ import type { Headers } from "./headers.js";
 import { URLSearchParams } from "./search-params.js";
 import { isDisturbed, ReadableStream, readBytes, streamOf } from "./streams.js";
 import { utf8Bytes } from "../encoding/utf8.js";
-import { utf8Text } from "./utf8-text.js";
+import { utf8Document, utf8Text } from "./utf8-text.js";
 import { bytesOf, exposeMembers, text } from "./values.js";
 
 /** Bytes, or the stream they come from; `null`: there is no body. */
@@ -52,7 +52,11 @@ export class Body {
   }
 
   get body(): ReadableStream | null {
-    if (this.#content instanceof Uint8Array) this.#content = streamOf(this.#content);
+    if (this.#content instanceof Uint8Array) {
+      this.#content = streamOf(this.#content);
+      // Whoever used the bytes has read the stream, too.
+      if (this.#isUsed) void readBytes(this.#content);
+    }
     return (this.#stream ??= this.#content);
   }
 
@@ -90,7 +94,7 @@ export class Body {
   }
 
   async text(): Promise<string> {
-    return utf8Text(await this.bytes());
+    return utf8Document(await this.bytes());
   }
 
   async json(): Promise<unknown> {

@@ -36,14 +36,20 @@ function punycode(label: string): string {
   return output;
 }
 
-/** `domain` in lower-case ASCII. Compatibility normalization stands in for the mapping table of UTS 46. */
-export function asciiDomain(domain: string): string {
+/**
+ * `domain` in lower-case ASCII, or null if it is none. Compatibility normalization stands in for the mapping table of
+ * UTS 46; its rules for joiners and combining marks are not checked.
+ */
+export function asciiDomain(domain: string): string | null {
   if (/^[\0-\x7f]*$/.test(domain)) return domain.toLowerCase();
-  return domain
+  if (domain.includes("\ufffd")) return null;
+  const labels = domain
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\u00ad\u200b\u2060\ufeff]/g, "")
-    .split(/[.\u3002]/)
-    .map((label) => (/[^\0-\x7f]/.test(label) ? `xn--${punycode(label.normalize("NFC"))}` : label))
-    .join(".");
+    // biome-ignore lint/suspicious/noMisleadingCharacterClass: characters without a shape of their own, one by one
+    .replace(/[\u00ad\u034f\u180b-\u180d\u200b\u2060\ufe00-\ufe0f\ufeff]/g, "")
+    .split(/[.\u3002]/);
+  const isAscii = (label: string): boolean => /^[\0-\x7f]*$/.test(label);
+  if (labels.some((label) => label.startsWith("xn--") && !isAscii(label))) return null;
+  return labels.map((label) => (isAscii(label) ? label : `xn--${punycode(label.normalize("NFC"))}`)).join(".");
 }
