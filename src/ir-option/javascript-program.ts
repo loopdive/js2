@@ -13,7 +13,8 @@ const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
 
 export const isTypeScriptName = (name: string): boolean => TYPESCRIPT.test(name);
 
-const withoutTypes = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
+/** The name of a file of the program in its JavaScript form. */
+export const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
 
 /** One entry of a source map's `mappings`; `ts.decodeMappings` is not part of TypeScript's declared API. */
 interface Mapping {
@@ -110,11 +111,11 @@ function strip(source: ts.SourceFile, checker: ts.TypeChecker): { text: string; 
 function stripResolutions(resolutions: ProjectModuleResolutions): ProjectModuleResolutions {
   return Object.fromEntries(
     Object.entries(resolutions).map(([importer, edges]) => [
-      withoutTypes(importer),
+      javaScriptName(importer),
       Object.fromEntries(
         Object.entries(edges).map(([specifier, target]) => [
-          specifier.startsWith(".") ? withoutTypes(specifier) : specifier,
-          withoutTypes(target),
+          specifier.startsWith(".") ? javaScriptName(specifier) : specifier,
+          javaScriptName(target),
         ]),
       ),
     ]),
@@ -148,12 +149,12 @@ export function javaScriptProgram(
       continue;
     }
     const { text: javaScript, mappings } = strip(source, ast.checker);
-    output[withoutTypes(name)] = javaScript;
-    stripped.set(normalizeMultiFileName(withoutTypes(name)), { fileName: name, mappings });
+    output[javaScriptName(name)] = javaScript;
+    stripped.set(normalizeMultiFileName(javaScriptName(name)), { fileName: name, mappings });
   }
   return {
     files: output,
-    entry: withoutTypes(entry),
+    entry: javaScriptName(entry),
     ...(resolutions ? { resolutions: stripResolutions(resolutions) } : {}),
     locate(row) {
       const source = row.file === undefined ? undefined : stripped.get(normalizeMultiFileName(row.file));

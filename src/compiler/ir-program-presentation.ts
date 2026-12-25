@@ -109,8 +109,11 @@ export interface PreparedProfileOptions {
    * Enabled by default. Set to false to compile without the cache.
    */
   experimentalCompactRecordParentCache?: boolean;
-  /** Let a Prepared program without WASI import its embedder's clock where it reads one; without this, time stands still. */
-  hostClock?: boolean;
+  /**
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
+   * stands still and there is no page.
+   */
+  hostServices?: boolean;
 }
 
 export function preparedBackendOptions(

@@ -16194,12 +16194,12 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/run-realm-jobs.ts",
+      "path": "src/ir/realm/bridge-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "3518-coordinator",
-      "nextBoundary": "Recognizes one call by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
+      "nextBoundary": "Recognizes two calls by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
     },
     {
       "path": "src/ir/modules/module-init-chunk-lowering.ts",
@@ -20686,6 +20686,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/value-bridge.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -20702,6 +20707,22 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Takes the export descriptions as input; moves with the value bridge prelude."
+    },
+    {
+      "path": "src/ir-option/page-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/page-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
       "path": "src/ir-option/javascript-program.ts",
@@ -22998,6 +23019,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/page-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/host-time.ts",
       "state": "clean",
       "layer": "foundation"
@@ -23008,7 +23034,7 @@
       "layer": "foundation"
     },
     {
-      "path": "src/runtime/platform/embedder/host-clock.ts",
+      "path": "src/runtime/platform/embedder/host-services.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -24366,6 +24392,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-private-elements.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-page.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

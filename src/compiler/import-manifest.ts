@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
@@ -33,14 +34,12 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name.startsWith("string_")) return { type: "string_method", method: name.slice(7) };
 
   // Builtins
-  if (name === "number_toString") return { type: "builtin", name };
-  if (name === "number_toFixed") return { type: "builtin", name };
-  if (name === "number_toPrecision") return { type: "builtin", name };
-  if (name === "number_toExponential") return { type: "builtin", name };
+  if (/^number_to(?:String|Fixed|Precision|Exponential)$/.test(name)) return { type: "builtin", name };
 
   // Date
   if (name === "Date_new") return { type: "date_new" };
   if (name === "__date_now") return { type: "date_now" };
+  if (name === EMBEDDER_PAGE.name) return { type: "page_exchange" };
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 
   // Extern classes — check mod.externClasses

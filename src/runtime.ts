@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import type { DomCapabilityRoot } from "./runtime/dom-capability-adapter.js";
+import { PageHost, type PageRoot } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -170,7 +170,7 @@ import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } fro
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
 import { hostError, readThrownValue } from "./runtime/thrown-value.js";
-import { splitValueBridge } from "./runtime/value-bridge.js";
+import { settleAfterCall, splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
 /**
@@ -4033,7 +4033,7 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  * closure, and string wiring.
  */
 export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
-  domRoot?: Element | ShadowRoot | DomCapabilityRoot;
+  domRoot?: PageRoot;
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4156,6 +4156,13 @@ export function buildImports(
   // parent registries — initialized in `instanceState` above (was module-level,
   // which crossed and retained concurrently-live instances).
 
+  const pageHost = (): PageHost =>
+    new PageHost({
+      root: options?.domRoot,
+      exports: callbackState.getExports,
+      afterCall: settleAfterCall,
+      toHostError: moduleExceptionToHost,
+    });
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
@@ -4175,6 +4182,7 @@ export function buildImports(
     fn =
       domBinding ??
       clockBinding ??
+      (imp.intent.type === "page_exchange" ? pageHost().exchange : undefined) ??
       resolveImport(
         imp.intent,
         deps,

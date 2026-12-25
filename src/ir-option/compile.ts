@@ -17,6 +17,7 @@ import { type BridgedExport, callableExports } from "../value-bridge-exports.js"
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
+import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { otherResults } from "./result-types.js";
 
@@ -97,8 +98,13 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
 /** A file {@link addBridge} made, which has no place in the user's source. */
 const isBridgeFile = (file: string): boolean => file.slice(file.lastIndexOf("/") + 1).startsWith(VALUE_BRIDGE_PREFIX);
 
-/** Joins the value bridge to the program and answers the new entry. */
-function addBridge(program: JavaScriptProgram, targets: readonly BridgedExport[], ast: MultiTypedAST): string {
+/** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
+function addBridge(
+  program: JavaScriptProgram,
+  targets: readonly BridgedExport[],
+  ast: MultiTypedAST,
+  more: string,
+): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
@@ -106,7 +112,7 @@ function addBridge(program: JavaScriptProgram, targets: readonly BridgedExport[]
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
-  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry;
+  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
 }
 
@@ -153,7 +159,12 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
 
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
-  const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
+  const page = pageUse(ast);
+  if (page) joinPage(javaScript, page);
+  const entry =
+    page || ts.isExternalModule(ast.entryFile)
+      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "")
+      : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,
     entry,
@@ -163,8 +174,8 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
-      hostClock: true,
       exceptionKindExport: true,
+      hostServices: true,
     },
     (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
