@@ -1,9 +1,10 @@
 ---
 id: 9151
 title: "Arrays that hold instances become Wasm arrays of references, with push, pop and length"
-status: in-review
+status: done
 created: 2026-12-24
 updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
