@@ -7,9 +7,13 @@ import { assignedValue, isAssignmentOperator, skipOuterExpressions } from "../..
 import { ts } from "../../ts-api.js";
 import { literalFieldName } from "./literal-field-name.js";
 
-/** The static that `node` names as a member: `create` of `Object.create`. */
-const memberName = (node: ts.Node): string | undefined =>
-  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? literalFieldName(node) : undefined;
+/** The static that `node` names as a member: `create` of `Object.create`, or of `var { create: c } = Object`. */
+function memberName(node: ts.Node): string | undefined {
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return literalFieldName(node);
+  if (!ts.isBindingElement(node) || !ts.isObjectBindingPattern(node.parent)) return undefined;
+  const key = node.propertyName ?? node.name;
+  return ts.isIdentifier(key) || ts.isStringLiteral(key) ? key.text : undefined;
+}
 
 /** The value of `F.prototype = value`, the prototype of what `new F` makes. */
 function instancePrototype(node: ts.Node): ts.Expression | undefined {
