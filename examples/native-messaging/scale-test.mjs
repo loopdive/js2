@@ -149,7 +149,7 @@ function bunBundle(srcTs, outJs, extraArgs) {
 }
 
 function js2wasm(jsFile, extraArgs) {
-  run("node", [CLI, jsFile, "--target", "wasi", ...extraArgs, "-o", WORK, "--quiet"], { cwd: REPO_ROOT });
+  run("node", [CLI, jsFile, "--no-ir", "--target", "wasi", ...extraArgs, "-o", WORK, "--quiet"], { cwd: REPO_ROOT });
 }
 
 // Each variant: build once, then echo-test across the size sweep.

@@ -30,6 +30,7 @@ import { dateOfArguments } from "./dynamic-date.js";
 import type { ListConstruct } from "./dynamic-function-operations.js";
 import { abstractIterator } from "./dynamic-iterator-constructor.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { prototypeReader } from "./dynamic-proxy-invocation.js";
 import {
   argumentCount,
   argumentOf,
@@ -37,7 +38,6 @@ import {
   type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { prototypeReader } from "./dynamic-proxy-invocation.js";
 import { REALM_CODE_ARGUMENTS, realmFunctionConstructors, realmFunctionTest } from "./dynamic-realm-code.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { FUNCTION_LINK, OBJECT_LINK } from "./dynamic-set-prototype.js";

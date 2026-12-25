@@ -126,6 +126,19 @@ function withOptional(
   ];
 }
 
+/** Construct(target, list, newTarget) in place; `known`: the built-in the call spells as its target. */
+const constructing = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  list: IrValueId,
+  newTarget: IrValueId,
+  known: RealmConstructor | undefined,
+): Arm =>
+  constructList(b.functionOperations, instr, target, list, newTarget, constructBuiltin(b, instr, known), {
+    readPrototype: prototypeReader(b, instr),
+  });
+
 /**
  * Construct(target, list, newTarget) at `instr`, after the checks. It holds a construction per built-in the program
  * names, so the program writes it once, as a shared function, unless the call spells the one built-in it constructs.
@@ -137,25 +150,35 @@ const constructOverList =
     const construct: Arm =
       known === undefined && sharesConverting(b.program)
         ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
-        : constructWith(b, instr, known)(target, list, newTarget);
+        : constructing(b, instr, target, list, newTarget, known);
     return completedConstruction(b, instr, construct);
   };
-
-/** {@link constructList} of a source function, or of the built-ins {@link constructBuiltin} knows; newTarget may be a proxy. */
-const constructWith =
-  (b: ObjectStaticBuilders, instr: IrInstr, known?: RealmConstructor): ListConstruct =>
-  (target, list, newTarget) =>
-    constructList(b.functionOperations, instr, target, list, newTarget, constructBuiltin(b, instr, known), {
-      readPrototype: prototypeReader(b, instr),
-    });
 
 /** The body of the shared function a call of `CONSTRUCT_LIST_HELPER` stands for. */
 export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
-  return constructWith(b, call)(target, list, newTarget)(call.result!);
+  return constructing(b, call, target, list, newTarget, undefined)(call.result!);
 }
 
-/** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
+/**
+ * §28.1.2 steps 1–6 over `list`, an array-like, for a target that is no proxy: IsConstructor of the target, then of
+ * newTarget where one is given, then the list and the construction.
+ */
+function constructOrdinary(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  newTarget: IrValueId | undefined,
+  withList: (then: (list: IrValueId) => Arm) => Arm,
+): Arm {
+  const typeError = notConstructor(b, instr);
+  const constructed = withList((list) => constructOverList(b, instr)(target, list, newTarget ?? target));
+  const checked =
+    newTarget === undefined ? constructed : whereBaseConstructs(b, instr, newTarget, constructed, typeError);
+  return whereConstructor(b.functionOperations, instr, target, checked, typeError);
+}
+
+/** §28.1.2 Reflect.construct of any target: newTarget is the target where none is given. */
 function constructOverArrayLike(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -164,17 +187,13 @@ function constructOverArrayLike(
   newTarget: IrValueId | undefined,
 ): Arm {
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const typeError = notConstructor(b, instr);
-  const constructed = withList((vector) => constructOverList(b, instr)(target, vector, newTarget ?? target));
-  const whereNewTarget =
-    newTarget === undefined ? constructed : whereBaseConstructs(b, instr, newTarget, constructed, typeError);
   return (r) =>
     b.answeringProxies.splitKinds(
       instr,
       target,
       (kind) => kind === "proxy",
       completedConstruction(b, instr, proxyConstruct(b, instr, target, withList, newTarget)),
-      () => whereConstructor(b.functionOperations, instr, target, whereNewTarget, typeError),
+      () => constructOrdinary(b, instr, target, newTarget, withList),
       r,
       CARRIER,
     );

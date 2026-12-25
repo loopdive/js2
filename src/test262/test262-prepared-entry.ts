@@ -20,6 +20,7 @@ import { ts } from "../ts-api.js";
 import { parseSloppyScript } from "../frontend/eval/script.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
@@ -64,6 +65,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** The run-time checks that miss, so that their slow paths run. */
+  readonly forcedMisses?: ForcedMisses;
   /**
    * (#9021) `"throw"`: code that cannot be compiled throws a catchable Error when it is reached, and
    * {@link requiredPreparedUnsupportedCode} lists it. Omitted, it ends the program, so that no test262 or benchmark
@@ -458,7 +461,7 @@ type GraphCompile = (
 ) => CompileResult;
 /**
  * (#7363, #7487) The compile of `files` plus one script per qualifying literal dynamic-code site of the entry
- * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first, then the ones that are no candidates
+ * (`literalDynamicCodeFileName`) that succeeds, trying every text first, then the ones that are no candidates
  * (#8907), and then the eval texts alone; otherwise the compile of `files` with `without`, its analysis, where every
  * site keeps its refusal at select. A candidate is a guess, so it takes no other text with it. The last try keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
  * texts alone (#7363). A failure with texts falls back this way, whatever its cause: a text the IR cannot lower fails
@@ -614,7 +617,7 @@ function present(
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
       : literalDynamicCodeTexts(
-          entryKey,
+          normalizeMultiFileName(entryKey),
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
@@ -631,23 +634,37 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
+  const compileWith = (supplies: readonly RealmLibrarySupply[], onSourcesLowered?: SitesReader): CompileResult => {
     libraries = supplies;
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added),
+      presentAnalyzed(request, graph, ast, added, onSourcesLowered),
     );
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const result = compileWith(demanded);
-  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
-  const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;
-  if (inspection === undefined) return result;
-  const inspecting = compileWith([...demanded, inspection]);
-  return inspecting.success ? inspecting : result;
+  if (!options.allowJs) return compileWith(demanded);
+  try {
+    return compileWith(demanded, (sites) => {
+      const library = consoleLibrary(sites, analyzedAst);
+      if (library) throw new ConsoleLibraryDemand(library);
+    });
+  } catch (demand) {
+    if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
+    const inspecting = compileWith([...demanded, demand.library]);
+    return inspecting.success ? inspecting : compileWith(demanded);
+  }
+}
+/** Reads the run-time abort sites of a program whose sources are lowered. */
+type SitesReader = (sites: readonly AbortSiteRow[]) => void;
+/**
+ * (#7172) Only the compile knows which values a program prints. (#9174) It does once the sources are lowered, so a
+ * program that needs the console library ends its compile there: nothing optimises or emits it without the library.
+ */
+class ConsoleLibraryDemand {
+  constructor(readonly library: RealmLibrarySupply) {}
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
@@ -696,6 +713,7 @@ function presentAnalyzed(
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
+  onSourcesLowered?: SitesReader,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -731,7 +749,7 @@ function presentAnalyzed(
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
   const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
-  const outcome = pipeline(
+  const outcome = withForcedMisses(options.forcedMisses, () => pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
@@ -753,9 +771,10 @@ function presentAnalyzed(
     options: pipelineOptions,
     literalDynamicCodeSources,
     importableModules,
+    onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
-  );
+  ));
   if (outcome.kind === "output-failed") {
     // Query immediately for this call's actual outcome. No duplicate early-error
     // detection, text/name inference, registration API or decoded certificate.

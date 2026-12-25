@@ -5450,63 +5450,6 @@ function templateSubstitutionToString(value: IrValueId, source: ts.Expression, c
   return asString;
 }
 
-/**
- * #5092 — the two arm families `typeof`'s runtime tag dispatch may test.
- *
- * (2026-08-28 review repair) These come from the mixed-conditional PROOF, not
- * from `checker.getTypeAtLocation` at the operand's syntactic location. The
- * checker reports the ASSERTED type there, so
- * `typeof ((c ? 7 : "s") as number | boolean)` compiled to a number-vs-BOOLEAN
- * dispatch and answered `"boolean"` on the string arm — a wrong answer, not a
- * demote. An assertion is not runtime evidence: this walk strips the erased
- * wrappers and follows a local `const` to its initializer (the provenance rule
- * `makeIrPrimitiveExpressionClassifier` already applies), then reads the arms
- * off the same proof the carrier's box tags were emitted from. `whenTrue` stays
- * first so the emitted `tag.test` interrogates the then-arm's honest tag. An
- * operand whose dynamic value is not backed by that proof returns null and
- * demotes exactly as before.
- */
-function exactDynamicPrimitiveTypeofFamilies(
-  expression: ts.Expression,
-  cx: LowerCtx,
-  seen: ReadonlySet<ts.VariableDeclaration> = new Set(),
-): readonly [IrPrimitiveExpressionFamily, IrPrimitiveExpressionFamily] | null {
-  if (!cx.checker) return null;
-  try {
-    const candidate = skipOuterExpressions(expression);
-    if (ts.isConditionalExpression(candidate)) {
-      const proof = proveMixedPrimitiveConditional(candidate, cx);
-      return proof === null ? null : [proof.whenTrue, proof.whenFalse];
-    }
-    if (!ts.isIdentifier(candidate)) return null;
-    const symbol = cx.checker.getSymbolAtLocation(candidate);
-    const declaration = [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])].find(
-      (node): node is ts.VariableDeclaration =>
-        node !== undefined && ts.isVariableDeclaration(node) && node.getSourceFile() === candidate.getSourceFile(),
-    );
-    if (declaration?.initializer === undefined || seen.has(declaration)) return null;
-    return exactDynamicPrimitiveTypeofFamilies(declaration.initializer, cx, new Set(seen).add(declaration));
-  } catch {
-    return null;
-  }
-}
-
-function lowerExactDynamicPrimitiveTypeof(
-  inner: IrValueId,
-  families: readonly [IrPrimitiveExpressionFamily, IrPrimitiveExpressionFamily],
-  cx: LowerCtx,
-): IrValueId {
-  const tagFor = (family: IrPrimitiveExpressionFamily) =>
-    family === "number" ? JS_TAG_IDS.NumberF64 : family === "boolean" ? JS_TAG_IDS.Boolean : JS_TAG_IDS.String;
-  const labelFor = (family: IrPrimitiveExpressionFamily): string => (family === "boolean" ? "boolean" : family);
-  return cx.builder.emitIfElseValue(
-    cx.builder.emitTagTest(inner, tagFor(families[0])),
-    () => cx.builder.emitStringConst(labelFor(families[0])),
-    () => cx.builder.emitStringConst(labelFor(families[1])),
-    { kind: "string" },
-  );
-}
-
 /** Lower `typeof <expr>`; a `void x` leaf is its f64 NaN sentinel under the value's hint, so it is split (#7361). */
 function lowerTypeOf(expr: ts.TypeOfExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
@@ -5541,7 +5484,7 @@ function lowerTypeOfVoidLeaves(operand: ts.Expression, cx: LowerCtx): IrValueId 
   return lowerConditionalBranches(e, cx, lowerTypeOfVoidLeaves, () => ({ kind: "string" }));
 }
 
-/** `typeof <operand>` by static fold (slice 1), or #5092's exact tag dispatch for a two-family dynamic carrier. */
+/** `typeof <operand>`: a constant where the type of the value is known, else a question to the value (#7104). */
 function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   // (#7106 S1b) `typeof <unshadowed ambient global>` is a constant tag: the selector's `ambientTypeofTag` proof.
   const ambientTag = globalTypeofTag(operand, cx);
@@ -5550,12 +5493,7 @@ function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const innerType = cx.builder.typeOf(inner);
   const tag = staticTypeOfFor(innerType);
   if (tag === null) {
-    if (innerType.kind === "dynamic") {
-      const families = exactDynamicPrimitiveTypeofFamilies(operand, cx);
-      if (families !== null) return lowerExactDynamicPrimitiveTypeof(inner, families, cx);
-      // #7104 — the general case: every partition through the lane's `__typeof`.
-      return cx.builder.emitDynTypeof(inner);
-    }
+    if (innerType.kind === "dynamic") return cx.builder.emitDynTypeof(inner);
     demoteToLegacy(
       "operand-coercion-unsupported",
       `ir/from-ast: typeof of non-static IrType (${describeIrType(innerType)}) is deferred (${cx.funcName})`,
@@ -13353,6 +13291,12 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 }
 
 /**
+ * (#9223) The claims one question has answered. A claim asks for the claims of the conditionals in its arms, more than
+ * once each: without these answers a chain `a ? 1 : b ? 2 : …` costs twice as much for every link.
+ */
+type MixedPrimitiveConditionalClaims = Map<ts.ConditionalExpression, MixedPrimitiveConditionalProof | null>;
+
+/**
  * #5092 — the selector's `expr-mixed-conditional-proof` gate, restated at
  * build. This is the CLAIM predicate: when it holds, selection has already
  * committed the enclosing function to the IR route, so no consumer of this
@@ -13361,11 +13305,22 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 function mixedPrimitiveConditionalClaim(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
+  claims: MixedPrimitiveConditionalClaims = new Map(),
+): MixedPrimitiveConditionalProof | null {
+  let claim = claims.get(expr);
+  if (claim === undefined) claims.set(expr, (claim = computeMixedPrimitiveConditionalClaim(expr, cx, claims)));
+  return claim;
+}
+
+function computeMixedPrimitiveConditionalClaim(
+  expr: ts.ConditionalExpression,
+  cx: LowerCtx,
+  claims: MixedPrimitiveConditionalClaims,
 ): MixedPrimitiveConditionalProof | null {
   if (!cx.checker) return null;
   // (#7354 W) The checker types a script var by its declaration, but its dynamic home yields the dynamic value
   // (`undefined` before the initializer runs): an arm that may yield it has no single primitive representation.
-  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx)))) return null;
+  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx, claims)))) return null;
   const classifyPrimitive = makeIrPrimitiveExpressionClassifier(cx.checker);
   const classifyDeclared = makeIrDeclaredPrimitiveExpressionClassifier(cx.checker);
   const shadowed = (name: string) => cx.scope.has(name);
@@ -13382,9 +13337,11 @@ function proveMixedPrimitiveConditional(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const claim = mixedPrimitiveConditionalClaim(expr, cx);
-  if (claim === null) return null;
-  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof" ? null : claim;
+  return mixedPrimitiveConditionalProofIsGone() ? null : mixedPrimitiveConditionalClaim(expr, cx);
+}
+
+function mixedPrimitiveConditionalProofIsGone(): boolean {
+  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof";
 }
 
 /**
@@ -13405,9 +13362,8 @@ function requireMixedPrimitiveConditionalProof(
   site: string,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const proof = proveMixedPrimitiveConditional(expr, cx);
-  if (proof !== null) return proof;
-  if (mixedPrimitiveConditionalClaim(expr, cx) === null) return null;
+  const claim = mixedPrimitiveConditionalClaim(expr, cx);
+  if (claim === null || !mixedPrimitiveConditionalProofIsGone()) return claim;
   throw new IrInvariantError(
     "selection-preparation-mismatch",
     "build",
@@ -14348,7 +14304,7 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 }
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
-function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
+function dynamicLeaves(cx: LowerCtx, claims: MixedPrimitiveConditionalClaims = new Map()): CarrierLeaves {
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
@@ -14376,7 +14332,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
       return regExpCall ? REGEXP_CARRIER_METHODS[regExpCall.method].result === "dynamic" : undefined;
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
-    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
+    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx, claims) !== null,
     addsAsCarrier: (operand) => addsAsObject(operand, cx),
     boxedForItsUser: cx.resolver?.vectorNumberStaysDynamic,
   };

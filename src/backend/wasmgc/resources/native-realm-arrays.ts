@@ -9,6 +9,9 @@ import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wa
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
+  buildDenseElements,
+  buildDenseLength,
+  buildDenseNumber,
   buildFieldRead,
   buildFieldTailRead,
   buildPop,
@@ -343,16 +346,29 @@ export function nativeRealmOwnKeyListDefinition(
 }
 
 const I32 = { kind: "i32" } as const;
-const MISSED: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
+const F64 = { kind: "f64" } as const;
+
+/** What an operation answers where it does not apply, and the type of its answers. */
+interface ArrayMiss {
+  readonly type: ValType;
+  readonly miss: NeutralInstr;
+}
+const NULL_MISS: ArrayMiss = { type: EXTERNREF, miss: { op: "value.null" } };
+const missed = ({ miss }: ArrayMiss): SourceObjectDefinition => ({ locals: [], body: [miss] });
 
 /** An operation on a dense array, as a row or a helper: a program without arrays has none that it applies to. */
 const arrayOperation = (
   params: readonly ValType[],
-  build: (dense: NativeDenseArrays, operands: () => BuiltinFunctionPrototypeOperands) => SourceObjectDefinition,
+  build: (
+    dense: NativeDenseArrays,
+    operands: () => BuiltinFunctionPrototypeOperands,
+    values: NativeValueReservations,
+  ) => SourceObjectDefinition,
+  miss = NULL_MISS,
 ): NativeSourceObjectOperation => ({
-  signature: { params, results: [EXTERNREF] },
-  body: ({ kernel, arrays }, tx) =>
-    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel)) : MISSED,
+  signature: { params, results: [miss.type] },
+  body: ({ kernel, arrays, values }, tx) =>
+    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values) : missed(miss),
 });
 const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
@@ -360,6 +376,9 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
+  | "js.object.dense-elements"
+  | "js.object.dense-length"
+  | "js.object.dense-number"
   | "js.object.try-array-tail-read"
   | "js.object.try-array-backward-mask-scan"
   | "js.object.try-scope-scan-guard"
@@ -371,6 +390,16 @@ export const ARRAY_ACCESS_ROWS: Record<
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
+  "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }) => buildDenseElements(types)),
+  "js.object.dense-length": arrayOperation([EXTERNREF], ({ types }) => buildDenseLength(types), {
+    type: I32,
+    miss: { op: "i32.const", value: -1 },
+  }),
+  "js.object.dense-number": arrayOperation(
+    [EXTERNREF, I32],
+    ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
+    { type: F64, miss: { op: "f64.const", value: Number.NaN } },
+  ),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),
@@ -380,7 +409,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     body: ({ kernel, arrays }, tx, _records, [fieldRead]) =>
       arrays && fieldRead !== undefined
         ? buildBackwardArrayScan(nativeBuiltinFunctionOperands(tx, kernel), arrays.dense.types, fieldRead)
-        : MISSED,
+        : missed(NULL_MISS),
   },
   "js.object.try-scope-scan-guard": {
     signature: { params: scopeScanGuardParameters<ValType>(EXTERNREF, I32), results: [I32] },

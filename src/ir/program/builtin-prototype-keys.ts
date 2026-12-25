@@ -12,7 +12,7 @@
 import { PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
-import { constructorOwnMisses } from "../../runtime/contracts/realm-own-misses.js";
+import { mayOwnUnmodelled } from "../../runtime/contracts/realm-own-misses.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -201,9 +201,13 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
-/** Whether a realm holds `name` of `Object.prototype` as a method, which its global object then answers to a bare name. */
-export const isObjectPrototypeMethod = (name: string): boolean =>
-  nativeObjectPrototypeMethod(name) !== undefined || objectPrototypeConversion(name) !== undefined;
+/** Whether `name` is a property of `Object.prototype` that a realm holds only with the Object family. */
+export const heldWithObjectFamily = (name: string): boolean =>
+  name === "constructor" || objectPrototypeConversion(name) !== undefined;
+
+/** Whether a realm holds `name` of `Object.prototype`, which its global object then answers to a bare name. */
+export const isObjectPrototypeName = (name: string): boolean =>
+  nativeObjectPrototypeMethod(name) !== undefined || heldWithObjectFamily(name);
 
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
@@ -530,14 +534,14 @@ export const realmConstructorById = (id: string): RealmConstructor | undefined =
 
 /**
  * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` that it, or a
- * constructor it inherits from, may own without the realm holding the property (`constructorOwnMisses`): the kernel
+ * constructor it inherits from, may own without the realm holding the property (`mayOwnUnmodelled`): the kernel
  * would abort the access at run time. The one test a constant-key member access (`dynamic-member-access.ts`) and an
  * `Object` static's target (`realm-static-call.ts`) share.
  */
 export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): string | undefined {
-  return constructorOwnMisses(ctor.id, key) !== undefined
-    ? undefined
-    : `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`;
+  return mayOwnUnmodelled(ctor.id, key)
+    ? `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`
+    : undefined;
 }
 
 /**
