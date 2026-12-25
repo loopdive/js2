@@ -52,9 +52,13 @@ Object.defineProperty(Object.prototype, "to" + "String", saved);`,
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
 it("a program that puts the name on the global object calls what it put there", async () => {
-  const shadowed = `function f(g) { this["toString"] = g; } f(function () { return "mine"; });
-    var out = toString(); delete globalThis.toString;`;
-  await agreesWithNode(shadowed, false, runnerOptions());
+  const shadowed = `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`;
+  try {
+    await agreesWithNode(shadowed, true, runnerOptions());
+  } finally {
+    // node runs the program in this worker's realm.
+    Reflect.deleteProperty(globalThis, "toString");
+  }
 });
 
 it("importing or exporting under such a name holds no more than another name does", () => {
