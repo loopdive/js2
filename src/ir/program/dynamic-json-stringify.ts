@@ -16,7 +16,7 @@ import { isArrayValue } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
-import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
+import { UNPINNED_KEY, unlessUnpinned } from "./unmodelled-keys.js";
 import { getV, primitiveBase } from "./dynamic-member-reads.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import { ownPropertyKeys, type ObjectStaticBuilders } from "./dynamic-object-statics.js";

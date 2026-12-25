@@ -27,6 +27,7 @@ import {
 } from "../bindings/destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
+import { guardedKey, type GuardedKeyContext } from "./guarded-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -51,6 +52,7 @@ export interface DynamicPatternHost<Leaf> extends SlotContext {
   reference(leaf: Leaf): (value: IrValueId) => void;
   /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
   readonly iteratesByProtocol: boolean;
+  readonly resolver?: GuardedKeyContext["resolver"];
 }
 
 /** A caught value may be any iterable. Array patterns need its actual iterator. */
@@ -230,7 +232,7 @@ function lowerTarget<Pattern, Leaf>(
  */
 function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): IrValueId {
   if (ts.isComputedPropertyName(name)) {
-    const value = host.lowerDynamic(name.expression);
+    const value = guardedKey(name.expression, host.lowerDynamic(name.expression), host);
     const type = host.builder.typeOf(value);
     // A value its type proves a primitive (a literal) has no conversion to run, and stays a constant to its reader.
     const primitive =
