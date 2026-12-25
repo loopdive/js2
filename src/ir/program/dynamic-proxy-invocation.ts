@@ -53,7 +53,7 @@ export function proxyCall(
 }
 
 /**
- * Get(`newTarget`, "prototype") where `newTarget` may be a proxy (§10.1.14 GetPrototypeFromConstructor). The realm of
+ * Get(`newTarget`, "prototype"), a proxy's by its [[Get]] (§10.1.14 GetPrototypeFromConstructor). The realm of
  * the default prototype is the last target's (GetFunctionRealm), so a proxy the read revoked throws.
  */
 const prototypeReader =
@@ -78,7 +78,11 @@ const prototypeReader =
           ),
         ];
       };
-    return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
+    const ordinary =
+      (fn: IrValueId): Arm =>
+      (r) =>
+        getPrototype(b.functionOperations, fn, r);
+    return mayBeProxy(b, newTarget) ? byProxy(b, instr, newTarget, throughGet, ordinary, CARRIER) : ordinary(newTarget);
   };
 
 /** The body of {@link constructOverList}: `known` is the built-in the call spells as its target, if any. */
@@ -110,7 +114,7 @@ export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrI
   return constructTarget(b, call, undefined)(target, list, newTarget)(call.result!);
 }
 
-/** IsConstructor of `value`, a function or a proxy: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
+/** IsConstructor of `value`: `then` where it, or a proxy's innermost target, is one (§10.5.14 step 7), no trap run. */
 export const whereBaseConstructs =
   (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
