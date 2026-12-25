@@ -1,10 +1,11 @@
 ---
 id: 7523
 title: "Spread call arguments beyond the arity, `(function (a, b) {…})(1, 2, ...[3, 4, 5])`, throw an uncaught WebAssembly.Exception"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -73,3 +74,7 @@ index 86abda7e7..3fae1a5cc 100644
  
  describe("SpreadElement in IIFE and expression positions", () => {
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7523.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

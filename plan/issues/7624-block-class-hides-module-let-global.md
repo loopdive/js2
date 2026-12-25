@@ -1,10 +1,11 @@
 ---
 id: 7624
 title: "A block-scoped binding (let/const/class/function) is visible outside its block in the enclosing function"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-28
-updated: 2026-11-29
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -667,3 +668,7 @@ All five give the same wrong answer on base. They do not come from B-1.
   - the `__tdz_<name>` scan in `closures/arrow-phases.ts`, which remains.
 - **Byte-gate tooling** (canonicaliser, qualifier, compare) lived only in the deleted worktree's `.tmp/byte/`. Rebuild it
   from the description under "Measured" if B-2 needs the same gate.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7624.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `7508ef895a` (2026-11-29).
