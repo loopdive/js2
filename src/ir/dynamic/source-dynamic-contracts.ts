@@ -130,6 +130,7 @@ import { checkerOracleOf } from "../modules/module-bindings.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
 import {
   declarationsCalledByName,
+  declarationsPassedByName,
   hasUndefinedReceiver,
   isCalledWithoutReceiver,
 } from "../functions/receiverless-calls.js";
@@ -707,12 +708,16 @@ function declarationReceivers(
       )
     : [];
   const homes = new Set<ts.Node>(declarationValues);
+  const receiverless = remembered(
+    (part: readonly ts.SourceFile[]) =>
+      new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, part)]),
+  );
   return {
     declarationValues,
     undefinedReceiver: (code: ts.Node): boolean =>
       functionObjects && !homes.has(code) && hasUndefinedReceiver(code, isStrict(code)),
     receivesGlobalObject: (fn: ts.Node): boolean =>
-      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, callsByName.get(part)!, fn)),
+      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, receiverless(part), fn)),
   };
 }
 

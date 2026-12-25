@@ -13,21 +13,36 @@ import {
 } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
-/** The declarations of the bindings that some call in `files` calls by name; an import's are its target's. */
-export function declarationsCalledByName(
+type Call = ts.CallExpression | ts.NewExpression;
+const isCall = (node: ts.Node): node is Call => ts.isCallExpression(node) || ts.isNewExpression(node);
+
+/** The declarations of the bindings whose bare names are among the `operands` of the calls in `files`. */
+function declarationsNamedIn(
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
+  operands: (call: Call) => readonly ts.Expression[],
 ): ReadonlySet<ts.Node> {
-  const called = new Set<ts.Node>();
+  const named = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
-    const callee = ts.isCallExpression(node) && skipOuterExpressions(node.expression);
-    if (callee && ts.isIdentifier(callee))
-      for (const declaration of bindingDeclarations(checker, callee)) called.add(declaration);
+    for (const operand of isCall(node) ? operands(node).map(skipOuterExpressions) : [])
+      if (ts.isIdentifier(operand))
+        for (const declaration of bindingDeclarations(checker, operand)) named.add(declaration);
     ts.forEachChild(node, visit);
   };
   files.forEach(visit);
-  return called;
+  return named;
 }
+
+/** The declarations of the bindings that some call in `files` calls by name; an import's are its target's. */
+export const declarationsCalledByName = (checker: ts.TypeChecker, files: readonly ts.SourceFile[]) =>
+  declarationsNamedIn(checker, files, (call) => (ts.isCallExpression(call) ? [call.expression] : []));
+
+/**
+ * (#9214) The declarations of the bindings that some call in `files` passes as an argument: whoever receives the value
+ * may call it by a name of its own, as `[1].some(f)` does.
+ */
+export const declarationsPassedByName = (checker: ts.TypeChecker, files: readonly ts.SourceFile[]) =>
+  declarationsNamedIn(checker, files, (call) => call.arguments ?? []);
 
 function bindingDeclarations(checker: ts.TypeChecker, name: ts.Identifier): readonly ts.Node[] {
   const symbol = identifierValueSymbol(checker, name);
@@ -35,7 +50,10 @@ function bindingDeclarations(checker: ts.TypeChecker, name: ts.Identifier): read
   return target?.declarations ?? [];
 }
 
-/** Whether a call without a receiver reaches `fn`: at once, by its own name, or by a variable it is stored into. */
+/**
+ * Whether a call without a receiver may reach `fn`: at once, as an argument of a call, or by a binding of `calledByName`
+ * (its own, or that of a variable it is stored into).
+ */
 export function isCalledWithoutReceiver(
   checker: ts.TypeChecker,
   calledByName: ReadonlySet<ts.Node>,
@@ -45,7 +63,7 @@ export function isCalledWithoutReceiver(
   if (!ts.isFunctionExpression(fn)) return false;
   const value = outermostParenthesized(fn);
   const { parent } = value;
-  if (ts.isCallExpression(parent)) return parent.expression === value;
+  if (isCall(parent)) return ts.isCallExpression(parent) || parent.expression !== value;
   if (ts.isVariableDeclaration(parent)) return calledByName.has(parent);
   return (
     ts.isBinaryExpression(parent) &&
