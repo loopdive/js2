@@ -146,6 +146,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.localeCompare%",
       "%String.prototype.match%",
       "%String.prototype.matchAll%",
+      "%String.prototype.normalize%",
       "%String.prototype.padEnd%",
       "%String.prototype.padStart%",
       "%String.prototype.repeat%",
@@ -198,6 +199,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean%",
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
+      // (#9162) the global number predicates
+      "%isNaN%",
+      "%isFinite%",
       "%Array%",
       // (#8083) Array.from and Array.of, in §23.1.2 order
       "%Array.from%",
