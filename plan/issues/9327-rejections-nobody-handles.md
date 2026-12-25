@@ -37,11 +37,13 @@ finished. Every one of Node's own tests that uses a promise counts as "finished,
 - The realm's records with a global of their own (the agent's waiters, the watcher) become one table in
   `native-realm-promises.ts`.
 
-Acceptance: the order of the reports is the specification's; a program that does not name the entry keeps its bytes;
-one helper calls a function of the host, one row builder answers a record of the realm.
+Acceptance: the order of the reports is the specification's; a program compiled whole that does not name the entry keeps its bytes;
+one helper calls a function of the host, one writes an
+element of a realm's record, one row builder answers such a record.
 
 ## Result
 
 `tests/issue-9327-rejection-watcher.test.ts`: `then`, `catch`, `Promise.reject`, async functions, late handling, no
 watcher, no promises. Unchanged bytes: the 805 programs of `scripts/prepared-byte-identity.mts` and 57 programs with
-promises, async code and `Atomics.waitAsync`.
+promises, async code and `Atomics.waitAsync`. A stored library serves programs it has not seen, so it carries the
+reports always: 0.12 % more bytes for the runtime of an empty program, 0.03 % for a library with promises.

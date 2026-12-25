@@ -7,17 +7,11 @@
 import { PROMISE_STATE, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, callbackCall, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, callbackCall, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanOf, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
-
-/** Element `index` of the realm's `record` becomes `value`. */
-export const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
-  const position = b.fresh();
-  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
-};
 
 /** Calls the function in element `index` of `record`, where the host has set one, with `argumentsOf(undefined)`. */
 export function callHostFunction(
@@ -76,37 +70,31 @@ function reportRejection(b: ObjectStaticBuilders, instr: IrInstr, promise: IrVal
   ];
 }
 
-/** RejectPromise's step 7 for `promise`, which held `count` reactions (an f64): without one, nobody handles it so far. */
-export function reportUnhandled(
+/** The report of `promise` where the f64 `value` is `expected`, in a program that names the entry. */
+function reportWhere(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   promise: IrValueId,
-  count: IrValueId,
+  value: IrValueId,
+  expected: number,
+  handled: 0 | 1,
 ): IrInstr[] {
   if (!b.program.objects.tracksRejections) return [];
-  const [none, isUnhandled] = [b.fresh(), b.fresh()];
+  const [constant, holds] = [b.fresh(), b.fresh()];
   return [
-    numberConst(0, none),
-    booleanOf("f64.eq", count, none, isUnhandled),
-    statementIf(isUnhandled, reportRejection(b, instr, promise, 0)),
+    numberConst(expected, constant),
+    booleanOf("f64.eq", value, constant, holds),
+    statementIf(holds, reportRejection(b, instr, promise, handled)),
   ];
 }
+
+/** RejectPromise's step 7 for `promise`, which held `count` reactions (an f64): without one, nobody handles it so far. */
+export const reportUnhandled = (b: ObjectStaticBuilders, instr: IrInstr, promise: IrValueId, count: IrValueId) =>
+  reportWhere(b, instr, promise, count, 0, 0);
 
 /**
  * PerformPromiseThen's step 11.c for `promise`, settled in the f64 `state`. The realm keeps no [[PromiseIsHandled]], so
  * the watcher hears of each reaction to a rejected promise and not only of the first.
  */
-export function reportHandled(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  promise: IrValueId,
-  state: IrValueId,
-): IrInstr[] {
-  if (!b.program.objects.tracksRejections) return [];
-  const [rejected, isRejected] = [b.fresh(), b.fresh()];
-  return [
-    numberConst(PROMISE_STATE.rejected, rejected),
-    booleanOf("f64.eq", state, rejected, isRejected),
-    statementIf(isRejected, reportRejection(b, instr, promise, 1)),
-  ];
-}
+export const reportHandled = (b: ObjectStaticBuilders, instr: IrInstr, promise: IrValueId, state: IrValueId) =>
+  reportWhere(b, instr, promise, state, PROMISE_STATE.rejected, 1);

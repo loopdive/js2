@@ -47,6 +47,7 @@ import {
   dataObject,
   operand,
   realmCall,
+  setElement,
   typeErrorAnswer,
   vectorOf,
 } from "./dynamic-realm-calls.js";
@@ -204,14 +205,13 @@ function countRemaining(
   delta: number,
   result: IrValueId,
 ): IrInstr[] {
-  const [count, step, boxed, first] = Array.from({ length: 4 }, b.fresh);
+  const [count, step, boxed] = Array.from({ length: 3 }, b.fresh);
   return [
     ...numberElement(b, instr, remaining, 0, count),
     numberConst(delta, step),
     { kind: "binary", op: "f64.add", lhs: count, rhs: step, result, resultType: F64 },
     b.intrinsic(instr, "js.number.box", [result], boxed),
-    numberConst(0, first),
-    realmCall("js.object.promise-record-set", [remaining, first, boxed]),
+    ...setElement(b, remaining, 0, boxed),
   ];
 }
 

@@ -16,11 +16,11 @@ import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { undefinedAnswer } from "./builtin-method-algorithms.js";
-import { callHostFunction, setElement } from "./dynamic-host-callbacks.js";
+import { callHostFunction } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { CALLER, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
 import { numberElement } from "./dynamic-promise-statics.js";
-import { argumentOf, dataObject, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, dataObject, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import {
