@@ -84,6 +84,8 @@ const ANSWERS_AN_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.QuestionQuestionToken,
 ]);
 
+const NO_NAMES: ReadonlySet<string> = new Set();
+
 /** Whether the program takes the value of `member`, not only its `typeof` or its truth. */
 const takesValue = (member: ts.Expression): boolean =>
   !asksOnlyTruth(member) && !ts.isTypeOfExpression(outermostTransparent(member).parent);
@@ -133,7 +135,7 @@ const readsComposedName = (node: ts.Node): boolean =>
  * in a program that makes realms those it may read off another realm's global object (`otherRealm`), an object it cannot
  * tell from any other: every member name read off something else than its own global object
  * (`$262.createRealm().global.Map`), and where it reads a member by a name it composes (`other[TA.name]`), every name
- * the program spells.
+ * the program spells. A program with a `with` has no `byMember`: its body does not read a stored name from the object.
  */
 export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
   readonly byKey: ReadonlySet<string>;
@@ -142,6 +144,7 @@ export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
 } {
   const byKey = new Set<string>();
   const byMember = new Set<string>();
+  let hasWith = false;
   const otherRealm = new Set<string>();
   const realms = makesRealms(sourceFiles);
   const composes = realms && sourceFiles.some(readsComposedName);
@@ -153,6 +156,7 @@ export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
       for (const key of keysBesideGlobalObject(node, objects)) if (HELD_GLOBALS.has(key)) byKey.add(key);
       const member = memberKey(node);
       if (member !== undefined && HELD_GLOBALS.has(member)) byMember.add(member);
+      hasWith ||= ts.isWithStatement(node);
       if (realms && ts.isIdentifier(node) && HELD_GLOBALS.has(node.text))
         if (composes || isMemberOfAnotherObject(node)) otherRealm.add(node.text);
       const unused = armWithoutEntry(node);
@@ -160,5 +164,5 @@ export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
     };
     visit(source);
   }
-  return { byKey, byMember, otherRealm };
+  return { byKey, byMember: hasWith ? NO_NAMES : byMember, otherRealm };
 }

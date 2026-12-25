@@ -79,6 +79,16 @@ out += ("Object" in globalThis) + Object.keys(q).join();`,
       `var Math; var out = typeof Object.getOwnPropertyDescriptor(this, "Math").value + Math.max(1, 2);`,
     ],
     [
+      "(#9304) a constant of Math, and its keys, beside a write by a composed key",
+      `function f() { return globalThis.Math; } var q = {}; q["a" + 1] = 1;
+var out = Math.PI + Math.max(1, 2) + Object.getOwnPropertyNames(Math).length * 0 + globalThis.Math.E + "";`,
+    ],
+    [
+      "(#9304) a name a with body reads",
+      `function f() { return globalThis.Map; } var o = { Map: 1 };
+with (o) { var r = Map; } var out = r + "," + new Map([[1, 2]]).size;`,
+    ],
+    [
       "a construction",
       `var out = typeof Object.getOwnPropertyDescriptor(this, "Map").value; out += new Map([[1, 2]]).get(1);`,
     ],

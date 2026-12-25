@@ -345,7 +345,11 @@ interface HeldFamily {
   readonly contracts: ReadonlySet<string>;
   readonly base: readonly string[];
   readonly implied?: (program: PreparedIrProgram) => boolean;
-  readonly pinned?: (uses: readonly Use[], named: ReadonlySet<string>) => readonly string[];
+  readonly pinned?: (
+    uses: readonly Use[],
+    named: ReadonlySet<string>,
+    globalNames: readonly string[],
+  ) => readonly string[];
   readonly throws?: readonly string[];
   readonly brought?: HeldFamily;
 }
@@ -755,8 +759,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         members,
         contracts: new Set(),
         base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
-        pinned: (uses) =>
-          holdsMathProperties((selector) => usesSelector(uses, selector))
+        pinned: (uses, _named, globalNames) =>
+          holdsMathProperties((selector) => usesSelector(uses, selector), globalNames)
             ? pinDataMethods(uses)(MATH_ID, "static")
             : [],
       };
@@ -919,7 +923,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
   if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
-  for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
+  const globalNames = globalNamesOf(program.startup)?.stored ?? [];
+  for (const name of globalNames) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
   for (const { feature, constantKey } of uses) {
@@ -940,11 +945,13 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     asyncFunction: ASYNC_FUNCTION_FAMILY,
   };
   return new Set([
-    ...used.flatMap(({ brought }) => (brought ? [...brought.base, ...(brought.pinned?.(uses, named) ?? [])] : [])),
+    ...used.flatMap(({ brought }) =>
+      brought ? [...brought.base, ...(brought.pinned?.(uses, named, globalNames) ?? [])] : [],
+    ),
     ...used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
-      ...(family.pinned?.(uses, named) ?? []),
+      ...(family.pinned?.(uses, named, globalNames) ?? []),
     ]),
     ...heldFunctionConstructors((family) => used.includes(linked[family])),
   ]);
@@ -1020,7 +1027,10 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = holdsMathProperties((selector) => description.intrinsicSelectors.includes(selector));
+  const mathOwnProperties = holdsMathProperties(
+    (selector) => description.intrinsicSelectors.includes(selector),
+    description.globalKeys?.builtins ?? [],
+  );
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
@@ -1056,9 +1066,12 @@ const builtinProperties = ({ builtins }: GlobalObjectKeys) =>
 /** (#8679) The built-ins a program's global object stores by name; one plan of its startup holds them. */
 const globalNamesOf = (startup: readonly IrModuleInitPlan[]): IrModuleInitPlan["globalNames"] =>
   startup.find(({ globalNames }) => globalNames)?.globalNames;
-/** Whether the program may read any own property of %Math%: it names one, or (#8551) reaches it by a computed name. */
-const holdsMathProperties = (holds: (selector: number) => boolean): boolean =>
-  holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR);
+/**
+ * Whether the program may read any own property of %Math%: it names one, (#8551) reaches it by a computed name, or
+ * (#9304) by one of the `globalNames` its global object stores.
+ */
+const holdsMathProperties = (holds: (selector: number) => boolean, globalNames: "all" | readonly string[]): boolean =>
+  holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR) || globalNames.includes("Math");
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => selectorOf(use) === selector);
 /** (#8213) `row` without the properties of the global functions the program's global object leaves out. */

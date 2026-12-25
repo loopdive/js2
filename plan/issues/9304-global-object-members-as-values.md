@@ -37,8 +37,10 @@ the runner's prelude would then hold.
 2. **Members of the object** (`src/ir/realm/global-names-by-key.ts`): `memberKey` finds the members whose value the program
    takes, and the scan skips the arm of the runner that only a host without the entry runs. A name a Script declares keeps its
    own home (`isUndeclared` in `builtin-global-binding.ts`, shared with replaced built-ins).
+3. **`Math`** (`src/ir/program/native-realm-requirements.ts`): a program whose global object stores `Math` holds its own
+   properties, constants included, as one that names a property does (`holdsMathProperties`).
 
-Limits: where code may write any key, `typeof globalThis.Map` and a truth test still stop unless the program also takes the
+Limits: a program with a `with` statement stores no member name, because the body does not read a stored name from the object. Where code may write any key, `typeof globalThis.Map` and a truth test still stop unless the program also takes the
 value. `var Map = globalThis.Map` in a Script stops as before. `globalThis.globalThis` is issue 9233.
 
 Quality: one scan and one predicate for undeclared names, no new pass.
