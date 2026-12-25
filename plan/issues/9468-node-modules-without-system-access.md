@@ -66,6 +66,13 @@ instead of 33 s, js-md5 (`buffer`) 85 s instead of 11 s, two compiles at once. A
 time grows with the lines, about 9 ms each. A stand-in for `internal/blob` took 3,600 of 27,200 lines from a program with
 `Duplex`, leaving out `path` 1,700 from nearly every one. The corpus waits 600 s for a package now, 180 s before.
 
+**Words in Node's texts no longer bring js2's own web classes** (after the merge of main 954f8c6c3a, which has them,
+#9351, and timers of the embedder, #9257). The library passes the global object on, so `'AbortSignal'` in an error's text
+counted as a read of that global: a program with `util.inspect` held 15 libraries of the realm, imported three functions
+of its host and could not start without them. What Node's library reads of the global object it names itself
+(`demandedLibraries`), and only its timers and `Atomics.waitAsync` leave the host something to run (`compile.ts`). That
+program is 0.23 MB now and imports nothing (2.68 MB before), and compiles in 60 s instead of 86 s.
+
 **A program with seven of the modules at once does not compile in 4.5 GB** (`assert`, `events`, `buffer`, `querystring`,
 `stream`, `string_decoder`, `url`; out of memory after 304 s). With the compiler's self-checks it stops before, because a
 root of the prepared data has more than 2^24 nodes (the `Set` of `firstMutablePart`; #9321 was the same elsewhere).

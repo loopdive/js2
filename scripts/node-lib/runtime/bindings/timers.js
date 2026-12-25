@@ -2,7 +2,9 @@
 "use strict";
 // Node keeps every timer of a program in lists of its own and asks libuv for one wake-up at a time. Here that wake-up is
 // a `setTimeout` of js2 (`src/stdlib/timers`), which also waits only while something counts.
-const { setTimeout, clearTimeout } = globalThis;
+// Spelled like this js2 sees which of its libraries the program needs.
+const setTimeout = globalThis.setTimeout;
+const clearTimeout = globalThis.clearTimeout;
 /** Without a host that tells the time, `Date.now()` stands still: what was waited for has passed all the same. */
 let waitedUntil = 0;
 const now = () => Math.max(waitedUntil, requireBuiltin("internal/perf/utils").now());

@@ -14,6 +14,7 @@ import {
 } from "../ir/realm-library/demand.js";
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import type { CompiledLibrary } from "./program-library.js";
 
 export interface SourceSupply {
@@ -89,17 +90,23 @@ export function demandedLibraries(
   dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
-  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...codes];
+  const files = [
+    ...sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName)),
+    ...codes,
+  ];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
     absent: absentGlobals([...sourceFiles, ...codes]),
     isHeld: () => (isHeld ??= holdsGlobalObjectIn(files)),
   };
+  // Node's library reads the globals it needs by their names: `'AbortSignal'` in it is part of an error's text.
+  const nodesGlobalObject: GlobalObjectUse = { ...globalObject, isHeld: () => false };
   const named = supplies.filter(({ library }) => {
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
-    return sourceFiles.some((source) =>
-      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
-    );
+    return sourceFiles.some((source) => {
+      const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
+      return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
+    });
   });
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
