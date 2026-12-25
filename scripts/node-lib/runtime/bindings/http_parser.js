@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // `src/node_http_parser.cc`: the parser of `http/messages.js` for Node's functions, and the list of a server's connections.
-const { LENIENT, MessageParser, ParseFailure } = requireBuiltin.library.internalBinding("http/messages");
+const { library } = requireBuiltin;
+const { LENIENT, ParseFailure } = library.internalBinding("http/grammar");
+const { MessageParser } = library.internalBinding("http/messages");
 const METHODS =
   "DELETE GET HEAD POST PUT CONNECT OPTIONS TRACE COPY LOCK MKCOL MOVE PROPFIND PROPPATCH SEARCH UNLOCK BIND REBIND " +
   "UNBIND ACL REPORT MKACTIVITY CHECKOUT MERGE M-SEARCH NOTIFY SUBSCRIBE UNSUBSCRIBE PATCH PURGE MKCALENDAR LINK UNLINK " +
@@ -17,7 +19,7 @@ const [ON_BEGIN, ON_HEADERS, ON_HEADERS_COMPLETE, ON_BODY, ON_COMPLETE, ON_EXECU
 const MOST_HEADERS = 32;
 const USUAL_HEADER_SIZE = 16 * 1024;
 
-const now = () => requireBuiltin.library.internalBinding("timers").getLibuvNow();
+const now = () => library.internalBinding("timers").getLibuvNow();
 
 /** The connections of a server; one without a message on its way is idle. */
 class ConnectionsList {
