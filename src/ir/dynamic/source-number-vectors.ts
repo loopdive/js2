@@ -210,6 +210,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     sharedWith,
     solved,
     mayBeMissing,
+    isVector: (expression) => isVector(expression),
     isNumber: (value) => isNumber(value),
     otherWrites,
     isPristineGlobal,
@@ -350,7 +351,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   /** The value goes on as it is, to a place that holds any number. */
   const isCopied = (value: ts.Expression): boolean => {
     const user = outermostParenthesized(value).parent;
-    // The key of a store: `undefined` would name a property.
+    // As the key of a store `undefined` would name a property, NaN another one: the element has to be there.
     if (ts.isElementAccessExpression(user)) return isVector(user.expression);
     if (ts.isConditionalExpression(user)) return isNumber(user) && isCopied(user);
     if (ts.isVariableDeclaration(user)) return isInitializedLocal(user) && onlyHoldsNumbers(user);
@@ -372,6 +373,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       }
       if (ts.isIdentifier(node)) {
         const iterated = iteratedAs(node, oracle);
+        // A typed array has no group: its loop is the realm's, whose values are dynamic.
         if (iterated) return groupOf(iterated) !== undefined && isArray(iterated);
         const owner = parameterOwner(oracle, node);
         const place = owner && inPlaceCall(owner);

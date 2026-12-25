@@ -219,6 +219,7 @@ export function valueClaims(
     const node = skipOuterExpressions(value);
     const literal = numericLiteralValue(node);
     if (literal !== undefined) return Number.isInteger(literal);
+    // First, because no claim is known of a variable that a loop gives the elements of an array.
     if (rangeOf(node)) return true;
     const quantity = quantityOf(node);
     if (quantity) return holds({ kind: "integer", variable: quantity });

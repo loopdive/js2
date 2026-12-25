@@ -35,14 +35,16 @@ eleven still made hash tables of the realm. Three uses that none of the proofs k
 - **`s.push(s.pop() + s.pop())`.** What `pop` answers has the type `number | undefined`, or none where the array's own
   type rests on it. The proof (`provenNumbers`) and the operands of `+` in `from-ast.ts` now take the vector's word first,
   and `element-locals.ts` declares a local that starts with it.
-- **`counts[keys[i]]++`.** `src/ir/dynamic/element-ranges.ts` (new) collects what the program stores into the vectors of a
-  group. If each value has a range (a constant, a counter, a mask, or a remainder of what the index proof finds to be a
-  natural number), an element that is surely found has the union of them, and the index proof (#9238) takes it as it takes
-  the range of a constant. An index into the first vector may ask about the second one and come back, so a proof that is
-  being answered answers a second question with "not found".
+- **`counts[keys[i]]++`.** `src/ir/dynamic/element-ranges.ts` (new) gives the range of everything the program stores into
+  the vectors of a group: constants, counters, masks, and remainders of what the index proof finds to be a natural number.
+  An element has this range if its array is proven to be a vector without holes and the read surely finds one. The index
+  proof (#9238) then takes it as it takes the range of a constant. These questions rest on each other and on the proof
+  that the array is a vector, so the fixpoint of all of them answers each once. A proof that is being answered answers no
+  second question.
 
-Code quality: `someVectorUse`, the walk that three modules share, moves to `vector-uses.ts`. Each question lives in a module of its own beside its siblings; the loop reuses the frame and the head of
-the dynamic `for-of`; no second walk over the uses of a vector (`someVectorUse`).
+Code quality: the walk over the uses of a vector (`someVectorUse`) and the list of what is stored into one
+(`storedValues`, which the question for gaps now uses too) move to `vector-uses.ts`. The loop reuses the frame and the
+head of the dynamic `for-of`.
 
 ## Acceptance criteria
 
@@ -59,6 +61,10 @@ Best of up to 60 runs in one process, 2026-12-25, V8 of Node 22.24, in ms:
 | a stack, 200,000 pushes, every third adds up two popped | 1.6 | 11.4 | 1.4 | 11.9 | 1.5 |
 | 200,000 keys counted in 64 places | 1.6 | 9.6 | 0.9 | 11.2 | 0.8 |
 | 200,000 elements added up in five loops `for (const x of a)` | 2.4 | 17.6 | 0.9 | 16.5 | 1.0 |
+
+A review with fresh context found that the range was taken of arrays that were not proven to be vectors (`delete p[1]`,
+a `pop` in another function, a head whose name takes another value), and proofs that asked each other again and again: 12
+arrays, each the key of the next, took 21 s to compile. Both are fixed: that program takes 0.6 s, as before the change.
 
 ## Not covered
 

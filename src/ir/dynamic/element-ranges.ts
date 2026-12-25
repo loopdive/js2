@@ -1,78 +1,89 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9562) The integers a number vector holds: an element of one may be the index into another (`counts[keys[i]]++`). */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { skipOuterExpressions, storedValue } from "../../shared/binding-writes.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { bitwiseRange } from "../analysis/index-bounds/values.js";
 import { type IntegerRange, unionRange } from "../analysis/integer-range.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
-import type { VectorGroups } from "./number-vector-elements.js";
-import { someVectorUse, type VectorGroup } from "./vector-uses.js";
 import type { VectorIndexProof } from "./vector-index-proof.js";
+import { iteratedAs } from "./vector-iteration.js";
+import type { StoredValue, VectorGroup } from "./vector-uses.js";
 
-export interface StoringVectors
-  extends Pick<VectorGroups, "groupOf" | "bodyOf" | "sharedWith">, Pick<VectorIndexProof, "isNatural"> {
+export interface ElementRangeProgram extends Pick<VectorIndexProof, "isNatural"> {
   readonly oracle: TypeOracle;
+  readonly solved: FixpointQuestions;
+  readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
+  /** The groups of all functions that hold the vectors of `group`. */
+  readonly groupsAround: (group: VectorGroup) => Iterable<VectorGroup>;
+  readonly storedValues: (group: VectorGroup) => readonly StoredValue[];
+  /** A method makes a vector of the group out of others. */
+  readonly takesFromOthers: (group: VectorGroup) => boolean;
+  readonly isVector: (expression: ts.Expression) => boolean;
+  readonly isGapless: (vector: ts.Expression) => boolean;
+  readonly hasElement: (element: ts.ElementAccessExpression) => boolean;
 }
 
-interface StoredValue {
-  readonly value: ts.Expression;
-  /** The vector that a store or a method puts the value into. A literal has it from the start. */
-  readonly vector?: ts.Expression;
+/** The range that holds if every one of `dividends`, whose remainders are stored, is a natural number. */
+interface StoredRange {
+  readonly range: IntegerRange;
+  readonly dividends: readonly Required<StoredValue>[];
 }
 
-/** The range of everything the program stores into the vectors of a group, if it has one. It says nothing of holes. */
-export function elementRanges(program: StoringVectors): (group: VectorGroup) => IntegerRange | undefined {
-  const { oracle, isNatural } = program;
-  const known = new Map<VectorGroup, readonly StoredValue[] | undefined>();
-  const rangeOf = ({ value, vector }: StoredValue): IntegerRange | undefined => {
-    const range = staticIntegerRange({ oracle }, value);
-    const node = skipOuterExpressions(value);
-    if (range || !ts.isBinaryExpression(node)) return range;
-    if (node.operatorToken.kind !== ts.SyntaxKind.PercentToken) return bitwiseRange(node);
+/**
+ * The range of `read` if that is an element of a vector, or the name a loop over one gives each. The proofs of two such
+ * reads may rest on each other, or many on one, so the fixpoint answers each question once.
+ */
+export function elementRanges(program: ElementRangeProgram): (read: ts.Expression) => IntegerRange | undefined {
+  const { oracle, solved, groupOf, groupsAround, storedValues, takesFromOthers } = program;
+  const { isNatural, isVector, isGapless, hasElement } = program;
+  const known = new Map<VectorGroup, StoredRange | undefined>();
+
+  const storedRange = ({ value, vector }: StoredValue): StoredRange | undefined => {
+    const range = value && staticIntegerRange({ oracle }, value);
+    if (range) return { range, dividends: [] };
+    const node = value && skipOuterExpressions(value);
+    if (!node || !ts.isBinaryExpression(node)) return undefined;
+    if (node.operatorToken.kind !== ts.SyntaxKind.PercentToken) {
+      const bits = bitwiseRange(node);
+      return bits && { range: bits, dividends: [] };
+    }
     const divisor = staticIntegerRange({ oracle }, node.right);
-    const isPositive = divisor !== undefined && divisor.min > 0;
-    return isPositive && vector && isNatural(node.left, vector) ? { min: 0, max: divisor.max - 1 } : undefined;
+    if (!vector || !divisor || divisor.min <= 0) return undefined;
+    return { range: { min: 0, max: divisor.max - 1 }, dividends: [{ value: node.left, vector }] };
   };
-  return (group) => {
-    if (!known.has(group)) known.set(group, storedInto(group, program));
-    const [first, ...others] = known.get(group) ?? [];
-    return others.reduce(
-      (range, stored) => {
-        const other = range && rangeOf(stored);
-        return other && unionRange(range!, other);
-      },
-      first && rangeOf(first),
-    );
+  const storedRangeIn = (group: VectorGroup): StoredRange | undefined => {
+    const groups = [...groupsAround(group)];
+    if (groups.some(takesFromOthers)) return undefined;
+    const [first, ...others] = groups.flatMap(storedValues).map(storedRange);
+    let all = first;
+    for (const other of others) {
+      if (!all || !other) return undefined;
+      all = { range: unionRange(all.range, other.range), dividends: [...all.dividends, ...other.dividends] };
+    }
+    return all;
   };
-}
+  const rangeIn = (group: VectorGroup): StoredRange | undefined => {
+    if (!known.has(group)) known.set(group, storedRangeIn(group));
+    return known.get(group);
+  };
 
-/** The values stored into the vectors of the group, unless one is not an expression of the program. */
-function storedInto(
-  group: VectorGroup,
-  { groupOf, bodyOf, sharedWith }: StoringVectors,
-): readonly StoredValue[] | undefined {
-  const stored: StoredValue[] = [];
-  const groups = new Set([group]);
-  for (const each of groups) {
-    for (const other of sharedWith(each)) groups.add(other);
-    const storesOther = someVectorUse(groupOf, (used) => used === each, bodyOf(each), {
-      store: (element) => {
-        const value = storedValue(element);
-        if (value) stored.push({ value, vector: element.expression });
-        return value === undefined;
-      },
-      literal: ({ elements }) => {
-        stored.push(...elements.map((value) => ({ value })));
-        return false;
-      },
-      call: ({ call, receiver, method }) => {
-        const values = call.arguments.filter((_, index) => method.arguments[index] === "stored");
-        stored.push(...values.map((value) => ({ value, vector: receiver })));
-        return method.result === "vector" && groupOf(call) === each;
-      },
-    });
-    if (storesOther) return undefined;
-  }
-  return stored;
+  const isNoNatural = solved(({ value, vector }: Required<StoredValue>): boolean => !isNatural(value, vector));
+  const isOutside = solved((read: ts.Expression): boolean => {
+    const vector = vectorRead(read)!;
+    if (!isVector(vector) || !isGapless(vector)) return true;
+    return (
+      (ts.isElementAccessExpression(read) && !hasElement(read)) ||
+      rangeIn(groupOf(vector)!)!.dividends.some(isNoNatural)
+    );
+  });
+  const vectorRead = (read: ts.Expression): ts.Expression | undefined =>
+    ts.isElementAccessExpression(read) ? read.expression : iteratedAs(read, oracle);
+  return (read) => {
+    const vector = vectorRead(read);
+    const group = vector && groupOf(vector);
+    const stored = group && rangeIn(group);
+    return stored && !isOutside(read) ? stored.range : undefined;
+  };
 }

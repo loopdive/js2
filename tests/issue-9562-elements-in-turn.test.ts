@@ -43,6 +43,12 @@ describeVectorPrograms(
     "a permutation": f(
       `const p = [2, 0, 1], d = [5, 6, 7]; for (let i = 0; i < p.length; i++) q = q * 10 + d[p[i]]; return q;`,
     ),
+    "keys out of keys": f(
+      `${Array.from({ length: 12 }, (_, k) => `const p${k} = [1, 2, 0];`).join(" ")} for (let i = 0; i < 3; i++) q = q * 3 + ${"0123456789ab".replace(/./g, (k) => `p${parseInt(k, 12)}[`)}i${"]".repeat(12)}; return q;`,
+    ),
+    "keys computed from keys": f(
+      `const b = [], c = [], d = []; for (let i = 0; i < a.length; i++) b.push((a[i] + a[i] * 2) % 7); for (let i = 0; i < b.length; i++) c.push((b[i] + b[i] * 2) % 7); for (let i = 0; i < 7; i++) d.push(0); for (const x of c) if (x < d.length) d[x]++; ${TELL}`,
+    ),
     "a key that names the next element": f(`const p = [0, 1, 2], d = [5, 6]; for (const x of p) d[x] = 3; ${TELL}`),
   },
   {
@@ -71,6 +77,24 @@ describeVectorPrograms(
     ),
     "a key that a callback made a fraction": f(
       `const p = [1, 2, 3].map((x) => x * 0.5); ${COUNTS} for (const x of p) d[x] = 1; return d.length * 10 + d[0.5];`,
+    ),
+    "a key computed from a head whose name takes another value": f(
+      `const p = [1, 2]; ${COUNTS} for (let x of p) { x += 10; d[x | 0] = 1; } ${TELL}`,
+    ),
+    "a key computed from a head that a pattern stores into": f(
+      `const p = [1, 2]; ${COUNTS} for (let x of p) { [x] = [-3]; d[Math.min(x, 3)] = 1; } return d.length * 10 + d[-3];`,
+    ),
+    "a key computed from a deleted element": f(
+      `const p = [1, 2]; delete p[1]; const d = [7, 7, 7]; d[p[1] - 0] = 1; return d[0] * 10 + d[NaN];`,
+    ),
+    "a key computed from an element another function took away": f(
+      `const p = [1, 2]; g(p); const d = [7, 7, 7]; d[p[1] - 0] = 1; return d[0] * 10 + d[NaN]; }\nfunction g(p) { p.pop();`,
+    ),
+    "a key computed from an array that was emptied": f(
+      `const p = [1, 2]; p.length = 0; const d = [7, 7, 7]; d[p[1] - 0] = 1; return d[0] * 10 + d[NaN];`,
+    ),
+    "a key computed from an array of two names": f(
+      `const p = [1, 2]; const o = n ? p : p; o.pop(); const d = [7, 7, 7]; d[p[1] - 0] = 1; return d[0] * 10 + d[NaN];`,
     ),
   },
 );
