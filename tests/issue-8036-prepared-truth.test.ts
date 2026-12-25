@@ -653,9 +653,7 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   const numberTest = functions.findIndex((fn) => fn.startsWith("$__typeof_number "));
   const leaf = functions.findIndex((fn) => fn.startsWith("$leaf "));
   // An export with declared types has its code in its typed entry (#9018).
-  const [known, mixed, always] = ["known", "mixed", "always"].map(
-    (name) => functions.find((fn) => fn.startsWith(`$${name}$host `))!,
-  );
+  const [always, known, mixed] = [0, 1, 2].map((index) => functions.find((fn) => fn.startsWith(`$host$${index} `))!);
   const truthTest = functions.findIndex((fn) => fn.startsWith("$__is_truthy "));
   const call = (index: number) => new RegExp(`call ${index}\\s*$`, "m");
   expect(numberTest).toBeGreaterThanOrEqual(0);

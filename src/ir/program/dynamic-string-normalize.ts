@@ -64,7 +64,7 @@ const unchanged =
     const mayChange = (index: IrValueId, answer: IrValueId): IrInstr[] => {
       const test: IrInstr[] = [];
       const p = positions(b.fresh, test);
-      const unit = codeUnitAt(b, test, subject, p.integer(index));
+      const unit = codeUnitAt(b, test, text, p.integer(index));
       p.below(p.sub(firstChanged, p.constant(1)), unit, answer);
       return test;
     };

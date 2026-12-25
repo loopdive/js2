@@ -59,7 +59,7 @@ const problems = (...of: Parameters<typeof functionOf>): string[] =>
 const OPERATORS = Object.entries(NUMBER_OPERATORS).map(([op, row]) => ({ op: op as IrBinop | IrUnop, ...row }));
 
 const UNARY =
-  /^(f64\.(neg|abs|sqrt|floor|ceil|trunc|convert_.*|reinterpret_.*)|i32\.(eqz|trunc_.*|wrap_.*)|i64\.(reinterpret|trunc|extend)_.*|ref\..*)$/;
+  /^(f64\.(neg|abs|sqrt|floor|ceil|trunc|convert_.*|reinterpret_.*)|i32\.(eqz|trunc_.*|wrap_.*)|i64\.(reinterpret|trunc|extend)_.*|ref\.is_null)$/;
 const arity = (op: string): 1 | 2 => (UNARY.test(op) ? 1 : 2);
 
 /** Whether Wasm takes the operator with these types. */
@@ -107,7 +107,7 @@ function realizes(backend: keyof typeof REALIZES, op: IrBinop | IrUnop): boolean
 
 describe("#9373: one row per number operator", () => {
   it.each(OPERATORS.filter((row) => !row.word))("the types of $op are those of Wasm", ({ op, operand, result }) => {
-    expect(isWasm(op, operand ?? "anyref", result!)).toBe(true);
+    expect(isWasm(op, operand ?? "eqref", result!)).toBe(true);
   });
 
   it("names the i32 operation of each JS bitwise operator", () => {

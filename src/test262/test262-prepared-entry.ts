@@ -70,6 +70,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** (#8635) The sources are a library, or a program on one. */
+  readonly sharesRealm?: true;
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -592,7 +594,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? standaloneSourceAnalysis({ isScript: scriptGoal }) : {}),
+        ...(standalone ? standaloneSourceAnalysis({ isScript: scriptGoal, sharesRealm: options.sharesRealm }) : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,

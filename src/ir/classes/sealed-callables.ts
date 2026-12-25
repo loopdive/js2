@@ -125,7 +125,7 @@ const canRunDirectly = (fn: SealedFunction, isApart: boolean, receivesObject: (f
 
 /** Whether the body for direct calls is never the function object's. */
 const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolean =>
-  context !== undefined || !api.isFunctionExpression(fn);
+  context !== undefined || !hasNoOwnScope(fn);
 
 const readsThis = (fn: SealedFunction): boolean => bodyReferencesOwnThis(fn.body) || leadingSuper(fn) !== undefined;
 

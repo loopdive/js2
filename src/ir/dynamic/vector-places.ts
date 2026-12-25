@@ -12,7 +12,7 @@ import { type FunctionPlace, type FunctionPlaces, functionPlaces } from "../func
 import type { VectorGroup } from "./number-vector-elements.js";
 
 export interface VectorPlaces extends Pick<FunctionPlaces, "calleeOf" | "placeOf"> {
-  /** What the place gets, if each of it may be an array. */
+  /** What the place gets, if it gets anything (a function may always throw) and each of it may be an array. */
   readonly arraysInto: (place: FunctionPlace) => readonly ts.Expression[] | undefined;
   /** The expressions that read the place first: the name of the parameter, or the calls of the function. */
   readonly arraysOutOf: (place: FunctionPlace) => readonly ts.Expression[];
@@ -25,7 +25,7 @@ export function vectorPlaces(oracle: TypeOracle, calls: () => CallsInSight): Vec
   const arraysInto = (place: FunctionPlace): readonly ts.Expression[] | undefined => {
     if (!known.has(place)) {
       const values = syntacticAnnotation(place) || isReadByParameters(place) ? undefined : storedInto(place);
-      known.set(place, values?.every(mayBeArray) ? values : undefined);
+      known.set(place, values?.length && values.every(mayBeArray) ? values : undefined);
     }
     return known.get(place);
   };

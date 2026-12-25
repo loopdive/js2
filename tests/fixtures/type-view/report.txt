@@ -2,6 +2,6 @@
 parameters     8       5           0           2              0             0     0              0              1
 results        5       2           1           0              0             2     0              0              0
 variables      8       2           2           0              3             1     0              0              0
-expressions   51      30           3           2             12             4     0              0              0
+expressions   50      29           3           2             12             4     0              0              0
 
 6 of the types from TypeScript also follow from the file, without TypeScript.

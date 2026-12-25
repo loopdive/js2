@@ -151,7 +151,8 @@ function packedAllocation(
 
 /**
  * (#7354 F2, O2) The source closures the dispatcher can call, and a gap for each one it cannot, in one pass. A dynamic
- * callee may be any source closure but one whose calls are all known (#9173), so each of them must be dispatchable: the fixed-parameter contract the dispatcher
+ * callee may be any source closure but one whose calls are all known (#9173), so each of them must be dispatchable: the
+ * fixed-parameter contract the dispatcher
  * reads its arity from, and carrier (externref) parameters and result. The realm's accessor calls take the
  * dispatchable ones.
  */

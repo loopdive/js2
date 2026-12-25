@@ -36,7 +36,7 @@ export interface LiftedFunctionHost {
 /**
  * Lift `name`: a function of the named `parameters` and of `resultTypes`, whose one block `fill` writes and whose
  * answer are the values `fill` returns. With `closure` it is that closure signature's function (it takes `__self`
- * first, and (#8167) has `captureFieldTypes`); without, a plain function a unit calls directly.
+ * first, (#8167) has `captureFieldTypes`, and (#9173) can be one whose every call is known); without, a plain function a unit calls directly.
  */
 export function liftFunction(
   cx: LiftedFunctionHost,
@@ -46,10 +46,13 @@ export function liftFunction(
   fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[],
   closure?: IrClosureSignature,
   captureFieldTypes: readonly IrType[] = [],
+  isOnlyCalledDirectly = false,
 ): IrFuncRef {
   const lower = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) =>
     builder.terminate({ kind: "return", values: fill(builder, args, self) });
-  return irUnitFuncRef(liftSourceBody(cx, name, parameters, resultTypes, lower, closure, captureFieldTypes));
+  return irUnitFuncRef(
+    liftSourceBody(cx, name, parameters, resultTypes, lower, closure, captureFieldTypes, isOnlyCalledDirectly),
+  );
 }
 
 /**
@@ -64,6 +67,7 @@ export function liftSourceBody(
   lower: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => void,
   closure?: IrClosureSignature,
   captureFieldTypes: readonly IrType[] = [],
+  isOnlyCalledDirectly = false,
 ): IrFunction {
   const owner = { ownerUnitId: cx.builder.id.unitId, liftedCounter: cx.liftedCounter };
   const identity = allocateLiftedFunctionArtifact(owner, () => name);
@@ -79,6 +83,7 @@ export function liftSourceBody(
       signature: closure,
       captureFieldTypes: [...captureFieldTypes],
       parameters: { kind: "fixed", count, publicLength: count },
+      ...(isOnlyCalledDirectly && { isOnlyCalledDirectly }),
     },
   );
   cx.lifted.push(lifted);

@@ -26,7 +26,8 @@ const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   const real = sealedFacts(known);
   if (structs.claims === "none") return { ...real, constructors: [] };
-  structs.names = real.constructors.map(({ layout }) => layout.name).sort();
+  // A program that would get few structs gets none (`sealed-program.ts`).
+  structs.names = real.areWorthStructs ? real.constructors.map(({ layout }) => layout.name).sort() : [];
   structs.hasArrays = real.arrays.exist;
   if (structs.claims === "no-calls") {
     const constructions = new Map(

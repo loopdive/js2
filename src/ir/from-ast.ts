@@ -8184,6 +8184,8 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
+  // (#9173) No dispatcher knows the functions that such a call reaches.
+  if (cx.resolver?.knownCallSignature?.(expr)) return void lowerCall(expr, cx, /* statementPosition */ true);
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
@@ -15593,7 +15595,7 @@ function lowerClosureExpressionWithSignature(
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
-  const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, exact) : liftedTarget;
+  const entry = sealed ? liftSealedEntry(liftedTarget, expr, signature, sealed.signature, cx, exact) : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
     ...(functionObjects.onPreparedDynamicLane(cx.resolver) && {
@@ -15858,21 +15860,27 @@ function addSealedBody(
 /** (#9045) The code of the function object: the dynamic contract of `signature`, in front of the body. */
 function liftSealedEntry(
   body: IrFuncRef,
+  fn: ts.Node,
   signature: IrClosureSignature,
   sealed: SealedSignature,
   cx: LowerCtx,
   { ambientThisStrict = false }: ExactClosureLoweringOptions = {},
 ): IrFuncRef {
   const parameters = signature.params.map((type, index) => [`__argument_${index}`, type] as const);
+  // (#9173) A closure whose every call is known can give a number as it is.
+  const result = signature.returnType ?? irDynamic();
   return liftFunction(
     cx,
     `${body.name}__entry`,
     parameters,
-    [irDynamic()],
-    (builder, args) => [
-      callFromEntry(builder, body, sealed, args, () => builder.emitDynCurrentThis(ambientThisStrict)),
-    ],
+    [result],
+    (builder, args) => {
+      const value = callFromEntry(builder, body, sealed, args, () => builder.emitDynCurrentThis(ambientThisStrict));
+      return [unboxed(builder, value, result)];
+    },
     signature,
+    [],
+    cx.resolver?.isOnlyCalledDirectly?.(fn),
   );
 }
 

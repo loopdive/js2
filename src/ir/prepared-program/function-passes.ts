@@ -94,7 +94,11 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
     }),
-    unrolled: stage("unrolled", (fn) => hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn))),
+    /** After the ranges are read, which is what `splitTestedValues` made slots for: they are in the way of all that follows. */
+    unrolled: stage("unrolled", (fn) => {
+      const clean = hygiene(plainSlotsToValues(fn));
+      return jamsLoops ? hygiene(unrollAndJam(clean)) : clean;
+    }),
     /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
     afterInlining: stage("after inlining", (fn) => {
       const optimized = hygiene(fn);
@@ -102,7 +106,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const searched = choices.searchesInRuns ? hygiene(searchInRuns(hygiene(plainSlotsToValues(batched)))) : batched;
+      const searched = choices.searchesInRuns ? hygiene(searchInRuns(batched)) : batched;
       return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched)))));
     }),
     /** After `unfoldRecursion`, which is no stage for the same reason. */

@@ -89,7 +89,15 @@ export interface SealedFacts extends SealedView {
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
+  /**
+   * (#9445) Whether the structs are worth it: general objects with known fields have at most `MOST_GENERAL` times as many
+   * accesses. The backends remember where the methods of a general object find its fields, but not in the bodies for
+   * direct calls: a few structs beside a large general class, as in Acorn's parser (one in seven), cost more than they gain.
+   */
+  readonly areWorthStructs: boolean;
 }
+
+const MOST_GENERAL = 4;
 
 export function sealedFacts(known: KnownTypes): SealedFacts {
   const { flow } = known;
@@ -230,6 +238,9 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
     }
   };
   addBodies(all);
+  const reachesGeneral = ({ expression }: Access): boolean =>
+    objectsOf(known.expression(expression)).some((object) => layouts.ofInstance.has(object));
+  const general = places.accesses.filter((node) => !all.accesses.has(node) && reachesGeneral(node));
   return {
     ...all,
     constructors: constructors.all,
@@ -239,6 +250,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
+    areWorthStructs: general.length <= MOST_GENERAL * all.accesses.size,
   };
 }
 

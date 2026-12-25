@@ -33,12 +33,18 @@ import { type KnownClosureGroup, knownClosures } from "./known-closures.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
+export interface ProgramGoal {
+  readonly isScript?: boolean;
+  /** (#8635) A library or a program on one: the other may replace the built-ins that the object flow reads. */
+  readonly sharesRealm?: boolean;
+}
+
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
 export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
-  isScript?: boolean,
+  { isScript, sharesRealm }: ProgramGoal = {},
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (sources.some(hasDynamicScope)) return [];
@@ -63,7 +69,7 @@ export function provenTypes(
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
   // Where no module does more than pass values, the entry, whose results the host gets.
   const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
-  if (others.length > 0) return proven;
+  if (others.length > 0 || sharesRealm) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
   const types = knownTypes(source, checker, { proven: numberOf, isScript });

@@ -63,3 +63,25 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
   row returns an array of a call instead.
 - Moved to keep the files below the size limit: `arrayTypes` to `source-number-vectors.ts`, `knownClosureSignature` to
   `known-closures.ts`, `passedOn` and `destructuredValue` to `value-places.ts`.
+
+## Found by the tests and the speed guard on the finished merge
+
+- **9091 (#9165) with the receiver caches, Acorn 1.7 times as slow**: the classes of several modules can be structs now. In Acorn
+  those are a few small ones beside its large general `Parser` (470 accesses on structs, 2,858 on general objects), and the bodies
+  for direct calls have none of the caches that general objects are read through. `areWorthStructs` makes no structs where general
+  objects have over four times as many accesses. All Octane programs have none. The 5 % of memory that #9205 saved for Acorn on linear memory
+  need structs, so they are gone too.
+- **9225, navier-stokes 1.24 times as slow**: the slots of `splitTestedValues` also hid the loads that repeat.
+  `plainSlotsToValues` runs right after the ranges are read, in place of the later run before `searchInRuns`. 1.16 times remain, from
+  the layout of the code.
+- **9208 (#9173) with 9091**: the entry of a direct body answers a number where the closure's calls are known. A call of a
+  known closure as a statement (`p.set(5);`) went through the dispatcher; it is direct now, and no dispatcher has an arm for a
+  known closure.
+- **9208 (#9173) with a stored library** (#8635): the library may replace built-ins, whose results the object flow takes for
+  numbers. A library and a program on one (`sharesRealm`) keep to the proofs that need no flow.
+- **9208 (#9302)**: a function that always throws counted as one whose every result is a number vector.
+- **9091 (#9150) with #9410**: a declaration counted as code of a class, so one that makes functions lost its direct calls.
+- **9097 with #9164**: `normalize` read units from the carrier of its text, not from the text.
+- `issue-9302`, "a filled array": an array that `Array(n).fill(x)` makes and a function hands over is the realm's; the answer is right.
+- Three rows were red on main already and are up to date: `issue-8036` (names of the typed entries), `issue-8537` (a `let` behind
+  the call to a closure compiles and throws a ReferenceError) and `issue-9025` (this program has no site of a module variable).

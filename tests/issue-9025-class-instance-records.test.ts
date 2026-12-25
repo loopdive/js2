@@ -127,7 +127,7 @@ describe("#9025 instances of classes", () => {
       // (#9150) The facts turn these classes into structs. They say nothing of a program that spells `caller`.
       const wat = await compileWat(`${CLASSES} put("caller");`);
       expect(watFunctionNames(wat)).toEqual(
-        expect.arrayContaining(["__create_compact_record", "__fill_property_site", "__fill_owner_site"]),
+        expect.arrayContaining(["__create_compact_record", "__fill_property_site"]),
       );
       // The construct function that both sites with two operands share allocates records: each class passed is small.
       expect(watCallTargets(wat, watFunction(wat, "__construct:2"))).toContain("__create_compact_record");
