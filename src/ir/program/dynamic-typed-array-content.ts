@@ -75,19 +75,20 @@ const toNumber = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | un
 
 /**
  * The conversion of `value` (absent: `undefined`) to an element of the TypedArray `target`, and the write of the
- * converted value at an integral index, which ignores an invalid one (TypedArraySetElement, §10.4.5.16).
+ * converted value at an integral index, which ignores an invalid one (TypedArraySetElement, §10.4.5.16), of `target`
+ * or of another TypedArray of its content type.
  */
 export function elementConversion(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   target: IrValueId,
   value: IrValueId | undefined,
-): { readonly instrs: IrInstr[]; readonly write: (index: IrValueId) => IrInstr } {
+): { readonly instrs: IrInstr[]; readonly write: (index: IrValueId, into?: IrValueId) => IrInstr } {
   const converted = b.fresh();
   if (!holdsBigInts(b.program))
     return {
       instrs: toNumber(b, instr, value, converted),
-      write: (index) => realmCall("js.object.typed-array-set", [target, index, converted]),
+      write: (index, into = target) => realmCall("js.object.typed-array-set", [into, index, converted]),
     };
   const ofBigInts = b.fresh();
   return {
@@ -104,7 +105,7 @@ export function elementConversion(
         CARRIER,
       ),
     ],
-    write: (index) => realmCall("js.object.typed-array-set-converted", [target, index, converted]),
+    write: (index, into = target) => realmCall("js.object.typed-array-set-converted", [into, index, converted]),
   };
 }
 

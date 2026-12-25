@@ -187,23 +187,7 @@ describe("#7354 H — the dynamic home of a script var", () => {
     [
       // Each script's module-init stores `undefined` into its own globals; a script that runs first would read null.
       ["declared in one of two scripts", ["var u; u = 1;", "var v; v = 2;"], NO_HOME],
-      // The value of a dynamic home flowing into a typed position.
-      [
-        "stored into a typed local",
-        "var e = f(); var x = 1; function f() { return x; } function k() { var t = 0; t = x; return t; } k();",
-        'assignment to "t" (f64) got dynamic',
-      ],
       // (#7564) `Math.abs(x)` converts the dynamic home now (below).
-      [
-        "returned from an annotated number result (TypeScript)",
-        "function f(): number { return x; } f(); var x = 1;",
-        "a dynamic value flows into number without a conversion (ReturnStatement)",
-      ],
-      [
-        "passed to an annotated number parameter (TypeScript)",
-        "var e = f(); var x = 1; function f() { return x; } function h(n: number) { return n; } h(x);",
-        "a dynamic value flows into number without a conversion (CallExpression)",
-      ],
       // (#7354 Str2-c) `x + 1` on the dynamic home runs now (below).
       // (#7354 T) `x || 0` runs now (below).
       // (#7354 O3) A member write on the binding runs now (below).
@@ -363,22 +347,26 @@ describe("#7354 H — the dynamic home of a script var", () => {
     expect(await run(`${program} if (${fails}) throw 1;`, "entry.ts")).toBe("threw");
   });
 
-  // An annotated script var gets its annotation's home or none, never the dynamic one: an `any` store into a typed
-  // one is refused by the resolver's retype rule (not at its `0` initializer), and one read before its initializer
-  // has no home.
+  // (#9018) An annotation is a hint, so an annotated script var has the home of an unannotated one.
   it.each([
     [
-      "stores an `any` value into it",
-      "var g: number = 0; function s(v: any) { g = v; } s(1);",
-      "module binding g has no exact typed storage: unsupported",
+      "an `any` value stored into it",
+      "var g: number = 0; function s(v: any) { g = v; } s('1'); if ((g as any) !== '1') throw 1;",
     ],
     [
-      "reads it before its initializer",
-      "function f(): number { return x; } f(); var x: number = 1;",
-      "module binding x has no exact typed storage: not-direct",
+      "a read before its initializer",
+      "function f(): number { return x; } if (f() !== undefined) throw 1; var x: number = 1;",
     ],
-  ])("refuses an annotated script var when the program %s", async (_, program, message) => {
-    expect(await refusal(program, "entry.ts")).toContain(message);
+    [
+      "a store into a local of numbers",
+      "var e = f(); var x: number = 1; function f() { return x; } function k() { var t = 0; t = x; return t; } if (k() !== 1) throw 1;",
+    ],
+    [
+      "a pass to a number parameter",
+      "var e = f(); var x = 1; function f() { return x; } function h(n: number) { return n; } if (h(x) !== 1) throw 1;",
+    ],
+  ])("an annotated script var with %s", async (_, program) => {
+    expect(await run(program, "entry.ts")).toBe("returned");
   });
 
   it("keeps an ES module var read by a hoisted function typed", async () => {
