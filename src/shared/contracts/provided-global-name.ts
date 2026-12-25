@@ -148,3 +148,10 @@ export interface GlobalObjectKeys {
   /** (#8213) The global functions of its catalog row whose property it lacks, so that an access of one aborts. */
   readonly unseeded: readonly string[];
 }
+
+/** The operations whose walk lists the global object's own keys: (#9011) all its names or (#9369) the enumerable ones. */
+export const LISTS_GLOBAL_KEYS: readonly string[] = [
+  "js.object.own-names",
+  "js.object.own-enumerable-names",
+  "js.object.descriptors-define",
+];

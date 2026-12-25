@@ -28,7 +28,7 @@ import {
   STANDALONE_GLOBAL_NAMES,
 } from "./builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "./startup.js";
-import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-name.js";
+import { type GlobalObjectKeys, LISTS_GLOBAL_KEYS } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DATE_CONTRACTS, DATE_TIME_METHODS, DATE_TO_STRING_METHOD } from "../../shared/contracts/date-components.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
@@ -425,12 +425,6 @@ export const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
   "js.object.test-integrity",
   "js.object.descriptors-define",
 ]);
-/** The operations whose walk lists the global object's own keys: (#9011) all its names or (#9369) the enumerable ones. */
-export const LISTS_GLOBAL_KEYS: readonly string[] = [
-  "js.object.own-names",
-  "js.object.own-enumerable-names",
-  "js.object.descriptors-define",
-];
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
   creates: (use) => ARRAY_CONTRACTS.has(use.feature),

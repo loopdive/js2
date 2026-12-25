@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { LISTS_GLOBAL_KEYS } from "../../../ir/program/native-realm-requirements.js";
+import { LISTS_GLOBAL_KEYS } from "../../../shared/contracts/provided-global-name.js";
 
 /** What the objects of a realm must do beyond storing properties, each for the features of the program that ask it. */
 const ASKED_BY = {
