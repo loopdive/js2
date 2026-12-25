@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9099) The names that a program uses as constants, such as `var HELD = 4, NOT_HELD = ~HELD;`: a number that its only
- * store gives, and that every read finds. A read is then the number itself.
+ * (#9099, #9151) The names and properties that a program uses as constants, such as `var HELD = 4, NOT_HELD = ~HELD;`
+ * and `Direction.FORWARD = 1;`: a number that the only store gives, and that every read finds. A read is then the
+ * number itself.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { onlyStored } from "../analysis/object-flow/steady.js";
 
 const { SyntaxKind } = api;
 
@@ -24,27 +26,29 @@ const BINARY: ReadonlyMap<ts.SyntaxKind, (left: number, right: number) => number
   [SyntaxKind.LessThanLessThanToken, (left, right) => left << right],
 ]);
 
-/** The number that every read of `name` gives, or undefined where it is not the same one or not known. */
-export function constantVars(
+export type ConstantRead = ts.Identifier | ts.PropertyAccessExpression;
+
+/** The number that every such read gives, or undefined where it is not the same one or not known. */
+export function constantReads(
   known: KnownTypes,
   typeOf: (expression: ts.Expression) => FieldType,
-): (name: ts.Identifier) => number | undefined {
+): (read: ConstantRead) => number | undefined {
   const values = new Map<ts.Expression, number | undefined>();
-  const ofName = (name: ts.Identifier): number | undefined => {
-    const { kind, nullable } = typeOf(name);
+  const constantOf = (read: ConstantRead): number | undefined => {
+    const { kind, nullable } = typeOf(read);
     if (nullable !== "never" || (kind !== "int32" && kind !== "number")) return undefined;
-    const initializer = known.onlyValue(name);
-    if (!initializer) return undefined;
-    if (!values.has(initializer)) {
-      values.set(initializer, undefined); // for a name in its own initializer
-      values.set(initializer, evaluate(initializer));
+    const stored = api.isIdentifier(read) ? known.onlyValue(read) : onlyStored(read, known);
+    if (!stored) return undefined;
+    if (!values.has(stored)) {
+      values.set(stored, undefined); // for a name in its own initializer
+      values.set(stored, evaluate(stored));
     }
-    return values.get(initializer);
+    return values.get(stored);
   };
   const evaluate = (expression: ts.Expression): number | undefined => {
     if (api.isParenthesizedExpression(expression)) return evaluate(expression.expression);
     if (api.isNumericLiteral(expression)) return Number(expression.text);
-    if (api.isIdentifier(expression)) return ofName(expression);
+    if (api.isIdentifier(expression) || api.isPropertyAccessExpression(expression)) return constantOf(expression);
     if (api.isPrefixUnaryExpression(expression)) {
       const operand = evaluate(expression.operand);
       return operand === undefined ? undefined : UNARY.get(expression.operator)?.(operand);
@@ -54,5 +58,5 @@ export function constantVars(
     if (left === undefined || right === undefined) return undefined;
     return BINARY.get(expression.operatorToken.kind)?.(left, right);
   };
-  return ofName;
+  return constantOf;
 }

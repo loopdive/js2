@@ -5,7 +5,7 @@ import { ts } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { stepOf } from "../update-step.js";
 import type { Change } from "./changes.js";
-import { type Claim, type Holds, type Quantity, quantitiesOf } from "./claims.js";
+import { type Claim, type Holds, type Quantity, quantitiesOf, slackBefore } from "./claims.js";
 import type { ValueClaims } from "./values.js";
 
 export interface Operand {
@@ -68,9 +68,11 @@ export function operands(values: ValueClaims, { changesOf, isChangedIn, holdsBef
         }
       : operandOf(value);
   const isInteger = ({ value, holds }: Operand): boolean => values.isInteger(value, holds);
-  const isAtMost = ({ value, offset, holds }: Operand, quantity: Quantity, slack: number): boolean =>
-    values.isAtMost(value, quantity, slack - offset, holds);
-  const isAtLeast = ({ value, offset, holds }: Operand, quantity: Quantity, slack: number): boolean =>
-    values.isAtLeast(value, quantity, slack + offset, holds);
+  /** `v++` may have rounded a fraction. */
+  const isExact = (operand: Operand): boolean => operand.offset === 0 || isInteger(operand);
+  const isAtMost = (operand: Operand, quantity: Quantity, slack: number): boolean =>
+    values.isAtMost(operand.value, quantity, slackBefore(slack, operand.offset), operand.holds) && isExact(operand);
+  const isAtLeast = (operand: Operand, quantity: Quantity, slack: number): boolean =>
+    values.isAtLeast(operand.value, quantity, slackBefore(slack, -operand.offset), operand.holds) && isExact(operand);
   return { operandOf, storedBy, isInteger, isAtMost, isAtLeast };
 }

@@ -5,7 +5,7 @@
  * type every store has. It is no `$Object`, so a generic operation that meets one finds no property table to misread.
  *
  * The header is its own class, the parent of all the others: it answers "is this a sealed instance" and "what is its
- * prototype" for a receiver whose constructor is not known.
+ * prototype" for a receiver whose constructor is not known. (#9151) Between the two are the classes of `sealed-families.ts`.
  */
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irClassTypeRef } from "../abi-bindings.js";
@@ -15,10 +15,14 @@ import {
   type IrClassShape,
   type IrType,
   irVal,
+  irVec,
 } from "../core/types.js";
 import { createDerivedIrClassId } from "../identity.js";
+import type { ElementKind } from "../analysis/object-flow/proven-arrays.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
+import type { SealedFacts } from "./sealed-facts.js";
+import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
 
 /** The header's one slot. No field slot has this name: theirs start with a dot. */
 export const PROTOTYPE_SLOT = "[[Prototype]]";
@@ -28,7 +32,7 @@ export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
-const CARRIER = irVal({ kind: "externref" });
+export const CARRIER = irVal({ kind: "externref" });
 const HEADER: IrClassFieldDescriptor = { name: PROTOTYPE_SLOT, type: CARRIER };
 
 /**
@@ -40,28 +44,50 @@ export interface ReferenceStorage {
   readonly type: IrType;
   readonly absent: FieldType["nullable"];
   readonly classId: IrClassId;
-  target(): SealedShape;
+  target(): StructShape;
+}
+
+/** A number, or the one nullish value `absent` as a hole. */
+export interface OptionalNumberStorage {
+  readonly kind: "optional-f64";
+  readonly type: IrType;
+  readonly absent: "null" | "undefined";
 }
 
 /** How a slot, a parameter or a result holds its values. */
 export type SlotStorage =
   | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
+  | OptionalNumberStorage
   | ReferenceStorage;
+
+/** What a struct holds that no site sees: a vector, and an object or null. */
+export type HiddenStorage =
+  | { readonly kind: "elements"; readonly type: IrType; readonly element: IrType }
+  | { readonly kind: "object"; readonly type: IrType };
+
+/** One struct under the header: its slots, after the prototype's. */
+export interface StructShape {
+  readonly shape: IrClassShape;
+  readonly slots: ReadonlyMap<string, { readonly storage: SlotStorage | HiddenStorage }>;
+}
 
 export interface SealedSlot {
   readonly field: Field;
   readonly storage: SlotStorage;
 }
 
-export interface SealedShape {
-  readonly shape: IrClassShape;
+export interface SealedShape extends StructShape {
   readonly slots: ReadonlyMap<string, SealedSlot>;
 }
 
 export interface SealedShapes {
   readonly header: IrClassShape;
   readonly of: ReadonlyMap<SealedConstructor, SealedShape>;
+  /** An array by what it holds (`proven-array-sites.ts`). */
+  readonly arrays: Readonly<Record<ElementKind, StructShape>>;
   storageOf(type: FieldType): SlotStorage;
+  /** The closest class of all the constructors, with the slots that all of them have in the same place. */
+  commonOf(makers: readonly SealedConstructor[]): SealedShape;
 }
 
 const shapeOf = (
@@ -81,27 +107,13 @@ const shapeOf = (
 });
 
 /**
- * A number, a Boolean and a string have a slot of their own type, and one class of objects a reference. A field with a
- * second kind of value (a number that may be null, several constructors) stays dynamic: only that slot. So does a
- * reference to an object without a struct.
+ * A number, a Boolean and a string have a slot of their own type, and an instance a reference to the closest class of
+ * all the constructors that it can be from. A field with a second kind of value (a string that may be null) stays
+ * dynamic: only that slot. So does a reference to an object without a struct.
  */
-function storageOf(type: FieldType, targets: ReadonlyMap<SealedLayout, () => SealedShape>, ids: ClassIds): SlotStorage {
-  if (type.kind === "instance" && type.layouts.length === 1) {
-    const [layout] = type.layouts;
-    const [classId, target] = [ids.get(layout!), targets.get(layout!)];
-    if (classId && target)
-      return {
-        kind: "reference",
-        type: {
-          kind: "val",
-          val: { kind: "ref_null", typeIdx: 0 },
-          typeRef: irClassTypeRef(classId, "sealed instance"),
-        },
-        absent: type.nullable,
-        classId,
-        target,
-      };
-  }
+function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[]) => Target | undefined): SlotStorage {
+  const target = type.kind === "instance" ? targetOf(type.layouts) : undefined;
+  if (target) return referenceTo(target.classId, target.shape, type.nullable);
   if (type.nullable === "never") {
     if (type.kind === "number") return { kind: "f64", type: F64 };
     if (type.kind === "int32") return { kind: "int32", type: I32 };
@@ -111,24 +123,122 @@ function storageOf(type: FieldType, targets: ReadonlyMap<SealedLayout, () => Sea
   return { kind: "dynamic", type: CARRIER };
 }
 
-type ClassIds = ReadonlyMap<SealedLayout, IrClassId>;
+const referenceTo = (
+  classId: IrClassId,
+  target: () => StructShape,
+  absent: FieldType["nullable"],
+): ReferenceStorage => ({
+  kind: "reference",
+  type: { kind: "val", val: { kind: "ref_null", typeIdx: 0 }, typeRef: irClassTypeRef(classId, "sealed instance") },
+  absent,
+  classId,
+  target,
+});
+
+/** The slots of an array: its elements by index, and an ordinary array for the keys that are no dense index. */
+export const ELEMENTS_SLOT = "elements";
+export const OTHERS_SLOT = "others";
+/** An element of an array of numbers, and whatever else is a number or undefined. */
+export const OPTIONAL_NUMBER = { kind: "optional-f64", type: F64, absent: "undefined" } as const;
+const NULLABLE_NUMBER = { kind: "optional-f64", type: F64, absent: "null" } as const;
+const OBJECT_OR_NULL = { kind: "object", type: CARRIER } as const;
+
+function arrayShape(classId: IrClassId, element: IrType, header: IrClassShape): StructShape {
+  const elements = { kind: "elements", type: irVec(element), element } as const;
+  const fields = [HEADER, { name: ELEMENTS_SLOT, type: elements.type }, { name: OTHERS_SLOT, type: CARRIER }];
+  return {
+    shape: shapeOf(classId, "ProvenArray", fields, header),
+    slots: new Map<string, { readonly storage: HiddenStorage }>([
+      [ELEMENTS_SLOT, { storage: elements }],
+      [OTHERS_SLOT, { storage: OBJECT_OR_NULL }],
+    ]),
+  };
+}
+
+/** A class whose struct exists once all are made. */
+interface Target {
+  readonly classId: IrClassId;
+  shape(): StructShape;
+}
 
 /** The shapes of the sealed constructors, of which there is at least one. */
 export function sealedShapes(
-  constructors: readonly SealedConstructor[],
+  facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
   unitOf: (maker: SealedConstructor) => IrUnitId,
 ): SealedShapes {
-  const classIdOf = (role: "sealed-header" | "sealed-instance", maker: SealedConstructor): IrClassId =>
-    createDerivedIrClassId({ parentId: unitOf(maker), role, ordinal: maker.ordinal });
-  const header = shapeOf(classIdOf("sealed-header", constructors[0]!), "SealedInstance", [HEADER]);
-  const classIds = new Map(constructors.map((maker) => [maker.layout, classIdOf("sealed-instance", maker)]));
-  const targets = new Map(constructors.map((maker) => [maker.layout, () => shapes.get(maker)!]));
-  const storage = (type: FieldType): SlotStorage => storageOf(type, targets, classIds);
-  const shapeFor = ({ layout }: SealedConstructor): SealedShape => {
-    const slots = new Map(layout.fields.map((field) => [field.name, { field, storage: storage(field.type) }]));
-    const fields = [...slots].map(([key, slot]) => ({ name: slotOf(key), type: slot.storage.type }));
-    return { shape: shapeOf(classIds.get(layout)!, layout.name, [HEADER, ...fields], header), slots };
+  const {
+    constructors,
+    arrays: { exist },
+  } = facts;
+  const parentId = unitOf(constructors[0]!);
+  const header = shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [
+    HEADER,
+  ]);
+  const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
+  const arrays = { number: arrayShape(arrayId(0), F64, header), value: arrayShape(arrayId(1), CARRIER, header) };
+
+  const families = sealedFamilies(facts);
+  const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([
+    ...families.map(
+      (family, ordinal) => [family, createDerivedIrClassId({ parentId, role: "sealed-family", ordinal })] as const,
+    ),
+    ...constructors.map((maker) => {
+      const { ordinal } = maker;
+      return [maker, createDerivedIrClassId({ parentId: unitOf(maker), role: "sealed-instance", ordinal })] as const;
+    }),
+  ]);
+  const familyOf = (makers: readonly SealedConstructor[]): SealedFamily | undefined =>
+    families.filter(({ members }) => makers.every((maker) => members.has(maker))).pop();
+  /** One constructor's own class, or the closest one above several. */
+  const closest = (makers: readonly SealedConstructor[]): SealedConstructor | SealedFamily | undefined =>
+    makers.length === 1 ? makers[0] : familyOf(makers);
+
+  const shapes = new Map<SealedConstructor | SealedFamily, SealedShape>();
+  const root: SealedShape = { shape: header, slots: new Map() };
+  const makerOf = new Map(constructors.map((maker) => [maker.layout, maker]));
+  const targetOf = (layouts: readonly SealedLayout[]): Target | undefined => {
+    if (!layouts.every((layout) => makerOf.has(layout))) return undefined;
+    const target = closest(layouts.map((layout) => makerOf.get(layout)!));
+    return target
+      ? { classId: classIds.get(target)!, shape: () => shapes.get(target)! }
+      : { classId: header.classId, shape: () => root };
   };
-  const shapes = new Map(constructors.map((maker) => [maker, shapeFor(maker)]));
-  return { header, of: shapes, storageOf: storage };
+  const storage = (type: FieldType): SlotStorage => {
+    if (type.kind === "array") {
+      const array = arrays[type.elements];
+      return referenceTo(array.shape.classId, () => array, type.nullable);
+    }
+    // What the elements of these arrays give goes on into fields and variables.
+    const isNumeric = type.kind === "number" || type.kind === "int32";
+    if (isNumeric && type.nullable === "undefined" && exist) return OPTIONAL_NUMBER;
+    if (isNumeric && type.nullable === "null") return NULLABLE_NUMBER;
+    return storageOf(type, targetOf);
+  };
+  /** The class of `target`: the slots of its family, and then those of `fields` that the family lacks. */
+  const addShape = (
+    target: SealedConstructor | SealedFamily,
+    name: string,
+    fields: readonly Field[],
+    family: SealedFamily | undefined,
+  ): void => {
+    const parent = family ? shapes.get(family)! : root;
+    const own = new Map(fields.map((field) => [field.name, field]));
+    const slots = new Map<string, SealedSlot>();
+    for (const [key, slot] of parent.slots) slots.set(key, { ...slot, field: own.get(key) ?? slot.field });
+    for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
+    const descriptors = [...slots].map(([key, slot]) => ({ name: slotOf(key), type: slot.storage.type }));
+    shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });
+  };
+  for (const family of families) addShape(family, "SealedFamily", [...family.fields.values()], family.parent);
+  for (const maker of constructors) addShape(maker, maker.layout.name, maker.layout.fields, familyOf([maker]));
+  return {
+    header,
+    of: new Map(constructors.map((maker) => [maker, shapes.get(maker)!])),
+    arrays,
+    storageOf: storage,
+    commonOf(makers) {
+      const target = closest(makers);
+      return target ? shapes.get(target)! : root;
+    },
+  };
 }

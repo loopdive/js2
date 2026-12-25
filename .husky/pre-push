@@ -392,16 +392,17 @@ if ! sh scripts/hooks/quality-ratchets.sh "$main_ref"; then
   exit 1
 fi
 
-# (6d) every module has its row in scripts/compiler-boundaries.json (#8675). In
-# the queue a missing row costs the group its run and parks the PR. stdout is
-# the full JSON report; the reason is on stderr, one line per finding.
+# (6d) scripts/compiler-boundaries.json classifies every module, by its folder's
+# rule or a row of its own (#8675, #9285). In the queue a miss costs the group
+# its run and parks the PR. stdout is the full JSON report; the reason is on
+# stderr, one line per finding.
 echo "Pre-push: compiler boundary inventory ..."
 if ! boundary_out=$(pnpm run -s check:compiler-boundaries:inventory \
   --base "$(git merge-base "$main_ref" HEAD)" 2>&1 >/dev/null); then
   printf '%s\n' "$boundary_out" | head -12
   echo ""
   echo "PRE-PUSH BLOCKED: scripts/compiler-boundaries.json does not match src/. For an"
-  echo "unclassified-module, give the new file a row like the ones of its siblings."
+  echo "unclassified-module, give the file's folder a rule in \`folders\`."
   exit 1
 fi
 

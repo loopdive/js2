@@ -31,7 +31,8 @@ import type { SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
-import { type SealedHomes, sealedSites, type SealedSites } from "./sealed-instances.js";
+import { sealedSites, type SealedSites } from "./sealed-instances.js";
+import type { SealedHomes } from "./sealed-members.js";
 import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
@@ -138,7 +139,7 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts.constructors, unitOf);
+  const shapes = sealedShapes(facts, unitOf);
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
