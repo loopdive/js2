@@ -404,9 +404,8 @@ function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number
   const defs = callee.slots ?? [];
   if (defs.some((def, i) => def.index !== i)) return null;
   const offset = callerSlots.length;
-  for (const def of defs) {
-    callerSlots.push({ index: offset + def.index, name: `${callee.name}$${def.name}`, type: def.type });
-  }
+  for (const { index, name, type, typeRef } of defs)
+    callerSlots.push({ index: offset + index, name: `${callee.name}$${name}`, type, typeRef });
   return offset;
 }
 

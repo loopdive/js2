@@ -62,6 +62,7 @@ primordials.applyBind = applyBind;
 const varargsMethods = [];`,
   "lib/process.js": "module.exports = process;",
   "lib/path.js": "exports.sep = '/';",
+  "lib/internal/events/symbols.js": "",
   "lib/events.js": "exports.once = async (emitter) => { emitter.once(); };",
   "lib/timers.js": "exports.later = () => queueMicrotask(() => internalBinding('timers'));",
   "lib/cluster.js": "module.exports = require(`internal/cluster/${process.env.NODE_UNIQUE_ID}`);",

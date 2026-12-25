@@ -3,7 +3,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength, localGet, localSet, localTee } from "./emit-idioms.js";
 import { search } from "./sequence-scans.js";
-import { castFlatReads, flatStringParams } from "./string-flat-params.js";
+import { flatStringParams } from "./string-flat-params.js";
 import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 type StringSearchLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
@@ -68,6 +68,6 @@ export function buildStringIndexOfDefinition(
   ];
   return {
     locals: params.locals,
-    body: [...params.preamble, ...castFlatReads(body, flat)],
+    body: [...params.preamble, ...body],
   };
 }

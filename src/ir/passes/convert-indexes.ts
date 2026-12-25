@@ -29,14 +29,9 @@ import type {
   IrSlotDef,
   IrValueId,
 } from "../core/nodes.js";
+import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
 import { I64, NewValues } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
-
-/**
- * Added to an integer below 2^51, it gives an f64 whose low 32 bits are the ones of the integer. Any other number gives
- * some low 32 bits, so converting them back tells whether they are the number.
- */
-const INTEGER_BIAS = 2 ** 52 + 2 ** 51;
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);

@@ -41,10 +41,13 @@ export const bindingSource = (library: LibraryFiles, name: string): string | und
   library.runtime(`bindings/${name}`);
 
 export const PART_PARAMETERS = "module, absent, absentValues";
-const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
+export const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
 const PROCESS_PARAMETERS = `${BINDING_PARAMETERS}, cwd`;
 
 const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
+
+/** By this module a program asks for any binding by its name. */
+const BINDINGS_MODULE = "internal/test/binding";
 
 /** What `process.emitWarning` loads: for a public module that calls it, and for the functions `util` deprecates. */
 const WARNINGS = [
@@ -68,15 +71,36 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/timers", ["internal/perf/utils", "internal/process/task_queues"]],
   // Every error with a code: `path.join(1)`.
   ["internal/errors", ["internal/v8/startup_snapshot"]],
+  ["events", ["internal/events/symbols"]],
+  ["net", ["cluster", "dns"]],
+  ["dgram", ["cluster", "dns"]],
+  ["internal/readline/interface", ["internal/readline/emitKeypressEvents"]],
+  // It warns when it loads.
+  [BINDINGS_MODULE, WARNINGS],
 ]);
 
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
+  [
+    "util",
+    [
+      { name: "internal/util/debounce", members: ["debounce"] },
+      { name: "internal/util/throttle", members: ["throttle"] },
+    ],
+  ],
   [
     "fs",
     [
       { name: "internal/fs/promises", members: ["promises"] },
       { name: "internal/fs/read/context", members: ["readFile"] },
+      { name: "internal/streams/fast-utf8-stream", members: ["Utf8Stream"] },
+      { name: "internal/fs/watchers", members: ["watch", "watchFile", "unwatchFile"] },
+      { name: "internal/fs/recursive_watch", members: ["watch"] },
+      { name: "internal/fs/rimraf", members: ["rm", "rmdir", "mkdtempDisposable"] },
+      { name: "internal/fs/cp/cp", members: ["cp", "cpSync"] },
+      { name: "internal/fs/cp/cp-sync", members: ["cp", "cpSync"] },
+      { name: "util", members: ["cp", "cpSync"] },
       {
         name: "internal/fs/streams",
         members: [
@@ -137,6 +161,19 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
   return [...missing, ...new Set(bindings.map((name) => `internalBinding('${name}')`))];
 }
 
+/** The bindings that a program with `files` can ask for, and those that these ask for themselves. */
+function bindingsOf(library: LibraryFiles, files: readonly LibraryFile[]): string[] {
+  const names = new Set(
+    files.some(({ id }) => id === BINDINGS_MODULE)
+      ? library.bindingNames()
+      : files.flatMap((file) => file.bindings.map(({ name }) => name)),
+  );
+  for (const name of names)
+    for (const [, asked] of bindingSource(library, name)?.matchAll(/library\.internalBinding\("([^"]+)"\)/g) ?? [])
+      names.add(asked!);
+  return [...names];
+}
+
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
 const ownTexts = (library: LibraryFiles, parts: readonly string[]): OwnText[] => [
   { name: "process", text: library.runtime("process")! },
@@ -172,7 +209,7 @@ export function libraryText(
   if (primordials.unknown.length > 0)
     throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
   const [standIns, modules] = [true, false].map((standIn) => files.filter((file) => file.standIn === standIn));
-  const bindings = [...new Set(files.flatMap((file) => file.bindings.map(({ name }) => name)))].flatMap((name) => {
+  const bindings = bindingsOf(library, files).flatMap((name) => {
     const source = bindingSource(library, name);
     return source === undefined ? [] : [[name, wrap(BINDING_PARAMETERS, source)] as const];
   });

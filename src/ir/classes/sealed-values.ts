@@ -297,6 +297,19 @@ export function knownNullish(builder: IrFunctionBuilder, value: IrValueId): IrVa
   );
 }
 
+/** Whether the value is known as a reference to an instance, undefined or null. */
+export const isReference = (builder: IrFunctionBuilder, value: IrValueId): boolean =>
+  referenceOf(builder, value) !== undefined;
+
+/** `value`, which is neither undefined nor null from here on. */
+export function presentReference(builder: IrFunctionBuilder, value: IrValueId): IrValueId {
+  const known = referenceOf(builder, value);
+  if (!known || known.storage.absent === "never") return value;
+  const { content, storage } = known;
+  // A value of its own: what is known of `content` holds in other code too.
+  return fromContent(builder, builder.emitFrameHeld(content, storage.type), { ...storage, absent: "never" });
+}
+
 /** Whether the type of the reference says that what it refers to, if anything, is of `shape`. */
 const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): boolean =>
   known !== undefined && isA(known.storage.target().shape, shape.classId);
