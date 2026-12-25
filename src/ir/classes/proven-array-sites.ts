@@ -17,6 +17,7 @@ import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
@@ -39,8 +40,14 @@ const word = (builder: IrFunctionBuilder, value: number): IrValueId => builder.e
 
 const number = (builder: IrFunctionBuilder, value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
 
-const when = (builder: IrFunctionBuilder, cond: IrValueId, then: () => void, orElse: () => void = () => {}): void =>
-  builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse) });
+const when = (
+  builder: IrFunctionBuilder,
+  cond: IrValueId,
+  then: () => void,
+  orElse: () => void = () => {},
+  rare?: RareArm,
+): void =>
+  builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
 
 /** `key` as a word, and a test whether that is the index the key names and lies below `end`. */
 function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (index: IrValueId) => IrValueId) {
@@ -132,7 +139,7 @@ class ProvenArray {
         (others) => elements.into(builder.emitDynMemberGet(others, generic())),
         elements.hole,
       );
-    return builder.emitIfElseValue(isBelow, () => this.#get(index), other, elements.content);
+    return builder.emitIfElseValue(isBelow, () => this.#get(index), other, elements.content, "else");
   }
 
   /** The index that `key` names, and whether the vector has it. */
@@ -160,7 +167,7 @@ class ProvenArray {
       );
       when(builder, next.isBelow, () => setElement(builder, elements, this.#vector, next.index, content), other);
     };
-    when(builder, isBelow, () => this.#set(index, content), absent);
+    when(builder, isBelow, () => this.#set(index, content), absent, "else");
   }
 
   length(): IrValueId {
