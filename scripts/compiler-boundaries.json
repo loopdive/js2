@@ -2564,6 +2564,14 @@
       "nextBoundary": "Frontend emit helper for the realm's own-data-property define (object literal members, eval globals, array rest); separate the realm contract binding from the pure IR call when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/dynamic/bigint-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9179",
+      "nextBoundary": "Checker-and-source proof of which values are no BigInt (#9179); moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/iteration-array.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
