@@ -378,7 +378,7 @@ NOT done — scoping/epic. The referencing PR is the B0 spike (P3 async stream<u
 A program compiled with `--target wasi` becomes a component of WASI 0.3 with `scripts/wasi-p3-component.mjs`. Two
 findings above did not hold:
 
-- **"No cheap path to 0.3".** Nobody ships an adapter from WASI 0.1 to 0.3, but the calls js2 makes are few, and 500
+- **"No cheap path to 0.3".** Nobody ships an adapter from WASI 0.1 to 0.3, but the calls js2 makes are few, and 700
   lines of WAT answer them. The compiler did not change.
 - **"Encoding skew" of `future<T>`.** `stream-echo.wat` was not a valid component: an instance import has to export the
   types its functions name (`error-code`). The `wasm-tools` in jco 1.17.6 encodes futures as Wasmtime 46 and 52 read them.

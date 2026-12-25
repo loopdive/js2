@@ -65,5 +65,5 @@ Native Messaging echo host.
 ## Closed by #9442 (2026-12-25)
 
 Every host in `examples/native-messaging` runs as a component of WASI 0.3, without an interpreter inside, and answers a
-message byte for byte. `nm_js2wasm_wasi_p3.ts` was never compiled and is removed: it only described such a program.
+message byte for byte (`tests/issue-9442-wasi-0-3-component.test.ts`). `nm_js2wasm_wasi_p3.ts` was never compiled and is removed: it only described such a program.
 What stays open is a way to name streams and futures of the Component Model in TypeScript; nothing asks for it yet.
