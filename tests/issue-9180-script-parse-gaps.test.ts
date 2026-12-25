@@ -30,10 +30,15 @@ describe("#9180 Prepared path: Script syntax TypeScript misreads", () => {
     ],
     [
       "labelled functions",
-      `var out = f() + g() + typeof h; a: function f() { return "f1"; } b: c: /* : */ function g() { return "g"; }
+      `var out = f() + g() + typeof h; a: function f() { return "f1"; } b: c: function g() { return "g"; }
        d:
        function f() { return "f2"; }
        out += f.toString(); { var h = 1; } e: for (;;) { break e; } out += Object.keys({ a: function k() {} });`,
+    ],
+    ["a comment between a label and its function", `var out = f(); a: /* : */ function f() { return "f"; }`],
+    [
+      "an arrow function that a head makes",
+      `var f, out = ""; for ([f = () => "x" in {}] of [[]]) out += f + f.name + f();`,
     ],
     [
       "the text of a function after such a head",
@@ -54,9 +59,11 @@ describe("#9180 Prepared path: Script syntax TypeScript misreads", () => {
       expect(maskFunctionLabels(source)).toBe(source);
   });
 
-  it("refuses such a head in a function, whose text would show the edit", async () => {
-    const result = await compileAfterRpc("function f() { for (let = 1; ;) break; } f();", runnerOptions());
-    expect(result.success).toBe(false);
+  it.each([
+    "function f() { for (let = 1; ;) break; } f();",
+    `var f, y; for ([f = () => [y = "x" in {}]] of [[]]) f();`,
+  ])("refuses where the text of a function would show the edit: %s", async (source) => {
+    expect((await compileAfterRpc(source, runnerOptions())).success).toBe(false);
   });
 
   it("reports an error after such a head at its place in the source", async () => {

@@ -557,14 +557,14 @@ function present(
   const standalone = preparedBackendTarget(profile.target) === "standalone";
   // The parser sees a text it can read. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
-  const isJsScript =
+  const mayRewriteScript =
     singleSource &&
     standalone &&
     scriptGoal &&
     !options.sourceMap &&
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
-  const readable = isJsScript ? readableScript(source) : undefined;
+  const readable = mayRewriteScript ? readableScript(source) : undefined;
   let libraries: readonly RealmLibrarySupply[] = [];
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(

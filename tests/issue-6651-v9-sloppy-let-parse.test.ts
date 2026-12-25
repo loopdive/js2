@@ -33,6 +33,7 @@ describe("#6651 V9 · leaf: sloppy identifier `let` in a for head (L)", () => {
     ["for (let(1);;) break;", "for (0, let(1);;) break;"],
     ["for (let\n= 1;;) break;", "for (0, let\n= 1;;) break;"],
     ["for (/*c*/ let /*d*/ = 3;;) break;", "for (/*c*/ 0, let /*d*/ = 3;;) break;"],
+    ['`a`; "use strict"; for (let;;) break;', '`a`; "use strict"; for (0, let;;) break;'],
     ["for (let in {}) ;", "for ((let) in {}) ;"],
     ["function f(){ for (let = function(){};;) break; }", "function f(){ for (0, let = function(){};;) break; }"],
   ])("rewrites %j", (src, out) => {
@@ -50,6 +51,8 @@ describe("#6651 V9 · leaf: sloppy identifier `let` in a for head (L)", () => {
     "'use strict'; for (let;;) break;",
     "function f(){ 'use strict'; for (let;;) break; }",
     "class C { m(){ for (let;;) break; } }",
+    "var f = () => { 'use strict'; function g(){ for (let(1);;) break; } };",
+    "({ get x(){ 'use strict'; return function(){ for (let;;) break; }; } });",
   ])("leaves %j untouched", (src) => {
     expect(rewrite(src)).toBe(src);
   });

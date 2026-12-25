@@ -260,6 +260,7 @@ function arrayDefaultInInsertions(
   source: string,
   tokens: readonly Token[],
   inDiagnostics: ReadonlySet<number>,
+  keepsFunctionTexts: boolean,
 ): Insertion[] {
   const limit = headLhsEnd(source, tokens);
   const candidates: number[] = [];
@@ -281,6 +282,9 @@ function arrayDefaultInInsertions(
   for (const inIndex of candidates) {
     const rhs = identifierDefaultRhs(tokens, inIndex, limit);
     if (!rhs || seen.has(rhs.first)) continue;
+    // An array in the body of an arrow function belongs to that function's text.
+    if (keepsFunctionTexts && tokens.slice(0, rhs.first).some(({ kind }) => kind === K.EqualsGreaterThanToken))
+      continue;
     seen.add(rhs.first);
     out.push({ at: tokens[rhs.first]!.start, text: "(" }, { at: tokens[rhs.last]!.end, text: ")" });
   }
@@ -290,9 +294,8 @@ function arrayDefaultInInsertions(
 function collectInsertions(
   source: string,
   sf: ts.SourceFile,
-  maybeLet: boolean,
   inDiagnostics: ReadonlySet<number>,
-  keepsFunctionTexts: boolean,
+  { scriptGoal, keepsFunctionTexts = false }: ForHeadCompatOptions,
 ) {
   const insertions: Insertion[] = [];
   const visit = (node: ts.Node): void => {
@@ -304,9 +307,10 @@ function collectInsertions(
     if (tokens && isFor) {
       const init = node.initializer;
       const misparsedLet =
-        maybeLet && init !== undefined && ts.isVariableDeclarationList(init) && (init.flags & ts.NodeFlags.Let) !== 0;
+        scriptGoal && init !== undefined && ts.isVariableDeclarationList(init) && (init.flags & ts.NodeFlags.Let) !== 0;
       if (misparsedLet && !isStrictContext(node, false)) insertions.push(...letIdentifierInsertions(source, tokens));
-      if (inDiagnostics.size > 0) insertions.push(...arrayDefaultInInsertions(source, tokens, inDiagnostics));
+      if (inDiagnostics.size > 0)
+        insertions.push(...arrayDefaultInInsertions(source, tokens, inDiagnostics, keepsFunctionTexts));
     }
     ts.forEachChild(node, visit);
   };
@@ -314,7 +318,8 @@ function collectInsertions(
   return insertions;
 }
 
-const TRIVIA = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*`;
+/** A pattern of the space and comments between two tokens. */
+export const TRIVIA = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*`;
 const FOR_PAREN_LET = new RegExp(String.raw`\bfor${TRIVIA}\(${TRIVIA}let\b`);
 const FOR_PAREN = new RegExp(String.raw`\bfor${TRIVIA}\(`);
 
@@ -346,8 +351,7 @@ export function normalizeForHeadParserCompat(
   // One insertion text per offset; a `)` closing an earlier RHS precedes a `(`.
   const byOffset = new Map<number, string>();
   const unique = new Map<string, Insertion>();
-  for (const ins of collectInsertions(source, sf, maybeLet, inDiagnostics, options.keepsFunctionTexts === true))
-    unique.set(`${ins.at}:${ins.text}`, ins);
+  for (const ins of collectInsertions(source, sf, inDiagnostics, options)) unique.set(`${ins.at}:${ins.text}`, ins);
   for (const ins of [...unique.values()].sort((a, b) => (a.text === ")" ? 0 : 1) - (b.text === ")" ? 0 : 1))) {
     byOffset.set(ins.at, (byOffset.get(ins.at) ?? "") + ins.text);
   }

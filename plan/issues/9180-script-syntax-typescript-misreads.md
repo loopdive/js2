@@ -42,11 +42,13 @@ Prepared path masked HTML-like comments only.
   a label. A strict Script, a repeated label and a generator or async function keep their early errors.
 - The rewrite moves columns, so the entry file answers `getLineAndCharacterOfPosition` through the map
   (`keepSourcePlaces`).
-- Duplicate removed: the file's own "use strict" walk, now `isStrictContext`.
+- Duplicates removed: the file's own "use strict" walk, and the two walks of `is-strict-function.ts`, which are one
+  now. The shared walk missed a strict arrow function, accessor or constructor around a function, and took a template
+  for a directive.
 - Quality criterion: one concern per module, and no new branch in `present`.
 
 ## Result
 
 - 109 files with such syntax, HTML-like comments, hashbangs or labels: the five files pass, none is lost.
-- Still refused: such a head inside a function (needs the original text beside the rewritten one, as PR 9003's
+- Still refused: `for (let.x in o)`; such a head inside a function (needs the original text beside the rewritten one, as PR 9003's
   `written-over-source.ts` keeps it), and a labelled function inside a function or block.

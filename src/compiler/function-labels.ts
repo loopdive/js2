@@ -5,10 +5,13 @@
  */
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
+import { TRIVIA } from "./for-head-parser-compat.js";
+
+const LABELLED_FUNCTION = new RegExp(`:${TRIVIA}function\\b`);
 
 /** `source`, a Script, with spaces in place of the labels of its top-level functions: every offset stays. */
 export function maskFunctionLabels(source: string): string {
-  if (!/:(?:\s|\/[/*])*function\b/.test(source)) return source;
+  if (!LABELLED_FUNCTION.test(source)) return source;
   const file = ts.createSourceFile("function-labels.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   if (isStrictContext(file, false)) return source;
   let masked = source;
