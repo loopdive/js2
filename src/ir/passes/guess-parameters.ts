@@ -10,7 +10,7 @@
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { calledUnit, parameterGuesses, type GuessedKind } from "../analysis/parameter-guesses.js";
-import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
+import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import {
@@ -20,6 +20,7 @@ import {
   type PreparedPath,
   type PreparedValues,
 } from "../program/prepared-value-flow.js";
+import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import {
   emitGuessedCall,
@@ -31,6 +32,9 @@ import {
   type Version,
 } from "./function-versions.js";
 import { NewValues } from "./new-values.js";
+
+/** The instructions of the greatest function worth a second version. */
+const MAX_INSTRUCTIONS = 600;
 
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
@@ -49,7 +53,7 @@ export function guessParameters(
   registry?: AllocSiteRegistry,
 ): GuessedModule {
   const versions = new Map<IrUnitId, Version>();
-  for (const [fn, guesses] of parameterGuesses(functions)) {
+  for (const [fn, guesses] of parameterGuesses(functions.filter(canHaveVersions))) {
     const version = versionOf(fn, guesses);
     if (version) versions.set(fn.unitId, version);
   }
@@ -68,6 +72,18 @@ export function guessParameters(
     functions: [...withDirectCalls(others, versions, numeric, tidy), ...guessed],
     derivedUnits: [...versions.values()].flatMap((version) => [version.guessed, version.general]),
   };
+}
+
+function canHaveVersions(fn: IrFunction): boolean {
+  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
+  if (hasCountedStringAppend(fn) || !fn.params.some(({ type }) => isPlainCarrier(type))) return false;
+  let size = 0;
+  let isPlain = true;
+  forEachBodyInstruction(fn, ({ kind }) => {
+    size++;
+    isPlain &&= kind !== "raw.wasm";
+  });
+  return isPlain && size <= MAX_INSTRUCTIONS;
 }
 
 /**

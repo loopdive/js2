@@ -4,9 +4,8 @@
  * `i < n` tests whether `n` is a number, and calls the general conversion where it is none.
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
-import { forEachBodyInstruction, isBranch, isLoop, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../nodes.js";
+import { forEachBodyInstruction, isBranch, isLoop, isPlainCarrier } from "../core/node-questions.js";
+import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
 
 export type GuessedKind = "number" | "string";
 /** By the position of a parameter: what it seems to be. */
@@ -16,17 +15,15 @@ export type ParameterGuesses = ReadonlyMap<number, GuessedKind>;
 const REPEATED = 8;
 /** The tests, weighted like that, that one at the entry has to replace to be worth a second version. */
 const MIN_TESTS = 8;
-/** The instructions of the greatest function worth a second version. */
-const MAX_INSTRUCTIONS = 600;
 
 const TESTS: ReadonlyMap<string, GuessedKind> = new Map([
   ["js.value.is_number", "number"],
   ["js.value.is_string", "string"],
 ]);
 
-/** The functions worth a version of their own, with their guesses. `functions` are all of the program. */
+/** Those of `functions` that are worth a version of their own, with their guesses. */
 export function parameterGuesses(functions: readonly IrFunction[]): ReadonlyMap<IrFunction, ParameterGuesses> {
-  const uses = new Map(functions.filter(canHaveVersions).map((fn) => [fn, new ParameterUses(fn)]));
+  const uses = new Map(functions.map((fn) => [fn, new ParameterUses(fn)]));
   const guesses = new Map<IrFunction, ParameterGuesses>();
   const known = new Map<IrUnitId, ParameterGuesses>();
   // A function that only hands a parameter on wants what the function that gets it wants.
@@ -40,18 +37,6 @@ export function parameterGuesses(functions: readonly IrFunction[]): ReadonlyMap<
     }
   }
   return guesses;
-}
-
-function canHaveVersions(fn: IrFunction): boolean {
-  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
-  if (hasCountedStringAppend(fn) || !fn.params.some(({ type }) => isPlainCarrier(type))) return false;
-  let size = 0;
-  let isPlain = true;
-  forEachBodyInstruction(fn, ({ kind }) => {
-    size++;
-    isPlain &&= kind !== "raw.wasm";
-  });
-  return isPlain && size <= MAX_INSTRUCTIONS;
 }
 
 function guessFrom(
