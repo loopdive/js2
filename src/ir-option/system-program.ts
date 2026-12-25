@@ -17,7 +17,8 @@ export interface SystemUse {
   readonly missing: readonly ProgramNeed[];
 }
 
-function systemModule(specifier: string): SystemModule | undefined {
+/** The module of a command that `specifier` names. */
+export function systemModule(specifier: string): SystemModule | undefined {
   const name = specifier.replace(/^node:/, "");
   return Object.hasOwn(SYSTEM_MODULES, name) ? (name as SystemModule) : undefined;
 }
