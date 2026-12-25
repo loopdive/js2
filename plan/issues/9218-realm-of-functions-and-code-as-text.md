@@ -60,8 +60,8 @@ passing; the listed files pass; no arm is copied per constructor.
 - `eval` of a text that is strict, writes a name of the Script, or holds one in a function; a `var` through `evalScript`.
 - `super()` of a built-in by a newTarget of another realm whose `prototype` is no object.
 - `class M extends other.Array {}` with a `super()`.
-- A text the IR cannot lower (a tagged template, a direct `eval`) stops every text of the program: they are one function.
-  Once tagged templates are lowered, a second `eval` of the same text must make a template object of its own.
+- A text the IR cannot lower (a direct `eval`) stops every text of the program: they are one function.
+- A second evaluation of a text with a tagged template, which needs a template object of its own.
 - `Object.assign({}, other)`, `Reflect.ownKeys(other)`, `other["Ma" + "p"]`; more than 63 realms.
 - `other[key] = f` with a computed key that names a built-in: a text still reads the realm's own built-in.
 
@@ -70,7 +70,6 @@ for another realm's newTarget is no heir of that realm's `%Iterator.prototype%` 
 
 ## Result
 
-2026-12-25 at beca5a265, `prepared-census.mts --harness real`: 183 of the 195 files pass (81 before), 178 of the 180 up to ES2026.
-`language/expressions/tagged-template/cache-realm.js` waits on issue 9123 and
-`language/types/reference/put-value-prop-base-primitive-realm.js` on a proxy as the prototype of an existing object. The other ten
-are ES2027 (7) and ShadowRealm (3). The 805 proving programs keep their bytes.
+2026-12-25, merged with main, `prepared-census.mts --harness real`: 184 of the 195 files pass (81 before), 179 of the
+180 up to ES2026. `language/types/reference/put-value-prop-base-primitive-realm.js` waits on a proxy as the prototype of an
+existing object. The other ten are ES2027 (7) and ShadowRealm (3). The 805 proving programs keep their bytes.

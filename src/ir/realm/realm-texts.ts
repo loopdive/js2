@@ -39,12 +39,13 @@ interface RealmText {
 export function realmTexts(script: ts.SourceFile): readonly RealmText[] {
   const { kindsOf, constants } = builtinNames(script);
   const texts: RealmText[] = [];
+  const known = (value: ts.Expression) => (ts.isIdentifier(value) ? constants.get(value.text) : undefined);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
     const [callee, args] = constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
     const kinds = kindsOf(callee);
-    const pieces = args.map((argument) => constantStringValue(argument, ({ text }) => constants.get(text)));
+    const pieces = args.map((argument) => constantStringValue(argument, known));
     if (kinds.length === 0 || pieces.length > REALM_CODE_ARGUMENTS.length || pieces.includes(undefined)) return;
     texts.push(...kinds.map((kind) => ({ kind, pieces: pieces as string[] })));
   };

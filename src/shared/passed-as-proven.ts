@@ -5,7 +5,8 @@ import { ts } from "../ts-api.js";
 import { outermostParenthesized } from "./binding-writes.js";
 
 /** A type of `withDeclaredTypes`: it has no text. */
-const isProven = (type: ts.TypeNode | undefined): boolean => type !== undefined && type.pos === type.end;
+export const isProvenAnnotation = (type: ts.TypeNode | undefined): boolean =>
+  type !== undefined && type.pos === type.end;
 
 /**
  * `argument` is what a call passes for a parameter `withDeclaredTypes` declared: the call converts it to that type,
@@ -17,11 +18,11 @@ export function isPassedAsProven(value: ts.Expression, oracle: TypeOracle): bool
   if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return false;
   const callee = oracle.aliasedValueDeclarationOf(call.expression);
   if (!callee || !ts.isFunctionDeclaration(callee)) return false;
-  return isProven(callee.parameters[call.arguments.indexOf(argument)]?.type);
+  return isProvenAnnotation(callee.parameters[call.arguments.indexOf(argument)]?.type);
 }
 
 /** `value` is returned as a result `withDeclaredTypes` declared: the return converts it, as a call does its argument. */
 export function isReturnedAsProven(value: ts.Expression): boolean {
   const { parent } = outermostParenthesized(value);
-  return ts.isReturnStatement(parent) && isProven(ts.findAncestor(parent, ts.isFunctionLike)?.type);
+  return ts.isReturnStatement(parent) && isProvenAnnotation(ts.findAncestor(parent, ts.isFunctionLike)?.type);
 }

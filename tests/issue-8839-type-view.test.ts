@@ -80,8 +80,8 @@ describe("#8839 — the types behind a program", () => {
       before: "number",
       "shown()": "bigint | number",
       t: "any",
-      "count()": "bigint | number | undefined",
-      counter: "bigint | number | undefined",
+      "count()": "bigint",
+      counter: "bigint",
       either: "Record<string, any> | any[]",
       text: "string",
     });

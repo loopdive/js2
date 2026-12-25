@@ -22,13 +22,23 @@ const NUMBER_TO_STRING = NATIVE_ASYNC_CALLABLE_DECLARATIONS.find(
   (row) => row.feature === NUMBER_TO_STRING_RUNTIME_FEATURE,
 )!;
 
-/** One signature authority shared by the frontend producer and program validation. */
-export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
+interface NumberFormatRadixDeclarations {
   readonly ownerUnitId: IrUnitId;
   readonly scratch: IrNumberFormatRadixSupport["scratch"];
   readonly kernels: IrNumberFormatRadixSupport["kernels"];
   readonly implementation: IrRuntimeSupportCallable;
-} {
+}
+
+/** The answer given last. A compile asks for the same source again and again, and the answer depends on nothing else. */
+let latest: { readonly sourceId: IrSourceId; readonly declarations: NumberFormatRadixDeclarations } | undefined;
+
+/** One signature authority shared by the frontend producer and program validation. The result is deeply frozen. */
+export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): NumberFormatRadixDeclarations {
+  if (latest?.sourceId !== sourceId) latest = { sourceId, declarations: declareNumberFormatRadixSupport(sourceId) };
+  return latest.declarations;
+}
+
+function declareNumberFormatRadixSupport(sourceId: IrSourceId): NumberFormatRadixDeclarations {
   const scratch = {
     type: irSupportRef(irSupportTypeRef(sourceId, "number-format-radix:scratch", "__nfd_buffer"), true),
     storage: { kind: "array" as const, element: "i16" as const, mutable: true as const },
@@ -57,7 +67,6 @@ export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
       kernel("get", "__nfd_get", [scratch.type, F64], [F64]),
       kernel("set", "__nfd_set", [scratch.type, F64, F64], []),
       kernel("fin", "__nfd_fin", [scratch.type, F64], [STRING]),
-      kernel("trap", "__num_fmt_trap", [], []),
     ] as const,
     implementation: {
       ref: irSupportFuncRef(sourceId, "number-format-radix:body", "__sh_num_toString_radix"),

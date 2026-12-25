@@ -105,7 +105,10 @@ function kindBody(
   ];
 }
 
-/** Share the realm's lookup and flattening resources, but never its stdout buffer. */
+/**
+ * Share the realm's lookup and flattening resources, but never its stdout buffer. (#8759) The readers are the program's
+ * also on a library, which has none: their export belongs to the module that runs.
+ */
 export function reserveExceptionReader(
   tx: PhysicalModuleReservations,
   realm: NativeRealmReservations | undefined,
@@ -116,12 +119,28 @@ export function reserveExceptionReader(
   const { strings, number } = realm.strings;
   if (!number || !["constructor", "name"].every((text) => strings.literals.some((l) => l.text === text))) return;
   const { nativeStrTypeIdx: flatTypeIdx, nativeStrDataTypeIdx: dataTypeIdx } = strings.layout;
-  const buf = tx.reserveGlobal("inspection:flat", "__exception_name", { kind: "ref_null", typeIdx: flatTypeIdx }, true);
-  const kind = tx.reserveFunction("inspection:kind", KIND, {
-    params: [{ kind: "externref" }, { kind: "i32" }],
-    results: [{ kind: "i32" }],
-  });
-  const chr = tx.reserveFunction("inspection:char", CHAR, { params: [{ kind: "i32" }], results: [{ kind: "i32" }] });
+  const buf = tx.reserveGlobal(
+    "inspection:flat",
+    "__exception_name",
+    { kind: "ref_null", typeIdx: flatTypeIdx },
+    true,
+    "program",
+  );
+  const kind = tx.reserveFunction(
+    "inspection:kind",
+    KIND,
+    {
+      params: [{ kind: "externref" }, { kind: "i32" }],
+      results: [{ kind: "i32" }],
+    },
+    "program",
+  );
+  const chr = tx.reserveFunction(
+    "inspection:char",
+    CHAR,
+    { params: [{ kind: "i32" }], results: [{ kind: "i32" }] },
+    "program",
+  );
   const functions = [kind, chr];
   return {
     functions,

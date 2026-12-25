@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "./encoder.js";
+import { isUncalledBody } from "./inlining-budget.js";
 import {
   Reader,
   closesBlock,
@@ -12,9 +13,15 @@ import { inlineHotCalls, type HotCall } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
+import { OP } from "./opcodes.js";
 import { staticBranchDirections } from "./static-branch-hints.js";
+import {
+  BRANCH_HINT_SECTION,
+  type BranchHint,
+  readBranchHints,
+  writeBranchHintSection,
+} from "./branch-hint-section.js";
 
-const branchSection = "metadata.code.branch_hint";
 export type Direction = 0 | 1 | null;
 type Body = { readonly name: string; readonly opcodes: readonly number[] };
 type Sample = Body & {
@@ -44,14 +51,15 @@ function sections(bytes: Uint8Array) {
 export function inspectWasmCode(bytes: Uint8Array, branches = true) {
   const names = functionNames(standaloneModule(bytes, branches));
   const code = decodeCode(bytes, branches, names);
-  if (code.functions.some((f) => !f.name)) throw new Error("missing function name");
-  return code;
+  const functions = code.functions.filter(({ body }) => !isUncalledBody(body));
+  if (functions.some((f) => !f.name)) throw new Error("missing function name");
+  return { ...code, functions };
 }
 
 function standaloneModule(bytes: Uint8Array, branches: boolean) {
   const mod = new WebAssembly.Module(Uint8Array.from(bytes));
   if (WebAssembly.Module.imports(mod).length) throw new Error("expected standalone module");
-  if (branches && WebAssembly.Module.customSections(mod, branchSection).length)
+  if (branches && WebAssembly.Module.customSections(mod, BRANCH_HINT_SECTION).length)
     throw new Error("branch hints already present");
   return mod;
 }
@@ -89,15 +97,22 @@ function decodeCode(bytes: Uint8Array, branches: boolean, names?: ReadonlyMap<nu
       start,
       offsets: [] as number[],
       opcodes: [] as number[],
+      depths: new Map<number, number>(),
       refs: [] as CodeImmediate[],
     };
   });
+  const immediate = new Reader(section.payload);
   const refs = codeImmediates(
     section.payload,
     (offset, op, sub, j) => {
       const f = functions[j]!;
       if (op === 4 || (branches && op === 13)) f.offsets.push(offset - f.start);
-      if (branches) f.opcodes.push(sub === undefined ? op : 256 * (1 + sub) + op);
+      if (!branches) return;
+      if (op === OP.br || op === OP.br_if) {
+        immediate.pos = offset + 1;
+        f.depths.set(f.opcodes.length, immediate.u32());
+      }
+      f.opcodes.push(sub === undefined ? op : 256 * (1 + sub) + op);
     },
     !branches,
   );
@@ -306,19 +321,25 @@ export function applyWasmBranchContexts(binary: Uint8Array, profile: WasmBranchC
   );
 }
 
-/** Hints for an optimized module without a trained profile. Imports and names do not matter, and hints that an
- * earlier optimizer run left in the module stay. */
+/** Hints for an optimized module without a trained profile. Imports and names do not matter. What the module already
+ * says about a branch stays: the compiler knew it, or an earlier optimizer run left it. */
 export function applyStaticBranchHints(binary: Uint8Array) {
   const mod = new WebAssembly.Module(Uint8Array.from(binary));
-  if (WebAssembly.Module.customSections(mod, branchSection).length) return { binary, hints: 0, functions: 0 };
   const imported = WebAssembly.Module.imports(mod).filter(({ kind }) => kind === "function").length;
-  return writeBranchHints(binary, decodeCode(binary, true), (fn) => staticBranchDirections(fn.opcodes), imported);
+  const known = readBranchHints(mod);
+  const plain = withoutBranchHints(binary);
+  const directionsFor = (fn: WasmCode["functions"][number]): Direction[] => {
+    const guesses = staticBranchDirections(fn);
+    for (const { offset, usually } of known.get(imported + fn.j) ?? []) guesses[fn.offsets.indexOf(offset)] = usually;
+    return guesses;
+  };
+  return writeBranchHints(plain, decodeCode(plain, true), directionsFor, imported);
 }
 
-/** The module without the hints of an earlier optimizer run, for a trained profile that replaces them. */
+/** The module without its hints, which are those of the compiler and of an earlier optimizer run. */
 export function withoutBranchHints(binary: Uint8Array) {
   const parts = sections(binary.subarray(8));
-  const kept = parts.filter(({ id, payload }) => id !== 0 || customName(payload) !== branchSection);
+  const kept = parts.filter(({ id, payload }) => id !== 0 || customName(payload) !== BRANCH_HINT_SECTION);
   if (kept.length === parts.length) return binary;
   const out = new WasmEncoder();
   out.bytes(binary.subarray(0, 8));
@@ -334,35 +355,22 @@ function writeBranchHints(
   directionsFor: (fn: WasmCode["functions"][number]) => readonly Direction[] | undefined,
   imported = 0,
 ) {
-  const groups = new WasmEncoder();
-  let hints = 0,
-    functions = 0;
+  const hinted = new Map<number, BranchHint[]>();
+  let hints = 0;
   for (const fn of target.functions) {
-    if (!fn.offsets.length) continue;
-    const directions = directionsFor(fn);
-    if (!directions) continue;
-    const count = directions.filter((d) => d !== null).length;
-    if (!count) continue;
-    functions++;
-    hints += count;
-    groups.u32(imported + fn.j);
-    groups.u32(count);
-    for (const [i, offset] of fn.offsets.entries()) {
-      const bit = directions[i]!;
-      if (bit === null) continue;
-      groups.u32(offset);
-      groups.u32(1);
-      groups.byte(bit);
-    }
+    const directions = directionsFor(fn) ?? [];
+    const branches = fn.offsets.flatMap((offset, i) => {
+      const usually = directions[i] ?? null;
+      return usually === null ? [] : [{ offset, usually }];
+    });
+    if (branches.length === 0) continue;
+    hinted.set(imported + fn.j, branches);
+    hints += branches.length;
   }
-  if (!hints) return { binary, hints, functions };
+  if (!hints) return { binary, hints, functions: 0 };
   const out = new WasmEncoder();
   out.bytes(binary.subarray(0, target.codeOffset));
-  out.section(0, (s) => {
-    s.name(branchSection);
-    s.u32(functions);
-    s.bytes(groups.finish());
-  });
+  writeBranchHintSection(hinted, out);
   out.bytes(binary.subarray(target.codeOffset));
-  return { binary: out.finish(), hints, functions };
+  return { binary: out.finish(), hints, functions: hinted.size };
 }

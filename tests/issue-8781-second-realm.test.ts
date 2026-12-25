@@ -191,7 +191,8 @@ out = hit + "," + a.length;`,
         OTHER_GLOBAL_OBJECT,
         "native-realm:builtins:unmodelled:realm-1",
       ]);
-      expect(await stopOf(`${OTHER}other.parseInt("1");`)).toEqual([
+      // A text that is known only at run time.
+      expect(await stopOf(`${OTHER}for (var i = 0; i < 2; i++) other.eval("1 + " + i);`)).toEqual([
         "__js_value_unsupported_at",
         "__realm_builtin_caller:realm-1",
       ]);
@@ -209,10 +210,13 @@ out = hit + "," + a.length;`,
 var own = other.Object.getOwnPropertyNames(other);
 out += ";" + [own.indexOf("Array") >= 0, own.indexOf("out") < 0, own.indexOf("other") < 0].join();
 var arrayNames = Object.getOwnPropertyNames(other.Array.prototype);
-out += "," + (arrayNames.join() === Object.getOwnPropertyNames(Array.prototype).join());`,
+out += "," + (arrayNames.join() === Object.getOwnPropertyNames(Array.prototype).join());
+other.last = 1;
+Object.preventExtensions(other);
+out += ";" + [other.last, Object.isExtensible(other), Object.isExtensible(globalThis)].join();`,
         true,
         runnerOptions(),
-        () => ";;true,true,true,true",
+        () => ";;true,true,true,true;1,false,true",
       );
     },
     SLOW,

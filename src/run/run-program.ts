@@ -1,0 +1,161 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9316) Runs a JavaScript file as an engine's command line does: compile it on the IR path, run it, print what it
+ * printed, and report an uncaught exception or a syntax error on stderr with exit code 1.
+ */
+import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
+import type { CompileResult } from "../index.js";
+import type { BuildPreference } from "../shared/contracts/build-preference.js";
+import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
+import {
+  compile,
+  compileMulti,
+  requiredPreparedAbortBodies,
+  requiredPreparedAbortSites,
+  requiredPreparedFrontendFailure,
+  type Test262CompileOptions,
+} from "../test262/test262-prepared-entry.js";
+import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+
+/** What to build, as plain data. */
+export interface BuildRequest {
+  readonly file: string;
+  /** The file has the Module goal; otherwise it is a Script. */
+  readonly module: boolean;
+  readonly prefer?: BuildPreference;
+}
+
+export interface RunRequest extends BuildRequest {
+  /** Globals written in JavaScript that a program gets when it names them, such as `Temporal`. */
+  readonly libraries: readonly RealmLibrarySupply[];
+  /** (#9354) Ends with a line on stderr that says how long compiling and running took. */
+  readonly times?: boolean;
+}
+
+/** A program that is ready to run, as plain data: the process that runs it need not be the one that compiled it. */
+interface BuiltProgram {
+  readonly binary: Uint8Array;
+  /** Code that could not be compiled and ends the program when it is reached: by its id, and by its function. */
+  readonly abortSites: readonly { readonly detail: string }[];
+  readonly abortBodies: readonly { readonly name: string; readonly detail: string }[];
+}
+
+/** A program, or why there is none. */
+export type Build = BuiltProgram | { readonly failure: string };
+
+export interface RunOutput {
+  readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
+}
+
+type Exports = Readonly<Record<string, unknown>>;
+
+/** What stands before a reason that is this compiler's and not the program's. */
+const UNSUPPORTED = "js2: not supported yet: ";
+
+/** Compiles the program. Every later compile in this process starts with what this one read and built. */
+export function compileProgram(
+  files: ProgramFiles,
+  { module, libraries, prefer }: Omit<RunRequest, "file">,
+): Promise<CompileResult> {
+  const options: Test262CompileOptions = {
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    target: "standalone",
+    allowJs: true,
+    skipSemanticDiagnostics: true,
+    strictJsSyntax: true,
+    enforceJsEarlyErrors: true,
+    deferTopLevelInit: true,
+    exceptionKindExport: true,
+    emitWat: false,
+    moduleGoal: module,
+    inferModuleStrictArguments: module,
+    scriptGoal: !module,
+    importableModules: files.importable,
+    realmLibraries: libraries,
+    prefer,
+  };
+  return files.linksModules
+    ? compileMulti(files.linked, files.entry, options)
+    : compile(files.linked[files.entry]!, { ...options, fileName: files.entry });
+}
+
+/** Why there is no program to run: an error of its own, or something the compiler lacks. */
+function compileFailure(result: CompileResult): string | undefined {
+  const errors = result.errors.filter(({ severity }) => severity === "error");
+  if (result.success && errors.length === 0) return undefined;
+  const prefix = requiredPreparedFrontendFailure(result) ? "SyntaxError: " : UNSUPPORTED;
+  const [first] = errors;
+  if (!first) return `${prefix}the program does not compile`;
+  return `${prefix}${first.message} (${first.file ?? "program"}:${first.line}:${first.column})`;
+}
+
+/** The code that ended the program because it could not be compiled; undefined: it ended for another reason. */
+function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports): string | undefined {
+  if (!(error instanceof WebAssembly.RuntimeError)) return undefined;
+  const site = (exports.__js_value_unsupported_site as WebAssembly.Global | undefined)?.value as number | undefined;
+  const row = site === undefined ? undefined : program.abortSites[site];
+  if (row) return row.detail;
+  const innermost = /at\s+(\S+)\s+\(wasm:\/\//.exec(error.stack ?? "")?.[1];
+  return program.abortBodies.find(({ name }) => name === innermost)?.detail;
+}
+
+function uncaught(error: unknown, program: BuiltProgram, exports: Exports): string {
+  const unsupported = unsupportedCode(error, program, exports);
+  if (unsupported !== undefined) return `${UNSUPPORTED}${unsupported}`;
+  const tag = (exports.__exn_tag ?? exports.__tag) as WebAssembly.Tag | undefined;
+  if (!(error instanceof WebAssembly.Exception)) return `Uncaught ${String(error)}`;
+  if (!tag || !error.is(tag)) return "Uncaught exception";
+  const payload = error.getArg(tag, 0);
+  if (payload === null || (typeof payload !== "object" && typeof payload !== "function"))
+    return `Uncaught ${String(payload)}`;
+  // An error class of the program inherits the name "Error", so its constructor names it.
+  const kind = thrownKinds(exports, payload).at(-1) ?? "exception";
+  const text = thrownText(exports, payload) ?? kind;
+  return text.includes(kind) ? `Uncaught ${text}` : `Uncaught ${kind}: ${text}`;
+}
+
+export async function buildProgram(request: RunRequest): Promise<Build> {
+  const result = await compileProgram(readProgramFiles(request.file), request);
+  const failure = compileFailure(result);
+  if (failure !== undefined) return { failure };
+  return {
+    binary: result.binary,
+    abortSites: (requiredPreparedAbortSites(result) ?? []).map(({ detail }) => ({ detail })),
+    abortBodies: (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail }) => ({ name, detail })),
+  };
+}
+
+/** Runs the program and answers the exit code. `build` may leave the compiling to another process. */
+export async function runProgram(
+  request: RunRequest,
+  { out, err }: RunOutput,
+  build: (request: RunRequest) => Promise<Build> = buildProgram,
+): Promise<number> {
+  const start = performance.now();
+  const program = await build(request);
+  if ("failure" in program) {
+    err(`${program.failure}\n`);
+    return 1;
+  }
+  const module = new WebAssembly.Module(program.binary as BufferSource);
+  const compiled = performance.now();
+  const { exports } = new WebAssembly.Instance(module, {});
+  let exitCode = 0;
+  const step = (name: string): void => {
+    try {
+      (exports[name] as (() => void) | undefined)?.();
+    } catch (error) {
+      err(`${uncaught(error, program, exports)}\n`);
+      exitCode = 1;
+    }
+  };
+  step("__module_init");
+  step("__drain_microtasks");
+  out(printedText(exports));
+  if (request.times) {
+    const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
+    err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);
+  }
+  return exitCode;
+}

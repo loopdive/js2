@@ -78,6 +78,8 @@ export const REALM_BRAND = {
   rawJson: numbered(17),
   /** (#8898) An AsyncDisposableStack's [[AsyncDisposableState]] and [[DisposeCapability]], in the same carrier. */
   asyncDisposableStack: numbered(18),
+  /** (#9317) The `prototype` of a class that extends %Function%, whose [[Prototype]] is %Function.prototype%. */
+  functionHeir: numbered(19),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
 const FIRST_FUNCTION_REALM = 64;

@@ -10,6 +10,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 import { localGet as get, localSet as set, localTee as tee, i32Const as i32, nullableRef } from "./emit-idioms.js";
@@ -48,14 +49,30 @@ const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: 
   { op: "br_if", depth },
 ];
 
-/** Resolve only existing data. The ordinary access owns every miss,
- * including realm-wide excluded names and a data payload of JS null. */
-export function buildOrdinaryOwnDataRead(
+/** What an own data access answers where the ordinary one is to be made. */
+export const OWN_DATA_MISS = { read: { op: "value.null" }, write: i32(0) } as const satisfies Record<
+  "read" | "write",
+  NeutralInstr
+>;
+
+/** Resolve only existing data. The ordinary access owns every miss, including realm-wide excluded names, a read's data
+ * payload of JS null and (#9153) a write to data that is read only. */
+export function buildOrdinaryOwnDataAccess(
   d: BuiltinFunctionPrototypeOperands,
   string: number,
   excluded: ReadonlyMap<number, readonly (readonly NeutralInstr[])[]>,
+  access: "read" | "write",
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
-  const [owner, scratch, entry, length] = [2, 3, 4, 5];
+  const writing = access === "write";
+  const writtenValue = 2;
+  const [owner, scratch, entry, length] = writing ? [3, 4, 5, 6] : [2, 3, 4, 5];
+  const answer: NeutralInstr[] = writing
+    ? storeOwnDataValue(d.entryTypeIdx, entry, writtenValue)
+    : [
+        get(entry),
+        { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+        { op: "value.from_object" },
+      ];
   return {
     locals: [
       { name: "owner", type: nullableRef(d.objectTypeIdx) },
@@ -96,14 +113,12 @@ export function buildOrdinaryOwnDataRead(
           tee(entry),
           { op: "object.is_null" },
           miss,
-          ...ownFlags(d, entry, false),
-          get(entry),
-          { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
-          { op: "value.from_object" },
+          ...ownFlags(d, entry, writing),
+          ...answer,
           { op: "return" },
         ],
       },
-      { op: "value.null" },
+      OWN_DATA_MISS[access],
     ],
   };
 }

@@ -25,6 +25,8 @@
 // so there is now one implementation and a parity test
 // (`tests/issue-3613-render-parity.test.ts`) that pins the two lanes to it.
 
+import { irThrownText, thrownKinds, thrownText } from "../../src/shared/contracts/native-output.ts";
+
 /**
  * (#2870) Stringify a thrown payload WITHOUT ever letting a host TypeError
  * escape. A `--target standalone` module's thrown value is frequently a
@@ -50,66 +52,16 @@ export function safeStringifyThrown(v) {
 }
 
 /**
- * (#2962) Render a natively-thrown Wasm-GC payload through the module's own
- * `__exn_render_prepare` / `__exn_render_char` exports (standalone/wasi
- * binaries emit them at finalize). The module runs the payload through the
- * same `__any_to_string` chain its in-module `String(x)` uses — so an
- * `$Error_struct` renders "TypeError: boom" per §20.5.3.4 and a Test262Error
- * yields its real assertion message — then exposes the flat string one code
- * unit at a time (WasmGC arrays are not host-indexable). Returns `null` when
- * the exports are absent (JS-host binaries), the payload renders empty, or
- * anything throws — the caller then falls back to the #2870 opaque label. The
- * 64k cap is defensive (a corrupt length must not build a giant string).
+ * (#2962) The text of a natively thrown Wasm-GC payload, rendered by the module itself: an `$Error_struct` as
+ * "TypeError: boom", a Test262Error with its real assertion message. (#9509) A module of the IR path answers through
+ * its kind slots. `null` when the module cannot, or the text is empty; the caller then falls back to the #2870 label.
  *
  * @param {any} instance
  * @param {any} payload
  * @returns {string | null}
  */
-export function tryNativeExnRender(instance, payload) {
-  try {
-    const prep = instance?.exports?.__exn_render_prepare;
-    const chr = instance?.exports?.__exn_render_char;
-    if (typeof prep !== "function" || typeof chr !== "function") return null;
-    const len = prep(payload);
-    if (typeof len !== "number" || len <= 0 || len > 65536) return null;
-    return renderBufferText(chr, len);
-  } catch {
-    return null;
-  }
-}
-
-/** The `len` code units the module's `__exn_render_*` buffer holds. */
-function renderBufferText(chr, len) {
-  let out = "";
-  for (let i = 0; i < len; i++) out += String.fromCharCode(chr(i));
-  return out;
-}
-
-/**
- * (#7453) The error kinds the module itself reads off a host-opaque payload: `__exn_render_kind` (published under the
- * `exceptionKindExport` harness opt-in) writes slot 0, the payload's `name`, and slot 1, its `constructor.name`, into
- * the render buffer — the two a host value is read for (`thrownErrorKinds`) — and answers -1 for a slot with no
- * string. Empty when there is no export, or when a slot throws (a throwing getter: the kinds were not read).
- *
- * @param {any} module the instance (or `{ exports }` of a linked peer)
- * @param {any} payload
- * @returns {string[]}
- */
-function tryNativeExnKinds(module, payload) {
-  const kind = module?.exports?.__exn_render_kind;
-  const chr = module?.exports?.__exn_render_char;
-  if (typeof kind !== "function" || typeof chr !== "function") return [];
-  const kinds = [];
-  try {
-    for (const slot of [0, 1]) {
-      const len = kind(payload, slot);
-      if (typeof len === "number" && len >= 0 && len <= 65536) kinds.push(renderBufferText(chr, len));
-    }
-  } catch {
-    return [];
-  }
-  return kinds;
-}
+export const tryNativeExnRender = (instance, payload) =>
+  thrownText(instance?.exports, payload) ?? irThrownText(instance?.exports, payload);
 
 /**
  * Pull the thrown payload out of a `WebAssembly.Exception` using the module's
@@ -202,12 +154,13 @@ export function wasmErrorSite(err, abortBodies = [], abortSite) {
  *
  * @param {any} err
  * @param {readonly { name: string, detail: string }[]} [abortBodies]
+ * @param {{ name: string, detail: string }} [abortSite]
  * @returns {string}
  */
-export function renderHostError(err, abortBodies = []) {
+export function renderHostError(err, abortBodies = [], abortSite) {
   let info = err.message ?? String(err);
   if (!/illegal cast|null|unreachable|out of bounds/.test(info)) return info;
-  const { frames, aborted } = wasmErrorSite(err, abortBodies);
+  const { frames, aborted } = wasmErrorSite(err, abortBodies, abortSite);
   if (frames.length === 0) return info;
   if (aborted) info = `aborted in unlowerable unit ${aborted.name}: ${aborted.detail}`;
   info = `${info} [in ${frames[0]}()`;
@@ -224,7 +177,7 @@ export function renderHostError(err, abortBodies = []) {
  * `new Error("expected a TypeError")` is an `Error`.
  *
  * A host-opaque WasmGC payload has neither; its kinds are then the ones a module that knows its layout answers
- * (`tryNativeExnKinds`, #7453) — the first of `modules` that answers any — never its rendered text: a thrown string
+ * (`thrownKinds`, #7453) — the first of `modules` that answers any — never its rendered text: a thrown string
  * or an object whose `toString` returns "TypeError: x" has no kind.
  *
  * @param {unknown} value
@@ -242,7 +195,7 @@ function thrownErrorKinds(value, modules = []) {
   }
   for (const module of modules) {
     if (kinds.length > 0) break;
-    kinds = tryNativeExnKinds(module, value);
+    kinds = thrownKinds(module?.exports, value);
   }
   return kinds;
 }
@@ -296,13 +249,13 @@ function tagPayload(error, instance, observation) {
  * that could not be read can never match an expected type.
  *
  * `peers` are the linked harness providers' exports (#6723), `abortBodies` the Prepared abort table (#7354 U),
- * `observation` the native-eval boundary recorder.
+ * `abortSites` its run-time abort sites (#7486), `observation` the native-eval boundary recorder.
  *
  * @param {unknown} error
- * @param {{ instance?: any, peers?: readonly any[], abortBodies?: readonly any[], observation?: Function }} [context]
+ * @param {{ instance?: any, peers?: readonly any[], abortBodies?: readonly any[], abortSites?: readonly any[], observation?: Function }} [context]
  * @returns {{ kinds: string[], text: string }}
  */
-export function readThrownValue(error, { instance, peers = [], abortBodies = [], observation } = {}) {
+export function readThrownValue(error, { instance, peers = [], abortBodies = [], abortSites = [], observation } = {}) {
   observation?.("consumer-instance", Boolean(instance));
   if (error instanceof WebAssembly.Exception) {
     observation?.("exception-kind", "wasm");
@@ -350,7 +303,8 @@ export function readThrownValue(error, { instance, peers = [], abortBodies = [],
   }
   if (error instanceof Error) {
     observation?.("exception-kind", "host-Error");
-    return payloadReading(error, renderHostError(error, abortBodies), "host-Error", observation);
+    const text = renderHostError(error, abortBodies, abortSiteOf(instance, abortSites));
+    return payloadReading(error, text, "host-Error", observation);
   }
   observation?.("exception-kind", "non-wasm");
   return payloadReading(error, safeStringifyThrown(error), "non-wasm-fallback", observation);

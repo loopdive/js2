@@ -15,6 +15,7 @@ import {
   IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
   IR_DYN_SYNC_ITERATOR_CALL,
+  IR_DYN_SYNC_ITERATOR_VALUE,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
 import { IR_DYN_ITERATOR_CLOSE_THROW } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
@@ -96,7 +97,8 @@ function asyncClose(parts: IterationParts, call: MethodCall): void {
 
 /**
  * The step of a sync iterator (AsyncFromSyncIteratorContinuation, §27.1.5.4): a rejected value of an unfinished `next`
- * or `throw` closes the iterator. A `return` it does not have answers without a job for a value.
+ * or `throw` closes the iterator. A `return` it does not have answers without a job for a value. (#9266) The value's
+ * promise is taken before its await, whose lookup of `constructor` is then the one of the result object's promise.
  */
 function fromSyncStep(parts: IterationParts, call: MethodCall): void {
   const { builder, record, ask, either, not, is, done, value, setValue, readDone, readValue, emitAwait } = parts;
@@ -111,7 +113,7 @@ function fromSyncStep(parts: IterationParts, call: MethodCall): void {
     either(not(is(IR_DYN_ITERATOR_LACKS_METHOD)), () => {
       const goesOn = builder.emitBinary("i32.ne", call.mode(), modeOf(builder, "return"), I32);
       builder.emitSlotWrite(closingSlot, builder.emitBinary("i32.and", not(done()), goesOn, I32));
-      setValue(emitAwait(value()));
+      setValue(emitAwait(builder.emitCall(irRuntimeFuncRef(IR_DYN_SYNC_ITERATOR_VALUE), [value()], irDynamic())!));
     });
   });
   const caught = builder.collectBodyInstrs(() => {

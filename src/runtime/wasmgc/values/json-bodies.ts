@@ -92,11 +92,6 @@ function readCodeUnit(d: number): NeutralInstr[] {
   ];
 }
 
-// c == code  (leaves i32 bool)
-function cEq(code: number): NeutralInstr[] {
-  return [{ op: "local.get", index: L_C }, { op: "i32.const", value: code }, { op: "i32.eq" }];
-}
-
 /**
  * flat = flatten(s); data = flat.data; off = flat.off; end = off + len
  * (exclusive). Both passes restart their cursor at `off`.
@@ -111,27 +106,58 @@ function flatStringPreamble(b: JsonBodyBindings): NeutralInstr[] {
   ];
 }
 
+/** What the pieces below work on: the string `data` from `off` to `end`, its unit `c` at `i`, `out` with the place `w`. */
+interface QuoteLocals {
+  readonly data: number;
+  readonly off: number;
+  readonly end: number;
+  readonly i: number;
+  readonly c: number;
+  readonly out: number;
+  readonly w: number;
+  /** A neighbour of `c`. */
+  readonly nb: number;
+}
+const QUOTE_LOCALS: QuoteLocals = {
+  data: L_DATA,
+  off: L_OFF,
+  end: L_END,
+  i: L_I,
+  c: L_C,
+  out: L_OUT,
+  w: L_W,
+  nb: L_NB,
+};
+
 /**
  * The `__json_quote_string` pieces the definition assembles, kept apart so no
  * function exceeds the per-function LOC ceiling (#3400). `d` is the
  * `$__str_data` (array (mut i16)) type index; the smaller helpers stay closed
- * over `d` internally.
+ * over `d` internally. (#9239) The writer of plain data uses them with its own locals `at`.
  */
-function qQuoteBuilders(d: number): {
+export function qQuoteBuilders(
+  d: number,
+  at: QuoteLocals,
+): {
   putConst: (v: number) => NeutralInstr[];
   widthExpr: NeutralInstr[];
   fillCharDispatch: NeutralInstr[];
 } {
+  const cEq = (code: number): NeutralInstr[] => [
+    { op: "local.get", index: at.c },
+    { op: "i32.const", value: code },
+    { op: "i32.eq" },
+  ];
   // append code unit (value pushed by `valueInstrs`) into out[w]; w++
   const put = (valueInstrs: NeutralInstr[]): NeutralInstr[] => [
-    { op: "local.get", index: L_OUT },
-    { op: "local.get", index: L_W },
+    { op: "local.get", index: at.out },
+    { op: "local.get", index: at.w },
     ...valueInstrs,
     { op: "sequence.set", type: d },
-    { op: "local.get", index: L_W },
+    { op: "local.get", index: at.w },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "local.set", index: L_W },
+    { op: "local.set", index: at.w },
   ];
   const putConst = (v: number): NeutralInstr[] => put([{ op: "i32.const", value: v }]);
 
@@ -154,56 +180,56 @@ function qQuoteBuilders(d: number): {
   // Adjacency is unambiguous: a high surrogate pairs forward with the
   // immediately-following low; a low pairs backward with the immediately-
   // preceding high. Both passes (sizing + fill) iterate the same indices with
-  // the same bounds, so they compute identical decisions. Uses L_NB scratch.
+  // the same bounds, so they compute identical decisions. Uses at.nb scratch.
   const escapeSurr: NeutralInstr[] = [
-    ...localInRange(L_C, SURR_HIGH_LO, SURR_HIGH_HI), // c is a high surrogate?
+    ...localInRange(at.c, SURR_HIGH_LO, SURR_HIGH_HI), // c is a high surrogate?
     {
       op: "if",
       blockType: { kind: "val", type: I32 },
       // High: escape unless the NEXT unit (i+1 < end) is a low surrogate.
       then: [
-        { op: "local.get", index: L_I },
+        { op: "local.get", index: at.i },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "local.get", index: L_END },
+        { op: "local.get", index: at.end },
         { op: "i32.lt_u" },
         {
           op: "if",
           blockType: { kind: "val", type: I32 },
           then: [
-            { op: "local.get", index: L_DATA },
-            { op: "local.get", index: L_I },
+            { op: "local.get", index: at.data },
+            { op: "local.get", index: at.i },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
             { op: "sequence.get_unsigned", type: d },
-            { op: "local.set", index: L_NB },
-            ...localInRange(L_NB, SURR_LOW_LO, SURR_LOW_HI),
+            { op: "local.set", index: at.nb },
+            ...localInRange(at.nb, SURR_LOW_LO, SURR_LOW_HI),
           ],
           else: [{ op: "i32.const", value: 0 }], // no next unit → lone high
         },
         { op: "i32.eqz" }, // escape = !nextIsLow
       ],
       else: [
-        ...localInRange(L_C, SURR_LOW_LO, SURR_LOW_HI), // c is a low surrogate?
+        ...localInRange(at.c, SURR_LOW_LO, SURR_LOW_HI), // c is a low surrogate?
         {
           op: "if",
           blockType: { kind: "val", type: I32 },
           // Low: escape unless the PREV unit (i > off) is a high surrogate.
           then: [
-            { op: "local.get", index: L_I },
-            { op: "local.get", index: L_OFF },
+            { op: "local.get", index: at.i },
+            { op: "local.get", index: at.off },
             { op: "i32.gt_u" },
             {
               op: "if",
               blockType: { kind: "val", type: I32 },
               then: [
-                { op: "local.get", index: L_DATA },
-                { op: "local.get", index: L_I },
+                { op: "local.get", index: at.data },
+                { op: "local.get", index: at.i },
                 { op: "i32.const", value: 1 },
                 { op: "i32.sub" },
                 { op: "sequence.get_unsigned", type: d },
-                { op: "local.set", index: L_NB },
-                ...localInRange(L_NB, SURR_HIGH_LO, SURR_HIGH_HI),
+                { op: "local.set", index: at.nb },
+                ...localInRange(at.nb, SURR_HIGH_LO, SURR_HIGH_HI),
               ],
               else: [{ op: "i32.const", value: 0 }], // no prev unit → lone low
             },
@@ -236,7 +262,7 @@ function qQuoteBuilders(d: number): {
       blockType: { kind: "val", type: I32 },
       then: [{ op: "i32.const", value: 2 }],
       else: [
-        { op: "local.get", index: L_C },
+        { op: "local.get", index: at.c },
         { op: "i32.const", value: 0x20 },
         { op: "i32.lt_s" },
         {
@@ -265,7 +291,7 @@ function qQuoteBuilders(d: number): {
     put(
       hexDigitCodeUnit(
         [
-          { op: "local.get", index: L_C },
+          { op: "local.get", index: at.c },
           ...(shift > 0
             ? [{ op: "i32.const", value: shift } as NeutralInstr, { op: "i32.shr_u" } as NeutralInstr]
             : []),
@@ -290,7 +316,7 @@ function qQuoteBuilders(d: number): {
   ];
 
   // copy verbatim
-  const emitVerbatim: NeutralInstr[] = put([{ op: "local.get", index: L_C }]);
+  const emitVerbatim: NeutralInstr[] = put([{ op: "local.get", index: at.c }]);
 
   // per-char dispatch (nested if/else chain on c)
   const fillCharDispatch: NeutralInstr[] = [
@@ -336,7 +362,7 @@ function qQuoteBuilders(d: number): {
                               blockType: { kind: "empty" },
                               then: emitShort(C_LC_R),
                               else: [
-                                { op: "local.get", index: L_C },
+                                { op: "local.get", index: at.c },
                                 { op: "i32.const", value: 0x20 },
                                 { op: "i32.lt_s" },
                                 {
@@ -383,7 +409,7 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
   const strTypeIdx = b.nativeStrTypeIdx;
   const strDataTypeIdx = b.nativeStrDataTypeIdx;
   const getC = readCodeUnit(strDataTypeIdx);
-  const { putConst, widthExpr, fillCharDispatch } = qQuoteBuilders(strDataTypeIdx);
+  const { putConst, widthExpr, fillCharDispatch } = qQuoteBuilders(strDataTypeIdx, QUOTE_LOCALS);
 
   // Pass 1: outLen = 2 + Σ width(c)
   const sizingLoop: NeutralInstr[] = [

@@ -10,6 +10,7 @@ import type {
   WasmModule,
 } from "../ir/types.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
+import { type BranchHint, writeBranchHintSection } from "./branch-hint-section.js";
 import { WasmEncoder } from "./encoder.js";
 import { withoutSymbolIds } from "./debug-names.js";
 import {
@@ -40,10 +41,10 @@ export type { CodeRelocation } from "./index-resolution.js";
 export { encodeInstr } from "./instr-encoding.js";
 export { encodeValType } from "./type-encoding.js";
 
-/** A source map entry: maps a wasm byte offset to a source position */
+/** A source map entry: from this wasm byte offset on, the code comes from `sourcePos`, or from no source. */
 export interface SourceMapEntry {
   wasmOffset: number;
-  sourcePos: SourcePos;
+  sourcePos: SourcePos | undefined;
 }
 
 /** Result of binary emission with source map data */
@@ -163,7 +164,7 @@ function emitBinaryWithSourceMapUnguarded(
   emitStartSection(mod, enc);
   emitElementSection(mod, enc);
   emitDataCountSection(mod, enc);
-  const codeSectionIndex = emitCodeSection(mod, enc, recordBodies, sourceMapEntries);
+  const codeSectionIndex = emitCodeSection(mod, enc, recordBodies, sourceMapEntries, start !== undefined);
   emitDataSection(mod, enc);
   emitNameSection(whole, enc);
 
@@ -410,12 +411,15 @@ function emitCodeSection(
   enc: WasmEncoder,
   recordBodies: boolean,
   sourceMapEntries: SourceMapEntry[],
+  isPart: boolean,
 ): number | undefined {
   if (mod.functions.length === 0) return undefined;
   // Build code section body to determine code section payload offset
   const codeSectionBody = new WasmEncoder();
   // Collect per-function relative offset entries
-  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[] = [];
+  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[] = [];
+  const branchHints = new Map<number, readonly BranchHint[]>();
+  const imported = mod.imports.filter(({ desc }) => desc.kind === "func").length;
 
   codeSectionBody.u32(mod.functions.length); // vector count
   // (#4133) How many defined functions share each name. A local-index breach
@@ -443,22 +447,15 @@ function emitCodeSection(
       const params = resolveParamCount(f.typeIdx);
       valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
     }
-    const bodyStartInSection = codeSectionBody.length;
-    if (recordBodies) {
-      encodeRecordedFunction(f, codeSectionBody, bodyStartInSection, funcRelativeEntries);
-    } else {
-      setInstrArrayEmitCache(makeInstrArrayEmitCache(f.body));
-      try {
-        encodeFunction(f, codeSectionBody);
-      } finally {
-        // A body can be shared by multiple functions. Never carry bytes or
-        // their completed validation into the next function's local frame.
-        setInstrArrayEmitCache(null);
-      }
-    }
+    const hints = recordBodies
+      ? encodeRecordedFunction(f, codeSectionBody, funcRelativeEntries)
+      : encodeFunction(f, codeSectionBody);
+    if (hints.length > 0) branchHints.set(imported + functionPosition, hints);
   }
 
   const codeSectionData = codeSectionBody.finish();
+  // They name functions by an index that neither a linker nor `appendModule` would look at.
+  if (!isPart && !relocationSink) writeBranchHintSection(branchHints, enc);
 
   // Write the code section: id byte + length + data
   // The absolute offset of the code section payload within the final binary:
@@ -471,6 +468,7 @@ function emitCodeSection(
 
   // Convert relative entries to absolute wasm byte offsets
   for (const entry of funcRelativeEntries) {
+    if (sourceMapEntries.at(-1)?.sourcePos === entry.sourcePos) continue;
     sourceMapEntries.push({
       wasmOffset: codeSectionPayloadStart + entry.instrOffset,
       sourcePos: entry.sourcePos,
@@ -552,25 +550,36 @@ function encodeLocalDecls(f: WasmFunction, body: WasmEncoder): void {
   });
 }
 
-/** Encode a function body when no source map was requested. */
-function encodeFunction(f: WasmFunction, enc: WasmEncoder): void {
-  const body = new WasmEncoder();
+function encodeBody(f: WasmFunction, body: WasmEncoder): void {
   encodeLocalDecls(f, body);
   encodeInstrArray(f.body, body);
   body.byte(OP.end);
+}
 
+/** Encode a function body when no source map was requested. Returns the hints for its branches. */
+function encodeFunction(f: WasmFunction, enc: WasmEncoder): readonly BranchHint[] {
+  const body = new WasmEncoder();
+  setInstrArrayEmitCache(makeInstrArrayEmitCache(f.body));
+  try {
+    encodeBody(f, body);
+  } finally {
+    // A body can be shared by multiple functions. Never carry bytes or
+    // their completed validation into the next function's local frame.
+    setInstrArrayEmitCache(null);
+  }
   const bodyBytes = body.finish();
   enc.u32(bodyBytes.length);
   enc.bytes(bodyBytes);
+  return body.branchHints;
 }
 
-/** Encode a function body, tracking actual instruction offsets at every nesting level. */
+/** The same, tracking actual instruction offsets at every nesting level. */
 function encodeRecordedFunction(
   f: WasmFunction,
   enc: WasmEncoder,
-  bodyStartInSection: number,
-  entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[],
-): void {
+  entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[],
+): readonly BranchHint[] {
+  const bodyStartInSection = enc.length;
   const body = new WasmEncoder();
   const recording: BodyRecordingContext = {
     encoder: body,
@@ -582,9 +591,7 @@ function encodeRecordedFunction(
   setBodyRecording(recording);
   try {
     // Inside the recording scope, so typed locals' type indices are relocated too.
-    encodeLocalDecls(f, body);
-    encodeInstrArray(f.body, body);
-    body.byte(OP.end);
+    encodeBody(f, body);
   } finally {
     setBodyRecording(previousRecording);
   }
@@ -600,6 +607,7 @@ function encodeRecordedFunction(
     relocationSink!.push({ ...r, offset: bodyStartInSection + u32PrefixSize + r.offset });
   enc.u32(bodyBytes.length);
   enc.bytes(bodyBytes);
+  return body.branchHints;
 }
 
 /** Calculate the byte size of an unsigned LEB128 encoding */

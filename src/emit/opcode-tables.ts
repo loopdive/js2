@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr } from "../ir/types.js";
+import type { SOURCE_POS } from "../wasm/model/instructions.js";
 import type { WasmEncoder } from "./encoder.js";
 import { GC, OP, SIMD, TYPE } from "./opcodes.js";
 
@@ -259,7 +260,7 @@ export type TabledOp = keyof typeof OPCODE;
 
 /** The ops whose instruction carries nothing but the op: only these may be encoded from the table alone. */
 export type BareOp = {
-  [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | "sourcePos"> extends never ? K : never;
+  [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | typeof SOURCE_POS> extends never ? K : never;
 }[Instr["op"]];
 
 const OPCODE_BY_OP = new Map<string, number | readonly number[]>(Object.entries(OPCODE));

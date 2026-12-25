@@ -9,11 +9,13 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const script = `
   "use strict";
+  ${ORDINARY_INSTANCES}
   var out = "", calls = 0;
   function note(value) { out += "|" + value; }
   function test(value) { return value.test; }

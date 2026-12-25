@@ -55,8 +55,7 @@ export function receiverPrologue(
       save = body[arity + 1];
     if (call?.op !== "call" || save?.op !== "local.set") return;
     const target = physicalFunctionIndex(mod, call.funcIdx);
-    const sloppy = target === slots.sloppyReceiver;
-    if (sloppy || target === strict) return { index: save.index, end: arity + 2, sloppy };
+    if (target === strict || target === slots.sloppyReceiver) return { index: save.index, end: arity + 2 };
   };
 }
 
@@ -64,11 +63,12 @@ export function inspectReceiverSites(
   fn: WasmFunction<NeutralInstr>,
   visit: (ops: NeutralInstr[], i: number, op: NeutralInstr) => void,
 ): void {
-  const seen = new WeakSet<NeutralInstr[]>();
+  const seen = new Set<NeutralInstr[]>();
   function scan(ops: NeutralInstr[]): void {
     if (seen.has(ops)) return;
     seen.add(ops);
-    for (const [i, op] of ops.entries()) {
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i]!;
       visit(ops, i, op);
       walkChildren(op, scan);
     }

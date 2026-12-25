@@ -303,7 +303,7 @@ export function nativePartialReceiverRefusals(
 ): RealmCopySlots["refusals"] {
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const held = heldReceivers(d, kernel);
-  const refusing = rows.flatMap(({ feature, token }) => {
+  return rows.flatMap(({ feature, token }) => {
     if (!refusesPartialReceivers(feature)) return [];
     const list = feature in OWN_KEY_LISTS ? (feature as OwnKeyListContract) : undefined;
     const listed = list !== undefined && OWN_KEY_LISTS[list].keys !== "enumerable-strings";
@@ -317,7 +317,6 @@ export function nativePartialReceiverRefusals(
     );
     return receivers.length > 0 ? [{ handle: token.handle, receivers }] : [];
   });
-  return { sameValue: d.sameValue, rows: refusing };
 }
 
 /**

@@ -3,6 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { perSystemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -61,6 +62,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
   "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  "js.object.is-export": declaration("js.object.is-export", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
@@ -118,6 +120,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL],
   ),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
+  "js.object.try-write-own-data": declaration(
+    "js.object.try-write-own-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",
@@ -167,6 +175,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
   // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
+  // (#9406) The text of a time value that one of `DATE_PART_TEXTS` answers, by its position.
+  "js.object.date-part-text": declaration("js.object.date-part-text", [FLAGS, I32], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
   // (#8713) The ISO text of a valid time value.
   "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
@@ -178,17 +188,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-array-buffer": declaration("js.object.create-array-buffer", [FLAGS], [EXTERNAL]),
   "js.object.create-data-view": declaration("js.object.create-data-view", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
-  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
-  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, BOOLEAN, I32], [FLAGS]),
+  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, BOOLEAN, I32], []),
   // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
   "js.object.data-view-get-bigint": declaration(
     "js.object.data-view-get-bigint",
-    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL, FLAGS, BOOLEAN, I32],
     [EXTERNAL],
   ),
   "js.object.data-view-set-bigint": declaration(
     "js.object.data-view-set-bigint",
-    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [EXTERNAL, FLAGS, EXTERNAL, BOOLEAN, I32],
     [],
   ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
@@ -215,8 +225,23 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
   "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#9450) `target[targetBase + i] = source[sourceBase + i]` for each `i` from a start to an end, whose kind is one of
+  // `TYPED_ARRAY_COPY_END`. Answers 0, with nothing done, for any two values where that is no copy of bytes.
+  "js.object.typed-array-copy": declaration(
+    "js.object.typed-array-copy",
+    [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
+    [I32],
+  ),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
+  // write of a Number to it was one of an element.
+  "js.object.typed-array-read-number": declaration("js.object.typed-array-read-number", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.typed-array-write-number": declaration(
+    "js.object.typed-array-write-number",
+    [EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",
@@ -267,6 +292,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.collection-after": declaration("js.object.collection-after", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.collection-entry": declaration("js.object.collection-entry", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
   "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
@@ -358,8 +384,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.promise-record-set": declaration("js.object.promise-record-set", [EXTERNAL, FLAGS, EXTERNAL], []),
   "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
   "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
-  // (#8846) The head of the agent's waiters: the one the first call passed.
+  // Two records of the realm, each the one that its first call passed: (#8846) the head of the agent's waiters and
+  // (#9327) the watcher of rejections.
   "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
+  "js.object.rejection-watcher": declaration("js.object.rejection-watcher", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and the text of an error with a
   // converted `name` and `message` (§20.5.3.4 steps 7 to 9).
@@ -378,8 +406,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
   // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
   "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
-  // (#8167) The same step's link of the derived class's constructor (a source closure) to its heritage (a
-  // constructor), which becomes the constructor's [[Prototype]].
+  // (#9317) The same link where the heritage's `prototype` is %Function.prototype%, which is no ordinary object.
+  "js.object.link-function-prototype": declaration("js.object.link-function-prototype", [EXTERNAL], []),
+  // (#8167) The same step's link of the derived class's constructor to its heritage, and (#9020, #9189) of any source
+  // closure or bound function to a new [[Prototype]]: a function, an ordinary object or `null`.
   "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),
   // (#7354 O1) The realm's half of the `Object` statics, after the caller's kind tests and ToPropertyKey: an object
   // (ordinary or function), a canonical key, and the descriptor object ToPropertyDescriptor reads, then
@@ -483,6 +513,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
+  // (#9204) The realm's own `test` (0) or `exec` (1), or `null`; and where such an `exec` begins, or -1.
+  "js.object.own-regexp-method": declaration("js.object.own-regexp-method", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.regexp-start": declaration("js.object.regexp-start", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
@@ -566,8 +599,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
   "js.object.is-constructor": declaration("js.object.is-constructor", [EXTERNAL], [BOOLEAN]),
-  // (#9020) Whether the object has an own property of that key that is not writable: a class's `prototype`.
-  "js.object.owns-read-only": declaration("js.object.owns-read-only", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7471) OrdinaryDelete (§10.1.10.1) of a canonical key on an ordinary or function object.
   "js.object.delete": declaration("js.object.delete", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // Internal construction of an unpublished String.fromCharCode result.
@@ -584,6 +615,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),
+  "js.object.shared-regexp": declaration("js.object.shared-regexp", [I32], [EXTERNAL]),
   // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
@@ -616,6 +648,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.json-record": declaration("js.object.json-record", [EXTERNAL, I32], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#9239) The JSON text of plain data, or null where the general algorithm has to run.
+  "js.object.json-plain-text": declaration("js.object.json-plain-text", [EXTERNAL], [EXTERNAL]),
   // (#8360) JSON.rawJSON's frozen object of a checked text.
   "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
@@ -624,6 +658,29 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
+  // (#8920) The environment's time (`host-time.ts`).
+  "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
+  "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
+  "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
+  // (#9168) What a program exchanges with its page (`page-abi.ts`).
+  "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
+  "js.object.text-address": declaration("js.object.text-address", [EXTERNAL], [FLAGS]),
+  "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),
+  "js.object.text-to-mailbox": declaration("js.object.text-to-mailbox", [EXTERNAL], []),
+  // (#9157) The host's part in what the program prints (`host-io.ts`).
+  "js.object.host-flush": declaration("js.object.host-flush", [FLAGS], [FLAGS]),
+  "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
+  "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
+  // (#9287) What `process` and `node:fs` of a command ask the system.
+  ...perSystemContract((contract, arity) =>
+    declaration(
+      contract,
+      Array.from({ length: arity }, () => FLAGS),
+      [FLAGS],
+    ),
+  ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

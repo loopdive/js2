@@ -163,17 +163,14 @@ export interface RealmCopySlots {
   /** The proxy carrier, where the realm holds proxies. */
   readonly proxies?: TypeHandle;
   /**
-   * Functions that refuse some of the realm's held objects in their parameter 0 (SameValue `sameValue`), each with
+   * Functions that refuse some of the realm's held objects in their parameter 0, each with
    * the receivers it must refuse where they are another realm's: a held object is one realm's, so each realm's
    * function refuses every other realm's too. `abort`: the receiver's named stop, where the realm has one.
    */
-  readonly refusals: {
-    readonly sameValue: FuncHandle;
-    readonly rows: readonly {
-      readonly handle: FuncHandle;
-      readonly receivers: readonly { readonly receiver: readonly NeutralInstr[]; readonly abort?: FuncHandle }[];
-    }[];
-  };
+  readonly refusals: readonly {
+    readonly handle: FuncHandle;
+    readonly receivers: readonly { readonly receiver: readonly NeutralInstr[]; readonly abort?: FuncHandle }[];
+  }[];
   /** The global object's key table, and a copy's: the realm's keys, none that the program's Scripts declare. */
   readonly globalKeys?: { readonly global: number; readonly init: readonly NeutralInstr[] };
 }

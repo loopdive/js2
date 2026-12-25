@@ -1,7 +1,9 @@
 ---
 id: 8334
 title: "Object spread and object rest elements on the Prepared path (CopyDataProperties)"
-status: in-review
+status: done
+completed: 2026-12-22
+pr: 8396
 created: 2026-12-21
 updated: 2026-12-21
 priority: high

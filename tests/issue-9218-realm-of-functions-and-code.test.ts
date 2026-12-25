@@ -94,8 +94,11 @@ out += ";" + [other.eval("Map"), other.eval("typeof Map")].join();
 other.strict = function () { "use strict"; return this; };
 var strict;
 out += ";" + (other.eval("strict()") === undefined);
-
 out += ";" + [new other.Function("return 1")(), new other.Function("a", "return 2").length].join();`,
+  "gives a tagged template of a text its strings": `
+other.tag = function (strings) { return strings; };
+var first = other.eval("tag\`a\`"), second = other.eval("tag\`b\`");
+out = [first[0], second[0], Object.isFrozen(first)].join();`,
 };
 
 const STOP = expect.stringMatching(/^__js_value_unsupported/);
@@ -113,6 +116,9 @@ host.evalScript("var kept = 1; kept");`,
   "a var of a global object that takes none": `Object.preventExtensions(other); other.eval("var late = 1; late");`,
   "a var whose name the program's prototypes have": `other.Object.prototype.known = 1; other.eval("var known; known");`,
   "a Function text that names a replaced built-in": `other.Map = 7; new other.Function("return Map");`,
+  "a second evaluation of a text with a tagged template": `
+other.tag = String.raw;
+for (var i = 0; i < 2; i++) other.eval("tag\`a\`");`,
   "a passed undefined no text of that count has": `var none; new other.Function("a"); new other.Function("a", none);`,
   "super() of a built-in without a prototype by another realm's new.target": `
 var C = new other.Function();

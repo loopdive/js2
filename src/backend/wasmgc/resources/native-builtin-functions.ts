@@ -143,6 +143,8 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
   readonly sourceBag?: TypeReservation;
   readonly derivedConstructor?: TypeReservation;
+  /** (#9317) Where the program links an ordinary object to %Function.prototype%. */
+  readonly functionHeirs?: true;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -275,6 +277,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "generator",
           "sourceBag",
           "derivedConstructor",
+          "functionHeirs",
           "iterator",
           "promise",
           "disposable",
@@ -856,9 +859,13 @@ function operands(
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     ...(lookup.arrays && { arrays: { ...lookup.arrays.types, expose: lookup.arrays.expose.handle } }),
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
+    flatStringType: lookup.strings.layout.nativeStrTypeIdx,
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,
+    hashKey: dd.storageDependencies.lookup.hash.handle,
+    objInsertIdx: dd.storage.insert.handle,
+    objGrowIdx: dd.storage.grow.handle,
     findOwn: pack.functions.findOwn.handle,
     defineData: owner.dependencies.descriptors.defineData.handle,
     defineAccessor: owner.dependencies.descriptors.defineAccessor.handle,
@@ -890,6 +897,7 @@ function operands(
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
+    ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
         pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,

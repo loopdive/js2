@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { BlockType, Instr } from "../ir/types.js";
-import { WasmEncoder } from "./encoder.js";
+import { SOURCE_POS } from "../wasm/model/instructions.js";
+import { type EncodedCode, WasmEncoder } from "./encoder.js";
 import {
   bodyRecording,
   fIdx,
@@ -25,7 +26,7 @@ import { encodeValType } from "./type-encoding.js";
  */
 interface InstrArrayEmitCache {
   shared: Set<Instr[]>;
-  bytes: WeakMap<Instr[], Uint8Array>;
+  code: WeakMap<Instr[], EncodedCode>;
   encoding: WeakSet<Instr[]>;
   remainingUses: Map<Instr[], number>;
 }
@@ -36,10 +37,19 @@ export function setInstrArrayEmitCache(cache: InstrArrayEmitCache | null): void 
   instrArrayEmitCache = cache;
 }
 
-/** Record immediately before the real opcode, then use the ordinary serializer. */
-function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: BodyRecordingContext): void {
-  if (instr.sourcePos) recording.entries.push({ instrOffset: enc.length, sourcePos: instr.sourcePos });
-  encodeInstr(instr, enc);
+/**
+ * Encodes `instrs` and records where the source position changes. An instruction without a position belongs to the one
+ * before it, or to the instruction around it.
+ */
+function encodePositionedInstrs(instrs: Instr[], enc: WasmEncoder, recording: BodyRecordingContext): void {
+  let position = recording.position;
+  for (const instr of instrs) {
+    position = instr[SOURCE_POS] ?? position;
+    if (recording.entries.length === 0 || recording.entries.at(-1)!.sourcePos !== position)
+      recording.entries.push({ instrOffset: enc.length, sourcePos: position });
+    recording.position = position;
+    encodeInstr(instr, enc);
+  }
 }
 
 function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
@@ -108,7 +118,7 @@ export function makeInstrArrayEmitCache(root: Instr[]): InstrArrayEmitCache {
       remainingUses.set(instrs, count);
     }
   }
-  return { shared, bytes: new WeakMap(), encoding: new WeakSet(), remainingUses };
+  return { shared, code: new WeakMap(), encoding: new WeakSet(), remainingUses };
 }
 
 function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void {
@@ -118,7 +128,7 @@ function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void 
     return;
   }
   cache.remainingUses.delete(instrs);
-  cache.bytes.delete(instrs);
+  cache.code.delete(instrs);
 }
 
 /** Encode one instruction array, reusing bytes only for shared DAG nodes. */
@@ -128,9 +138,11 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
     if (recording.activeArrays.has(instrs))
       throw new Error("Codegen error: cyclic instruction-array graph cannot be emitted");
     recording.activeArrays.add(instrs);
+    const enclosing = recording.position;
     try {
-      for (const instr of instrs) encodeInstrWithSourceMap(instr, enc, recording);
+      encodePositionedInstrs(instrs, enc, recording);
     } finally {
+      recording.position = enclosing;
       recording.activeArrays.delete(instrs);
     }
     return;
@@ -141,9 +153,9 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
     return;
   }
 
-  const cached = cache.bytes.get(instrs);
+  const cached = cache.code.get(instrs);
   if (cached) {
-    enc.bytes(cached);
+    enc.code(cached);
     finishInstrArrayUse(cache, instrs);
     return;
   }
@@ -156,9 +168,9 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
   try {
     const child = new WasmEncoder();
     for (const instr of instrs) encodeInstr(instr, child);
-    const bytes = child.finish();
-    cache.bytes.set(instrs, bytes);
-    enc.bytes(bytes);
+    const code = { bytes: child.finish(), branchHints: child.branchHints };
+    cache.code.set(instrs, code);
+    enc.code(code);
     finishInstrArrayUse(cache, instrs);
   } finally {
     cache.encoding.delete(instrs);
@@ -176,6 +188,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.byte(OP.end);
       break;
     case "if": {
+      if (instr.rare) enc.branchHints.push({ offset: enc.length, usually: instr.rare === "else" ? 1 : 0 });
       enc.byte(OP.if);
       encodeBlockType(instr.blockType, enc);
       encodeInstrArray(instr.then, enc);

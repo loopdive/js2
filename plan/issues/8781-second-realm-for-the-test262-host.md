@@ -20,10 +20,16 @@ loc-budget-allow:
   # 2026-12-23 (#8781): one optional field on IrFunction, `realmOfParameter`, the identity by which the realm copies
   # find the functions they route (review finding: no function found by its name). IrFunction's fields live here.
   - src/ir/core/nodes.ts
+  # 2026-12-25 (#8781): the 11-line attachment of the realm copies beside invocationContext in materializePhysicalProgram,
+  # unchanged since eb7e93ee77; main b40ec3b24a grew the file from 1480 to 1497 lines, so the merge crosses 1500 (1508).
+  - src/ir/prepared-program/program-consumer.ts
 func-budget-allow:
   # 2026-12-25 (#8781): one field, `makesRealms`, on the LegalizationProgram literal of programDynamicContracts, which
   # main (bab1f9edd5) grew to its 300-line budget; the record is built in one literal there, a hot file of another lane.
   - src/ir/dynamic/source-dynamic-contracts.ts::programDynamicContracts
+  # 2026-12-25 (#8781): the same block (above); main b40ec3b24a grew materializePhysicalProgram to 297 lines, the merge
+  # gives 307. Splitting the driver's numbered steps is the consumer's owner's restructure, not this merge's.
+  - src/ir/prepared-program/program-consumer.ts::materializePhysicalProgram
 import-cycles-allow:
   - ir->backend: 29 # 2026-12-25 (#8781): +1 edge over main's 28 (bab1f9edd5; the baseline file still says 27), src/ir/prepared-program/program-consumer.ts -> src/backend/wasmgc/program/realm-copies.ts, which builds the realm-copy slots the consumer attaches next to invocationContext; the consumer already imports its other emission modules from that directory, and no strongly connected component grows
 ---
@@ -430,7 +436,7 @@ own (a fresh `vm` context as the other realm).
 
 ## Merged with main after PR 8393, and Session E's array iteration (2026-12-25)
 
-Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1) and bab1f9edd5 (4). What changed beyond keeping both sides:
+Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1), bab1f9edd5 (4), aa831868f5 (3) and 1778ad72df (0). What changed beyond keeping both sides:
 
 - The realm entry is a row of #8987's table of private entries (`functions/private-entries.ts`); `lowerCreateRealmCall`
   refuses by name a call outside a Script's `$262.createRealm`.
@@ -441,6 +447,12 @@ Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1) and bab1f9edd5 (4). What c
   function's [[Prototype]] links, whichever realm made it" fails.
 - `program-consumer.ts` would pass its line budget with main's growth: the realm entry and its count are found in
   `realmCopySlots` (`realm-copies.ts`), next to the slots.
+- Main's #9073 gives ArraySpeciesCreate and the RegExp species copy one construction, `constructSpecies`, beside
+  `constructAnyOr` on a shared `constructSharing` (`dynamic-proxy-invocation.ts`). The realm choice of this slice moved
+  into `constructSharing`: where the program makes realms, every callee goes through `constructShared`, with its
+  caller's `otherwise` or `new`'s TypeError. So `regexp-species.ts` is main's again, and ArraySpeciesCreate's
+  constructor of another realm runs in that realm too. Measured on aa831868f5 and again on 1778ad72df: 188 createRealm files 0 → 81 (the same
+  81 as before the merge), ES5 sample files naming `$262`/`global` 187 → 187, 805 proving programs same bytes.
 - #9011 answers a realm's own global object's names from its key table, so another realm's version of
   `js.object.own-names` walked a copy's global object as an ordinary object (`Object.getOwnPropertyNames(other).length`
   4, node 63, no stop). Each realm's version now refuses every other realm's global object for a list of names

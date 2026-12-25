@@ -2,13 +2,13 @@
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import {
+  buildFunctionPrototypeLinkDefinition,
   buildSourceObjectInheritsDefinition,
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildLinkConstructorHeritageDefinition,
-  buildOwnsReadOnlyDefinition,
   buildSourceFunctionIsConstructorDefinition,
   sourceTextBody,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
@@ -61,6 +61,10 @@ export function sourceFunctionRows(
       signature: { params: [EXTERNREF], results: [EXTERNREF] },
       body: (d, tx) => sourceTextBody(nativeBuiltinFunctionOperands(tx, d.kernel), sourceBag(d, tx), false),
     },
+    "js.object.link-function-prototype": {
+      signature: { params: [EXTERNREF], results: [] },
+      body: ({ layouts }) => buildFunctionPrototypeLinkDefinition(layouts.object.typeIndex),
+    },
     "js.object.link-constructor-heritage": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },
       body: ({ kernel, sourceBag: texts }, tx) => {
@@ -82,10 +86,6 @@ export function sourceFunctionRows(
     "js.object.is-constructor": {
       signature: { params: [EXTERNREF], results: [I32] },
       body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-    },
-    "js.object.owns-read-only": {
-      signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-      body: ({ kernel }, tx) => buildOwnsReadOnlyDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.inherits": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },

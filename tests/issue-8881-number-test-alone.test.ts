@@ -51,7 +51,7 @@ describe("#8881 — ToNumber of an untyped value", { timeout: 600_000 }, () => {
   it("answers as node for every pair of kinds, converting left before right", () =>
     agreesWithNode(everyPair(""), true, runnerOptions(), freshRealmOut));
 
-  it("answers as node where a Symbol keeps the conversion in place", () =>
+  it("answers as node where the program holds Symbols", () =>
     agreesWithNode(
       everyPair("", ["Symbol('s')", "({ [Symbol.toPrimitive]: function (hint) { trace += hint; return '4'; } })"]),
       true,
@@ -59,10 +59,11 @@ describe("#8881 — ToNumber of an untyped value", { timeout: 600_000 }, () => {
       freshRealmOut,
     ));
 
-  it("tests for a Number alone at the site", async () => {
+  // (#9380) The realm's console and iteration hold Symbols, so most programs do.
+  it.each(["", "Symbol('s');"])("tests for a Number alone at the site: %s", async (more) => {
     await yieldToRpc();
-    const source =
-      "function low(v) { return v & 255; }\nvar out = low({ valueOf: function () { return low(511) + low; } });";
+    const source = `function low(v) { return v & 255; }
+var out = low({ valueOf: function () { return low(511) + low; } });${more}`;
     const { success, wat } = await compile(source, { ...runnerOptions(), emitWat: true });
     expect(success).toBe(true);
     const targets = watCallTargets(wat!, watFunction(wat!, "low")).filter((name) => name !== "__box_number");

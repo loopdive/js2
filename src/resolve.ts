@@ -256,25 +256,14 @@ export class ModuleResolver {
       // Normalize the path
       resolved = this.host.realpath?.(path.resolve(resolved)) ?? path.resolve(resolved);
 
-      // An explicit relative JavaScript import names the runtime body, even when
-      // TypeScript redirects that specifier to a sibling declaration file for
-      // type checking.  Packages such as Moment ship `moment.js` beside
-      // `moment.d.ts`; following TS's declaration substitution here caused the
-      // graph walker to compile only the ambient signature and bind the import
-      // to null.  Keep TypeScript's normal extension substitution when the
-      // requested body does not exist (for the common `./source.js` ->
-      // `./source.ts` authoring pattern), but prefer the exact executable file
-      // whenever it is present on disk.
-      if (
-        !pkgName &&
-        (specifier.startsWith("./") || specifier.startsWith("../") || path.isAbsolute(specifier)) &&
-        /\.[cm]?js$/i.test(specifier) &&
-        /\.d\.[cm]?ts$/i.test(resolved)
-      ) {
-        const requestedBody = path.resolve(path.dirname(resolutionContainingFile), specifier);
-        if (this.tryStatFile(requestedBody)) {
-          resolved = this.host.realpath?.(requestedBody) ?? requestedBody;
-        }
+      // A relative import names the runtime body, even when TypeScript answers
+      // with the declaration file beside it: `./moment.js` or `./isNaN` in a
+      // package that ships `isNaN.js` and `isNaN.d.ts`. Without the body the
+      // graph walker would compile only the ambient signature. A declaration
+      // file with no body beside it stays.
+      if (!pkgName && (/^\.{1,2}(\/|$)/.test(specifier) || path.isAbsolute(specifier))) {
+        const body = resolved.replace(/\.d\.([cm]?)ts$/i, ".$1js");
+        if (body !== resolved && this.tryStatFile(body)) resolved = this.host.realpath?.(body) ?? body;
       }
 
       // TypeScript's standard resolver prefers `.d.ts` declarations over
@@ -574,13 +563,9 @@ export class ModuleResolver {
       if (this.tryStatFile(asMjs)) return asMjs;
     }
 
-    // No extension on the specifier: probe each candidate.
-    if (!/\.[a-zA-Z0-9]+$/.test(afterPkg)) {
-      for (const ext of exts) {
-        if (ext === "") continue;
-        const withExt = path.join(pkgRoot, afterPkg + ext);
-        if (this.tryStatFile(withExt)) return withExt;
-      }
+    // A dot does not make an extension: `get-proto/Object.getPrototypeOf`.
+    for (const ext of exts) {
+      if (ext !== "" && this.tryStatFile(direct + ext)) return direct + ext;
     }
     return null;
   }

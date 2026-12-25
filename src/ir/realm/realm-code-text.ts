@@ -58,13 +58,27 @@ export function withRealmCode(fileName: string, text: string, parse: ParseSloppy
   return `${text}\nfunction ${REALM_CODE}(${PARAMETERS.join(", ")}) {\n${[...arms].join("\n")}\nreturn ${STOP};\n}\n`;
 }
 
-/** `if` the call is of `kind` with `pieces`, `then`. */
-const arm = (kind: FunctionKind | "%eval%", pieces: readonly string[], then: string): string =>
-  `if (${[
+/** `if` the call is of `kind` with `pieces`, which `file` parses, `then`. */
+function arm(kind: FunctionKind | "%eval%", pieces: readonly string[], file: ts.SourceFile, then: string): string {
+  const test = [
     `kind === ${JSON.stringify(kind)}`,
     `${REALM_CODE_COUNT} === ${pieces.length}`,
     ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
-  ].join(" && ")}) ${then}`;
+  ].join(" && ");
+  return `if (${test}) { ${holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
+}
+
+/**
+ * Each evaluation of a text has template objects of its own (§13.2.8.4 GetTemplateObject), which this one place of it has
+ * not: its second evaluation stops. The function notes the first on itself, which the program cannot reach.
+ */
+const onlyOnce = (text: string): string => {
+  const ran = `${REALM_CODE}[${JSON.stringify(text)}]`;
+  return `if (${ran}) ${STOP}; ${ran} = true; `;
+};
+
+const holdsTaggedTemplate = (node: ts.Node): boolean =>
+  ts.isTaggedTemplateExpression(node) || ts.forEachChild(node, holdsTaggedTemplate) === true;
 
 /** §20.2.1.1.1 CreateDynamicFunction of `pieces`, where the function reaches no binding of the program's Script. */
 function functionArm(
@@ -85,7 +99,7 @@ function functionArm(
     return undefined;
   // The function's own name binds in its expression, as CreateDynamicFunction's does not.
   const reachesScript = freeNames(file).some((name) => name.text === "anonymous" || bound.has(name.text));
-  return reachesScript ? undefined : arm(kind, pieces, `return (${text});`);
+  return reachesScript ? undefined : arm(kind, pieces, file, `return (${text});`);
 }
 
 /**
@@ -132,7 +146,7 @@ function evalArm(
     // It stays absent where the global object is not extensible.
     return `${isAbsent} { globalThis.${name} = void 0; ${isAbsent} ${STOP}; }`;
   });
-  return arm("%eval%", pieces, `{ ${[...hoisted, ...written, ...(answers ? [] : ["return void 0;"])].join(" ")} }`);
+  return arm("%eval%", pieces, file, [...hoisted, ...written, ...(answers ? [] : ["return void 0;"])].join(" "));
 }
 
 type PlainVar = ts.VariableDeclaration & { readonly name: ts.Identifier };

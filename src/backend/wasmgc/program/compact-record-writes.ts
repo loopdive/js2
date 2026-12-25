@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { i32Const as n, localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -92,7 +93,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
             : undefined;
       if (literal === undefined || !literalPropertyKey(mod.globals[literal], d.hashedString)) return;
       const position = initialPosition(literal);
-      if (position === undefined || position >= lastInline) return;
+      if (position === undefined || position >= lastInline || forcesMiss()) return;
       let helper = helpers.get(position);
       if (helper === undefined) {
         helper = mod.functions.length + extra.length;

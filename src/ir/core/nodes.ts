@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -209,16 +210,22 @@ export type IrConst =
 // An IrInstr defines zero or one SSA values (`result`). Multi-result support
 // (for destructuring / tuple returns) is deferred to Phase 2.
 //
-// `site` carries source-location info for diagnostics and source maps. It's
-// kept minimal — line/column — and is optional so Phase 1 builders can omit
-// it without the verifier complaining.
+// `site` carries source-location info for diagnostics and source maps: the
+// file, the line from 1 and the column from 0. It is optional so Phase 1
+// builders can omit it without the verifier complaining.
 
 export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly origin?: never }
-  | { readonly line: number; readonly column: number; readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }> }
+  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
+  | {
+      readonly line: number;
+      readonly column: number;
+      readonly file?: never;
+      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
+    }
   | {
       readonly line?: never;
       readonly column?: never;
+      readonly file?: never;
       readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
     };
 
@@ -326,6 +333,9 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
+  // The i64 beside an index variable (#9313).
+  | "i64.add"
+  | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
   // ECMA-262 ToInt32's wrap semantics exactly (unlike `i32.trunc_sat_f64_s`,
   // which SATURATES to INT32_MIN/MAX instead — the distinction that made a
@@ -384,7 +394,9 @@ export type IrBinop =
   | "js.bitxor"
   | "js.shl"
   | "js.shr_s"
-  | "js.shr_u";
+  | "js.shr_u"
+  // (#9151) Whether two references to structs are the same one, or both null.
+  | "ref.eq";
 
 /**
  * Typed unary primitive. `f64.neg` negates a number. `i32.eqz` implements
@@ -413,6 +425,9 @@ export type IrUnop =
   // production subset), exactly like `f64.abs` et al.
   | "f64.convert_i32_s"
   | "f64.convert_i64_s"
+  | "i32.wrap_i64"
+  | "i64.extend_i32_s"
+  | "i64.extend_i32_u"
   // (#1371) Math.* unary ops that map 1:1 to a Wasm f64 instruction.
   // The IR's `case "unary"` lowerer already passes the `op` tag through
   // verbatim (lower.ts line 770), so we only need to extend the type
@@ -484,6 +499,7 @@ export interface IrInstrIf extends IrInstrBase {
   readonly thenValue: IrValueId;
   readonly else: readonly IrInstr[];
   readonly elseValue: IrValueId;
+  readonly rare?: RareArm;
 }
 
 /**
@@ -1650,6 +1666,7 @@ export interface IrInstrIfStmt extends IrInstrBase {
   readonly cond: IrValueId;
   readonly then: readonly IrInstr[];
   readonly else: readonly IrInstr[];
+  readonly rare?: RareArm;
 }
 
 /**
@@ -1899,6 +1916,8 @@ export interface IrSlotDef {
   readonly index: number;
   readonly name: string;
   readonly type: ValType;
+  /** (#9045) The type a reference slot names, whose index the lowering resolves. */
+  readonly typeRef?: IrTypeRef;
   /**
    * (#7291) A `let s = ""` owned-append builder: its writes are only the
    * empty initializer and `s + rhs` owned appends (the verifier holds the
@@ -2245,6 +2264,32 @@ export function collectTerminatorUses(block: IrBlock): readonly IrValueId[] {
       return [t.condition, ...t.ifTrue.args, ...t.ifFalse.args];
     case "unreachable":
       return [];
+  }
+}
+
+/** Rebuild `t` with each value it uses replaced by `mapUse(value)`; `t` itself when none changed. */
+export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => IrValueId): IrTerminator {
+  const inBranch = (branch: IrBranch): IrBranch => {
+    const args = mapArray(branch.args, mapUse);
+    return args === branch.args ? branch : { ...branch, args };
+  };
+  switch (t.kind) {
+    case "return": {
+      const values = mapArray(t.values, mapUse);
+      return values === t.values ? t : { ...t, values };
+    }
+    case "br": {
+      const branch = inBranch(t.branch);
+      return branch === t.branch ? t : { ...t, branch };
+    }
+    case "br_if": {
+      const condition = mapUse(t.condition);
+      const [ifTrue, ifFalse] = [inBranch(t.ifTrue), inBranch(t.ifFalse)];
+      if (condition === t.condition && ifTrue === t.ifTrue && ifFalse === t.ifFalse) return t;
+      return { ...t, condition, ifTrue, ifFalse };
+    }
+    case "unreachable":
+      return t;
   }
 }
 

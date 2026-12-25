@@ -16,7 +16,6 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
-  refusal,
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
@@ -209,13 +208,6 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
     "var N = Number; N.isNaN = function () { return 1; }; var out; try { out = String(Number.isNaN(1)); } catch (e) { out = e; }",
     "var out = delete Number.isNaN; out += typeof Number.isNaN;",
   ])("observes a changed Number static in %s", agrees, SLOW);
-  it.each([
-    // (#7354 L0a) Loose equality with a wrapper is IsLooselyEqual over the carrier now (dynamic-comparisons.ts).
-    ["a static of a constructor read", "var p = Number.parseFloat;", "Number.parseFloat is not reachable"],
-  ])("refuses %s", async (_label, source, expected) => {
-    expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
-  });
-
   // A descriptor write still needs its exotic operation.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\n`;
   it.each([["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});']])(

@@ -72,6 +72,23 @@ var out = log.join() + "|" + r.join(" ");`),
 );
 
 it(
+  "a computed key of a target is converted where its value is stored, behind the read, the step and the default",
+  async () =>
+    agrees(`var log = [];
+var tgt = { set q(v) { log.push("set " + v); } };
+var key = { toString: function () { log.push("key"); return "q"; } };
+var src = { get p() { log.push("get"); return undefined; } };
+function other() { log.push("default"); return 1; }
+({ p: tgt[key] = other() } = src);
+var it = { next: function () { log.push("step"); return { get done() { log.push("done"); return true; } }; } };
+var list = {}; list[Symbol.iterator] = function () { return it; };
+[tgt[key]] = list;
+tgt[key] = (log.push("right"), 2);
+var out = log.join();`),
+  SLOW,
+);
+
+it(
   "a program iterator assigned from is closed at the pattern's end and where a store or a default throws, not where its step throws",
   async () =>
     agrees(`var log = [];

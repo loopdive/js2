@@ -4,11 +4,11 @@
  * constructor's execution context is gone by then, so they are the errors of the realm that runs the `new`. (#9218) A
  * program that makes realms cannot throw them in the class's trampoline, which runs in the class's realm: there the
  * construction answers its frame's record (`classes/derived-constructors.ts`), which no program value reaches, marked
- * with the error that is due, and the code around the call ({@link completedConstruction}) throws it. The mark is a
- * read-only property that holds the record itself, under a name no program has a reason to spell.
+ * with the error that is due, and the code around the call ({@link completedConstruction}) throws it. The mark is an
+ * own property under a name no program has a reason to spell.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { NON_ENUMERABLE_DATA_DESCRIPTOR, DESCRIPTOR_WORD } from "../../shared/contracts/descriptor-word.js";
+import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall, referenceErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -17,7 +17,7 @@ import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 type Failure = "invalid-result" | "unbound-this";
 
-/** Each failure's error, and the read-only property of the record that names it. */
+/** Each failure's error, and the property of the record that names it. */
 const FAILURES = {
   "invalid-result": {
     slot: "construction.invalid-result",
@@ -32,8 +32,6 @@ const FAILURES = {
   },
 } as const;
 
-const READ_ONLY = NON_ENUMERABLE_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.writable;
-
 const thrown =
   (b: ObjectStaticBuilders, instr: IrInstr, failure: Failure): Arm =>
   (r) =>
@@ -47,7 +45,7 @@ export function failedConstruction(b: ObjectStaticBuilders, instr: IrInstr, fail
     const word = b.fresh();
     return [
       ...instrs,
-      numberConst(READ_ONLY, word),
+      numberConst(NON_ENUMERABLE_DATA_DESCRIPTOR, word),
       realmCall("js.object.define-data", [record, key, record, word]),
       carried(record, r),
     ];
@@ -66,7 +64,7 @@ export function completedConstruction(b: ObjectStaticBuilders, instr: IrInstr, c
         const failed = b.fresh();
         return [
           ...instrs,
-          realmCall("js.object.owns-read-only", [made, key], failed),
+          ...b.selectorCall("js.object.has-own", [made, key], 0, failed),
           b.branch(failed, thrown(b, instr, failure), otherwise, r, CARRIER),
         ];
       };

@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { JAVASCRIPT_LANE, laneRows, WASM_LANES } from "../scripts/lib/acorn-benchmark.mjs";
 import { buildHistory } from "../benchmarks/report.js";
 import {
   landingAuxiliaryRuntimeSource,
@@ -18,6 +19,7 @@ import {
   BENCHMARK_PROVENANCE,
   compareSnapshots,
   packageSnapshot,
+  publishedAt,
   runCli,
   validateInternalHistory,
   validateInternalSuite,
@@ -93,6 +95,15 @@ function fixtureRoot(): string {
   ]);
   write(resolve(results, "latest.md"), "# synthetic benchmark\n");
   writeJson(resolve(results, "history.json"), []);
+  writeJson(resolve(results, "octane.json"), {
+    generatedAt: "2026-07-29T12:00:00.000Z",
+    js2Commit: SOURCE_SHA,
+    compilerPath: "prepared-ir",
+    programs: [
+      { bench: "richards", name: "Richards", wasmUs: 100, jsUs: 50, coldWasmUs: 900, coldJsUs: 300 },
+      { bench: "zlib", name: "zlib", error: "RuntimeError: unreachable" },
+    ],
+  });
   writeJson(resolve(results, "playground-benchmark-sidebar.json"), [
     { path: "examples/bench.ts", mode: "warm", compilerPath: "prepared-ir", wasmUs: 100, jsUs: 200 },
   ]);
@@ -153,6 +164,13 @@ function fixtureRoot(): string {
     { name: "Interpreter", path: "bench", value: 3_000, label: "3.0 kB", jsUs: 500 },
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
+
+  const times = { start: 1, first: 50, warm: 10 };
+  writeJson(resolve(results, "acorn-benchmark.json"), {
+    benchmarks: [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)].flatMap((name) =>
+      laneRows(name, { times }, times),
+    ),
+  });
 
   write(resolve(results, "loadtime/bench.mjs"), new Uint8Array(1_000).fill(1));
   write(resolve(results, "loadtime/bench.wasm"), new Uint8Array(1_000).fill(2));
@@ -278,6 +296,42 @@ describe("benchmark artifact lifecycle", () => {
     );
 
     expect(source).toContain("/** @param {number} n @returns {number} */\nfunction fib(n)");
+  });
+
+  it("rejects an Octane program with neither figures nor an error", () => {
+    const root = fixtureRoot();
+    mutateJson(resolve(root, "benchmarks/results/octane.json"), (document) => {
+      document.programs[0].coldWasmUs = undefined;
+    });
+    expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
+  });
+
+  it("rejects an Octane history that is out of order or has no figures", () => {
+    const run = (day: number, wasmUs = 100) => ({
+      generatedAt: `2026-07-${day}T12:00:00.000Z`,
+      js2Commit: SOURCE_SHA,
+      programs: [{ name: "Richards", wasmUs, jsUs: 50 }],
+    });
+    const packageWith = (history: object[]) => () => {
+      const root = fixtureRoot();
+      mutateJson(resolve(root, "benchmarks/results/octane.json"), (document) => Object.assign(document, { history }));
+      return packageFixture(root);
+    };
+    expect(packageWith([run(27), run(28)])).not.toThrow();
+    expect(packageWith([run(28), run(27)])).toThrow(/history\[1\] is out of timestamp order/);
+    expect(packageWith([run(30)])).toThrow(/history\[0\] is out of timestamp order/);
+    expect(packageWith([run(28, 0)])).toThrow(/history\[0\]\.programs\[0\]\.wasmUs/);
+  });
+
+  it("gives a published set no age while a file is missing, so that a new series is published at once", () => {
+    const root = fixtureRoot();
+    write(
+      resolve(root, "benchmarks/results/benchmark-manifest.json"),
+      JSON.stringify({ generatedAt: "2026-12-25T12:22:02.000Z" }),
+    );
+    expect(publishedAt(root)).toBe("2026-12-25T12:22:02.000Z");
+    rmSync(resolve(root, "benchmarks/results/octane.json"));
+    expect(publishedAt(root)).toBe("");
   });
 
   it("rejects missing, stale, and unsafe compiled loadtime asset sets", () => {
@@ -519,6 +573,7 @@ describe("benchmark artifact lifecycle", () => {
       "loadtime-benchmarks.json",
       "wasm-host-wasmtime-hot-runtime.json",
       "wasm-host-wasmtime-module-size-per-test.json",
+      "acorn-benchmark.json",
       "loadtime",
     ]) {
       expect(cleanup).toContain(artifact);
