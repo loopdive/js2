@@ -1,7 +1,8 @@
 ---
 id: 2776
 title: "WASI Preview 3 / Component Model support — compile nm_wasi_p3 to a working P3 component with async stream<u8>"
-status: backlog
+status: done
+completed: 2026-12-25
 created: 2026-06-27
 priority: medium
 feasibility: hard
@@ -60,3 +61,9 @@ Native Messaging echo host.
       (currently skipped).
 - [ ] No embedded interpreter in the emitted component (compile-direct, contrast
       with componentize-qjs).
+
+## Closed by #9442 (2026-12-25)
+
+Every host in `examples/native-messaging` runs as a component of WASI 0.3, without an interpreter inside, and answers a
+message byte for byte. `nm_js2wasm_wasi_p3.ts` was never compiled and is removed: it only described such a program.
+What stays open is a way to name streams and futures of the Component Model in TypeScript; nothing asks for it yet.
