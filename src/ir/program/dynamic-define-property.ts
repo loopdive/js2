@@ -7,7 +7,7 @@ import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
-import { allowsChange } from "./descriptor-compatibility.js";
+import { allowsChange, takesOwnValue } from "./descriptor-compatibility.js";
 import { constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -183,7 +183,8 @@ const definePossible =
         const allows = b.fresh();
         return [...allowed(allows), b.branch(allows, define, otherwise, s, BOOLEAN)];
       };
-    const change = where(allowsChange(b, instr, descriptor, fields), (s) => [booleanConst(false, s)]);
+    const isWritable = b.program.objects.moduleNamespaces && takesOwnValue(b, instr, object, key, descriptor);
+    const change = where(allowsChange(b, instr, descriptor, fields, isWritable), (s) => [booleanConst(false, s)]);
     const readOnlyLength: Arm = (s) =>
       b.abortAs(instr, "Reflect.defineProperty of a new property of an array whose length is read-only", s, BOOLEAN);
     const add: Arm = (s) => [b.branch(array, where(arrayGrows(b, instr, object), readOnlyLength), define, s, BOOLEAN)];

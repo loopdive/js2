@@ -324,11 +324,14 @@ function builtinGlobalFacts(
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
-      // (#9090) A module's names are bound in that module alone, but for the text of a direct eval in it.
-      const bindsAlone = (file: ts.SourceFile): boolean =>
-        lexicalEvalSources?.has(file) === true ||
-        (isModuleSourceFile(file) && sourceDirectEvalCallees(file).length === 0);
-      for (const [file, names] of declarations) if (!bindsAlone(file)) for (const name of names) visible.add(name);
+      // (#9090) A module's names are bound in that module alone, (#9243) but for the texts of its direct evals: they
+      // are sources of the graph that are no modules.
+      const visibleInTexts = new Set<string>();
+      for (const [file, names] of declarations) {
+        const isModule = isModuleSourceFile(file);
+        if (lexicalEvalSources?.has(file) || (isModule && sourceDirectEvalCallees(file).length === 0)) continue;
+        for (const name of names) (isModule ? visibleInTexts : visible).add(name);
+      }
       return (identifier) => {
         const name = identifier.text;
         const file = identifier.getSourceFile();
@@ -340,6 +343,7 @@ function builtinGlobalFacts(
           // (#8762) A live name's write goes to the property the read asks for.
           (live.has(name) ||
             (!visible.has(name) &&
+              (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
               (inherited || !realmGlobalMayHold(name)) &&
               // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
