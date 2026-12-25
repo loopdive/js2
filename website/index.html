@@ -1763,10 +1763,6 @@
         <div class="conformance-diagrams">
           <div class="diagram-panel">
             <div id="conformance-donut-slot"></div>
-            <!-- #106 — Slider lets readers expand the pass-rate to include
-                 ~5k TC39 proposal tests on top of the ~43k current-standard
-                 baseline. Off by default so the headline number reflects
-                 shipped ECMAScript only. -->
             <div class="feat-filter conformance-scope-toggle">
               <label class="feat-toggle">
                 <input type="checkbox" id="strict-only-toggle" />
@@ -4876,7 +4872,7 @@ export function run() {
 
         const overall = normalizeSummary(report.summary);
         const strict = normalizeSummary(report.strict_summary);
-        const withProposals = normalizeSummary(report.full_summary);
+        const allTests = normalizeSummary(report.full_summary);
         // The run measures strict mode for the whole corpus only; an edition's
         // strict figure is scaled by the ratio of the two.
         const strictShare = (summary) => {
@@ -4889,11 +4885,11 @@ export function run() {
           return { ...scaled, total: scaled.pass + scaled.fail + scaled.ce + scaled.skip };
         };
 
-        const summaryAt = ({ scope, scopeMap }) => {
+        const summaryAt = ({ scope, scopeMap, captionMain }) => {
           if (scope === "overall") return [strictToggle.checked ? strict : overall, "ECMAScript"];
           const [summary, caption] =
             scope === "overall+proposal"
-              ? [withProposals, "ECMAScript + proposals"]
+              ? [allTests, captionMain]
               : [normalizeSummary(scopeMap.get(scope).summary), scopeMap.get(scope).captionMain];
           return [strictToggle.checked ? strictShare(summary) : summary, caption];
         };
@@ -4921,7 +4917,7 @@ export function run() {
           const known = incomingEdition === "overall+proposal" || detail.scopeMap?.has(incomingEdition);
           if (known && incomingEdition !== detail.scope) editionTimeline.value = incomingEdition;
         });
-        editionTimeline.toggleAttribute("show-proposals", withProposals.total !== overall.total);
+        editionTimeline.toggleAttribute("show-all-stop", allTests.total !== overall.total);
         if (report.timestamp) editionTimeline.setAttribute("reference-timestamp", report.timestamp);
         loadTimeline();
       })();

@@ -629,7 +629,6 @@
       const CATEGORY_EDITIONS_JSON = "results/test262-category-editions.json";
       const REPORT_JSON = "results/test262-standalone-report.json";
       const EDITIONS_JSON = "results/test262-standalone-editions.json";
-      const PROPOSAL_LABEL = "Proposals";
       const BASE_PATH = window.location.pathname.replace(/\/benchmarks\/.*$/, "");
 
       // Snapshot ?edition= BEFORE the first render writes the CURRENT edition
@@ -698,6 +697,8 @@
           return name;
         }
         if (cat.startsWith("annexB/")) return "Annex B";
+        if (cat.startsWith("staging")) return "Staging";
+        if (cat.startsWith("intl402")) return "Intl (ECMA-402)";
         return cat;
       }
 
@@ -716,17 +717,19 @@
         legendHost,
         activeEdition = null,
         dimAfterRank = null,
-        proposalEditionLabels = new Set(),
+        draftEditions = new Set(),
         onSelect = null,
       ) {
         legendHost.textContent = "";
         if (!rows || rows.length === 0) return;
         rows.forEach((row) => {
           const rowRank = Number.isFinite(row.rank) ? row.rank : Number.MAX_SAFE_INTEGER;
-          const isActive = row.edition === activeEdition;
+          const isOutside = row.rank === Number.MAX_SAFE_INTEGER;
+          // The last stop selects the draft edition and every group outside the editions.
+          const isActive = row.edition === activeEdition || (isOutside && draftEditions.has(activeEdition));
           const isDimmed = dimAfterRank !== null && rowRank > dimAfterRank;
-          const label = proposalEditionLabels.has(row.edition)
-            ? PROPOSAL_LABEL
+          const label = draftEditions.has(row.edition)
+            ? `${row.edition} draft`
             : row.edition === "ES3 / Core"
               ? "ES3"
               : row.edition || row.rawEdition;
@@ -754,8 +757,8 @@
               className: "edition-legend-item" + (isActive ? " active" : "") + (isDimmed ? " dimmed" : ""),
               "aria-pressed": isActive ? "true" : "false",
               title:
-                label === PROPOSAL_LABEL
-                  ? "Include proposals"
+                isOutside || draftEditions.has(row.edition)
+                  ? "Show the score of all tests, in an edition or not"
                   : `Show the score of all editions up to ${label}, added up`,
             },
             donut,
@@ -1005,13 +1008,12 @@
         // Slider stops carry `value` (the raw edition label, e.g. "ES2018", or
         // the collapsed legacy row's own raw label), so match on `rawEdition`
         // rather than the display label — "ES3 / Core" is normalized and would
-        // never match a stop by name. Rows past the latest published edition
-        // are the proposal tail, whose only stop is the shared
-        // "overall+proposal".
+        // never match a stop by name. The draft edition and the groups outside
+        // the editions share the last stop.
         function editionScopeForRow(row) {
           if (!row) return null;
-          if (editionDetail?.proposalEditionLabels?.has(row.edition)) {
-            return editionDetail.proposalStop ? "overall+proposal" : null;
+          if (editionDetail?.outsideRows.includes(row) || editionDetail?.draftEditions.has(row.edition)) {
+            return editionDetail.allStop ? "overall+proposal" : null;
           }
           const stops = editionDetail?.editionSliderStops || [];
           const stop = stops.find((candidate) => candidate.rawEdition === row.rawEdition);
@@ -1026,11 +1028,11 @@
           }
           editionLegendHost.style.display = "grid";
           renderEditionLegend(
-            editionDetail.rows,
+            [...editionDetail.rows, ...editionDetail.outsideRows],
             editionLegendHost,
             editionDetail.activeEdition,
             editionDetail.limitRank,
-            editionDetail.proposalEditionLabels,
+            editionDetail.draftEditions,
             (row) => {
               const scope = editionScopeForRow(row);
               // Setting `value` drives the timeline exactly as a drag does: it
@@ -1083,10 +1085,7 @@
             return;
           }
           if (scoreState.editionScope === "overall+proposal") {
-            // "ECMAScript + proposals", matching the landing page — the scope is
-            // the standard PLUS proposals, not proposals alone (which is what
-            // the bare slider label PROPOSAL_LABEL suggests).
-            setDonutSummary(fullSummary, "ECMAScript + proposals");
+            setDonutSummary(fullSummary, editionDetail.captionMain);
             return;
           }
           const scope =
@@ -1150,16 +1149,16 @@
         const officialSummary = makeScopeSummary(standardSummary, scoreState.includeLegacy ? legacySummary : null);
         const ceValue = (summary) =>
           Number(summary?.ce ?? 0) + Number(summary?.compile_error ?? 0) + Number(summary?.compile_timeout ?? 0);
-        const proposalDiffers =
+        const allDiffers =
           Number(fullSummary?.pass ?? 0) !== Number(officialSummary?.pass ?? 0) ||
           Number(fullSummary?.fail ?? 0) !== Number(officialSummary?.fail ?? 0) ||
           Number(fullSummary?.skip ?? 0) !== Number(officialSummary?.skip ?? 0) ||
           ceValue(fullSummary) !== ceValue(officialSummary) ||
           Number(fullSummary?.total ?? 0) !== Number(officialSummary?.total ?? 0);
-        if (proposalDiffers) {
-          editionTimeline.setAttribute("show-proposals", "");
+        if (allDiffers) {
+          editionTimeline.setAttribute("show-all-stop", "");
         } else {
-          editionTimeline.removeAttribute("show-proposals");
+          editionTimeline.removeAttribute("show-all-stop");
         }
         // (?edition=) Apply the incoming URL scope once the timeline has
         // published its own scope map, and VALIDATE against it — an unknown
@@ -1189,20 +1188,29 @@
         // (#1398/#2871) Compute the set of category names that have at least
         // one test in the editions ≤ the slider's selected edition. Returns
         // `null` when no edition filter should apply — either the slider is at
-        // "overall", or the per-category×edition data isn't available (then
+        // its last stop, or the per-category×edition data isn't available (then
         // everything is shown rather than a blank table).
         // Shared by the category table (applyFilters) and the root-cause
         // section so both respect the slider (#2871 #4).
         // (#2871 follow-up) The edition NAMES at or below the slider's selected rank —
-        // e.g. selecting ES2015 yields {ES5, ES2015}. `null` means "no edition
-        // filter" (slider at overall / overall+proposal, or no edition data).
+        // e.g. selecting ES2015 yields {ES5, ES2015}. At "overall" it is every group
+        // the headline counts, so not the ones outside the editions. `null` means "no
+        // edition filter" (the last stop, or no edition data).
         // This is the precise filter: it applies to a single test's edition
         // classification, unlike computeAllowedCategories below which can only
         // ask whether a whole category has ANY test in range.
         function computeAllowedEditions() {
-          const editionFilterActive =
-            scoreState.editionScope !== "overall" && scoreState.editionScope !== "overall+proposal";
-          if (!editionFilterActive) return null;
+          if (!editionDetail || scoreState.editionScope === "overall+proposal") return null;
+          if (scoreState.editionScope === "overall") {
+            const counted = new Set(
+              [
+                ...Object.values(categoryEditions || {}),
+                ...(data.root_cause_map?.buckets ?? []).map((bucket) => bucket.by_edition ?? {}),
+              ].flatMap(Object.keys),
+            );
+            for (const { edition } of editionDetail.outsideRows) counted.delete(edition);
+            return counted;
+          }
           const limitRank = editionDetail?.limitRank;
           if (typeof limitRank !== "number") return null;
           const rows = editionDetail?.rows || [];
@@ -1486,7 +1494,7 @@
               " failures" +
               (allowedEditions
                 ? editionBreakdown
-                  ? " · filtered to the selected edition range"
+                  ? " · tests counted in the score above"
                   : " · edition filter unavailable for this report (showing all editions)"
                 : ""),
           ),
