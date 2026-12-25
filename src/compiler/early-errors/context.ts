@@ -58,8 +58,7 @@ export function createEarlyErrorContext(
     return { line: line + 1, column: character + 1 };
   };
   const addError = (node: ts.Node, message: string): void => {
-    const p = pos(node);
-    errors.push({ message, line: p.line, column: p.column, severity: "error" });
+    errors.push({ message, ...pos(node), severity: "error", file: sourceFile.fileName });
   };
   return {
     sourceFile,

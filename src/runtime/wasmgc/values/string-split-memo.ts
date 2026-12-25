@@ -29,14 +29,10 @@ import {
   recordGet,
   recordSet,
 } from "./emit-idioms.js";
-import { wrapNativeWtf16String } from "./string-literal-bodies.js";
+import { withPlaceForHash } from "./string-literal-bodies.js";
 import {
-  flatStringField,
   HASHED_STRING_CACHE_ENTRY_FIELD,
   HASHED_STRING_CACHE_OWNER_FIELD,
-  NATIVE_STR_FIELD_DATA,
-  NATIVE_STR_FIELD_LEN,
-  NATIVE_STR_FIELD_OFF,
   type NativeStringLayout,
 } from "./string-layouts.js";
 
@@ -146,7 +142,6 @@ function hashedPieces(
   { kept, index, piece }: Readonly<Record<"kept" | "index" | "piece", number>>,
 ): NeutralInstr[] {
   const flat = strings.nativeStrTypeIdx;
-  const pieceField = (field: number): NeutralInstr[] => flatStringField(piece, flat, field);
   return [
     get(count),
     { op: "sequence.new_default", type: sequence },
@@ -165,8 +160,7 @@ function hashedPieces(
         set(piece),
         get(kept),
         get(index),
-        ...[NATIVE_STR_FIELD_LEN, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_DATA].flatMap(pieceField),
-        ...wrapNativeWtf16String(strings, 0),
+        ...withPlaceForHash(strings, [get(piece)]),
         { op: "value.from_object" },
         { op: "sequence.set", type: sequence },
       ],

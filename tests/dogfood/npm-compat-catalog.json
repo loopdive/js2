@@ -191,8 +191,7 @@
     "shasum": "93579885e51a20a772c68482a34706fe1636e8f0",
     "integrity": "sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==",
     "entryModule": "package/index.js",
-    "shape": "esm-project",
-    "longPole": true
+    "shape": "esm-project"
   },
   {
     "name": "tailwindcss",

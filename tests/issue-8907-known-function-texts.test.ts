@@ -53,6 +53,11 @@ var out = Function("return '1'")();
 if (out === "2") make("class A extends Function {}; return new A()");`,
     ],
     [
+      "a direct eval reads a nested class",
+      `function f() { class C { m() { return "C"; } } return eval("new C()").m(); }
+var out = f() + Function("return 1")();`,
+    ],
+    [
       "classes that are no top-level declaration stand beside dynamic texts",
       `function make(b) { return Function("return " + b)(); }
 var K = class { m() { return "K"; } };
@@ -67,14 +72,6 @@ var out = make("typeof C") + nested() + new K().m();`,
 var K = class {};
 if (make("typeof K") !== "function" || make("K") !== K) throw 1;`;
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
-  }, 180000);
-
-  it("aborts where a direct eval names a nested class", async () => {
-    await abortsAtRunTime(
-      `function f() { class C {} return eval("new C()"); }
-f();`,
-      runnerOptions(),
-    );
   }, 180000);
 
   it("aborts on a text that no call shows", async () => {

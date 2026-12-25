@@ -6,6 +6,7 @@ import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
+import type { SizedArray } from "../../shared/filled-arrays.js";
 import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
 
 type ConcreteElementKind =
@@ -95,9 +96,15 @@ export interface ProvenVectorUses {
   readonly methodOf: (node: ts.Node) => VectorMethodCall | undefined;
   /** The body of the function literal is code of the function around it. */
   readonly isInPlace: (fn: ts.Node) => boolean;
+  /** (#9377) `node` allocates an array of its own that no literal spells. */
+  readonly isAllocation: (node: ts.Node) => node is SizedArray;
 }
 
-const NO_PROVEN_USES: ProvenVectorUses = { methodOf: () => undefined, isInPlace: () => false };
+const NO_PROVEN_USES: ProvenVectorUses = {
+  methodOf: () => undefined,
+  isInPlace: () => false,
+  isAllocation: (node): node is SizedArray => false,
+};
 
 /**
  * Function-local, path-insensitive evidence for empty array literals.
@@ -186,20 +193,22 @@ function inferElementTypes(
   isCandidate: (literal: ts.ArrayLiteralExpression) => boolean,
   oracle?: ElementOracle,
   isExactInt32?: ExactInt32Proof,
-  { methodOf, isInPlace }: ProvenVectorUses = NO_PROVEN_USES,
+  uses: ProvenVectorUses = NO_PROVEN_USES,
 ): EmptyArrayElementInference {
   // (#3734) Absent proof ⇒ nothing narrows. Bound once so the two use sites
   // below need no non-null assertion.
   const proveInt32: ExactInt32Proof = isExactInt32 ?? (() => false);
-  const aliases = new AliasGraph(methodOf);
+  const { methodOf, isInPlace, isAllocation } = uses;
+  const aliases = new AliasGraph(uses);
   const candidates: ts.ArrayLiteralExpression[] = [];
   const allArrays: ts.ArrayLiteralExpression[] = [];
-  const arrayCalls: ts.CallExpression[] = [];
+  const arrayCalls: (ts.CallExpression | SizedArray)[] = [];
   const localNames = new Set<string>();
 
   const isNested = (node: ts.Node): boolean => node !== fn && runsApart(node) && !isInPlace(node);
-  /** (#8537) The call answers an array: a new one, or its receiver. */
-  const answersArray = (node: ts.Node): node is ts.CallExpression => {
+  /** (#8537) The node allocates an array, or calls a method that answers a new one or its receiver. */
+  const answersArray = (node: ts.Node): node is ts.CallExpression | SizedArray => {
+    if (isAllocation(node)) return true;
     const result = methodOf(node)?.method.result;
     return result === "vector" || result === "receiver";
   };
@@ -344,10 +353,11 @@ function inferElementTypes(
     }
 
     const called = inNested ? undefined : vectorMethodCall(node);
-    if (called?.method.effect === "appends") {
+    if (called?.method.arguments.includes("stored")) {
       const group = groupForExpression(called.receiver);
       if (group) {
-        for (const argument of called.call.arguments) {
+        for (const [index, argument] of called.call.arguments.entries()) {
+          if (called.method.arguments[index] !== "stored") continue;
           if (ts.isSpreadElement(argument)) {
             group.invalidJoin = true;
             group.int32Stores = false;
@@ -415,7 +425,7 @@ class AliasGraph {
   private readonly knownNames = new Set<string>();
   private nextArray = 0;
 
-  constructor(readonly methodOf: ProvenVectorUses["methodOf"]) {}
+  constructor(readonly uses: Pick<ProvenVectorUses, "methodOf" | "isAllocation">) {}
 
   keyForName(name: string): string {
     this.knownNames.add(name);
@@ -423,7 +433,7 @@ class AliasGraph {
   }
 
   /** The array a literal or a call makes. */
-  keyForArray(array: ts.ArrayLiteralExpression | ts.CallExpression): string {
+  keyForArray(array: ts.ArrayLiteralExpression | ts.CallExpression | SizedArray): string {
     let key = this.arrayKeys.get(array);
     if (!key) {
       key = this.ensure(`array:${this.nextArray++}`);
@@ -464,11 +474,12 @@ function connectAliasAssignment(target: string, source: ts.Expression, aliases: 
 function expressionAliasKeys(expression: ts.Expression, aliases: AliasGraph): string[] {
   const unwrapped = skipOuterExpressions(expression);
   if (ts.isIdentifier(unwrapped)) return [aliases.keyForName(unwrapped.text)];
-  if (ts.isArrayLiteralExpression(unwrapped)) return [aliases.keyForArray(unwrapped)];
+  if (ts.isArrayLiteralExpression(unwrapped) || aliases.uses.isAllocation(unwrapped))
+    return [aliases.keyForArray(unwrapped)];
   if (ts.isConditionalExpression(unwrapped)) {
     return [...expressionAliasKeys(unwrapped.whenTrue, aliases), ...expressionAliasKeys(unwrapped.whenFalse, aliases)];
   }
-  const called = aliases.methodOf(unwrapped);
+  const called = aliases.uses.methodOf(unwrapped);
   if (called?.method.result === "receiver") return expressionAliasKeys(called.receiver, aliases);
   return called?.method.result === "vector" ? [aliases.keyForArray(called.call)] : [];
 }

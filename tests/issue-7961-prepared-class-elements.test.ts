@@ -14,6 +14,10 @@ const SLOW = 240_000;
 
 it.each([
   [
+    "an arguments object beside a direct eval",
+    "class C { m(a = 1) { return eval('a') + arguments.length; } }\nvar out = new C().m() + '|' + new C().m(3);",
+  ],
+  [
     "direct defaults in methods throw only for undefined arguments",
     `var count=0, b=42;
  class C { m(a=b,b){count++;return a;} static s(a=a){count++;return a;} }
@@ -181,11 +185,6 @@ it.each([
     "a body function named as a defaulted parameter",
     "class C { m(a = 1) { function a() {} return typeof a; } }\nnew C().m();",
     "has a function declaration named as a parameter of a list that is not simple",
-  ],
-  [
-    "an arguments object beside a direct eval",
-    "class C { m(a = 1) { eval('a'); return arguments; } }\nnew C().m();",
-    "has an `arguments` use",
   ],
 ])(
   "refuses %s at select",
