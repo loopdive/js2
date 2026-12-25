@@ -60,6 +60,23 @@ export function octane_teardown() {
 }
 `;
 
+/**
+ * Compiler options of every js2 lane. Octane sources are classic Scripts (sloppy mode): `inferModuleStrictArguments:
+ * false` keeps the compiler from treating the driver as a strict module (#6937).
+ */
+export const COMMON_OPTIONS = {
+  allowJs: true,
+  skipSemanticDiagnostics: true,
+  validate: false,
+  inferModuleStrictArguments: false,
+};
+
+/** IR-only: the Prepared whole-program path (the test262 `TEST262_COMPILER_PATH=ir` front door). */
+export const PREPARED_OPTIONS = {
+  target: "standalone",
+  wholeProgram: { kind: "prepared-program-required", version: 1 },
+};
+
 /** The exports with a number signature: the native lanes read no JSDoc type, and only a typed export is host-callable. */
 const typedExports = (epilogue) =>
   epilogue

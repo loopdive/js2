@@ -2,7 +2,7 @@
 //
 // #7489 slice A — a function's `caller` on the Prepared path. The realm's Function.prototype holds the `caller` /
 // `arguments` accessors with %ThrowTypeError% as getter and setter (§10.2.4), and a sloppy plain function owns V8's
-// read-only `caller`, which is `undefined` here (#9371). Where V8 answers a sloppy caller this answers `undefined`: the
+// read-only `caller`, which is `undefined` here (#9217). Where V8 answers a sloppy caller this answers `undefined`: the
 // value is implementation-defined and §17.1 forbids only a strict function.
 import { FUNCTION_CONSTRUCTOR_KIND as KIND } from "../src/shared/contracts/function-constructor-kind.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -42,8 +42,8 @@ var out = ${caught("s()")};`,
 });
 
 // A sloppy function's `caller` is implementation-defined, and V8's answer has changed between node versions, so these
-// pin this model (node 22's shape, an own read-only property, holding `undefined`, #9371) instead of the node that
-// runs the test.
+// pin this model instead of the node that runs the test: an own, read-only `undefined` (#9217), which tells code that
+// asks whether callers are supported that they are not.
 const pinned = (body: string, expected: string) => agreesWithNode(body, true, runnerOptions(), () => expected);
 
 describe("#7489 A — the implementation-defined answer", () => {
@@ -79,6 +79,19 @@ function h() { return g(); }
 if (h() !== undefined) throw new Error("caller");`;
       expect(await runPrepared(source, runnerOptions())).toBe("returned");
     },
+    SLOW,
+  );
+
+  it(
+    "code that calls its caller where callers are supported runs without it (#9217)",
+    () =>
+      pinned(
+        `var out = "";
+function outer(again) { if (again === true) out += "called"; else inner(); }
+function inner() { var c = arguments.callee.caller; if (c === undefined) out += "unsupported"; else c(true); }
+outer();`,
+        "unsupported",
+      ),
     SLOW,
   );
 });
@@ -166,7 +179,8 @@ describe("#7489 A — js.object.init-function's own-caller operand", () => {
         return result;
       },
       emitCall: (_target: unknown, args: readonly number[]) => {
-        call = args;
+        // An async function's kind is set by a call after the initializer's.
+        if (call.length === 0) call = args;
         return null;
       },
     };

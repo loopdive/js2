@@ -1,4 +1,4 @@
-// Each conformance artifact keeps its compiler path; missing IR never falls back to historical data.
+// A missing measurement never falls back to another lane's data.
 const loadT262Data = async (src, field) => {
   if (globalThis.t262ViewState) return globalThis.t262ViewState.fetchData(src, field);
   const response = await fetch(src);
@@ -1236,9 +1236,7 @@ class T262EditionTimeline extends HTMLElement {
       this._root.track.style.setProperty("--edition-progress-scale", "0");
       this._root.track.style.setProperty("--edition-thumb-fraction", "0");
       this._root.value.textContent = "Unavailable";
-      this._root.copy.textContent = globalThis.t262ViewState?.read().ir
-        ? "IR edition data is unmeasured or unavailable."
-        : "No ECMAScript edition data available.";
+      this._root.copy.textContent = "No measurement by ECMAScript edition is available yet.";
     }
   }
 
@@ -1508,9 +1506,7 @@ class T262EditionTimeline extends HTMLElement {
       this._root.track.style.setProperty("--edition-progress-scale", "0");
       this._root.track.style.setProperty("--edition-thumb-fraction", "0");
       this._root.value.textContent = "Unavailable";
-      this._root.copy.textContent = globalThis.t262ViewState?.read().ir
-        ? "IR edition data is unmeasured or unavailable."
-        : "No ECMAScript edition data available.";
+      this._root.copy.textContent = "No measurement by ECMAScript edition is available yet.";
       this._renderTimeline([]);
       return;
     }

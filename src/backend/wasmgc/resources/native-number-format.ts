@@ -22,7 +22,6 @@ import {
   buildNumberFormatNewBody,
   buildNumberFormatGetBody,
   buildNumberFormatSetBody,
-  buildNumberFormatTrapBody,
   buildNumberFormatFinBody,
   buildNumberFormatRadixThunkBody,
 } from "../../../runtime/wasmgc/values/number-format-radix-bodies.js";
@@ -56,7 +55,6 @@ export type NativeNumberFormatFunctionRole =
   | "new"
   | "get"
   | "set"
-  | "trap"
   | "fin"
   | "radix-body"
   | "radix-thunk"
@@ -110,7 +108,6 @@ function recipes(input: NativeNumberFormatResourceInput) {
     row("new", "__nfd_new", signatures.new),
     row("get", "__nfd_get", signatures.get),
     row("set", "__nfd_set", signatures.set),
-    row("trap", "__num_fmt_trap", signatures.trap),
     row("fin", "__nfd_fin", signatures.fin),
     row("radix-body", "__sh_num_toString_radix", signatures.radixBody),
     row("radix-thunk", "number_toString_radix", signatures.radixThunk),
@@ -127,12 +124,7 @@ function recipes(input: NativeNumberFormatResourceInput) {
       // function reservation performs the original cache-hit intern operation.
       if (
         declaration.space === "function" &&
-        (role === "new" ||
-          role === "get" ||
-          role === "set" ||
-          role === "trap" ||
-          role === "fin" ||
-          role === "radix-thunk")
+        (role === "new" || role === "get" || role === "set" || role === "fin" || role === "radix-thunk")
       )
         reservationSteps.push({
           phase: "resources",
@@ -233,7 +225,6 @@ export function reserveNativeNumberFormatResources(
     new: get("new"),
     get: get("get"),
     set: get("set"),
-    trap: get("trap"),
     fin: get("fin"),
     "radix-body": get("radix-body"),
     "radix-thunk": get("radix-thunk"),
@@ -248,7 +239,6 @@ export function reserveNativeNumberFormatResources(
       functions.new,
       functions.get,
       functions.set,
-      functions.trap,
       functions.fin,
       functions["radix-body"],
       functions["radix-thunk"],
@@ -302,7 +292,6 @@ export function fillNativeNumberFormatResources(
   tx.fillFunction(functions.new, buildNumberFormatNewBody(types));
   tx.fillFunction(functions.get, buildNumberFormatGetBody(types));
   tx.fillFunction(functions.set, buildNumberFormatSetBody(types));
-  tx.fillFunction(functions.trap, buildNumberFormatTrapBody());
   tx.fillFunction(functions.fin, buildNumberFormatFinBody(types));
   // The prepared D1 lowerer owns radix-body. Never install a placeholder here.
   tx.fillFunction(functions["radix-thunk"], buildNumberFormatRadixThunkBody(functions["radix-body"].handle));

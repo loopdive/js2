@@ -1,7 +1,9 @@
 ---
 id: 7785
 title: "Dispatch dense Prepared realm intrinsic selectors through a bounded table"
-status: in-review
+status: done
+completed: 2026-12-04
+pr: 7827
 sprint: current
 created: 2026-12-04
 updated: 2026-12-04

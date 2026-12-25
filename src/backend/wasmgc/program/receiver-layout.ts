@@ -18,6 +18,7 @@ import {
 import { BUILTIN_GUARDED_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import { ifEmpty, localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -163,6 +164,7 @@ function collectMethod(
       if (writes !== 1) continue;
       frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
     } else if (assigned.has(base) || (counts.get(base)?.get(key) ?? 0) < 2) continue;
+    if (forcesMiss()) continue;
     // Arguments borrow existing method slots only. They never grow or displace the layout.
     let sites = reads.get(ops);
     if (!sites) reads.set(ops, (sites = new Map()));
