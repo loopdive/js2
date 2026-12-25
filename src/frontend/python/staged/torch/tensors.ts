@@ -17,7 +17,7 @@ class Tensor:
     """Elements of four bytes each at an address: single floats, or integers for the other types."""
 
     def __init__(self, shape, dtype, address, strides=None):
-        self.shape = tuple(shape)
+        self.shape = _staged.size(tuple(shape))
         self.dtype = dtype
         self._address = address
         self._strides = _strides_of(self.shape) if strides is None else tuple(strides)
@@ -46,6 +46,15 @@ class Tensor:
         made = _empty(self.shape, self.dtype)
         made.copy_(self)
         return made
+
+    def _floats(self):
+        """The address of its elements, one behind the other."""
+        assert self.dtype == float32, "integers are not supported here"
+        return self.contiguous()._address
+
+    def _integers(self):
+        assert self.dtype == long, "only integers are supported here"
+        return self.contiguous()._address
 
     def clone(self):
         made = _empty(self.shape, self.dtype)
@@ -178,6 +187,7 @@ class Tensor:
         """\`operator\` of the elements of both; a number stands for a tensor of that number."""
         if not isinstance(other, Tensor):
             number = other
+            assert self.dtype == float32 or not isinstance(number, _staged.float), "integers with a float are not supported"
             other = _empty((1,), self.dtype)
             other.fill_(number)
         assert self.dtype == other.dtype, "tensors of two types are not supported"
@@ -200,13 +210,29 @@ class Tensor:
     def __sub__(self, other):
         return self._with(other, 1)
 
+    def __rsub__(self, other):
+        return -self + other
+
     def __mul__(self, other):
         return self._with(other, 2)
 
     __rmul__ = __mul__
 
     def __truediv__(self, other):
+        assert self.dtype == float32, "a division of integers is not supported"
         return self._with(other, 3)
+
+    def __iadd__(self, other):
+        return self.copy_(self + other)
+
+    def __isub__(self, other):
+        return self.copy_(self - other)
+
+    def __imul__(self, other):
+        return self.copy_(self * other)
+
+    def __itruediv__(self, other):
+        return self.copy_(self / other)
 
     def __lt__(self, other):
         return self._with(other, 4, bool)
@@ -231,6 +257,11 @@ class Tensor:
 
     def __matmul__(self, other):
         return matmul(self, other)
+
+    def __bool__(self):
+        if self.numel() is not 1:
+            raise RuntimeError("Boolean value of Tensor with more than one value is ambiguous")
+        return self._number() != 0
 
     def item(self):
         assert self.numel() is 1, "only a tensor with one element is a number"
@@ -257,7 +288,8 @@ class Tensor:
         return self
 
     def long(self):
-        return self
+        assert self.dtype != float32, "a conversion to integers is not supported"
+        return Tensor(self.shape, long, self._address, self._strides)
 
 
 def _has(items, wanted):
@@ -348,22 +380,25 @@ def arange(start, end=None, dtype=None, device=None):
 
 
 def tensor(data, dtype=None, device=None):
-    shape, values = [], data
+    shape, rows, values = [], [data], data
     while isinstance(values, (list, tuple)):
+        assert len(values) > 0, "a tensor without elements is not supported"
+        assert all(len(row) == len(values) for row in rows), "the lists of a tensor need the same length"
         shape.append(len(values))
+        rows = [value for row in rows for value in row]
         values = values[0]
-    kind = dtype or (float32 if isinstance(values, _staged.float) else long)
+    assert not any(value is True or value is False for value in rows), "a tensor of truth values is not supported"
+    has_float = any(isinstance(value, _staged.float) for value in rows)
+    kind = dtype or (float32 if has_float else long)
     made = _empty(shape, kind)
-    store = _k.store if kind == float32 else _k.store_int
-
-    def fill(values, address, shape):
-        for index, value in enumerate(values if shape else [values]):
-            if len(shape) > 1:
-                fill(value, address + 4 * index * _staged.product(shape[1:]), shape[1:])
-            else:
-                store(address + 4 * index, value)
-
-    fill(data, made._address, shape)
+    if kind == float32:
+        for index, value in enumerate(rows):
+            _k.store(made._address + 4 * index, value)
+        return made
+    assert not has_float, "a tensor of integers from floats is not supported"
+    for index, value in enumerate(rows):
+        assert -2147483648 <= value <= 2147483647, "integers have 32 bits here"
+        _k.store_int(made._address + 4 * index, value)
     return made
 
 
@@ -393,12 +428,12 @@ def matmul(one, two):
     assert inner == wanted, "the sizes of the matrices do not fit"
     if len(others) == 0:
         made = _empty((*batch, rows, columns))
-        _k.matmul(made._address, one.contiguous()._address, two.contiguous()._address, _staged.product((*batch, rows)), inner, columns)
+        _k.matmul(made._address, one._floats(), two._floats(), _staged.product((*batch, rows)), inner, columns)
         return made
     assert len(batch) == len(others) and all(a == b for a, b in zip(batch, others)), "matrices with different batches are not supported"
     made = _empty((*batch, rows, columns))
     count = _staged.product(batch)
-    _k.matmul_batch(made._address, one.contiguous()._address, two.contiguous()._address, count, rows, inner, columns)
+    _k.matmul_batch(made._address, one._floats(), two._floats(), count, rows, inner, columns)
     return made
 
 
@@ -408,7 +443,7 @@ def topk(input, k):
     rows = _staged.product(input.shape[:-1])
     values = _empty((*input.shape[:-1], k))
     indices = _empty((*input.shape[:-1], k), long)
-    _k.topk(values._address, indices._address, input.contiguous()._address, rows, n, k)
+    _k.topk(values._address, indices._address, input._floats(), rows, n, k)
     return values, indices
 
 
@@ -416,7 +451,7 @@ def multinomial(input, num_samples, replacement=False):
     assert num_samples is 1, "multinomial takes one sample here"
     rows, n = input.shape
     made = _empty((rows, 1), long)
-    _k.multinomial(made._address, input.contiguous()._address, rows, n)
+    _k.multinomial(made._address, input._floats(), rows, n)
     return made
 
 
@@ -426,6 +461,7 @@ def argmax(input, dim=-1, keepdim=False):
 
 
 def exp(input):
+    assert input.dtype == float32, "integers are not supported here"
     made = input.clone()
     _k.exponentials(made._address, made.numel())
     return made

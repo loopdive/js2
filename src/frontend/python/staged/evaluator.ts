@@ -46,6 +46,8 @@ export class Evaluator {
     readonly builtins: ReadonlyMap<string, Value>,
     /** The module `name`, which runs when it is first asked for. */
     readonly importModule: (name: string, at: Node) => ModuleObject,
+    /** The module `name` in a library, which the library imports itself. */
+    readonly partOf: (library: ModuleObject, name: string, at: Node) => ModuleObject | undefined,
   ) {}
 
   call(callee: Value, args: Arguments, at: Node): Value {
@@ -84,8 +86,10 @@ export class Evaluator {
   construct(type: ClassObject, args: Arguments, at: Node): Value {
     const made = new Instance(type);
     const initializer = type.find("__init__");
-    if (initializer) this.call(initializer, { ...args, values: [made, ...args.values] }, at);
-    else if (args.values.length || args.keywords.size) refuse(`${type.name}() takes no arguments`, at);
+    if (initializer) {
+      const result = this.call(initializer, { ...args, values: [made, ...args.values] }, at);
+      if (result.kind !== "none") raise("TypeError", `__init__() should return None, not '${typeName(result)}'`, at);
+    } else if (args.values.length || args.keywords.size) refuse(`${type.name}() takes no arguments`, at);
     return made;
   }
 

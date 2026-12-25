@@ -20,7 +20,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
   switch (object.kind) {
     case "module":
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      return object.cells.get(name);
+      return object.cells.get(name) ?? (object.origin === "library" ? run.partOf(object, name, at) : undefined);
     case "class": {
       if (name === "__name__") return str(object.name);
       if (name === "__annotations__") return new ListObject(object.annotated.map(str));
@@ -48,11 +48,33 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
   }
 }
 
+const nameOf = (object: Value): string => (object.kind === "module" ? object.name : typeName(object));
+
+/** Whether all attributes are known. Python has more for its own types and modules than there are here. */
+function isFromProgram(object: Value): boolean {
+  switch (object.kind) {
+    case "module":
+      return object.origin === "program";
+    case "instance":
+      return !object.type.isFromLibrary;
+    case "class":
+      return !object.isFromLibrary;
+    case "super":
+      return !object.owner.isFromLibrary;
+    default:
+      return object.kind === "none";
+  }
+}
+
+/** Undefined: the object surely has no such attribute. */
+export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
+  const found = findAttribute(run, object, name, at);
+  if (!found && !isFromProgram(object)) refuse(`'${nameOf(object)}.${name}' is not supported`, at);
+  return found;
+}
+
 export const attributeOf = (run: Evaluator, object: Value, name: string, at: Node): Value =>
-  findAttribute(run, object, name, at) ??
-  (object.kind === "module" && object.origin === "library"
-    ? refuse(`'${object.name}.${name}' is not supported`, at)
-    : undefined) ??
+  attributeIfAny(run, object, name, at) ??
   raise(
     "AttributeError",
     object.kind === "module"

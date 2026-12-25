@@ -7,6 +7,7 @@ import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./functions.js";
 import { keysOf } from "./iteration.js";
 import { overAll } from "./loops.js";
+import { comparison, isKnownTrue } from "./operators.js";
 import { calculated } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { joined, percentFormatted } from "./text.js";
@@ -15,12 +16,14 @@ import {
   Cells,
   bool,
   type DictObject,
+  int,
   type Dynamic,
   ListObject,
   NONE,
   type Scalar,
   str,
   tuple,
+  type Tuple,
   typeName,
   type Value,
 } from "./values.js";
@@ -83,6 +86,13 @@ const LIST: Readonly<Record<string, Signature<MethodOf<ListObject>>>> = {
   }),
 };
 
+const SEQUENCE: Readonly<Record<string, Signature<MethodOf<ListObject | Tuple>>>> = {
+  index: takes(1, (run, self, [value], at) => {
+    const index = self.items.findIndex((item) => isKnownTrue(run, comparison(run, "==", item, value!, at), at));
+    return index < 0 ? raise("ValueError", `${self.kind}.index(x): x not in ${self.kind}`, at) : int(index);
+  }),
+};
+
 const entriesOf = ({ cells, keys }: DictObject): readonly (readonly [Value, Value])[] =>
   [...cells].map(([key, value]) => [keys.get(key)!, value]);
 
@@ -110,7 +120,8 @@ const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
 
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
   str: TEXT,
-  list: LIST,
+  list: { ...SEQUENCE, ...LIST },
+  tuple: SEQUENCE,
   dict: DICT,
   set: DICT,
 };

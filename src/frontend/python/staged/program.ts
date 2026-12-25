@@ -54,6 +54,7 @@ export function residualProgram(main: SourceFile, find: FindModule): readonly St
   const run: Evaluator = new Evaluator(
     builtins(() => run),
     importModule,
+    ({ name }, part, at) => (TORCH.has(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
   );
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(

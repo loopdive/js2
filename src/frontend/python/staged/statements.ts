@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements at compile time. */
 import { refuse } from "../diagnostics.js";
-import type { ClassDefinition, FunctionDefinition, Statement, StatementOf } from "../syntax.js";
+import type { ArithmeticOperator, ClassDefinition, FunctionDefinition, Statement, StatementOf } from "../syntax.js";
 import { branched } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
@@ -58,6 +58,17 @@ const CONTROL = {
   continue: () => "continue",
 } satisfies { readonly [K in Statement["kind"]]?: Run<K, Completion> };
 
+const IN_PLACE: Partial<Record<ArithmeticOperator, string>> = {
+  "+": "__iadd__",
+  "-": "__isub__",
+  "*": "__imul__",
+  "/": "__itruediv__",
+  "//": "__ifloordiv__",
+  "%": "__imod__",
+  "**": "__ipow__",
+  "@": "__imatmul__",
+};
+
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
   function: (run, scope, at) => {
     const made = functionOf(run, scope, at.name, at.parameters, at.body, at);
@@ -92,11 +103,18 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     const old = evaluate(run, scope, at.target);
     const value = evaluate(run, scope, at.value);
     if (old.kind === "list" && at.operator === "+") run.callMethod(old, "extend", [value], at);
-    else assign(run, scope, at.target, operated(run, at.operator, old, value, at));
+    else {
+      const inPlace = run.special(old, IN_PLACE[at.operator] ?? "", [value], at);
+      assign(run, scope, at.target, inPlace ?? operated(run, at.operator, old, value, at));
+    }
   },
   assert: (run, scope, at) => {
+    const condition = truthOf(run, scope, at.condition);
+    // What the library asserts is what it can do.
+    if (scope.module.isLibrary && condition.kind === "bool" && !condition.value && at.message?.kind === "str")
+      refuse(at.message.value, at);
     run.assert(
-      truthOf(run, scope, at.condition),
+      condition,
       "AssertionError",
       () => (at.message ? textOf(run, evaluate(run, scope, at.message), at.message) : str("")),
       at,
@@ -142,10 +160,11 @@ function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): ClassObject
     const found = evaluate(run, scope, base);
     return found.kind === "class" ? found : refuse("only a class of the program can be extended", base);
   });
-  const type = new ClassObject(at.name, bases, at);
+  const type = new ClassObject(at.name, bases, at, scope.module.isLibrary);
   const inside = new Scope(type.cells, scope, scope.module, "class");
   const { body = [] } = at;
   runStatements(run, inside, body);
+  if (type.cells.has("__slots__")) refuse("__slots__ is not supported", at);
   for (const statement of body)
     if (
       (statement.kind === "declaration" || (statement.kind === "assign" && statement.annotation)) &&

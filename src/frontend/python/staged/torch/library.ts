@@ -8,6 +8,12 @@ import { TENSORS } from "./tensors.js";
 const DATACLASSES = `
 def dataclass(cls):
     names = cls.__annotations__
+    default = None
+    for name in names:
+        if hasattr(cls, name):
+            default = name
+        elif default:
+            raise TypeError(f"non-default argument '{name}' follows default argument '{default}'")
 
     def __init__(self, *values, **keywords):
         assert len(values) <= len(names), "too many values for the dataclass"

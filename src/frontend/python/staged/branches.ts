@@ -150,18 +150,20 @@ function joinChanges(
   right: readonly Change[],
   at: Node,
 ): void {
-  const valueIn = (changes: readonly Change[], cells: Cells, name: string): Value | undefined => {
+  const valueIn = (changes: readonly Change[], cells: Cells, name: string): Change["after"] => {
     const change = changes.find((each) => each.cells === cells && each.name === name);
-    return change ? change.after : cells.get(name);
+    return change ? change.after : cells.peek(name);
   };
   const joined = [...left, ...right].map(({ cells, name }) => {
     const [one, two] = [valueIn(left, cells, name), valueIn(right, cells, name)];
-    // Without a value on one of the ways, the name surely has none.
-    return { cells, name, value: one && two && joiner.join(one, two, `'${name}'`, at) };
+    const isClear = one && two && one.kind !== "unclear" && two.kind !== "unclear";
+    const value = isClear ? joiner.join(one, two, `'${name}'`, at) : undefined;
+    return { cells, name, value, hasNone: !one && !two };
   });
-  for (const { cells, name, value } of joined)
+  for (const { cells, name, value, hasNone } of joined)
     if (value) run.heap.set(cells, name, value);
-    else if (cells.has(name)) run.heap.delete(cells, name);
+    else if (!hasNone) run.heap.blur(cells, name, `'${name}' has a value here only on one of two ways`, at);
+    else if (cells.peek(name)) run.heap.delete(cells, name);
 }
 
 export const chosen = (

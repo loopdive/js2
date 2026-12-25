@@ -3,7 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { type Dynamic, int, isConstant, isScalar, type Scalar, str, type Value } from "./values.js";
+import { type Dynamic, int, isConstant, isScalar, ListObject, type Scalar, str, type Value } from "./values.js";
 
 const isText = (value: Value | undefined): value is Scalar =>
   value?.kind === "str" || (value?.kind === "dynamic" && value.type === "str");
@@ -56,6 +56,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "none":
       return str("None");
     case "tuple":
+      if (value.shownAs) return several([new ListObject(value.items)], `${value.shownAs}(`, ")");
       return several(value.items, "(", value.items.length === 1 ? ",)" : ")");
     case "list":
       return several(value.items, "[", "]");

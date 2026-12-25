@@ -1,6 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names of a function or a module while it runs at compile time. */
+import type { Node } from "../syntax.js";
+import { raise } from "./errors.js";
 import type { Cells, FunctionObject, Value } from "./values.js";
+
+const unboundLocal = (name: string, at: Node): never =>
+  raise("UnboundLocalError", `cannot access local variable '${name}' where it is not associated with a value`, at);
+
+const unboundFree = (name: string, at: Node): never =>
+  raise(
+    "NameError",
+    `cannot access free variable '${name}' where it is not associated with a value in enclosing scope`,
+    at,
+  );
 
 export class Scope {
   /** What `global` statements of the function name. */
@@ -19,13 +31,23 @@ export class Scope {
     return this.file ?? (this as unknown as FileScope);
   }
 
-  find(name: string): Value | undefined {
+  find(name: string, at: Node): Value | undefined {
     if (this.globals.has(name)) return this.module.cells.get(name);
     for (let scope: Scope | undefined = this; scope; scope = scope.outer) {
       const value = scope.cells.get(name);
       if (value) return value;
+      if (scope.isLocal(name)) return scope === this ? unboundLocal(name, at) : unboundFree(name, at);
     }
     return undefined;
+  }
+
+  private isLocal(name: string): boolean {
+    return typeof this.running === "object" && this.running.callee.locals.has(name);
+  }
+
+  /** What functions and comprehensions in it see: not the names of a class. */
+  get inside(): Scope {
+    return this.running === "class" ? this.outer! : this;
   }
 
   /** Where an assignment to `name` goes. */

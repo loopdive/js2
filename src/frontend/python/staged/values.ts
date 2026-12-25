@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a Python expression is worth while the program is translated: a value known now, or a variable of the residual program. */
+import { refuse } from "../diagnostics.js";
+import { raise } from "./errors.js";
+import { localNames } from "../names.js";
 import type { ClassDefinition, FunctionDefinition, Node, Parameter, Statement } from "../syntax.js";
 import type { Scope } from "./scope.js";
 
@@ -26,6 +29,8 @@ export interface None {
 export interface Tuple {
   readonly kind: "tuple";
   readonly items: readonly Value[];
+  /** Of a class that extends `tuple` and only looks different in a text. */
+  readonly shownAs?: string;
 }
 
 export interface Slice {
@@ -51,6 +56,27 @@ export class Cells extends Map<string, Value> {
   static get next(): number {
     return Cells.count;
   }
+
+  override get(name: string): Value | undefined {
+    const value = this.peek(name);
+    return value?.kind === "unclear" ? refuse(value.detail, value.at) : value;
+  }
+
+  override has(name: string): boolean {
+    return this.get(name) !== undefined;
+  }
+
+  /** Also a value that the program must not use. */
+  peek(name: string): Value | Unclear | undefined {
+    return super.get(name);
+  }
+}
+
+/** A name whose value, or whether it has one, is only known to the residual program. */
+export interface Unclear {
+  readonly kind: "unclear";
+  readonly detail: string;
+  readonly at: Node;
 }
 
 export class ListObject {
@@ -65,9 +91,11 @@ export class ListObject {
   }
 }
 
+export class DictCells extends Cells {}
+
 /** A dict, or a set, whose values are None. */
 export class DictObject {
-  readonly cells: Cells = new Cells();
+  readonly cells: DictCells = new DictCells();
   /** The key that each name in `cells` stands for. */
   readonly keys = new Map<string, Value>();
   constructor(readonly kind: "dict" | "set" = "dict") {}
@@ -97,23 +125,52 @@ export class ClassObject {
   readonly annotated: string[] = [];
   /** Its instances are compared and joined by their attributes, which never change. */
   isValue: boolean;
+  /** The class with those it extends, in the order in which Python looks for a name. */
+  readonly order: readonly ClassObject[];
   constructor(
     readonly name: string,
     readonly bases: readonly ClassObject[],
     readonly definition?: ClassDefinition,
+    private readonly isLibrary = false,
   ) {
     this.isValue = bases.some(({ isValue }) => isValue);
+    this.order = [this, ...merged([...bases.map(({ order }) => order), bases], bases, definition)];
   }
 
-  /** The class with those it extends, in the order in which Python looks for a name. */
-  get order(): readonly ClassObject[] {
-    return [this, ...this.bases.flatMap(({ order }) => order)];
+  /** The library has less than the original, so a name that is missing here may exist there. */
+  get isFromLibrary(): boolean {
+    return this.order.some(({ isLibrary }) => isLibrary);
   }
 
   find(name: string): Value | undefined {
     for (const { cells } of this.order) if (cells.has(name)) return cells.get(name);
     return undefined;
   }
+}
+
+/** Python's order of classes (C3): the first class that stands behind another one in no list comes next. */
+function merged(
+  lists: readonly (readonly ClassObject[])[],
+  bases: readonly ClassObject[],
+  at: Node | undefined,
+): readonly ClassObject[] {
+  const left = lists.filter(({ length }) => length);
+  if (!left.length) return [];
+  const next = left.map(([first]) => first!).find((each) => left.every((list) => list.indexOf(each) < 1));
+  if (!next)
+    return raise(
+      "TypeError",
+      `Cannot create a consistent method resolution order (MRO) for bases ${bases.map(({ name }) => name).join(", ")}`,
+      at!,
+    );
+  return [
+    next,
+    ...merged(
+      left.map((list) => list.filter((each) => each !== next)),
+      bases,
+      at,
+    ),
+  ];
 }
 
 export class Instance {
@@ -126,6 +183,7 @@ export class FunctionObject {
   readonly kind = "function";
   /** The class it is a method of. */
   owner: ClassObject | undefined;
+  readonly locals: ReadonlySet<string>;
   constructor(
     readonly name: string,
     readonly parameters: readonly Parameter[],
@@ -133,7 +191,9 @@ export class FunctionObject {
     readonly body: readonly Statement[],
     readonly scope: Scope,
     readonly definition: FunctionDefinition | Node,
-  ) {}
+  ) {
+    this.locals = localNames(body);
+  }
 }
 
 export interface Method {

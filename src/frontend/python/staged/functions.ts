@@ -9,6 +9,7 @@ export function bindArguments({ name, parameters, defaults }: FunctionObject, ar
   const cells: Cells = new Cells();
   const keywords = new Map(args.keywords);
   let next = 0;
+  const missing: string[] = [];
   for (const { name: parameter, rest } of parameters) {
     if (rest === "*") {
       cells.set(parameter, tuple(args.values.slice(next)));
@@ -22,16 +23,35 @@ export function bindArguments({ name, parameters, defaults }: FunctionObject, ar
         raise("TypeError", `${name}() got multiple values for argument '${parameter}'`, at);
       keywords.delete(parameter);
       const value = given ?? defaults.get(parameter);
-      if (!value) return raise("TypeError", `${name}() missing the argument '${parameter}'`, at);
-      cells.set(parameter, value);
+      if (value) cells.set(parameter, value);
+      else missing.push(`'${parameter}'`);
     }
   }
-  if (next < args.values.length)
-    raise("TypeError", `${name}() takes ${next} positional arguments but ${args.values.length} were given`, at);
   const [unknown] = keywords.keys();
   if (unknown !== undefined) raise("TypeError", `${name}() got an unexpected keyword argument '${unknown}'`, at);
+  if (next < args.values.length)
+    raise(
+      "TypeError",
+      `${name}() takes ${accepted(next, defaults.size)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
+      at,
+    );
+  if (missing.length)
+    raise(
+      "TypeError",
+      `${name}() missing ${missing.length} required positional ${missing.length === 1 ? "argument" : "arguments"}: ${listed(missing)}`,
+      at,
+    );
   return cells;
 }
+
+const accepted = (count: number, optional: number): string =>
+  optional
+    ? `from ${count - optional} to ${count} positional arguments`
+    : `${count} positional ${count === 1 ? "argument" : "arguments"}`;
+
+/** `a`, `a and b`, `a, b, and c` */
+const listed = (names: readonly string[]): string =>
+  names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 
 /** The name of a key among the cells of a dict: equal keys have the same. */
 export function keyName(key: Value, at: Node): string {

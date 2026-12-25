@@ -28,8 +28,7 @@ export function assign(run: Evaluator, scope: Scope, target: Expression, value: 
       const items = run.iterate(value, target);
       const rest = elements.findIndex(({ kind }) => kind === "starred");
       const extra = items.length - elements.length;
-      if (rest < 0 ? extra : extra < -1)
-        raise("ValueError", `expected ${elements.length} values to unpack, got ${items.length}`, target);
+      if (rest < 0 ? extra : extra < -1) raise("ValueError", countText(elements.length, extra, rest >= 0), target);
       elements.forEach((element, index) => {
         if (element.kind === "starred")
           assign(run, scope, element.value, new ListObject(items.slice(index, index + extra + 1)));
@@ -42,9 +41,21 @@ export function assign(run: Evaluator, scope: Scope, target: Expression, value: 
   }
 }
 
+const countText = (count: number, extra: number, hasRest: boolean): string =>
+  extra > 0
+    ? `too many values to unpack (expected ${count})`
+    : `not enough values to unpack (expected ${hasRest ? `at least ${count - 1}` : count}, got ${count + extra})`;
+
+const absent = ({ kind }: Expression, name: string): readonly [string, string] =>
+  kind === "index"
+    ? ["KeyError", name]
+    : kind === "name"
+      ? ["NameError", `name '${name}' is not defined`]
+      : ["AttributeError", name];
+
 export function remove(run: Evaluator, scope: Scope, target: Expression): void {
   const [cells, name] = place(run, scope, target);
-  if (!cells.has(name)) raise(target.kind === "index" ? "KeyError" : "NameError", `'${name}' is not there`, target);
+  if (!cells.has(name)) raise(...absent(target, name), target);
   run.heap.delete(cells, name);
 }
 

@@ -28,7 +28,7 @@ export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): V
     case "list":
       if (index.kind === "slice") {
         const items = sliced(object.items, index, at);
-        return object.kind === "tuple" ? tuple(items) : new ListObject(items);
+        return object.kind === "tuple" ? { ...object, items } : new ListObject(items);
       }
       return index.kind === "dynamic"
         ? fromTable(run, object.items, index, at)

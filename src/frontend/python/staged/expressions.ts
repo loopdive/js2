@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions at compile time. */
 import { refuse } from "../diagnostics.js";
-import type { ComprehensionClause, Expression, ExpressionOf, Parameter } from "../syntax.js";
+import type { ComprehensionClause, Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
@@ -30,6 +30,7 @@ import {
   type Scalar,
   str,
   tuple,
+  isSame,
   typeName,
   type Value,
 } from "./values.js";
@@ -46,10 +47,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   name: (run, scope, at) => {
     if (at.name === "super" && scope.method) return { kind: "builtin", name: "super", call: () => superOf(scope) };
     return (
-      scope.find(at.name) ??
+      scope.find(at.name, at) ??
       run.builtins.get(at.name) ??
       (isPythonBuiltin(at.name) ? refuse(`'${at.name}' is not supported here`, at) : undefined) ??
-      raise("NameError", `name '${at.name}' is not defined or may have no value here`, at)
+      raise("NameError", `name '${at.name}' is not defined`, at)
     );
   },
   tuple: (run, scope, { elements }) => tuple(valuesOf(run, scope, elements)),
@@ -121,7 +122,9 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   comparison: (run, scope, at) => {
     const next = (left: Value, index: number): Value => {
       const right = evaluate(run, scope, at.operands[index + 1]!);
-      const result = comparison(run, at.operators[index]!, left, right, at);
+      const operator = at.operators[index]!;
+      if (operator.startsWith("is") && !scope.module.isLibrary) requireKnownIdentity(left, right, at);
+      const result = comparison(run, operator, left, right, at);
       if (index + 1 === at.operators.length) return result;
       return chosen(
         run,
@@ -158,6 +161,13 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     return run.call(callee, { values, keywords }, at);
   },
 };
+
+/** For the library, `is` asks what surely is the same at compile time. In a program it has Python's meaning. */
+function requireKnownIdentity(left: Value, right: Value, at: Node): void {
+  const isLater = left.kind === "dynamic" || right.kind === "dynamic";
+  if (isLater && typeName(left) === typeName(right) && !isSame(left, right))
+    refuse("whether two values known only at run time are the same object is not supported", at);
+}
 
 export const evaluate = (run: Evaluator, scope: Scope, expression: Expression): Value =>
   (EVALUATE[expression.kind] as Evaluate<Expression["kind"]>)(run, scope, expression);
@@ -203,12 +213,12 @@ export function functionOf(
       standard ? [[parameter, evaluate(run, scope, standard)] as const] : [],
     ),
   );
-  return new FunctionObject(name, parameters, defaults, body, scope.running === "class" ? scope.outer! : scope, at);
+  return new FunctionObject(name, parameters, defaults, body, scope.inside, at);
 }
 
 function comprehended(run: Evaluator, outer: Scope, at: ExpressionOf<"comprehension">): Value {
   const cells: Cells = new Cells();
-  const scope = new Scope(cells, outer, outer.module);
+  const scope = new Scope(cells, outer.inside, outer.module);
   const [first] = at.clauses;
   const iterable = evaluate(run, outer, first!.iterable);
   const makesList = at.result === "list" || at.result === "generator";

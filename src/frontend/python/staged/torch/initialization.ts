@@ -9,7 +9,6 @@ def uniform_(tensor, a=0.0, b=1.0, generator=None):
 
 
 def normal_(tensor, mean=0.0, std=1.0, generator=None):
-    assert tensor.numel() >= 16, "normal_ of less than 16 elements is not supported"
     _k.normal(tensor._address, tensor.numel(), mean, std)
     return tensor
 

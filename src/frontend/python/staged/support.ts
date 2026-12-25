@@ -14,6 +14,7 @@ import {
   ModuleObject,
   NONE,
   type Scalar,
+  type Tuple,
   typeName,
   type Value,
 } from "./values.js";
@@ -63,6 +64,8 @@ export function stagedModule(run: () => Evaluator): ModuleObject {
       (type as ClassObject).isValue = true;
       return type!;
     },
+    /** The tuple as a `torch.Size`. */
+    size: ({ values: [sizes] }) => ({ ...(sizes as Tuple), shownAs: "torch.Size" }),
     /** A product that is the same variable for the same factors in any order. */
     product: ({ values: [factors] }, at) => {
       const all = run().iterate(factors!, at) as readonly Scalar[];

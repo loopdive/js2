@@ -2,7 +2,7 @@
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { attributeOf, findAttribute, isInstanceOf, setAttribute } from "./attributes.js";
+import { attributeOf, attributeIfAny, isInstanceOf, setAttribute } from "./attributes.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
@@ -163,6 +163,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     for (const bound of args)
       if (typeName(bound) !== "int")
         raise("TypeError", `'${typeName(bound)}' object cannot be interpreted as an integer`, at);
+    if (step && isConstant(step) && !step.value) raise("ValueError", "range() arg 3 must not be zero", at);
     return { kind: "range", start: start as Scalar, stop: stop as Scalar, step: (step ?? int(1)) as Scalar };
   }),
   str: takes([0, 1], (run, [value = str("")], at) => textOf(run, value, at)),
@@ -282,12 +283,12 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   }),
   isinstance: takes(2, (_, [value, type]) => bool(isInstanceOf(value!, type!))),
   hasattr: takes(2, (run, [object, attribute], at) =>
-    bool(findAttribute(run, object!, name(attribute, at), at) !== undefined),
+    bool(attributeIfAny(run, object!, name(attribute, at), at) !== undefined),
   ),
   getattr: takes(
     [2, 3],
     (run, [object, attribute, otherwise], at) =>
-      findAttribute(run, object!, name(attribute, at), at) ??
+      attributeIfAny(run, object!, name(attribute, at), at) ??
       otherwise ??
       attributeOf(run, object!, name(attribute, at), at),
   ),

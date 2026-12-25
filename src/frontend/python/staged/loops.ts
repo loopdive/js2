@@ -5,6 +5,7 @@ import type { Node, Statement, StatementOf } from "../syntax.js";
 import { Joiner } from "./branches.js";
 import type { Evaluator } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
+import type { Change } from "./heap.js";
 import { lengthOf } from "./operators.js";
 import { iteratorOf } from "./iteration.js";
 import type { Scope } from "./scope.js";
@@ -12,6 +13,7 @@ import { type Completion, runStatements } from "./statements.js";
 import { assign } from "./targets.js";
 import {
   Cells,
+  DictCells,
   type Dynamic,
   Instance,
   int,
@@ -205,6 +207,7 @@ function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopSt
   const start = memory?.begin(at);
   const heads: { readonly cells: Cells; readonly name: string; head: Value }[] = [];
   const joiner = new Joiner(run);
+  let first: readonly Change[] = [];
   for (let trials = 0; trials < MAX_TRIALS; trials++) {
     const mark = heap.mark();
     for (const { cells, name, head } of heads) heap.set(cells, name, head);
@@ -214,8 +217,10 @@ function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopSt
     const code = residual.inside(() => {
       const end = pass();
       if (end && end !== "continue") refuse("'break' and 'return' in a loop that stays are not supported", at);
-      for (const { cells, name, before } of heap.changesSince(inner))
-        if (before && !heads.some((each) => each.cells === cells && each.name === name))
+      const changes = heap.changesSince(inner);
+      first = changes.filter(({ before }) => !before);
+      for (const { cells, name, before } of changes)
+        if (before && before.kind !== "unclear" && !heads.some((each) => each.cells === cells && each.name === name))
           heads.push({ cells, name, head: before });
       const ends = heads.map(
         ({ cells, name }) => cells.get(name) ?? refuse(`'${name}' has no value in the next pass`, at),
@@ -242,6 +247,10 @@ function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopSt
     for (const { variable, left } of joiner.pairs) residual.assign(variable, residual.of(left));
     residual.emit(statement(code));
     for (const { cells, name, head } of heads) heap.set(cells, name, head);
+    for (const { cells, name } of first) {
+      if (cells instanceof DictCells) refuse("a new key of a dict in a loop that stays is not supported", at);
+      heap.blur(cells, name, `'${name}' needs a value before this loop, because it is used behind it`, at);
+    }
     return;
   }
   refuse("the values that this loop changes cannot be found", at);

@@ -18,15 +18,15 @@ def linear(input, weight, bias=None):
     columns, inner = weight.shape
     assert input.shape[-1] == inner, "the sizes of the matrices do not fit"
     made = _empty((*input.shape[:-1], columns))
-    offsets = bias._address if bias is not None else 0
-    _k.linear(made._address, input.contiguous()._address, weight.contiguous()._address, offsets, _rows(input), inner, columns)
+    offsets = bias._floats() if bias is not None else 0
+    _k.linear(made._address, input._floats(), weight._floats(), offsets, _rows(input), inner, columns)
     return made
 
 
 def embedding(input, weight):
     count, size = weight.shape
     made = _empty((*input.shape, size))
-    if _k.embedding(made._address, input.contiguous()._address, weight.contiguous()._address, input.numel(), count, size) == 0:
+    if _k.embedding(made._address, input._integers(), weight._floats(), input.numel(), count, size) == 0:
         raise IndexError("index out of range in self")
     return made
 
@@ -34,29 +34,29 @@ def embedding(input, weight):
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-5):
     assert len(normalized_shape) == 1 and input.shape[-1] == normalized_shape[0], "layer_norm takes the last dimension alone"
     made = _empty(input.shape)
-    scales = weight._address if weight is not None else 0
-    offsets = bias._address if bias is not None else 0
-    _k.layer_norm(made._address, input.contiguous()._address, scales, offsets, _rows(input), input.shape[-1], eps)
+    scales = weight._floats() if weight is not None else 0
+    offsets = bias._floats() if bias is not None else 0
+    _k.layer_norm(made._address, input._floats(), scales, offsets, _rows(input), input.shape[-1], eps)
     return made
 
 
 def softmax(input, dim=None, dtype=None):
     _last(input, dim)
     made = _empty(input.shape)
-    _k.softmax(made._address, input.contiguous()._address, _rows(input), input.shape[-1])
+    _k.softmax(made._address, input._floats(), _rows(input), input.shape[-1])
     return made
 
 
 def gelu(input, approximate="none"):
     made = _empty(input.shape)
     apply = _k.gelu if approximate == "none" else _k.gelu_tanh
-    apply(made._address, input.contiguous()._address, input.numel())
+    apply(made._address, input._floats(), input.numel())
     return made
 
 
 def relu(input):
     made = _empty(input.shape)
-    _k.relu(made._address, input.contiguous()._address, input.numel())
+    _k.relu(made._address, input._floats(), input.numel())
     return made
 
 
@@ -68,7 +68,7 @@ def dropout(input, p=0.5, training=True, inplace=False):
 def cross_entropy(input, target, ignore_index=-100):
     rows, classes = input.shape
     made = _empty(())
-    if _k.cross_entropy(made._address, input.contiguous()._address, target.contiguous()._address, rows, classes, ignore_index) == 0:
+    if _k.cross_entropy(made._address, input._floats(), target._integers(), rows, classes, ignore_index) == 0:
         raise IndexError("Target is out of bounds.")
     return made
 
@@ -79,7 +79,7 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
     columns, width = key.shape[-2], value.shape[-1]
     made = _empty((*batch, rows, width))
     _k.attention(
-        made._address, query.contiguous()._address, key.contiguous()._address, value.contiguous()._address,
+        made._address, query._floats(), key._floats(), value._floats(),
         _staged.product(batch), rows, columns, size, width, 1 if is_causal else 0,
     )
     return made
