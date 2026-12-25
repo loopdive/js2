@@ -58,6 +58,7 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
+import { copyInBlocks } from "../program/block-copy-loops.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
@@ -118,6 +119,7 @@ import { libraryGlobals, ownSources, partOf, programParts } from "../realm-libra
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
 import { detachedGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
 import {
@@ -999,6 +1001,7 @@ export function programDynamicContracts(
       sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: costs.observesNewTarget,
       omitsFunctionSource: input.omitsFunctionSource,
+      makesRealms: makesRealms(sourceFiles),
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
@@ -1444,11 +1447,12 @@ function legalizeOwnDynamicValues(
   program: LegalizationProgram,
   owners: RefusalOwners,
 ): IrFunction {
-  return ownedGap(fn, owners, () =>
-    legalizeDynamicValues(guardNumberLoops(fn, allocations), allocations, program, (reason, shared) =>
+  return ownedGap(fn, owners, () => {
+    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations);
+    return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
-    ),
-  );
+    );
+  });
 }
 
 /** (#8125) A legalized generator body its native frame cannot hold is its owner's refusal (`unframedGeneratorBody`). */

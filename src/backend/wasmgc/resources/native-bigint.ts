@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -146,12 +147,14 @@ export function requireNativeBigIntReservations(
 ): NativeBigIntReservations {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied owner");
+  if (owner.sourcePlan !== expectedPlan) fail("substituted declaration plan");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return pack;
   if (
-    owner.sourcePlan !== expectedPlan ||
     preparedIrDataMismatch(expectedPlan, owner.plan) ||
     preparedIrDataMismatch(declareNativeBigIntResources(owner.key), owner.plan)
   )
-    fail("substituted or changed declaration plan");
+    fail("changed declaration plan");
   const types = [pack.type, pack.limbs, pack.wide];
   const layouts = [
     buildOpenBigIntType(),

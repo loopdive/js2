@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import type {
@@ -515,6 +516,8 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeInvocationRese
     fail("changed substrate selection");
   for (const key of Object.keys(owner.dependenciesSnapshot) as (keyof NativeInvocationDependencies)[])
     if (owner.dependencies[key] !== owner.dependenciesSnapshot[key]) fail("substituted dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   authenticate(tx, pack.requirements, owner.dependencies);
   if (preparedIrDataMismatch(invocationLayout(owner.dependencies.source), owner.layout))
     fail("changed closure ancestry");

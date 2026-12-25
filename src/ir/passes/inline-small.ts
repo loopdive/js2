@@ -482,6 +482,8 @@ function finishInlineClone(instr: IrInstr, copy: InlineCopy): IrInstr {
 /** What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay. */
 export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg = false): InlineBody | undefined {
   if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
+  // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
+  if (callee.realmOfParameter !== undefined) return;
   // A string that is built in place costs far more than the call, and its slots name one another.
   if (callee.slots?.some(({ stringBuilder }) => stringBuilder)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);

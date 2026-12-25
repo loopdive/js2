@@ -287,14 +287,8 @@ export function assertPhysicalInstructions(
   }
 }
 
-/**
- * Every function value in a body names a function an element, global, export or declaration publishes. `carried`: the
- * functions of a library, whose own module was checked when it was made.
- */
-export function assertDeclaredFunctionReferences(
-  module: PhysicalModuleStorage<LoweredInstr>,
-  carried: ReadonlySet<unknown> = new Set(),
-): void {
+/** The functions a function value may name: those an element, global, export or declaration publishes. */
+function declaredFunctionIndices(module: PhysicalModuleStorage<LoweredInstr>): ReadonlySet<number> {
   const declared = new Set<number>();
   for (const handle of module.declaredFuncRefs) declared.add(physicalFunctionIndex(module, handle));
   for (const element of module.elements) {
@@ -306,12 +300,17 @@ export function assertDeclaredFunctionReferences(
     if (exported.desc.kind === "func") declared.add(physicalFunctionIndex(module, exported.desc.index));
   }
   // Startup alone and other function bodies are not declaration routes (the #4257 emitter contract).
-  for (const fn of module.functions) {
-    if (carried.has(fn)) continue;
-    const used = new Set<number>();
-    assertPhysicalInstructions(module, fn.body, used);
-    for (const index of used) if (!declared.has(index)) fail(`undeclared ref.func target ${index} in ${fn.name}`);
-  }
+  return declared;
+}
+
+/** Every function value in a body names a declared function. `used`: what each body names, by function name. */
+export function assertDeclaredFunctionReferences(
+  module: PhysicalModuleStorage<LoweredInstr>,
+  used: Iterable<readonly [name: string, targets: ReadonlySet<number>]>,
+): void {
+  const declared = declaredFunctionIndices(module);
+  for (const [name, targets] of used)
+    for (const index of targets) if (!declared.has(index)) fail(`undeclared ref.func target ${index} in ${name}`);
 }
 
 function assertExports(module: PhysicalModuleStorage<unknown>): void {
@@ -356,10 +355,13 @@ function assertStart(module: PhysicalModuleStorage<unknown>): void {
 /** Stage 4 entry: the finished module's every index resolves; exports are unique; the start function is `() -> ()`. */
 export function assertPhysicalModule(module: PhysicalModuleStorage<LoweredInstr>): void {
   assertPhysicalResources(module);
-  for (const fn of module.functions) {
+  const used = module.functions.map((fn) => {
     for (const local of fn.locals) assertPhysicalValue(module, local.type);
-  }
-  assertDeclaredFunctionReferences(module);
+    const targets = new Set<number>();
+    assertPhysicalInstructions(module, fn.body, targets);
+    return [fn.name, targets] as const;
+  });
+  assertDeclaredFunctionReferences(module, used);
   assertExports(module);
   assertStart(module);
 }

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // Emit the npm-compat measurement matrix for CI as JSON:
-//   {"fast": ["acorn", …], "slow": ["react-dom", "lit"]}
+//   {"fast": ["acorn", …], "slow": ["react-dom"]}
 //
 // npm-compat-refresh.yml builds its per-package matrix rows from this output
 // (`fromJSON`), so adding a package to the catalog — or flagging one
