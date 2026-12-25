@@ -80,13 +80,18 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each([
-    ["the page", "export function f(): void { document.title = 'x'; }", "'document'"],
+    ["the page", "export function f(): void { globalThis.document.title = 'x'; }", "'document'"],
     [
       "a base class of the page",
       "export function f(): number { class A extends HTMLElement {} return A.length; }",
-      "'HTMLElement'",
+      "a class that extends 'HTMLElement'",
     ],
-    ["a shorthand property", "export function f(): object { return { window }; }", "'window'"],
+    [
+      "a member of a class of the page (#9298)",
+      "export function f(): string { return URL.createObjectURL(new Blob([])); }",
+      "'URL.createObjectURL'",
+    ],
+    ["a shorthand property", "export function f(): object { return { innerWidth }; }", "'innerWidth'"],
     ["timers", "export function f(): void { setTimeout(() => {}, 1); }", "'setTimeout'"],
     [
       "a module of Node",
@@ -170,7 +175,7 @@ describe("#9177 the IR path is the default", () => {
 
   it("names the place of each need, in its own file and once", async () => {
     const files = {
-      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  document.title = "x";\n}`,
+      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
       "./later.ts": "export const later = (): void => {\n  setTimeout(() => {}, 1);\n  setTimeout(() => {}, 2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
@@ -181,18 +186,18 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it("names a file above the entry's directory as the caller did", async () => {
-    const files = { "../b.ts": "export const g = (): void => close();", "./a.ts": `export { g } from "../b";` };
-    expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 30 }]);
+    const files = { "../b.ts": "export const g = (): unknown => Buffer;", "./a.ts": `export { g } from "../b";` };
+    expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 33 }]);
   });
 
   it("names a file on disk by its full path, for a type error too", async () => {
     const at = "/work/main.ts";
-    for (const source of ["export const f = (): void => close();", "export const f = (): number => 'x';"])
+    for (const source of ["export const f = (): unknown => Buffer;", "export const f = (): number => 'x';"])
       expect((await compile(source, { fileName: at })).errors).toMatchObject([{ file: at, line: 1 }]);
   });
 
   it("compiles the rest of such a program for who names the path", async () => {
-    const source = "export function f(): void { document.title = 'x'; } export function g(): number { return 1; }";
+    const source = "export function f(): void { Buffer.from('x'); } export function g(): number { return 1; }";
     expect((await compile(source, { ir: true })).success).toBe(true);
   });
 
@@ -226,7 +231,12 @@ describe("#9177 the IR path is the default", () => {
     ],
     ["the console", `export function f(): void { console.log("x"); }`],
     ["newer built-ins", "export function f(): number { return new Set([1]).union(new Set([2])).size; }"],
-  ])("keeps a program on the IR path that needs nothing: %s", async (_name, source) => {
+    [
+      "the page's globals (#9298)",
+      "export function f(): string { return localStorage.getItem('k') + new URL('/a').href; }",
+    ],
+    ["the page's document (#9168)", "export function f(): void { document.title = 'x'; }"],
+  ])("keeps a program on the IR path that needs nothing it lacks: %s", async (_name, source) => {
     const result = await compile(source);
     expect(result.errors.filter(({ message }) => message.includes("IR path"))).toEqual([]);
     expect(result.success).toBe(true);

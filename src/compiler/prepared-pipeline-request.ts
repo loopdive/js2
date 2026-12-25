@@ -6,7 +6,7 @@ import type { PipelineInput } from "../compiler.js";
 import type { CompileResult } from "../index.js";
 import type { AbortBodies } from "../ir/control-flow/abort-bodies.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
-import { preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
+import { defersTopLevelInit, preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
 import {
   preparedBackendOptions,
   type IrProgramPresentationRequest,
@@ -44,7 +44,7 @@ export function preparedPresentationRequest(
       entrySource: entryAst.sourceFile,
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
-      deferTopLevelInit: options.deferTopLevelInit === true,
+      deferTopLevelInit: defersTopLevelInit(options),
       ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
       literalDynamicCodeSources,
