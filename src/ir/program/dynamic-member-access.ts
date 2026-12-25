@@ -71,7 +71,15 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
-import { constantIndex, deleteBy, getBy, setBy, whereIndex, type PropertyName } from "./dynamic-index-operations.js";
+import {
+  constantIndex,
+  convertingSet,
+  deleteBy,
+  getBy,
+  setBy,
+  whereIndex,
+  type PropertyName,
+} from "./dynamic-index-operations.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
@@ -276,8 +284,12 @@ export function constantOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, 
   return definition?.kind === "dyn.undefined" ? definition : boxedOperandOf(definitions, carrier);
 }
 
-/** (#7561) The string a constant call argument holds: a once-boxed constant, or its carrier. */
-export function constantArgumentOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): string | undefined {
+/** (#7561) The string a constant call argument converts to where it is one, or where the call passes none. */
+export function constantArgumentOf(
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  value: IrValueId | undefined,
+): string | undefined {
+  if (value === undefined) return "undefined";
   const text = constantOperandOf(definitions, value);
   return text?.kind === "string.const" ? text.value : undefined;
 }
@@ -731,7 +743,7 @@ function putValue(
   const set: Arm = (r) => {
     if (receiver !== undefined && "key" in property)
       return [sharedObjectOperation("set", [recv, property.key, value, receiver], r)];
-    return b.typedArrayWrite ? b.typedArrayWrite(instr, recv, property, value, ordinary, r) : ordinary(r);
+    return convertingSet(b, instr, recv, property, value, ordinary)(r);
   };
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);

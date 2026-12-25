@@ -12,7 +12,7 @@ import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
-import type { PassLocals } from "./memory-regions.js";
+import type { PassVariables } from "./memory-regions.js";
 import {
   type CoreKind,
   type FunctionLocals,
@@ -56,7 +56,7 @@ interface Label {
   /** The facts of every branch to it. */
   readonly states: State[];
   /** (#8531) For a loop whose passes give back what they allocate. */
-  readonly region?: PassLocals;
+  readonly region?: PassVariables;
 }
 export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
   /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
@@ -178,7 +178,7 @@ class FunctionLowering implements FunctionLocals {
     loop: Loop<NeutralInstr>,
     blockType: BlockType,
     results: readonly ValType[],
-    region?: PassLocals,
+    region?: PassVariables,
     head: Instr[] = [],
   ): Instr {
     const body = this.#labelled(loop.body, results, { types: [], states: [], region });
@@ -187,7 +187,7 @@ class FunctionLowering implements FunctionLocals {
   /** (#8531) Each pass gives back what it allocated. */
   #region(loop: Loop<NeutralInstr>, blockType: BlockType, results: readonly ValType[]): Instr[] {
     const { regions, types } = this.#module;
-    const region = { region: this.fresh("i32"), mark: this.fresh("i32") };
+    const region = regions.passVariables(() => this.fresh("i32"));
     const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
     this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
     const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));

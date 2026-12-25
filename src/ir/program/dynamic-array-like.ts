@@ -15,7 +15,7 @@ import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   TO_OBJECT,
   argumentCount,
@@ -25,7 +25,7 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
+import { convertingSet, createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { unlessStringObject } from "./own-property-guards.js";
@@ -355,18 +355,36 @@ export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInst
   return argumentArray(b, vector, from, instr.result!);
 }
 
+/** The define of the element `value` at `index` of `list`. */
+export type ElementDefine = (list: IrValueId, index: IrValueId, value: IrValueId) => IrInstr[];
+
+/** {@link createIndex} on an array the algorithm made itself. */
+const newArrayElement: ElementDefine = (list, index, value) => [createIndex(list, index, value)];
+
+/** (#9073) {@link createIndexOrThrow} on the answer of ArraySpeciesCreate, which may be a proxy. */
+export const speciesElement =
+  (b: ObjectStaticBuilders, instr: IrInstr): ElementDefine =>
+  (list, index, value) =>
+    createIndexOrThrow(b, instr, list, index, value);
+
 /**
- * {@link createIndex} of `value` at the index `slot` holds, then that slot's successor: the append of a loop that
- * collects into `list` (filter's selection, sort's list of elements).
+ * `define` of `value` at the index `slot` holds, then that slot's successor: the append of a loop that collects into
+ * `list` (filter's selection, sort's list of elements).
  */
-export function appendAt(b: ObjectStaticBuilders, slot: number, list: IrValueId, value: IrValueId): IrInstr[] {
+export function appendAt(
+  b: ObjectStaticBuilders,
+  slot: number,
+  list: IrValueId,
+  value: IrValueId,
+  define: ElementDefine = newArrayElement,
+): IrInstr[] {
   const [at, next] = [b.fresh(), b.fresh()];
-  return [readSlot(slot, at), createIndex(list, at, value), ...successor(b, at, next), writeSlot(slot, next)];
+  return [readSlot(slot, at), ...define(list, at, value), ...successor(b, at, next), writeSlot(slot, next)];
 }
 
 /**
- * {@link presentElement} of `source` at `index`, created ({@link createIndex}) on `target` at `index` shifted by
- * `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
+ * {@link presentElement} of `source` at `index`, `define`d on `target` at `index` shifted by `shift` (`index - from`
+ * for slice, `index + start` for concat): their copy of one element.
  */
 export function copyPresent(
   b: ObjectStaticBuilders,
@@ -374,12 +392,13 @@ export function copyPresent(
   index: IrValueId,
   target: IrValueId,
   shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
+  define: ElementDefine,
 ): IrInstr[] {
   return presentElement(b, source, index, (value) => {
     const at = b.fresh();
     return [
       { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
-      createIndex(target, at, value),
+      ...define(target, at, value),
     ];
   });
 }
@@ -408,19 +427,33 @@ function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string)
   return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
 }
 
-/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>. */
+/** The [[Set]] `set` by Array.prototype.<method>, which throws where it answers false. */
+const settingOrThrow = (b: ObjectStaticBuilders, method: string, set: Arm): IrInstr[] => {
+  const ok = b.fresh();
+  return [...set(ok), requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`)];
+};
+
+/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>, of a value read from `object`, which a TypedArray holds as it is
+ * (a proxy's own [[Set]] converts). */
 export const setOrThrow = (
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
   index: IrValueId,
   value: IrValueId,
+): IrInstr[] => settingOrThrow(b, method, (ok) => setIndex(b, object, index, value, ok));
+
+/** (#9207) {@link setOrThrow} of a value the program gives `instr`: a TypedArray converts it to an element first. */
+export const setGivenOrThrow = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
 ): IrInstr[] => {
-  const ok = b.fresh();
-  return [
-    ...setIndex(b, object, index, value, ok),
-    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
-  ];
+  const ordinary: Arm = (ok) => setIndex(b, object, index, value, ok);
+  return settingOrThrow(b, method, convertingSet(b.memberAccess, instr, object, { index }, value, ordinary));
 };
 
 /** DeletePropertyOrThrow(`object`, `index`) by Array.prototype.<method>. */
