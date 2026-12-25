@@ -52,5 +52,8 @@ What the merges themselves changed, beyond a plain union of both sides:
   synchronous, and the modules that await below it would have to run first.
 - **The console library** (#9220) is asked for only where the program does not stand on a compiled realm library
   (#8759 of main), which no source library may join.
+- **A default import of a TypeScript file** (found by the test of #8974, broken on main since #9265): a file parsed as
+  a Module lost the import or export that makes it one, so the checker took `import f from "./lib.js"` of a `.ts` file
+  for its namespace. `asModule` (`src/checker/parse-user-source.ts`) keeps that mark now.
 - **Budget grants** of the contained issues are restated above: `src/compiler.ts` and `src/index.ts` (#9220, the program that
   has run to its end while compiling) and `src/ir/runtime/manifest.ts` (#9241, one row for `Math.f16round`).
