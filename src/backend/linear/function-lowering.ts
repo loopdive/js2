@@ -205,7 +205,8 @@ class FunctionLowering implements FunctionLocals {
       const then = arm(instr.then);
       states.push(this.facts.snapshot());
       this.facts.resume(otherwise);
-      stack.emit([{ op: "if", blockType, then, ...(instr.else && { else: arm(instr.else) }) }]);
+      const { op, rare } = instr;
+      stack.emit([{ op, blockType, then, ...(instr.else && { else: arm(instr.else) }), ...(rare && { rare }) }]);
     } else {
       if (instr.op === "try_table") for (const clause of instr.catches) this.#catch(clause, instr.body);
       const body = this.#labelled(instr.body, results, { types: results, states });
