@@ -1,7 +1,9 @@
 ---
 id: 8992
 title: "An imported anonymous default arrow function is refused on the IR path"
-status: ready
+status: wont-fix
+completed: 2026-12-24
+duplicate_of: 8974
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -18,6 +20,8 @@ related: [8991, 8093]
 ---
 
 # #8992 — an imported anonymous default arrow function is refused
+
+**Duplicate.** The same problem as issue 8974, whose fix comes with the npm package work.
 
 ## Problem
 
