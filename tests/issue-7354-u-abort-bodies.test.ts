@@ -7,9 +7,9 @@
 // time, by the same text as without the policy.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ENGINE_REFUSED_REGEXP,
   abortBodies,
   agreesWithNode,
-  ENGINE_REFUSED_REGEXP,
   nodeOut,
   preparedOptions,
   refusal,
@@ -76,7 +76,7 @@ describe("#7354 U — a function never entered: node's answer", () => {
       "`instanceof` with it on the right (no call)",
       `function G(){ this.r = ${UNLOWERABLE}; } function t(v){ return v instanceof G; } var out = String(t({}));`,
     ],
-    ["a legalization refusal (dynamic code)", "function g(v){ return Function(v); } var out = typeof g;"],
+    ["a legalization refusal (dynamic code)", "function g(v){ return Function(...v); } var out = typeof g;"],
     [
       "strict code",
       `'use strict'; function g(){ return ${UNLOWERABLE}; } var f = function(){ return ${UNLOWERABLE}; };` +
@@ -158,10 +158,10 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_1",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return Function(v); } g({});", "g"],
+    ["a legalization refusal", "function g(v){ return Function(...v); } g([]);", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return Function(v); } try { b({}); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return Function(...v); } try { b([]); } catch (e) {} a();`,
       "b",
     ],
     [
@@ -217,9 +217,10 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
   );
 });
 
-describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (TypeScript: an annotated parameter)", () => {
-  // `x` is read before its initializer, so its home is the dynamic value; `h` takes a number.
-  const PREFIX = "var e = f(); var x = 1; function f() { return x; } function h(n: number) { return n; }";
+describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (TypeScript: an exported function)", () => {
+  // `x` is read before its initializer, so its home is the dynamic value; `h` takes a number, and (#9018) keeps its type
+  // because a host calls it and a generic function has no entry of its own.
+  const PREFIX = "var e = f(); var x = 1; function f() { return x; } export function h<T>(n: number) { return n; }";
   const FLOW = "a dynamic value flows into number without a conversion (CallExpression)";
   const ts = async (source: string, policy: "abort" | "refuse" = "abort") => {
     await yieldToRpc();

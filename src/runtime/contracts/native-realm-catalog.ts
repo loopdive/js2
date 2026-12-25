@@ -78,7 +78,12 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
-import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
+import {
+  COMPLETE_ROW_IDS,
+  SYMBOL_TO_PRIMITIVE_ID,
+  UNLISTED_MEMBER_ROWS,
+  unlistedProperties,
+} from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
 import {
@@ -308,6 +313,11 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
+/** (#9162) §19.2.2, §19.2.3: the global functions that ask one of {@link NUMBER_PREDICATES} of their argument's ToNumber. */
+export const GLOBAL_NUMBER_PREDICATES = [
+  "isNaN",
+  "isFinite",
+] as const satisfies readonly (typeof NUMBER_PREDICATES)[number][];
 /** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
 export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
 /** (#7352, #8083, #8415) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -455,6 +465,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "startsWith",
   "endsWith",
   "at",
+  "normalize",
   "repeat",
   "isWellFormed",
   "toWellFormed",
@@ -803,15 +814,15 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
-// (#8213) These rows supply the function values. Calls through an alias retain the
-// named unavailable algorithm until the realm has that call implementation.
+// (#8213) These rows supply the function values. A call through an alias of an "unavailable" one aborts.
 // Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
   callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
-  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
-  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+  ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+    callable(intrinsicId(name), name, 1, name, ["ToNumber"], [], false, "native"),
+  ),
 ].map((row) => ({ ...row, heldWith: row.id }));
 export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
   globalFunctions.map((row) => [row.callable!.initialName, row.id]),
@@ -2255,6 +2266,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_ESCAPE_ID,
   // (#8898) Appended alike.
   ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
+  // (#8994) Appended alike.
+  SYMBOL_TO_PRIMITIVE_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

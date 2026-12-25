@@ -1,5 +1,12 @@
 // The same arithmetic with annotated parameters.
-export function hypotenuse(a: number, b: number): number { //| export tail-calling func @hypotenuse(%0: f64 a, %1: f64 b) -> f64 {
+export function hypotenuse(a: number, b: number): number { //| tail-calling func @hypotenuse(%0: f64 a, %1: f64 b) -> f64 {
+                                                           //| export func @hypotenuse$host(%0: f64 a, %1: f64 b) -> f64 {
+                                                           //|   %2: f64 = binary f64.mul %0, %0
+                                                           //|   %3: f64 = binary f64.mul %1, %1
+                                                           //|   %4: f64 = binary f64.add %2, %3
+                                                           //|   %5: f64 = intrinsic math.sqrt (%4)
+                                                           //|   return %5
+                                                           //| }
   return Math.sqrt(a * a + b * b);                         //|   %2: f64 = binary f64.mul %0, %0
                                                            //|   %3: f64 = binary f64.mul %1, %1
                                                            //|   %4: f64 = binary f64.add %2, %3

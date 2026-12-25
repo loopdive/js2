@@ -139,13 +139,21 @@ export function yieldsOperandOrSum(e: ts.Expression): e is ts.BinaryExpression {
   return ts.isBinaryExpression(e) && OPERAND_OR_SUM.has(e.operatorToken.kind);
 }
 
-const OPERAND_OR_SUM: ReadonlySet<ts.SyntaxKind> = new Set([
+/** `&&`, `||`, `??` and their assignments: the value is one of the operands. */
+export function yieldsEitherOperand(e: ts.Expression): e is ts.BinaryExpression {
+  return ts.isBinaryExpression(e) && EITHER_OPERAND.has(e.operatorToken.kind);
+}
+
+const EITHER_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.BarBarToken,
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.QuestionQuestionToken,
   ts.SyntaxKind.BarBarEqualsToken,
   ts.SyntaxKind.AmpersandAmpersandEqualsToken,
   ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+const OPERAND_OR_SUM: ReadonlySet<ts.SyntaxKind> = new Set([
+  ...EITHER_OPERAND,
   ts.SyntaxKind.PlusToken,
   ts.SyntaxKind.PlusEqualsToken,
 ]);
