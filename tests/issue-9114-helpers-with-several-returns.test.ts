@@ -51,7 +51,10 @@ function less(list, n) { var c = 0, a, b; for (var i = 0; i < n; i++) { a = list
 var out = less([1, 3, 2, 5], 3);`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-      expect(watCallTargets(result.wat!, watFunction(result.wat!, "less"))).not.toContain("uint");
+      const targets = watCallTargets(result.wat!, watFunction(result.wat!, "less"));
+      expect(targets).not.toContain("uint");
+      // The comparison's shortcut for two small integers would need the boxes.
+      expect(targets).not.toContain("__js_try_i31_difference");
     },
     SLOW,
   );

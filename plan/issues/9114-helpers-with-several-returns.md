@@ -34,6 +34,9 @@ of all boxes of the program. Taken over, `value >= 0 ? value : …` still boxes 
   the size of `value + 1` for a value of unknown type is that of an addition. The caller's size budget counts both.
 - `src/ir/passes/joins-in-slots.ts`, for a caller that took something over: an `if` that hands on a value in parts becomes a
   variable that both arms assign, where `split-numbers.ts` will split it. Then the number passes run once more on the caller.
+- `split-numbers.ts`: the shortcut of `<` for two small integers (`js.value.try_i31_difference`, on main since) reads whole
+  values. It is allowed to miss, so with both numbers at hand it is a constant miss and the
+  comparison of two numbers follows. With one of them it stays: the other's test and unbox made navier-stokes 13 % slower.
 
 Acceptance: no answer changes; the calls of `uint` make no box; the modules of the other Octane programs keep their size.
 
@@ -57,5 +60,8 @@ An agent with fresh context found no wrong result on either backend. Fixed after
 
 - 200 calls of such helpers in a row made a function that V8 took a second and 2.2 GB to compile. A function now gets at most
   32 variables of this kind: that module is 113 kB (99 before the change, 425 without the limit) and its first run takes 2 ms.
+
+After the merge with main: 133 to 96 ms for the first program of the table, Acorn parses itself in the same 30 ms, navier-stokes
+keeps its module byte for byte.
 
 After the fixes 120 more random functions with such helpers agree with node for 44 argument pairs each (360 in all).
