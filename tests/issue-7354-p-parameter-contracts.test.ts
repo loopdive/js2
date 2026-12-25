@@ -203,6 +203,12 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
       expect(runs(await compileMulti(files(answer), "./b.js", options()))).toBe(ends);
   });
 
+  it("refuses a call from a script that runs before the one that declares the function", async () => {
+    const files = { "./a.js": "if (h(true)) throw 1;", "./b.js": "function h(v) { return v; }" };
+    const result = await compileMulti(files, "./b.js", options());
+    expect(messages(result).join("\n")).toContain('direct call to "h" has no exact AST-site plan');
+  });
+
   // (#8050) A non-entry module's `export function` is internal linkage: its untyped parameter keeps the dynamic
   // contract, and a call from the entry passes the dynamic value.
   it("runs a call from another module with the dynamic contract", async () => {

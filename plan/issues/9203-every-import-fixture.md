@@ -14,6 +14,9 @@ language_feature: dynamic-import
 es_edition: ES2020
 goal: ir-full-coverage
 sprint: current
+loc-budget-allow:
+  # 2026-12-25: +2, the direct-call plans take the startup order and the deferred modules, two arguments.
+  - src/ir/prepared-program/program-source.ts
 related: [1696, 8894, 9014, 7363]
 ---
 
@@ -39,8 +42,10 @@ related: [1696, 8894, 9014, 7363]
 - `src/ir/eval/literal-dynamic-code.ts`: the script of a literal text lies in the directory of the file that holds it.
 - `src/shared/contracts/typed-module.ts`: `moduleBesideScript` names a module whose file runs as a Script too, beside the
   names #9014 gave to JSON and text modules. The two places that look a specifier up know it.
-- `src/ir/modules/imported-functions.ts`: a call by name also finds a function that a Script declares, from any source of
-  the program. The module copy of a Script calls the harness's functions so.
+- `src/ir/prepared-program/program-source-direct-calls.ts`: a call by name also finds a function of a Script that runs
+  before the caller. The module copy of a Script calls the harness's functions so. A call that may run earlier stays
+  refused.
+- `src/ir/arrays/prepared-tagged-template.ts`: asks `isLiteralDynamicCodeFile` for the sources of texts, not a prefix.
 
 Acceptance criteria: the files above pass and none is lost; no second way to name a module that shares its file.
 

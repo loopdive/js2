@@ -5,7 +5,7 @@
 // optional test262.fyi code, so both verdict lanes can use one graph oracle.
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { moduleBesideScript, typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.ts";
 
@@ -258,9 +258,10 @@ export function hasPinnedNamespaceSelfModuleImport(entryFile, entrySource, { tes
 /** (#9203) Whether a Script `import()`s its own file, which is then a module beside it. */
 function importsItselfAsModule(entryPath, source) {
   if (/^flags:.*\bmodule\b/m.test(source)) return false;
-  const itself = `./${entryPath.slice(entryPath.lastIndexOf("/") + 1)}`;
   const masked = maskCommentsAndTemplates(source);
-  return [...masked.matchAll(/\bimport\s*\(\s*(['"])([^'"]*)\1/g)].some((match) => match[2] === itself);
+  return [...masked.matchAll(/\bimport\s*\(\s*(['"])([^'"]*)\1/g)].some(
+    (match) => isRelative(match[2]) && posix.join(posix.dirname(entryPath), match[2]) === entryPath,
+  );
 }
 
 function resolveFixture(testRoot, importerPath, specifier, { required = true, type } = {}) {

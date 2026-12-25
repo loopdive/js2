@@ -21,6 +21,17 @@ describe("#9203 the modules an import() finds", () => {
       "a/b/entry.js",
     ));
 
+  it("resolves the import() of a Function text beside the module that holds it", () =>
+    scriptPrints(
+      `import("../b/m.js").then((ns) => ns.load()).then((ns) => console.log("" + ns.where));`,
+      {
+        "b/m.js": `export const load = Function("return import('./n.js')");`,
+        "b/n.js": `export const where = "beside";`,
+      },
+      "beside\n",
+      "a/entry.js",
+    ));
+
   it("runs the Script's own file once more, as a module", async () => {
     const entry = `
       globalThis.runs = (globalThis.runs || 0) + 1;
