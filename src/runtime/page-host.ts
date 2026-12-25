@@ -13,22 +13,31 @@ import {
   unitAt,
   type Wire,
 } from "../shared/contracts/page-abi.js";
+import type { ImportIntent } from "../index.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
+import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
 type Holder = Record<string, any>;
 
-export interface PageHostOptions {
-  /** Without one the program has no `document`. */
-  readonly root: PageRoot | undefined;
-  /** The program's exports, once its instance exists. */
-  exports(): Record<string, Function> | undefined;
-  /** Runs after a call the page makes, which may have settled a promise that JavaScript waits for. */
-  afterCall(exports: Record<string, Function>): void;
+export interface PageOptions {
+  /** The program's element, or the document. Without one the program has no `document`. */
+  domRoot?: PageRoot;
 }
+
+/** The program's exports, once its instance exists. */
+type ProgramExports = () => Record<string, Function> | undefined;
+
+/** What the import of `intent` calls, if that is the page. */
+export const pageBinding = (
+  intent: ImportIntent,
+  options: PageOptions | undefined,
+  exports: ProgramExports,
+): Function | undefined =>
+  intent.type === "page_exchange" ? new PageHost(options?.domRoot, exports).exchange : undefined;
 
 /** Lists the page keeps up to date; a program gets the entries of now, as an array. */
 const LISTS = new Set(["NodeList", "HTMLCollection", "DOMRectList", "FileList", "RadioNodeList"]);
@@ -75,8 +84,10 @@ export class PageHost {
   private request = "";
   private reply = "";
 
-  constructor(private readonly options: PageHostOptions) {
-    const { root } = options;
+  constructor(
+    root: PageRoot | undefined,
+    private readonly exports: ProgramExports,
+  ) {
     if (!root) return;
     this.document = documentOf(root);
     this.body = this.document.body as Holder;
@@ -230,7 +241,7 @@ export class PageHost {
   }
 
   private callProgram(number: number, args: readonly unknown[]): unknown {
-    const exports = this.options.exports();
+    const exports = this.exports();
     if (!exports)
       throw new Error("The page called a program that is still starting, or whose imports got no setInstance");
     const call = { args, finish: (): unknown => undefined };
@@ -241,7 +252,8 @@ export class PageHost {
     } finally {
       this.calls.pop();
       // Promise jobs wait while code of the program does.
-      if (this.answering === 0) this.options.afterCall(exports);
+      // It may have settled a promise that JavaScript waits for.
+      if (this.answering === 0) settleAfterCall(exports);
     }
   }
 }
