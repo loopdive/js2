@@ -7,7 +7,8 @@ import { Buffer, type Encoding, decode, encodingOf, joined } from "./text-coding
 type Chunk = string | Buffer;
 type Listener = (chunk?: Chunk) => void;
 
-const CHUNK = 0x8000;
+/** As much as a pipe holds, which is what node reads at once. */
+const CHUNK = 0x10000;
 /** For how many milliseconds the program waits for input before it looks after its timers again. */
 const PATIENCE = 10;
 
@@ -144,7 +145,7 @@ export class Input {
     if (this.flows || (this.listensTo("readable") && this.held.length === 0) || this.isAtEnd) this.run();
   }
 
-  private take(bytes: Uint8Array): void {
+  private take(bytes: Uint8Array<ArrayBuffer>): void {
     this.isAtEnd = bytes.length === 0;
     const chunk = this.decoded(bytes);
     if (chunk.length > 0) this.held.push(chunk);
@@ -152,8 +153,8 @@ export class Input {
     else if (this.listensTo("readable")) this.emit("readable");
   }
 
-  private decoded(bytes: Uint8Array): Chunk {
-    if (!this.encoding) return new Buffer(bytes);
+  private decoded(bytes: Uint8Array<ArrayBuffer>): Chunk {
+    if (!this.encoding) return new Buffer(bytes.buffer);
     if (!this.decoder) return decode(bytes, this.encoding);
     return this.isAtEnd ? this.decoder.end() : this.decoder.write(bytes);
   }

@@ -39,7 +39,7 @@ export function storeNumber(address: number, value: number, size = 4): void {
   }
 }
 
-export const loadBytes = (address: number, length: number): Uint8Array => {
+export const loadBytes = (address: number, length: number): Uint8Array<ArrayBuffer> => {
   const bytes = new Uint8Array(length);
   __js2b_load_bytes(bytes, 0, address, length);
   return bytes;

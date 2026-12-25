@@ -77,7 +77,7 @@ function receive(descriptor: number, length: number): number {
 }
 
 /** Up to `length` bytes, none at the end of the file. */
-export const readBytes = (descriptor: number, length: number): Uint8Array =>
+export const readBytes = (descriptor: number, length: number): Uint8Array<ArrayBuffer> =>
   loadBytes(BYTES, receive(descriptor, length));
 
 /** The same in the front of an array; answers how many. */

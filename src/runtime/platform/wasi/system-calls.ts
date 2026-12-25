@@ -8,7 +8,7 @@ import {
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
-import { counterLoopInstrs, i32Local, localGet } from "../../wasmgc/values/emit-idioms.js";
+import { counterLoopInstrs, i32Const, i32Local, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 
 /** The calls that a reader of the output sees the effect of, or that may wait for one: the text so far goes first. */
 const AFTER_OUTPUT: ReadonlySet<SystemHostCall> = new Set(["fd_read", "fd_write", "poll_oneoff"]);
@@ -23,7 +23,9 @@ export const SYSTEM_SIGNATURES = Object.fromEntries(
   }),
 ) as Readonly<Record<SystemHostCall, { readonly params: ValType[]; readonly results: ValType[] }>>;
 
-const [DATA, FROM, ADDRESS, COUNT, INDEX] = [0, 1, 2, 3, 4];
+const [DATA, FROM, ADDRESS, COUNT, INDEX, WORD] = [0, 1, 2, 3, 4, 5];
+/** Between memory and an array eight bytes share one access of the memory; an array has none for more than an element. */
+const WORD_BYTES = 8;
 const sum = (left: number, right: number): Instr[] => [localGet(left), localGet(right), { op: "i32.add" }];
 
 /** (#9485) The body of each function that copies bytes: `linear` data lies in the same memory, from its address on. */
@@ -40,25 +42,62 @@ export function sharedMemoryCopies(
       store_bytes: copied([localGet(ADDRESS)], sum(DATA, FROM)),
     };
   }
-  const element: Instr[] = [localGet(DATA), ...sum(FROM, INDEX)];
-  const each = (body: Instr[]) => ({
-    locals: [i32Local("index")],
-    body: counterLoopInstrs({ i: INDEX, bound: [localGet(COUNT)], body }),
-  });
   const place = { align: 0, offset: 0 };
+  const address = sum(ADDRESS, INDEX);
+  const element = (byte: number): Instr[] => [
+    localGet(DATA),
+    ...sum(FROM, INDEX),
+    ...(byte === 0 ? [] : [i32Const(byte), { op: "i32.add" } as const]),
+  ];
+  /** The place of a byte in a word, as the operand of a shift. */
+  const bits = (byte: number): Instr => ({ op: "i64.const", value: BigInt(8 * byte) });
+  const copied = (word: Instr[], byte: Instr[]) => ({
+    locals: [i32Local("index"), { name: "word", type: { kind: "i64" } } as const],
+    body: [
+      ...counterLoopInstrs({
+        i: INDEX,
+        bound: [localGet(COUNT), i32Const(WORD_BYTES - 1), { op: "i32.sub" }],
+        body: word,
+        step: WORD_BYTES,
+      }),
+      ...counterLoopInstrs({ i: INDEX, bound: [localGet(COUNT)], body: byte }),
+    ],
+  });
+  const bytesOfWord = [...Array(WORD_BYTES).keys()];
+  const store: Instr = { op: "array.set", typeIdx: data.typeIdx };
+  const load: Instr = { op: "array.get_u", typeIdx: data.typeIdx };
   return {
-    load_bytes: each([
-      ...element,
-      ...sum(ADDRESS, INDEX),
-      { op: "i32.load8_u", ...place },
-      { op: "array.set", typeIdx: data.typeIdx },
-    ]),
-    store_bytes: each([
-      ...sum(ADDRESS, INDEX),
-      ...element,
-      { op: "array.get_u", typeIdx: data.typeIdx },
-      { op: "i32.store8", ...place },
-    ]),
+    load_bytes: copied(
+      [
+        ...address,
+        { op: "i64.load", ...place },
+        localSet(WORD),
+        ...bytesOfWord.flatMap((byte): Instr[] => [
+          ...element(byte),
+          localGet(WORD),
+          bits(byte),
+          { op: "i64.shr_u" },
+          { op: "i32.wrap_i64" },
+          store,
+        ]),
+      ],
+      [...element(0), ...address, { op: "i32.load8_u", ...place }, store],
+    ),
+    store_bytes: copied(
+      [
+        ...address,
+        ...bytesOfWord.flatMap((byte): Instr[] => [
+          ...element(byte),
+          load,
+          { op: "i64.extend_i32_u" },
+          bits(byte),
+          { op: "i64.shl" },
+          ...(byte === 0 ? [] : [{ op: "i64.or" } as const]),
+        ]),
+        { op: "i64.store", ...place },
+      ],
+      [...address, ...element(0), load, { op: "i32.store8", ...place }],
+    ),
   };
 }
 

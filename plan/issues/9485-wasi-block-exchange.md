@@ -31,7 +31,7 @@ of the native messaging host (`examples/native-messaging/nm_js2wasm_node_fs.ts`,
 |---|---|
 | `src/shared/contracts/system-calls.ts` | two more functions, `load_bytes` and `store_bytes`, whose first parameter is an array. The table names the kinds of parameters in place of their number |
 | `src/backend/wasmgc/resources/native-system-calls.ts` | their rows find the array's data and place, then call a function without a body of its own, as `native-text-copies.ts` does |
-| `src/runtime/platform/wasi/system-calls.ts` | that body: `memory.copy` on linear memory, a loop over `array.set` and `array.get_u` with WasmGC, which has no instruction between a memory and an array |
+| `src/runtime/platform/wasi/system-calls.ts` | that body: `memory.copy` on linear memory, with WasmGC, which has no instruction between a memory and an array, a loop that reads or writes eight bytes of the memory at once |
 | `src/stdlib/system/` | `readInto` fills the caller's array, without an array in between; `storeBytes` is gone |
 
 - **Reused:** the place for a body that the finished module gets (#9314), `counterLoopInstrs`, `carrierOf`.
@@ -56,5 +56,9 @@ whole process divided by ten, median of 3 to 6 runs, output identical:
 | linear memory | 250 | 15 |
 | WasmGC | 301 | 49 |
 | Node | 30 | 30 |
+
+guest271314's benchmark, one message of 64 MiB, best of 5: eight bytes at once take WasmGC from 379 to 307 ms.
+`process.stdin` hands out chunks of 64 KiB as node does (32 KiB before), each read without a second copy: half as many
+waits for the host, which were a third of the time of a host that reads `process.stdin`.
 
 Modules are 4 to 7 kB smaller. `tests/issue-9485-wasi-block-exchange.test.ts` covers both backends.

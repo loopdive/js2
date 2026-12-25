@@ -47,6 +47,7 @@ const CLOSED_EXPORTS: readonly string[] = [START_UP, PREPARE, CHAR, ...Object.va
 /** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
 const TEXT = ["__stdout_acc", "__stdout_flat"];
 /** What a WASI host looks for. */
+const PAGE_BYTES = 0x10000;
 const START = "_start";
 const MEMORY = "memory";
 /** The status of a command that ends by an exception. */
@@ -74,7 +75,7 @@ export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): nu
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
 export function toWasiCommand<M extends PhysicalModuleStorage>(program: M): M {
   const module = openModule(program);
-  if (!module.memories.length) module.memories = [{ min: 1 }];
+  if (!module.memories.length) module.memories = [{ min: Math.ceil(hostAreaEnd(module) / PAGE_BYTES) }];
   new CommandModule(module).build();
   return module;
 }
