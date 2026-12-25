@@ -55,29 +55,44 @@ change; no write of a reference costs more than before.
 
 | | #9441 | with this |
 |---|---:|---:|
-| Server, 100,000 requests in one call, memory of the process | 1,727 MB | 74 to 76 MB |
-| the same, time per request | 14.7 to 17.7 µs | 13.5 to 13.6 µs |
-| Server, one call per request, time per request | 12.9 to 13.0 µs | 13.1 µs |
-| Acorn parses itself, median of three processes | 29.6 to 32.0 ms | 29.6 to 30.5 ms |
-| Server module after `wasm-opt -O3` | 165,871 bytes | 166,522 bytes |
-| Acorn's module after `wasm-opt -O3` | 1,840,484 bytes | 1,860,444 bytes |
+| Server, 100,000 requests in one call, memory of the process | 1,723 to 1,729 MB | 74 to 76 MB |
+| the same, time per request | 14.6 to 15.1 µs | 13.2 to 13.3 µs |
+| Server, one call per request, time per request | 12.8 to 13.0 µs | 12.9 to 13.2 µs |
+| Acorn parses itself, median of three processes | 29.1 to 29.7 ms | 28.9 to 29.8 ms |
+| Server module after `wasm-opt -O3` | 165,871 bytes | 167,478 bytes |
+| Acorn's module after `wasm-opt -O3` | 1,840,484 bytes | 1,870,325 bytes |
 
-- Of the 781 programs of `prepared-proving-programs.json` 97 grow: 49 with a loop that handles references by 1.0 to 2.3 KB,
-  44 by about 220 bytes and 4 by less than 200. The sum goes from 4,618,074 to 4,685,065 bytes (not optimized). A loop whose passes happen to keep nothing
-  contains the collector, too: a version that proved it for a loop changed nothing in these numbers and was removed.
+This costs programs that need no collector something, which #9441 did not:
+
+- Of the 781 programs of `prepared-proving-programs.json` 97 grow: 49 with a loop that handles references by 1.2 to 2.2 KB,
+  44 by about 220 bytes and 4 by less than 200. The sum goes from 4,618,074 to 4,693,826 bytes (not optimized). A version
+  that proved for a loop that its passes keep nothing changed nothing in these numbers and was removed.
+- Four small loops after `wasm-opt -O3`, median of 11 runs: one that builds a list is 13 to 15 % faster, two that allocate
+  in inner loops are the same, and one that only calculates with a variable of unknown type is 1.5 to 2.5 % slower.
 
 ### Checked
 
 - `tests/issue-9466-collect-in-loops.test.ts`: 20,000 passes that leave objects in variables, globals, older objects,
   closures, maps, generators and thrown objects agree with JavaScript, and the memory stays level.
-- These tests, those of #9441, #8513 and #8531, and all programs of `scripts/prepared-backend-parity.mts` (781 the same, 24 refused, 0
-  different) also pass with a collector that runs almost always. Three tests of #9183 then fail: they check how long a loop
-  waits for its next look, which such a collector changes.
+- These tests, those of #9441, #8513 and #8531, and all programs of `scripts/prepared-backend-parity.mts` (781 the same, 24
+  refused, 0 different) also pass with a collector that runs almost always. Four tests of #9183 then fail: they check how
+  long a loop waits for its next look, which such a collector changes.
 - Acorn's corpus: 23 of 23 trees.
-- Broken on purpose in eight ways (variables, globals or older objects not moved, regions left open, a region used after it
-  ended, collecting always, never or too late): each time a test fails.
+- Broken on purpose in ten ways (variables, globals or older objects not moved, regions left open, a region used after it
+  ended, collecting always, never or too late, a limit that stays too high in a call or between two): each time a test fails.
+
+### Review
+
+A review with fresh context ran 28 more programs against JavaScript, also with the collector running almost always, and
+found no wrong result. It found that one call with more than 1 GB in use left a limit behind that was too high: a later
+loop then had no room for the copies, and the program trapped. Now calls and loops have a limit each, a loop's limit comes
+down to 1 GB when memory was given back, and it always leaves room for the copies. By hand: 2,500,000 passes after 1.7 GB
+in one call trapped with #9441 alone and run now. The review also asked for a trap on unknown type numbers, which is back,
+and for one shape of the variables that move.
 
 ## Limits, and what comes next
 
 - Recursion without a loop that allocates enough is not collected before the call ends.
-- The heap still needs room for a copy of what moves (#9441).
+- Between two calls the heap still needs room for a copy of what it holds (#9441). A loop needs it only for what it has
+  allocated itself.
+- After a call with a high peak the loops of later calls may use up to 1 GB before they collect.

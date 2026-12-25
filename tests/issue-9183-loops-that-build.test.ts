@@ -123,9 +123,11 @@ interface Program {
   readonly due: WebAssembly.Global;
   /** How many writes took the long way. */
   readonly notes: WebAssembly.Global;
+  /** (#9466) Behind this address a loop has the heap collected. */
+  readonly collected: WebAssembly.Global;
 }
-/** The module, with the variables of the loop in `run` and a count of the slow writes to look at. */
-function instance(): Program {
+/** The module, with the variables of the loop in `run` and a count of the slow writes to look at. `atLoops` sets `collected` when a loop begins. */
+function instance(atLoops?: number): Program {
   const lowered = lower("linear", programs);
   const indexOf = (name: string): number => lowered.globals.findIndex((global) => global.name === name);
   const notes = lowered.globals.length;
@@ -138,7 +140,12 @@ function instance(): Program {
       { op: "i32.add" },
       { op: "global.set", index: notes },
     );
-  const shown = { patience: indexOf("__region_patience"), due: indexOf("__region_due"), notes };
+  const collected = indexOf("__heap_loopLimit");
+  if (atLoops !== undefined)
+    lowered.functions
+      .find(({ name }) => name === "__region_first_limit")!
+      .body.unshift({ op: "i32.const", value: atLoops }, { op: "global.set", index: collected });
+  const shown = { patience: indexOf("__region_patience"), due: indexOf("__region_due"), notes, collected };
   for (const [name, index] of Object.entries(shown)) lowered.exports.push({ name, desc: { kind: "global", index } });
   lowered.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   return instantiate(emitBinary(lowered)) as Exports & Program;
@@ -179,6 +186,20 @@ describe("#9183 a loop that builds something", () => {
     patience.value = 2 * MIB;
     expect(run(1500, 0)).toBe(0);
     expect(patience.value).toBe(BATCH);
+  });
+
+  it("does not wait with a collection until there is no room for the copies any more (#9466)", () => {
+    const [low, highest, high] = [512 * MIB, 1024 * MIB, 1600 * MIB];
+    for (const [limit, expected] of [
+      [low, low],
+      [high, highest],
+    ] as const) {
+      const betweenCalls = instance();
+      betweenCalls.collected.value = limit;
+      expect([betweenCalls.run(0, 0), betweenCalls.collected.value]).toEqual([0, expected]);
+      const inCall = instance(limit);
+      expect([inCall.run(1500, 0), inCall.collected.value]).toEqual([0, expected]);
+    }
   });
 
   it("tries nothing in a run that allocates less than a batch", () => {

@@ -234,7 +234,11 @@ class FunctionLowering implements FunctionLocals {
     const region = regions.passVariables(() => this.fresh("i32"));
     const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
     this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
-    const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, local }));
+    const live = [...this.#live.get(loop)!].map((local) => ({
+      type: this.#locals[local]!,
+      read: get(local),
+      write: set(local),
+    }));
     const passes = this.#loop(loop, blockType, results, region, regions.pass(region, live));
     return [...regions.beforePasses(region), passes, ...regions.afterPasses(region)];
   }

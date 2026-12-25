@@ -170,9 +170,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func" || !this.#allocator.used) return desc;
     const callee = this.callee(desc.index);
+    const before = this.#collector.beforeCall(this.#closed && !this.#keepsNothing);
     const index = this.#keepsNothing
-      ? this.regions.entryKeepingNothing(callee)
-      : this.regions.entry(callee, this.#closed ? this.#collector.beforeCall() : []);
+      ? this.regions.entryKeepingNothing(callee, before)
+      : this.regions.entry(callee, before);
     return { ...desc, index };
   }
 

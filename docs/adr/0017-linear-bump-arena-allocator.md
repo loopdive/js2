@@ -106,4 +106,5 @@ A loop that runs for the whole life of a program never gets to the end of a call
 a pass of a loop, for what the loop has allocated since it began to run. The functions that called this one got their
 values before that, so their variables need no description. An inner loop leaves the work to one around it unless it
 allocated at least half of the heap. This place also exists in modules whose host holds references: those objects are
-older, and stay where they are.
+older, and stay where they are. So a module whose calls keep no object, or whose host holds references, also has the
+collector when one of its loops allocates.

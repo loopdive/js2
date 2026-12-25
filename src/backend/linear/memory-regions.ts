@@ -23,9 +23,9 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
-import type { Collector, LocalVariable } from "./collector.js";
+import type { Collector, Variable as CollectedVariable } from "./collector.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
+import { call, get, I32, i32, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
 import { CALL_REGION, REGION_SIZE } from "./static-image.js";
@@ -67,9 +67,6 @@ const BATCH = 1 << 14;
 const MAX_PATIENCE = 1 << 28;
 /** So many regions are searched for the one a write matters to, then one that is too far inside counts. */
 const SEARCHED = 8;
-
-const readGlobal = (index: number): Instr => ({ op: "global.get", index });
-const writeGlobal = (index: number): Instr => ({ op: "global.set", index });
 
 type Variable = "innermost" | "start" | "newestInGlobal" | "callStart";
 
@@ -242,7 +239,7 @@ export class MemoryRegions {
   }
   /** `[address] -> [address]`: no later than when the heap has to be collected. */
   #beforeCollection(): Instr[] {
-    const { limit } = this.#collector;
+    const { loopLimit: limit } = this.#collector;
     const body = (): Instr[] => [
       ...[limit, get(0), limit, get(0), op("i32.lt_u"), limit, this.#allocator.top, op("i32.gt_u")],
       ...[op("i32.and"), op("select")],
@@ -253,11 +250,14 @@ export class MemoryRegions {
   #afterBatch(): Instr[] {
     return [this.#allocator.top, i32(BATCH), op("i32.add")];
   }
-  /** `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. */
-  pass({ region, limit, start, patience, due }: PassVariables, live: readonly LocalVariable[]): Instr[] {
-    const roots = live.map(({ type, local }) => ({ type, read: get(local) }));
+  /**
+   * `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. When the heap has
+   * grown enough, everything the loop has allocated is collected, and every region that began since then ends. Otherwise
+   * the loop looks whether its own region can give something back.
+   */
+  pass({ region, limit, start, patience, due }: PassVariables, live: readonly CollectedVariable[]): Instr[] {
     const look = [
-      ...[get(region), ...this.#newest(roots), readGlobal(patience), this.#look()],
+      ...[get(region), ...this.#newest(live), readGlobal(patience), this.#look()],
       ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
     ];
     const collect = [get(start), this.#leaveAll(), i32(0), set(region), ...this.#collector.inLoop(start, live)];
@@ -282,7 +282,12 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       get(region),
       when(
-        [get(region), get(newest), this.#giveBack(), when([i32(BATCH), set(patience)], hadToStay())],
+        [
+          get(region),
+          get(newest),
+          this.#giveBack(),
+          when([i32(BATCH), set(patience), this.#collector.lowerLoopLimit()], hadToStay()),
+        ],
         [i32(REGION_SIZE), call(allocate), set(region), ...this.#begin(region)],
       ),
       get(region),
@@ -406,9 +411,12 @@ export class MemoryRegions {
   /**
    * The function a host calls instead of `callee` in a program that keeps no object from one call to the next: all that
    * the call allocated goes when it ends. An exception may have ended the last call, whose memory goes now. No region of
-   * a loop is open between two calls, but the last one may have left its loop without a word.
+   * a loop is open between two calls, but the last one may have left its loop without a word. `before` runs once it is gone.
    */
-  entryKeepingNothing(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
+  entryKeepingNothing(
+    callee: { readonly index: number; readonly signature: FuncTypeDef },
+    before: readonly Instr[],
+  ): number {
     const { params, results } = callee.signature;
     const { top } = this.#allocator;
     const start = this.#read("callStart");
@@ -416,7 +424,7 @@ export class MemoryRegions {
       ? [i32(0), this.#write("innermost"), i32(0), this.#write("start")]
       : [];
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [], () => [
-      ...[start, when(this.#allocator.release([start])), ...noRegion],
+      ...[start, when(this.#allocator.release([start])), ...noRegion, ...before],
       ...[top, this.#write("callStart")],
       ...params.map((_, index) => get(index)),
       call(callee.index),
