@@ -11,7 +11,6 @@ import {
   NUMERIC_MATH_METHODS,
 } from "../src/shared/contracts/math-methods.js";
 import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   runnerOptions,
@@ -24,7 +23,6 @@ afterEach(yieldToRpc);
 afterAll(() => vi.restoreAllMocks());
 
 const UNKNOWN_KEY = `var o = { p: 1, q: 2 }, k = function (i) { return ["p", "q"][i]; }; for (var j = 0; j < 2; j++) o[k(j)];\n`;
-const ABORT = "__call_of_a_builtin_this_program_cannot_call_through_a_value";
 
 describe("#8511 a built-in called beside a read with an unknown key", () => {
   it("calls Math.floor in a loop beside the read", () =>
@@ -70,13 +68,10 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
       "returned",
     ));
 
-  // A limit (#8543): a call through a value answers the built-ins whose names the source spells.
   it.each([
-    ["called at once", `Math["flo" + "or"](1.5);`],
-    ["passed on", `[1.5].map(Math["ce" + "il"]);`],
-  ])("aborts by name where the source does not spell the method's name: %s", async (_, call) =>
-    expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call}`)).toBe(ABORT),
-  );
+    ["called at once", `var out = "" + Math[["flo", "or"].join("")](1.5);`],
+    ["passed on", `var out = [1.5].map(Math[["ce", "il"].join("")]).join();`],
+  ])("calls a method whose name the source does not spell: %s", (_, call) => agreesWithNode(`${UNKNOWN_KEY}${call}`));
 
   it("calls JSON.stringify beside the read", () =>
     agreesWithNode(`${UNKNOWN_KEY}var out = JSON.stringify([1, { a: "b" }]);`));

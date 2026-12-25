@@ -90,7 +90,8 @@ const ERRORS = [
   [-8,"ENOEXEC","exec format error"],
 ];
 const byNumber = new Map(ERRORS.map(([number, code, message]) => [number, [code, message]]));
-for (const [number, code] of ERRORS) module.exports[`UV_${code}`] = number;
+for (const [number, code] of ERRORS)
+  Object.defineProperty(module.exports, `UV_${code}`, { value: number, enumerable: true });
 module.exports.getErrorMap = () => byNumber;
 module.exports.errname = (number) => byNumber.get(number)?.[0] ?? `Unknown system error ${number}`;
 module.exports.getErrorMessage = (number) => byNumber.get(number)?.[1] ?? `Unknown system error ${number}`;

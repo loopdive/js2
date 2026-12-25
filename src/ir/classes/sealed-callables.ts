@@ -16,7 +16,7 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
-export type SealedFunction = ts.FunctionExpression & { readonly body: ts.Block };
+export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration) & { readonly body: ts.Block };
 
 /** What a function gets and gives, over all its calls. */
 export interface SealedCallable {
@@ -129,8 +129,7 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
  */
 function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
   return (
-    api.isFunctionExpression(fn) &&
-    !fn.name &&
+    hasNoOwnScope(fn) &&
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
     fn.parameters.every(
@@ -140,6 +139,10 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
     nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
   );
 }
+
+/** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
+const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
+  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
 /** Whether the name is bound outside the function by code that can run more than once, or only for a part of the file. */
 function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {

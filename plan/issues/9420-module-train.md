@@ -59,6 +59,13 @@ What the merges themselves changed, beyond a plain union of both sides:
   declaration is left as it is now. The sample below found it.
 - **`tests/issue-8812-builtin-expando.test.ts`** expected four programs to stop at `constructor` of a function, which main
   answers since #9416. They are compared with Node now.
+- **Trains in front.** The branch contains `claude/train-text` (PR 9278, with #9418 and the web train), and
+  `claude/train-eval-1` (PR 9277, with the built-ins of PR 9284), which land first.
+- **Fewer copies, found while merging.** `hiddenScriptLexical` (`src/ir/prepared-program/program-source-units.ts`) and
+  the rows of the flat text operations (`src/backend/wasmgc/resources/native-flat-text-rows.ts`) are units of their own.
+- **`tests/issue-8572-prepared-uri-functions.test.ts` and `tests/issue-8612-prepared-escape-values.test.ts`** expected
+  programs that change `encodeURI`, `decodeURI` or `escape` on the global object to stop. The name reads the changed
+  property now, so they are compared with Node.
 - **Budget grants** of the contained issues are restated above: `src/compiler.ts` and `src/index.ts` (#9220, the program that
   has run to its end while compiling) and `src/ir/runtime/manifest.ts` (#9241, one row for `Math.f16round`).
 
