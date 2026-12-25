@@ -50,13 +50,11 @@ from the stack in every round. Two things cause that, and each alone changes not
   relocatable module get none, because nothing there would correct the function index.
 - wasm-opt carries the section along. `applyStaticBranchHints` keeps what the module says and
   guesses only the rest.
-- `static-branch-hints.ts`: no guess where one way leaves a loop and the other does not. The
-  decoder now gives the depth of each `br` and `br_if`, so the rule knows which loop a jump
-  leaves, also where it lands at the end of one. The old rule took any `br` at the end of a
-  loop for the one that goes round.
-- The comparison of two values is back, which #9402 had dropped: `index < length` holds, and
-  `limit < address` does not. What the limit of a memory area is compared with comes out of a
-  global, and that tells the two apart.
+- `static-branch-hints.ts`: no guess where one way leaves a loop and the other does not.
+  `loop-exits.ts` (new) answers which loop a jump leaves, also where it lands at the end of a
+  block that itself jumps on. The old rule took any `br` at the end of a loop for the one that
+  goes round.
+- A build for size keeps no hints: `optimize.ts` drops those that wasm-opt carries along.
 
 **Acceptance criteria**
 
@@ -79,29 +77,38 @@ programs that this branch builds against those of main `787afbb14`:
 | raytrace | −6.2 % [−7.4 … −5.0] |
 
 The rules alone: change of CPU time against the hints of main on the same `-O4` module, which
-main built and which therefore has no hints of the compiler. Negative is faster. Median of paired blocks, 95 % interval over the processes in square brackets (3 pairs of
-processes, 4 for the first two rows).
+main built and which therefore has no hints of the compiler. Negative is faster. Median of
+paired blocks, 95 % interval in square brackets (3 pairs of processes).
 
 | Program | Change |
 | --- | ---: |
-| numbers in arrays, `for … of` | −15.6 % [−17.7 … −14.7] |
-| sieve of Eratosthenes | −2.3 % [−9.2 … 1.5] |
-| raytrace | −3.0 % [−3.5 … −2.6] |
-| Acorn | −2.2 % [−3.3 … −1.5] |
-| navier-stokes | −1.6 % [−2.2 … −1.1] |
-| `bench_fib` | −1.2 % [−13.1 … 0.0] |
-| deltablue | −0.5 % [−1.2 … 0.6] |
-| `bench_string` | −0.4 % [−2.1 … 2.6] |
-| crypto | 0.0 % [−0.6 … 0.2] |
-| `bench_loop` | 0.8 % [−0.4 … 1.9] |
-| splay | 1.0 % [−14.2 … 17.3] |
-| richards | 1.1 % [−0.2 … 2.7] |
+| numbers in arrays, `for … of` | −15.3 % [−26.0 … −3.7] |
+| raytrace | −2.9 % [−3.6 … 0.9] |
+| Acorn | −1.4 % [−2.2 … −0.6] |
+| navier-stokes | −1.1 % [−1.8 … −0.3] |
+| deltablue | −0.9 % [−2.0 … 0.8] |
+| crypto | −0.2 % [−1.2 … 0.7] |
+| richards | 0.0 % [−1.2 … 0.4] |
 
-- Without the comparison of two values Acorn gains 0.9 % and raytrace 1.9 %.
-- In recorded runs of Acorn, six Octane programs and two small loops, `i32.ge_u` of two values
-  was true in 0.1 % of the runs, `i32.le_u` in 4 %, and a comparison with a global in 9 %.
-- Finding the hints takes 115 ms for Acorn instead of 65 ms. The whole `-O4` run takes about
+- Loop exits that still get a guess: 7 of 794 in Acorn (main 689), none of 183 in navier-stokes
+  (main 177), none of 206 in raytrace (main 200).
+- Finding the hints takes 101 ms for Acorn instead of 65 ms. The whole `-O4` run takes about
   a minute.
+
+### Tried and dropped
+
+The usual answer of the comparison of two values (`index < length` holds, `limit < address` does
+not). It changed no program by more than its interval: Acorn −1.9 % with the rules and −1.4 %
+without, raytrace −4.0 % and −2.9 %, all others within 0.3 %.
+
+## Review
+
+A review agent with fresh context read the diff and the plan and tried to prove that the goal was
+not met. Fixed: only the exits of the innermost jump were recognised as leaving a loop; an
+`unreachable` behind a block counted as the end of the function; builds for size kept the hints of
+the compiler; two near-identical walks over the exits (now `LoopExits`); the comparison rules had no
+measured gain (dropped). Left: `inspectWasmCode` refuses a module that already has a hint section,
+which only a caller outside the pipeline can hand it.
 
 ## Not covered
 
