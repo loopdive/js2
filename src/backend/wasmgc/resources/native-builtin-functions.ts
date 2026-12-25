@@ -49,6 +49,7 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type OwnMissKeys,
   type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -72,6 +73,7 @@ import {
   NATIVE_BUILTIN_FUNCTION_LITERALS,
   type NativeBuiltinFunctionRequests,
   type NativeBuiltinFunctionRequirements,
+  type NativeBuiltinFunctionRequirement,
   type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
@@ -101,7 +103,7 @@ import {
   initialObjectStringKeys,
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
+import { lacksOwnKey, unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -420,6 +422,27 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
+/**
+ * What tells an own miss of the constructor `row`, held in part, each key as `literal` writes it. The bag's lookup has
+ * already missed, so a seeded key was deleted.
+ */
+function ownMissKeys<Key>(
+  row: NativeBuiltinFunctionRequirement,
+  held: readonly NativeBuiltinFunctionRequirement[],
+  literal: (key: string) => Key,
+): OwnMissKeys<Key> {
+  const seeded = row.properties ?? [];
+  const leftOut = unstoredOwnKeys(row.id, (name) => seeded.some(({ key }) => key === name));
+  if (leftOut) return { leftOut: leftOut.map(literal) };
+  const deletable = seeded.flatMap(({ key, configurable }) => (configurable && typeof key === "string" ? [key] : []));
+  const inherited = held.flatMap(({ id, behavior, initialName }) =>
+    (behavior === "object-prototype-method" || id === realmMethodId("Function.prototype", initialName)) &&
+    lacksOwnKey(row.id, initialName)
+      ? [initialName]
+      : [],
+  );
+  return { lacked: Array.from(new Set(["length", "name", ...deletable, ...inherited]), literal) };
+}
 /**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) The
@@ -823,28 +846,10 @@ function operands(
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
     propertySymbolType: lookup.symbols.types.symbol.typeIndex,
-    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
+    partialConstructors: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
-      // The bag lookup has already missed. A seeded key can be absent after
-      // deletion even if other properties on this singleton are unmodelled.
-      const keys = new Set(["length", "name", ...(row.ownMisses ?? [])]);
-      for (const { key, configurable } of row.properties ?? []) {
-        if (configurable && typeof key === "string") keys.add(key);
-      }
-      for (const member of pack.requests.requirements.intrinsics) {
-        if (
-          (member.behavior === "object-prototype-method" ||
-            member.id === realmMethodId("Function.prototype", member.initialName)) &&
-          lacksOwnKey(row.id, member.initialName)
-        )
-          keys.add(member.initialName);
-      }
-      return [
-        {
-          singleton: tx.physicalIndex(pack.entries[index]!.singleton),
-          keys: Array.from(keys, (key) => literal(key)),
-        },
-      ];
+      const singleton = tx.physicalIndex(pack.entries[index]!.singleton);
+      return [{ singleton, ...ownMissKeys(row, pack.requests.requirements.intrinsics, (key) => literal(key)) }];
     }),
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,

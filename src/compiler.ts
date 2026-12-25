@@ -113,11 +113,10 @@ import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-c
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
 import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
-import { applySourcePreludes } from "./compiler/source-preludes.js";
+import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
 import { jsHostModeRemovedError, resolveCompileTargetProfile } from "./target-profile.js";
-import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
-import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
+import { needsConsolePrelude } from "./compiler/console-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
@@ -1148,6 +1147,7 @@ function runPipeline(input: PipelineInput): CompileResult {
           column: err.column,
           severity: isFatalCodegenDiagnostic(err) ? "error" : "warning",
           ...(err.file ? { file: err.file } : {}),
+          ...(err.code ? { code: err.code } : {}),
         });
       }
       // #1921 — gate on severity, not a "Codegen error:" message prefix.
@@ -1988,11 +1988,9 @@ export async function compileMultiSource(
     Object.fromEntries(Object.entries(definedFiles).map(([k, v]) => [k, rewriteCjsRequire(v)])),
   );
   const multiTargetProfile = resolveCompileTargetProfile(options);
-  // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
-  const printingFiles = printsObjects ? applyConsolePreludeToFiles(listFormatFiles) : listFormatFiles;
+  const preludedFiles = applySourcePreludesToFiles(multiTargetProfile, rewrittenFiles, printsObjects);
   const processedFiles = profilePhase("ground-call-fold", () =>
-    foldGroundCallsInMulti(printingFiles, entryFile, options.optimize),
+    foldGroundCallsInMulti(preludedFiles, entryFile, options.optimize),
   );
   profileCount("input-files", Object.keys(processedFiles).length);
 

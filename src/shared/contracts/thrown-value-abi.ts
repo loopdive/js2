@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The exports by which JavaScript reads what a module threw. */
+export const THROWN_VALUE_EXPORTS = {
+  tag: "__exn_tag",
+  kind: "__exn_render_kind",
+  unit: "__exn_render_char",
+} as const;
+
+/**
+ * What `__exn_render_kind(payload, slot)` writes to the buffer that `__exn_render_char` reads; it answers the length,
+ * or -1 where the slot has no string.
+ */
+export const THROWN_SLOT = {
+  /** The value's `name`. */
+  name: 0,
+  /** (#7453) Its `constructor.name`. */
+  constructorName: 1,
+  /** (#9181) Its `message`. This slot and the next one exist only on the IR path. */
+  message: 2,
+  /** The value itself, a string. */
+  text: 3,
+} as const;

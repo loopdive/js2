@@ -423,7 +423,18 @@ test("one full_run dispatch runs what the daily schedule runs (#7551)", async ()
   );
   assert.match(workflow, /\n {6}full_run:\n {8}description:/);
 });
-test("manual measurement is immediate, explicit and standalone only", async () => {
+test("a linear measurement is the whole corpus on few runners, under its own artifact name (#9211)", async () => {
+  const dispatch = { COMPILER_PATH: "ir", MEASUREMENT_TARGET: "linear", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
+  // The queue measures standalone only, so none of its rows are reused.
+  assert.deepEqual(
+    [outputs.target, outputs.scope, outputs.chunks, outputs.reuse_run, outputs.max_parallel],
+    ["linear", "full", "240", "", "20"],
+  );
+  assert.equal(outputs.artifact, IR_ARTIFACTS.linear);
+  await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
+});
+test("manual measurement is immediate, explicit and never JS Host", async () => {
   assert.equal(
     (
       await selectMeasurement("workflow_dispatch", 3, {
@@ -482,7 +493,7 @@ test("actual artifact program retains all-fail measurements and isolated history
   );
   vm.runInNewContext(snippet, {
     fs: fixture.fs,
-    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source" } },
+    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source", TARGET: "standalone" } },
   });
   const history = JSON.parse(fixture.files.get("ir-measurement/ir/runs/standalone-index.json"));
   assert.equal(history.runs[0].verifiedExecutionCases, 0);
@@ -513,7 +524,7 @@ function runArtifactProgram(rawFiles) {
   );
   vm.runInNewContext(snippet, {
     fs: fixture.fs,
-    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source" } },
+    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source", TARGET: "standalone" } },
   });
   return (path) => (fixture.files.has(path) ? JSON.parse(fixture.files.get(path)) : undefined);
 }
@@ -710,7 +721,11 @@ function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}
       if (path.endsWith("/actions/artifacts"))
         return JSON.stringify({
           artifacts:
-            new URLSearchParams(query).get("name") === IR_ARTIFACTS.full ? artifacts : (options.editionArtifacts ?? []),
+            {
+              [IR_ARTIFACTS.full]: artifacts,
+              [IR_ARTIFACTS.edition]: options.editionArtifacts,
+              [IR_ARTIFACTS.linear]: options.linearArtifacts,
+            }[new URLSearchParams(query).get("name")] ?? [],
         });
       if (path.endsWith("/jobs")) {
         const runId = path.split("/").at(-2);
@@ -821,6 +836,32 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
     [".ir-measurement-download/200", ".ir-measurement-download/100"],
   );
   assert.ok(history.runs.every((run) => run.runId === "42" && run.sourceSha === "source"));
+});
+test("Pages publishes the linear measurement under its own directory, apart from WasmGC (#9211)", () => {
+  const lane = "benchmarks/results/ir/linear";
+  const linear = { ...allCompileErrors, mode: { target: "linear" } };
+  const options = {
+    linearArtifacts: [mainArtifact(500)],
+    editionFiles: () => ({ "test262-standalone-editions.json": { editions: rawEditions } }),
+  };
+  const { files } = retrieveMeasurements([], linear, options);
+  const published = (file) => JSON.parse(files.get(`${lane}/${file}`));
+  assert.equal(published("test262-standalone-ir-status.json").state, "measured");
+  assert.equal(published("test262-standalone-ir-report.json").mode.target, "linear");
+  assert.deepEqual(published("test262-standalone-editions.json").editions, rawEditions);
+  assert.equal(published("runs/standalone-index.json").runs.length, 1);
+  assert.ok(!files.has("benchmarks/results/test262-standalone-ir-report.json"));
+  // A WasmGC report under the linear name is no linear figure, and does not fail the deploy.
+  const swapped = retrieveMeasurements([], allCompileErrors, options);
+  assert.equal(swapped.warnings.length, 1);
+  assert.equal(JSON.parse(swapped.files.get(`${lane}/test262-standalone-ir-status.json`)).state, "unavailable");
+  assert.ok(!swapped.files.has(`${lane}/test262-standalone-ir-report.json`));
+});
+test("linear files deploy only under the linear identity (#9211)", () => {
+  const linear = { ...standalone, mode: { target: "linear" } };
+  check({ "ir/linear/test262-standalone-ir-report.json": linear, "ir/linear/test262-file-editions.json": linear });
+  check({ "ir/linear/test262-standalone-ir-report.json": standalone }, true);
+  check({ "test262-standalone-ir-report.json": linear }, true);
 });
 test("Pages keeps one IR measurement per day, the newest", () => {
   const dated = (id, created_at) => ({ ...mainArtifact(id), created_at });
@@ -1006,7 +1047,7 @@ test("actual unavailable artifact keeps the original transport reason without a 
   );
   vm.runInNewContext(snippet, {
     fs: fixture.fs,
-    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source" } },
+    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source", TARGET: "standalone" } },
   });
   const status = JSON.parse(fixture.files.get("ir-measurement/test262-standalone-ir-status.json"));
   assert.equal(status.state, "unavailable");
