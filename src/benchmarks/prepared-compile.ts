@@ -21,7 +21,9 @@ import {
   compileMulti,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
+  requiredPreparedPerformanceReport,
 } from "../test262/test262-prepared-entry.js";
+import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts } from "../ts-api.js";
@@ -62,6 +64,8 @@ export interface PreparedBenchmarkOptions {
   readonly forcedMisses?: ForcedMisses;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
+  /** (#9476) Asks for `reported`. */
+  readonly performanceReport?: boolean;
 }
 
 interface PreparedBenchmarkBuildBase {
@@ -80,6 +84,8 @@ export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
   readonly branchHints?: number;
   /** Names a run-time abort: a trap leaves its index in the exported global `__js_value_unsupported_site`. */
   readonly abortSites: readonly AbortSiteRow[];
+  /** The performance report, and the module before wasm-opt: its functions still have the names that the report knows. */
+  readonly reported?: { readonly report: PerformanceReport; readonly binary: Uint8Array };
 }
 
 export interface PreparedBenchmarkRefusal extends PreparedBenchmarkBuildBase {
@@ -173,13 +179,14 @@ export async function compilePreparedBenchmark(
 }
 
 function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions) {
-  const { target, prefer, forcedMisses } = options;
+  const { target, prefer, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
     target,
     prefer,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
+    ...(performanceReport ? { performanceReport } : {}),
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
   const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
@@ -215,6 +222,7 @@ async function buildPrepared(
       error: `${aborts.length} abort body(ies): ${listed.join("; ")}`,
     };
   }
+  const report = requiredPreparedPerformanceReport(result);
   const optimizeStarted = performance.now();
   const requested = options.wasmBranchProfile;
   const optimized = level
@@ -250,5 +258,6 @@ async function buildPrepared(
     ...(warning ? { optimizeWarning: warning } : {}),
     ...(optimized.branchHints === undefined ? {} : { branchHints: optimized.branchHints }),
     abortSites: requiredPreparedAbortSites(result) ?? [],
+    ...(report ? { reported: { report, binary: result.binary } } : {}),
   };
 }

@@ -125,7 +125,7 @@ export class ObjectLowering {
         if (this.#types.role(instr.type) === "cache") throw new Error("linear backend: a cache made at run time");
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
         const primitive = this.#types.primitive(instr.type);
-        const code = primitive ? PRIMITIVES[primitive].box() : [call(heap.record(instr.type))];
+        const code = primitive ? PRIMITIVES[primitive].box() : heap.record(instr.type);
         this.#produce(stack, code, reference(instr.type));
         break;
       }
