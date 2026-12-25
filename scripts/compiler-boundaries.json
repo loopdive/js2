@@ -24256,6 +24256,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/error-text.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/prototype-ignoring-setter.ts",
       "state": "clean",
       "layer": "ir-program"
