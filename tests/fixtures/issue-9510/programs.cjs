@@ -197,6 +197,19 @@ module.exports = (http) => ({
     response.emit("x");
     response.end([count, response.listenerCount("x"), response.emit("nobody")].join());
   },
+  "server-listeners"(request, response) {
+    const calls = [];
+    const first = (...given) => calls.push(["first", ...given]);
+    const second = (...given) => calls.push(["second", ...given]);
+    const server = http.createServer(first);
+    server.once("request", second);
+    server.on("request", first);
+    server.emit("request", "a", "b");
+    server.off("request", first);
+    server.emit("request", "c", "d");
+    server.removeAllListeners("request");
+    response.end(JSON.stringify([calls, server.emit("request", "e", "f"), server.listenerCount("request")]));
+  },
   "destroy-later"(request, response) {
     response.write("a");
     setTimeout(() => request.socket.destroy(), 20);

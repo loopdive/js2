@@ -4,7 +4,7 @@
 // A program that uses more than this gets Node's original instead; #9510 lists what is missing here.
 const { coded } = requireBuiltin("lean/http/errors");
 const { Connection, checkTime } = requireBuiltin("lean/http/connection");
-const { Emitter, takeEntries } = requireBuiltin("lean/http/events");
+const { ServerEmitter } = requireBuiltin("lean/http/events");
 const { later } = requireBuiltin("lean/http/jobs");
 const { IncomingMessage } = requireBuiltin("lean/http/request");
 const { ServerResponse } = requireBuiltin("lean/http/response");
@@ -16,7 +16,7 @@ const TIME_BETWEEN_CHECKS = 1000;
 const listening = [];
 
 function Server(options) {
-  Emitter.call(this);
+  ServerEmitter.call(this);
   this.listening = false;
   this.port = 0;
   this.host = "::";
@@ -31,7 +31,7 @@ function Server(options) {
   this.keepAliveText = "";
   this.keepAliveTextFor = -1;
 }
-Server.prototype = Object.create(Emitter.prototype);
+Server.prototype = Object.create(ServerEmitter.prototype);
 Server.prototype.constructor = Server;
 
 Server.prototype.listen = function (port, ...rest) {
@@ -106,11 +106,6 @@ Server.prototype.keepAliveLines = function () {
     this.keepAliveText = `Connection: keep-alive\r\n${limit}`;
   }
   return this.keepAliveText;
-};
-/** Not `emit`, which hands its arguments on in a list. */
-Server.prototype.handle = function (request, response) {
-  const entries = takeEntries(this, "request");
-  for (let index = 0; index < entries.length; index++) entries[index].listener.call(this, request, response);
 };
 
 function createServer(options, listener) {

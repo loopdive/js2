@@ -192,7 +192,7 @@ function begin(connection, head) {
   connection.response = response;
   if (head.method === "CONNECT") connection.destroy();
   else if (head.length < 0 && !isAcceptable(request, head.expects, response)) return;
-  else server.handle(request, response);
+  else server.emitTwo("request", request, response);
   if (head.length === 0) completeBody(request);
 }
 

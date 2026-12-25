@@ -43,14 +43,16 @@ nothing itself, so there is one place that says what is valid.
 
 **For the compiler**: constructor functions that assign all fields, so that a request,
 a response and a connection become structs (#8948). Nothing may throw or yield one of
-them, or hand it on in a list of arguments.
+them, or hand it on in a list of arguments. The listeners of a server are apart from
+those of requests and connections (`makeEmitter`): for the compiler, each listener of
+one class of emitters gets the values of all its events, also those of unknown origin.
 
 **Acceptance**: the same bytes to Node and to this module give the same bytes back,
 for right and wrong requests and for what programs do with both objects.
 
 ## Result
 
-`tests/issue-9510-lean-http.test.ts` sends 65 connections' bytes and runs 41 programs
+`tests/issue-9510-lean-http.test.ts` sends 65 connections' bytes and runs 42 programs
 against Node's `http` and this one in one process. All answers are the same.
 
 A trial, which is not part of this change, compiled it with the example's server into
@@ -60,8 +62,9 @@ server, a cloud machine with 4 cores, median of five:
 
 | | Node 24.24.0 | this, native |
 | --- | --- | --- |
-| Requests per second, 64 connections | 50,000 to 59,000 | 74,000 |
-| Time per request, one connection | 38 to 39 µs | 39 µs |
+| Requests per second, 64 connections | 52,000 | 91,000 |
+| Time per request, one connection | 39 µs | 39 µs |
+| CPU time per request, 64 connections | 18.9 µs | 11.0 µs |
 | CPU time per request, one connection | 26 µs | 23 µs |
 
 A C program that only reads and writes a fixed answer reaches 187,000 requests per
