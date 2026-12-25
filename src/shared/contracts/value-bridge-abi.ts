@@ -9,6 +9,8 @@ export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 
 /** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
 export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
+/** The export that runs what the program has to run now: the queued promise jobs and (#9257) the timers that are due. */
+export const RESUME = `${VALUE_BRIDGE_PREFIX}run_jobs`;
 
 export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);

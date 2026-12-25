@@ -9,7 +9,12 @@
  * Two sources join the program: a JavaScript module with the table and the helpers, and a typed entry, since only an
  * export that declares its numbers is callable from JavaScript.
  */
-import { PLAIN_NUMBERS_PREFIX, RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "./shared/contracts/value-bridge-abi.js";
+import {
+  PLAIN_NUMBERS_PREFIX,
+  RESUME,
+  RUN_REALM_JOBS,
+  VALUE_BRIDGE_PREFIX as B,
+} from "./shared/contracts/value-bridge-abi.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
@@ -120,8 +125,7 @@ export function handleBridge(
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
   if (bridged.length > 0) addValueFunctions(sources, bridged, names);
-  if (bridged.length > 0 || (!command && names(TIMERS)))
-    sources.number(`${B}run_jobs`, [], "void", `${RUN_REALM_JOBS}();`);
+  if (bridged.length > 0 || (!command && names(TIMERS))) sources.number(RESUME, [], "void", `${RUN_REALM_JOBS}();`);
   return sources.finish(specifiers.bridge);
 }
 
@@ -149,7 +153,7 @@ function addValueFunctions(
 
 /** (#9257) An entry of its own for the host of a program that has no other bridge, but timers. */
 export const JOBS_ENTRY = `function ${RUN_REALM_JOBS}() {}
-export function ${B}run_jobs(): void { ${RUN_REALM_JOBS}(); }
+export function ${RESUME}(): void { ${RUN_REALM_JOBS}(); }
 `;
 
 /** What makes a program wait. */

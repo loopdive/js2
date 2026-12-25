@@ -181,8 +181,8 @@ the direct path. The command line prints a note and the result lists the reasons
 `irPathLacks`. That holds for:
 
 - `--target linear`, and the options in the list below;
-- a program that uses the web page (`document`, `window`), `performance`, `process` or,
-  without `--target wasi`, timers, unless a `typeof` test guards the use;
+- a program that uses the web page (`document`, `window`) or `process`, unless a
+  `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program;
 - an exported function that takes or returns something other than data, such as a
@@ -192,6 +192,13 @@ the direct path. The command line prints a note and the result lists the reasons
 An error in the program is never a reason: it is reported, and the direct path is
 not tried. With `--ir` such a request is an error, or a warning about code that
 throws when it is reached.
+
+Timers, `queueMicrotask` and `performance.now()` work on the IR path. Without `--target
+wasi` a waiting program returns to its host, so the page stays usable, and imports two
+functions of `env`: `__monotonic_now()` answers a time in milliseconds that never goes
+back, and `__wake_after(ms)` asks to call the export `__js2b_run_jobs` once after that
+time, instead of what it asked for before, or never where `ms` is `Infinity`.
+`buildCompiledImports` has both; give it the instance by `imports.setInstance(instance)`.
 
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and

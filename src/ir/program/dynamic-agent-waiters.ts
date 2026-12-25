@@ -386,11 +386,23 @@ function agentScheduler(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   ];
 }
 
-/** (#4365) The legalized helper calls of the Test262 host's agent entries. */
+/** (#9257) `__js2wasm_agent_time()`: the milliseconds since the program's start. */
+function agentTime(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const now = b.fresh();
+  const head = mayHoldWaiters(b.program) ? b.fresh() : undefined;
+  return [
+    ...(head === undefined ? [] : agentHead(b, instr, head)),
+    ...readNow(b, instr, head, now),
+    b.intrinsic(instr, "js.number.box", [now], instr.result!),
+  ];
+}
+
+/** (#4365) The legalized helper calls of the agent's entries. */
 export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
   [AGENT_ENTRIES.clock, agentClock],
   [AGENT_ENTRIES.woken, agentWoken],
   [AGENT_ENTRIES.scheduler, agentScheduler],
+  [AGENT_ENTRIES.time, agentTime],
 ];
 
 /**

@@ -29,8 +29,13 @@ export const EMBEDDER_CLOCK = {
   name: "__date_now",
 } as const;
 
-/** (#9257) The same capability's clock that never goes back: `() -> f64`, the milliseconds since some start. */
-export const EMBEDDER_MONOTONIC_CLOCK = { ...EMBEDDER_CLOCK, name: "__monotonic_now" } as const;
+/** (#9257) The capability `monotonic-clock@1`, which never goes back: `() -> f64`, the milliseconds since some start. */
+export const EMBEDDER_MONOTONIC_CLOCK = {
+  capabilityId: "monotonic-clock",
+  providerId: "embedder",
+  module: "env",
+  name: "__monotonic_now",
+} as const;
 
 /**
  * (#9257) The capability `wake@1` as an embedder provides it: `(milliseconds) -> ()` asks to call the program's

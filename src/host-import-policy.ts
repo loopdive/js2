@@ -348,7 +348,13 @@ function classifyIntrinsicHostImport(descriptor: ImportDescriptor, environment?:
         ? policy("platform-capability", "clock", 4577, false, "explicit standalone embedder clock capability")
         : policy("platform-capability", "clock", 4398, true, "wall-clock capability");
     case "monotonic_now":
-      return policy("platform-capability", "clock", 9257, false, "explicit embedder clock that never goes back");
+      return policy(
+        "platform-capability",
+        "monotonic-clock",
+        9257,
+        false,
+        "explicit embedder clock that never goes back",
+      );
     case "wake_after":
       return policy(
         "platform-capability",

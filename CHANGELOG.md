@@ -9,7 +9,7 @@
   direct path 42,796. `ir: false` or `--no-ir` keeps the direct path of 0.72.0.
 - **What the IR path lacks stays on the direct path by itself**: `--target linear`,
   source maps, WIT, `--link`, `--utf8-storage`, and programs that use the web
-  page, timers without WASI, Node's modules or functions of the host. The command line prints a note, and
+  page, Node's modules or functions of the host. The command line prints a note, and
   `result.irPathLacks` gives the reasons. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has
   the list.
 - **What gets worse.** About 1,300 test262 files pass only on the direct path (estimated
@@ -38,7 +38,8 @@
 
 ### Fixed: wrong results
 
-- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
+- On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
+  time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).

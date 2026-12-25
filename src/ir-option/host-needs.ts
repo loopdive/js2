@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9177) What a program asks of its host that a module of the IR path does not take: such a module imports nothing.
+ * (#9177) What a program asks of its host that a module of the IR path does not take: such a module imports only
+ * clocks, a wake-up call and the page.
  * Read from the checked program before anything is compiled, so that a program with such a need goes to the direct path
  * by what it asks for and never because the IR path failed on it.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import { TIME_LIBRARIES } from "../compiler/timer-library.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
@@ -25,11 +27,12 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   return names;
 }
 
-const TIMER_NAMES: ReadonlySet<string> = new Set(["setTimeout", "clearTimeout", "setInterval", "clearInterval"]);
+/** The globals of the page or of Node that js2 has itself: timers and the like. */
+const OWN_NAMES: ReadonlySet<string> = new Set(TIME_LIBRARIES.flatMap(({ library }) => library.globals));
 
-/** Whether the realm lacks the global `name`, which the page's or Node's has. Only a WASI command waits for timers. */
-function isHostGlobal(name: string, checker: ts.TypeChecker, isWasiCommand: boolean): boolean {
-  if (isWasiCommand && TIMER_NAMES.has(name)) return false;
+/** Whether the realm lacks the global `name`, which the page's or Node's has. */
+function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
+  if (OWN_NAMES.has(name)) return false;
   if (HOST_ONLY_GLOBAL_NAMES.has(name) || STANDALONE_ABSENT_GLOBAL_NAMES.has(name)) return true;
   if (GLOBAL_VALUE_NAMES.has(name)) return false;
   const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
@@ -91,7 +94,7 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): string[] 
 }
 
 /** The needs in words, each once. */
-export function hostNeeds({ sourceFiles, checker }: MultiTypedAST, isWasiCommand: boolean): string[] {
+export function hostNeeds({ sourceFiles, checker }: MultiTypedAST): string[] {
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
@@ -103,8 +106,7 @@ export function hostNeeds({ sourceFiles, checker }: MultiTypedAST, isWasiCommand
   const candidates = new Map<string, boolean>();
   const isCandidate = (name: string): boolean => {
     let known = candidates.get(name);
-    if (known === undefined)
-      candidates.set(name, (known = ambient.has(name) || isHostGlobal(name, checker, isWasiCommand)));
+    if (known === undefined) candidates.set(name, (known = ambient.has(name) || isHostGlobal(name, checker)));
     return known;
   };
   const needs = new Set<string>();

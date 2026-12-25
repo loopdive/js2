@@ -7,7 +7,6 @@
  * or an exported function ends, also by an exception. One that leaves `_start` is reported and ends the program. What a
  * trap or an endless loop leaves behind is not handed over. An exported function that is called first starts the program.
  */
-import { commitDefinedFuncOrdinal, mintDefinedFunc } from "../../../wasm/physical/function-handles.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -17,7 +16,15 @@ import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, STREAM } from "../../../shared/contracts/host-io.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
-import { contractPosition, importHostFunctions, openModule, position, replaceBody } from "../host-functions.js";
+import {
+  START_UP,
+  defineFunction,
+  contractPosition,
+  importHostFunctions,
+  openModule,
+  position,
+  replaceBody,
+} from "../host-functions.js";
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
 import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
@@ -25,8 +32,7 @@ import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 
 const WASI = "wasi_snapshot_preview1";
-/** What a closed program exports for whoever runs it: its start-up, and the text it keeps. */
-const START_UP = "__module_init";
+/** What a closed program exports for whoever runs it, besides its start-up: the text it keeps. */
 const PREPARE = "__stdout_prepare";
 const CHAR = "__stdout_char";
 const CLOSED_EXPORTS: readonly string[] = [START_UP, PREPARE, CHAR, ...Object.values(THROWN_VALUE_EXPORTS)];
@@ -293,19 +299,11 @@ class CommandModule {
     };
   }
 
-  #signature(signature: FuncTypeDef): number {
-    return this.#module.types.push(signature) - 1;
-  }
-
   #define(
     name: string,
     signature: Pick<FuncTypeDef, "params" | "results">,
-    { locals, body }: Pick<WasmFunction, "locals" | "body">,
+    code: Pick<WasmFunction, "locals" | "body">,
   ): FuncHandle {
-    const handle = mintDefinedFunc(this.#module);
-    commitDefinedFuncOrdinal(this.#module, handle);
-    const typeIdx = this.#signature({ kind: "func", ...signature });
-    this.#module.functions.push({ name, typeIdx, locals, body, exported: false });
-    return handle;
+    return defineFunction(this.#module, name, signature, code);
   }
 }

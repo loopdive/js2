@@ -80,7 +80,6 @@ describe("#9177 the IR path is the default", () => {
       "'HTMLElement'",
     ],
     ["a shorthand property", "export function f(): object { return { window }; }", "'window'"],
-    ["timers", "export function f(): void { setTimeout(() => {}, 1); }", "'setTimeout'"],
     [
       "a module of Node",
       `import { join } from "node:path"; export const f = (): string => join("a", "b");`,
@@ -93,15 +92,14 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of globalThis",
-      "export function f(): number { return globalThis.setTimeout ? 1 : 2; }",
-      "'setTimeout'",
+      "export function f(): number { return globalThis.structuredClone ? 1 : 2; }",
+      "'structuredClone'",
     ],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof queueMicrotask; export function f(): string { queueMicrotask(() => {}); return has; }",
-      "'queueMicrotask'",
+      "const has = typeof structuredClone; export function f(): string { structuredClone(1); return has; }",
+      "'structuredClone'",
     ],
-    ["performance", "export function f(): number { return performance.now(); }", "'performance'"],
     [
       "a declared function",
       "declare function h(a: number): number; export function f(): number { return h(1); }",
@@ -134,6 +132,8 @@ describe("#9177 the IR path is the default", () => {
       "an own Date",
       "class Date { static now(): number { return 3; } } export function f(): number { return Date.now(); }",
     ],
+    ["timers", "export function f(): void { setTimeout(() => {}, 1); queueMicrotask(() => {}); }"],
+    ["performance", "export function f(): number { return performance.now(); }"],
     ["the console", `export function f(): void { console.log("x"); }`],
     ["newer built-ins", "export function f(): number { return new Set([1]).union(new Set([2])).size; }"],
   ])("keeps a program on the IR path that needs nothing: %s", async (_name, source) => {

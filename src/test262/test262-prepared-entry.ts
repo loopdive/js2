@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary } from "../compiler/console-library.js";
-import { TIMER_LIBRARY } from "../compiler/timer-library.js";
+import { TIME_LIBRARIES } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -636,7 +636,7 @@ function present(
     );
   };
   // The libraries are JavaScript.
-  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+  const supplies = options.allowJs ? [...TIME_LIBRARIES, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   const result = compileWith(demanded);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.

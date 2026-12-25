@@ -121,6 +121,22 @@ const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
     DOM_CAPABILITY_HEADERS[id].version,
   );
 
+/** A capability that is one function of the embedder. */
+const f64Service = (
+  {
+    capabilityId,
+    providerId,
+    module,
+    name,
+  }: { capabilityId: string; providerId: CapabilityProviderId; module: string; name: string },
+  permissions: readonly string[],
+  params: readonly "f64"[],
+  results: readonly "f64"[],
+): PlatformCapabilityDefinition =>
+  capability(capabilityId, permissions, [
+    provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true),
+  ]);
+
 const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
   Object.freeze({
     name: "__timer_set_timeout",
@@ -155,12 +171,6 @@ const CLOCK_EMBEDDER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract
     params: Object.freeze([]),
     results: Object.freeze(["f64"]),
   }),
-  Object.freeze({
-    name: EMBEDDER_MONOTONIC_CLOCK.name,
-    kind: "func" as const,
-    params: Object.freeze([]),
-    results: Object.freeze(["f64"]),
-  }),
 ]);
 
 /**
@@ -180,32 +190,14 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       provider("embedder", ["none", "unknown"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
     ],
   ),
-  wake: capability(
-    EMBEDDER_WAKE.capabilityId,
-    ["timers:schedule"],
-    [
-      provider(
-        EMBEDDER_WAKE.providerId,
-        ["none", "unknown"],
-        EMBEDDER_WAKE.module,
-        [{ name: EMBEDDER_WAKE.name, kind: "func", params: ["f64"], results: [] }],
-        true,
-      ),
-    ],
-  ),
+  "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
+  wake: f64Service(EMBEDDER_WAKE, ["timers:schedule"], ["f64"], []),
   // (#9168) The numbers are the units of `page-abi.ts`.
-  page: capability(
-    EMBEDDER_PAGE.capabilityId,
+  page: f64Service(
+    EMBEDDER_PAGE,
     ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],
-    [
-      provider(
-        EMBEDDER_PAGE.providerId,
-        ["none", "unknown"],
-        EMBEDDER_PAGE.module,
-        [{ name: EMBEDDER_PAGE.name, kind: "func", params: ["f64"], results: ["f64"] }],
-        true,
-      ),
-    ],
+    ["f64"],
+    ["f64"],
   ),
   randomness: capability(
     "randomness",

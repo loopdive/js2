@@ -9,12 +9,14 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { RESUME, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, JOBS_ENTRY, takesOnlyNumbers, TIMERS } from "../value-bridge-handles.js";
+import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
+import { TIME_LIBRARIES } from "../compiler/timer-library.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
@@ -49,10 +51,11 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
-/** The checker's errors in the TypeScript sources, as the default path grades them. */
+/** The checker's errors in the TypeScript sources, as the default path grades them; `setImmediate` is Node's, but here. */
 function typeErrors(ast: MultiTypedAST): CompileError[] {
   return ast.diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
+    .filter((diagnostic) => !missesLibraryGlobal(TIME_LIBRARIES, diagnostic))
     .map((diagnostic) => {
       const { line, character } = diagnostic.file!.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
       return {
@@ -112,7 +115,7 @@ function programLacks(
   const isImported = (source: ts.SourceFile): boolean => bridged || source !== ast.entryFile;
   const functions = hasBridge(options) ? lost.filter(isFunction) : [];
   return [
-    ...hostNeeds(ast, isWasiCommand(options)),
+    ...hostNeeds(ast),
     ...functions.map(({ name }) => `the export '${name}'`),
     ...(awaiting.some(isImported) ? ["'await' at the top level of a module that is imported or has exports"] : []),
   ];
@@ -144,7 +147,7 @@ function addBridge(
 function addJobsEntry({ files, entry }: JavaScriptProgram): void {
   const name = `${VALUE_BRIDGE_PREFIX}jobs.ts`;
   files[entry.slice(0, entry.lastIndexOf("/") + 1) + name] = JOBS_ENTRY;
-  files[entry] += `\nexport { ${VALUE_BRIDGE_PREFIX}run_jobs } from "./${name}";\n`;
+  files[entry] += `\nexport { ${RESUME} } from "./${name}";\n`;
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */

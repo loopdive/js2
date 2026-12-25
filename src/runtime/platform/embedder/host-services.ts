@@ -13,14 +13,17 @@ import {
   EMBEDDER_MONOTONIC_CLOCK,
   EMBEDDER_WAKE,
 } from "../../../shared/contracts/host-time.js";
+import { RESUME } from "../../../shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { ifEmpty, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import { isDropped } from "../../../wasm/physical/started-module.js";
 import {
+  START_UP,
   contractPosition,
+  defineFunction,
   type HostFunction,
   importHostFunctions,
   openModule,
@@ -37,8 +40,10 @@ interface Service {
   readonly contract: string;
   /** What it asks. */
   readonly hosts: readonly Host[];
-  /** Its code, with `hosts` at these indices. */
-  code(...funcIndices: number[]): Pick<WasmFunction, "locals" | "body">;
+  /** Its code, with `hosts` at these indices and the time of the start in the global `origin`. */
+  code(funcIndices: readonly number[], origin: number): Pick<WasmFunction, "locals" | "body">;
+  /** What it answers while the compiler runs the start, where that does not depend on the host. */
+  readonly whileCompiling?: Instr[];
 }
 
 const F64 = { kind: "f64" } as const;
@@ -52,22 +57,38 @@ const WAKE: Host = { ...EMBEDDER_WAKE, params: [F64], results: [] };
 
 const bodyOnly = (...body: Instr[]) => ({ locals: [], body });
 
+/** The agent's time, which begins with the program: so a start that ran in the compiler counts as one that took no time. */
+const agentTime = (now: number, origin: number): Instr[] => [
+  { op: "call", funcIdx: now },
+  { op: "global.get", index: origin },
+  { op: "f64.sub" },
+];
+
 const SERVICES: readonly Service[] = [
   // A time value is a whole number, whatever the embedder answers.
-  { contract: CLOCK_NOW, hosts: [CLOCK], code: (now) => bodyOnly({ op: "call", funcIdx: now }, { op: "f64.floor" }) },
-  { contract: AGENT_NOW, hosts: [MONOTONIC_CLOCK], code: (now) => bodyOnly({ op: "call", funcIdx: now }) },
+  {
+    contract: CLOCK_NOW,
+    hosts: [CLOCK],
+    code: ([now]) => bodyOnly({ op: "call", funcIdx: now! }, { op: "f64.floor" }),
+  },
+  {
+    contract: AGENT_NOW,
+    hosts: [MONOTONIC_CLOCK],
+    code: ([now], origin) => bodyOnly(...agentTime(now!, origin)),
+    whileCompiling: [{ op: "f64.const", value: 0 }],
+  },
   {
     contract: AGENT_WAIT,
     hosts: [MONOTONIC_CLOCK],
     // Nothing else may run before the end of the wait, so the host does not get the control back.
-    code: (now) => ({
+    code: ([now], origin) => ({
       locals: [NOW],
       body: [
         {
           op: "loop",
           blockType: { kind: "empty" },
           body: [
-            { op: "call", funcIdx: now },
+            ...agentTime(now!, origin),
             localSet(NOW_LOCAL),
             localGet(NOW_LOCAL),
             localGet(DEADLINE),
@@ -82,15 +103,17 @@ const SERVICES: readonly Service[] = [
   {
     contract: AGENT_REST,
     hosts: [MONOTONIC_CLOCK, WAKE],
-    code: (now, wake) => ({
+    // No timer is due before the program runs.
+    whileCompiling: [localGet(0)],
+    code: ([now, wake], origin) => ({
       locals: [NOW],
       body: [
-        { op: "call", funcIdx: now },
+        ...agentTime(now!, origin),
         localSet(NOW_LOCAL),
         localGet(NOW_LOCAL),
         localGet(DEADLINE),
         { op: "f64.lt" },
-        ifEmpty<Instr>([localGet(DEADLINE), localGet(NOW_LOCAL), { op: "f64.sub" }, { op: "call", funcIdx: wake }]),
+        ifEmpty<Instr>([localGet(DEADLINE), localGet(NOW_LOCAL), { op: "f64.sub" }, { op: "call", funcIdx: wake! }]),
         localGet(NOW_LOCAL),
       ],
     }),
@@ -98,7 +121,7 @@ const SERVICES: readonly Service[] = [
   {
     contract: PAGE_EXCHANGE,
     hosts: [PAGE],
-    code: (exchange) => bodyOnly(localGet(0), { op: "call", funcIdx: exchange }),
+    code: ([exchange]) => bodyOnly(localGet(0), { op: "call", funcIdx: exchange! }),
   },
 ];
 
@@ -113,15 +136,41 @@ export function withHostServices<M extends Module>(program: M): M {
   const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
   const imports = importHostFunctions(module, hosts);
   module.platformCapabilityImportProvenance = new Map(imports.map((entry, index) => [entry, hosts[index]!]));
-  for (const { at, hosts: own, code } of asked)
-    replaceBody(module, at, code(...own.map((host) => hosts.indexOf(host))));
+  const origin =
+    module.globals.push({ name: "__origin", type: F64, mutable: true, init: [{ op: "f64.const", value: 0 }] }) - 1;
+  for (const { at, hosts: own, code } of asked) {
+    const indices = own.map((host) => hosts.indexOf(host));
+    replaceBody(module, at, code(indices, origin));
+  }
+  if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK), origin);
   return module;
+}
+
+/** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
+function startClock(module: Module, now: number, origin: number): void {
+  const [start, defersStart, resume] = [
+    module.startFuncIdx,
+    module.exports.some(({ name }) => name === START_UP),
+    module.exports.find(({ name }) => name === RESUME)?.desc.index,
+  ];
+  const call = (funcIdx: FuncHandle | undefined): Instr[] => (funcIdx === undefined ? [] : [{ op: "call", funcIdx }]);
+  module.startFuncIdx = defineFunction(
+    module,
+    "__start_clock",
+    { params: [], results: [] },
+    bodyOnly(
+      { op: "call", funcIdx: now },
+      { op: "global.set", index: origin },
+      ...call(start),
+      ...(defersStart ? [] : call(resume)),
+    ),
+  );
 }
 
 /** `program` that traps where it asks its embedder: what depends on the answer cannot run while compiling. */
 export function trappingOnServices<M extends PhysicalModuleStorage>(program: M): M {
   const module = { ...program, functions: [...program.functions] };
-  for (const { contract } of SERVICES)
-    replaceBody(module, contractPosition(program, contract), { locals: [], body: [{ op: "unreachable" }] });
+  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of SERVICES)
+    replaceBody(module, contractPosition(program, contract), bodyOnly(...whileCompiling));
   return module;
 }

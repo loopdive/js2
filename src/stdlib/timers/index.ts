@@ -4,6 +4,8 @@
  * own jobs run first, then the timers in the order of their deadlines, each followed by the jobs it queued.
  */
 
+declare const __js2wasm_agent_time: () => number;
+
 interface AgentWaiters {
   waitAsync(place: Int32Array, index: number, value: number, timeout: number): { value: Promise<string> };
   notify(place: Int32Array, index: number): number;
@@ -11,8 +13,9 @@ interface AgentWaiters {
 
 const { waitAsync, notify } = Atomics as unknown as AgentWaiters;
 const { apply } = Reflect;
-const { now } = Date;
 const LONGEST_DELAY = 2 ** 31 - 1;
+/** The delay of `setImmediate`: due before any other timer that starts now, and after the jobs, which need no time. */
+const AT_ONCE = 2 ** -10;
 
 /** The number of active timers that keep the program running: without one it ends, whatever other timers it has. */
 let awaited = 0;
@@ -56,7 +59,7 @@ class Timeout {
   }
 
   private begin(): void {
-    this.deadline = now() + this.delay;
+    this.deadline = __js2wasm_agent_time() + this.delay;
     if (awaited > 0) this.wait(this.delay);
   }
 
@@ -65,7 +68,7 @@ class Timeout {
   }
 
   resume(): void {
-    this.wait(Math.max(this.deadline - now(), 1));
+    this.wait(Math.max(this.deadline - __js2wasm_agent_time(), 1));
   }
 
   refresh(): this {
@@ -120,11 +123,15 @@ class Timeout {
   }
 }
 
-function start(callback: unknown, delay: unknown, args: unknown[], repeats: boolean): Timeout {
-  if (typeof callback !== "function") throw new TypeError('The "callback" argument must be of type function.');
+/** The delay `setTimeout` and `setInterval` take from an argument. */
+function millisecondsOf(delay: unknown): number {
   const milliseconds = Number(delay);
-  const isValid = milliseconds >= 1 && milliseconds <= LONGEST_DELAY;
-  return new Timeout(callback, args, isValid ? Math.trunc(milliseconds) : 1, repeats);
+  return milliseconds >= 1 && milliseconds <= LONGEST_DELAY ? Math.trunc(milliseconds) : 1;
+}
+
+function start(callback: unknown, delay: number, args: unknown[], repeats: boolean): Timeout {
+  if (typeof callback !== "function") throw new TypeError('The "callback" argument must be of type function.');
+  return new Timeout(callback, args, delay, repeats);
 }
 
 function clear(timer: unknown): void {
@@ -133,10 +140,10 @@ function clear(timer: unknown): void {
 
 // Each global by its spelled key: a key that only the running program knows keeps code for every built-in it may name.
 globalThis.setTimeout = function setTimeout(callback: unknown, delay: unknown, ...args: unknown[]) {
-  return start(callback, delay, args, false);
+  return start(callback, millisecondsOf(delay), args, false);
 } as never;
 globalThis.setInterval = function setInterval(callback: unknown, delay: unknown, ...args: unknown[]) {
-  return start(callback, delay, args, true);
+  return start(callback, millisecondsOf(delay), args, true);
 } as never;
 globalThis.clearTimeout = function clearTimeout(timer: unknown) {
   clear(timer);
@@ -144,3 +151,11 @@ globalThis.clearTimeout = function clearTimeout(timer: unknown) {
 globalThis.clearInterval = function clearInterval(timer: unknown) {
   clear(timer);
 };
+globalThis.setImmediate = function setImmediate(callback: unknown, ...args: unknown[]) {
+  return start(callback, AT_ONCE, args, false);
+} as never;
+globalThis.clearImmediate = function clearImmediate(timer: unknown) {
+  clear(timer);
+} as never;
+
+export {};

@@ -49,7 +49,12 @@ const LIBRARIES = {
       ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
     ],
   },
-  timers: { TIMERS: ["index"] },
+  timers: {
+    TIMERS: ["index"],
+    PERFORMANCE: ["performance"],
+    TIME_ORIGIN: ["time-origin"],
+    MICROTASKS: ["microtasks"],
+  },
 };
 
 /**
