@@ -6,6 +6,7 @@
  * algorithm but (#8927) Error.captureStackTrace, where the program names it: its call aborts, "call through a value of a
  * built-in the realm cannot call".
  */
+import { INTL_ID, INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
   callable,
@@ -80,7 +81,7 @@ export const UNLISTED_MEMBER_ROWS: readonly NativeRealmIntrinsic[] = Object.valu
 /** The constructors whose rows, with their prototypes', list every own key once the members above are added. */
 const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
-  ...["Promise", "RegExp", "Set", "String", "Symbol", "TypedArray"],
+  ...["Promise", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "TypedArray"],
   ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],
@@ -93,6 +94,8 @@ export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...["%AsyncIteratorPrototype%", "%AsyncGeneratorPrototype%", "%AsyncGeneratorFunction.prototype%"],
   "%AsyncFunction.prototype%",
+  INTL_ID,
+  ...INTL_SERVICES.flatMap(({ name }) => [`%${intlServicePath(name)}%`, `%${intlServicePath(name)}.prototype%`]),
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
 ]);

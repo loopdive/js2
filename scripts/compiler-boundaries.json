@@ -22013,12 +22013,28 @@
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
     },
     {
+      "path": "src/test262/import-attributes-line-break.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9199",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: puts import attributes after a line break where the parser reads them (#9199)."
+    },
+    {
       "path": "src/test262/prepared-importable-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "8894",
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
+    },
+    {
+      "path": "src/test262/prepared-module-linking.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9199",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: says which modules of a program cannot be linked (#9199)."
     },
     {
       "path": "src/test262/prepared-dead-bindings.ts",

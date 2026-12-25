@@ -14,6 +14,20 @@ export function parseRegExpLiteralText(text: string): { pattern: string; flags: 
 }
 
 /**
+ * Whether a RegExp literal's text is a valid pattern with valid flags (§13.2.7.1), by the RegExp of the engine the
+ * compiler runs in. TypeScript's parser reports neither.
+ */
+export function isValidRegExpLiteralText(text: string): boolean {
+  const { pattern, flags } = parseRegExpLiteralText(text);
+  try {
+    new RegExp(pattern, flags);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The (pattern, flags) of a static construction, or undefined. `new RegExp()`
  * is the empty pattern. The `RegExp` it names must be the built-in
  * (`isUnshadowedLibBinding`); the selector and the builder pass the same

@@ -19,6 +19,7 @@ import {
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
+import { linkError } from "./prepared-module-linking.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -84,7 +85,8 @@ export interface RequiredPreparedEmissionObservation {
 }
 export interface RequiredPreparedFrontendFailure {
   readonly schema: "test262-required-prepared-frontend-failure-v1";
-  readonly phase: "syntax" | "early";
+  /** `resolution` (#9199): the entry parses, and it cannot be linked. */
+  readonly phase: "syntax" | "early" | "resolution";
   readonly backend: "wasmgc" | "linear";
   readonly target: "gc" | "linear" | "standalone" | "wasi";
   readonly diagnostics: readonly CompileError[];
@@ -432,6 +434,27 @@ function failed(
   results.set(result, { rows: observeResult(result), outcome: diagnostic, frontendFailure });
   return result;
 }
+/** What the frontend rejects the program of `sources` for, with the text each was supplied as in `files`. */
+function frontendFailure(
+  phase: RequiredPreparedFrontendFailure["phase"],
+  diagnostics: readonly CompileError[],
+  { backend, target }: ReturnType<typeof resolveCompileTargetProfile>,
+  sources: readonly ts.SourceFile[],
+  files: Record<string, string>,
+): RequiredPreparedFrontendFailure {
+  const supplied = new Map(Object.entries(files).map(([file, text]) => [normalizeMultiFileName(file), text]));
+  return freezePreparedIrValue({
+    schema: "test262-required-prepared-frontend-failure-v1",
+    phase,
+    backend,
+    target,
+    diagnostics,
+    sources: sources.map(({ fileName }) => ({
+      file: fileName,
+      text: supplied.get(normalizeMultiFileName(fileName))!,
+    })),
+  }) as RequiredPreparedFrontendFailure;
+}
 /** A named refusal of the adapter itself, located at the entry's first line. */
 function adapterRefusal(entryFile: string, code: string, detail: string, message = detail): CompileResult {
   return failed({ kind: "adapter-unsupported", detail }, [
@@ -593,6 +616,13 @@ function present(
     analyze,
     options,
   );
+  const unlinked = linkError(suppliedAst, options);
+  if (unlinked)
+    return failed(
+      { kind: "adapter-unsupported", detail: unlinked.message },
+      [unlinked],
+      frontendFailure("resolution", [unlinked], profile, suppliedAst.sourceFiles, exactFiles),
+    );
   const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
   const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
@@ -720,14 +750,6 @@ function presentAnalyzed(
       : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added, isolatedEval);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
   const ast = withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources);
-  // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
-  const supplied = new Map(
-    [...Object.entries(graph), ...Object.entries(exactFiles)].map(([file, text]) => [
-      normalizeMultiFileName(file),
-      text,
-    ]),
-  );
-  const suppliedText = (source: ts.SourceFile): string => supplied.get(normalizeMultiFileName(source.fileName))!;
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
@@ -769,17 +791,11 @@ function presentAnalyzed(
     // Query immediately for this call's actual outcome. No duplicate early-error
     // detection, text/name inference, registration API or decoded certificate.
     const observed = preparedFrontendRejectionObservation(outcome);
-    const frontendFailure = observed
-      ? (freezePreparedIrValue({
-          schema: "test262-required-prepared-frontend-failure-v1",
-          phase: observed.phase,
-          backend: profile.backend,
-          target: profile.target,
-          diagnostics: observed.diagnostics,
-          sources: ast.sourceFiles.map((source) => ({ file: source.fileName, text: suppliedText(source) })),
-        }) as RequiredPreparedFrontendFailure)
+    // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
+    const rejection = observed
+      ? frontendFailure(observed.phase, observed.diagnostics, profile, ast.sourceFiles, { ...graph, ...exactFiles })
       : undefined;
-    return failed(outcome, outcome.errors, frontendFailure);
+    return failed(outcome, outcome.errors, rejection);
   }
   if (outcome.kind === "unsupported") {
     const failure = outcome.failure;

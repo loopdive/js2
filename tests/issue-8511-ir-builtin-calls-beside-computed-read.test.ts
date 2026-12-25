@@ -84,10 +84,9 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
   it("calls such a method where the source spells its name elsewhere", () =>
     agreesWithNode(`${UNKNOWN_KEY}var h = Math.floor; var out = "" + Math["flo" + "or"](1.5);`));
 
-  it("leaves out the Math methods without a form this path can write", () => {
+  it("calls every Math method through its value", () => {
     const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
-    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
-    expect(without.sort().join(" ")).toBe("f16round");
+    expect(Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name))).toEqual([]);
   });
 });
 

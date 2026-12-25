@@ -147,7 +147,7 @@ describe("#8812: a program's own static on a built-in constructor", () => {
 describe("#8812: what the realm still cannot answer is named", () => {
   it.each([
     ["var read = Number.parseFloat;", "Number.parseFloat is not reachable"],
-    ["SharedArrayBuffer.extend = 1;", "SharedArrayBuffer.extend is not reachable"],
+    ["DisposableStack.extend = 1;", "DisposableStack.extend is not reachable"],
   ])("%s", async (source, expected) => expect(await refusal(source, runnerOptions())).toContain(expected), SLOW);
 });
 
@@ -185,6 +185,6 @@ describe("#8812: the proof is Node's own list of keys", () => {
     expect(mayOwnUnmodelled("%Number%", "isNaN")).toBe(false);
     expect(mayOwnUnmodelled("%Number%", "parseFloat")).toBe(true);
     expect(mayOwnUnmodelled("%TypeError%", "extend")).toBe(false);
-    expect(mayOwnUnmodelled("%SharedArrayBuffer%", "extend")).toBe(true);
+    expect(mayOwnUnmodelled("%DisposableStack%", "extend")).toBe(true);
   });
 });
