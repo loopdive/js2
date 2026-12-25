@@ -2832,6 +2832,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-abstract-constructors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-addition.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22785,11 +22790,6 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-helpers.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
-      "path": "src/ir/program/dynamic-iterator-constructor.ts",
       "state": "clean",
       "layer": "ir-program"
     },
