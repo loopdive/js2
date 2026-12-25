@@ -52,7 +52,17 @@ walks share, the second passes one input on.
 
 ## Result (2026-12-25, container with 4 cores)
 
-RESULT
+All of three.js on main `28c6ba0ef8` and on this branch with that main merged, one compile at a time, Node 25:
+
+| | main | this change |
+| --- | ---: | ---: |
+| Wall time | 593 s | 265 s |
+| CPU time | 804 s | 348 s |
+| Garbage collection | 85 s | 27 s |
+| Peak memory | 8.8 GB | 6.3 GB |
+
+- Both give the same 13,275,569 bytes (SHA-256 `b39ed59e14f7edab…`), and the module parses three.js itself correctly.
+- All 805 programs of `scripts/prepared-byte-identity.mts` give the same outcome and bytes as on that main.
 
 - One verdict changes. The checker resolves no name in the body of a `with`, so `symbolReads` took every name there for a
   read of the class, and `with (o) { class C extends B {} }` refused the whole program. Now only its function aborts, as
