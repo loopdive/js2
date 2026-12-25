@@ -16,6 +16,7 @@ import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
+import { undefinedAnswer } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callWith, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
 import { numberElement } from "./dynamic-promise-statics.js";
@@ -391,11 +392,15 @@ function agentScheduler(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   ];
 }
 
+/** `__js2wasm_agent_cannot_block()`: a program that names it cannot block (`ProgramObjects.cannotBlock`); undefined. */
+const agentCannotBlock = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => undefinedAnswer(b, instr)(instr.result!);
+
 /** (#4365) The legalized helper calls of the Test262 host's agent entries. */
 export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
   [AGENT_ENTRIES.clock, agentClock],
   [AGENT_ENTRIES.woken, agentWoken],
   [AGENT_ENTRIES.scheduler, agentScheduler],
+  [AGENT_ENTRIES.cannotBlock, agentCannotBlock],
 ];
 
 /**
