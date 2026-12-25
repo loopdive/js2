@@ -85,10 +85,12 @@ setTimeout(function () { console.log("again " + again); if (again-- > 0) this.re
   );
 }, 240_000);
 
-it("waits for an unawaited timer again once another keeps the program running, and calls no replaced apply", async () => {
+it("waits for an unawaited timer again once another keeps the program running, and calls no replaced built-in", async () => {
   await printsAsNode(
     {
-      "main.mjs": `Function.prototype.apply = () => console.log("replaced");
+      "main.mjs": `Function.prototype.apply = Reflect.apply = Date.now = Atomics.notify =
+  () => console.log("replaced");
+setTimeout(Object.assign(() => console.log("own call"), { call() {}, apply() {} }), 50);
 const back = setTimeout(() => console.log("back"), 40).unref();
 const often = setInterval(() => console.log("often"), 25); often.unref();
 setTimeout(() => console.log("60"), 60);
