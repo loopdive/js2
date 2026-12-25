@@ -326,16 +326,14 @@ export class AbstractObject {
   }
 
   isAlways(name: string): boolean {
+    if (this.isRemoved(name) || this.#anyHandedOut?.isRemoved(name)) return false;
+    if (this.#always.has(name)) return true;
     // What only later statements store is not there yet, also where the constructor seems never to come to its end.
     const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
-    if (
-      !(this.#always.has(name) || isStarted || this.#isSettled(name)) ||
-      this.isRemoved(name) ||
-      this.#anyHandedOut?.isRemoved(name)
-    )
-      return false;
     // A store runs an inherited accessor instead of creating the property.
-    return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
+    return (
+      (isStarted || this.#isSettled(name)) && ![...this.chain()].some((above) => above !== this && above.isFixed(name))
+    );
   }
 
   /** A statement has seen to it that the object itself has the property, which nothing can have kept from doing so. */

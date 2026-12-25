@@ -115,6 +115,8 @@ async function answerIn(binary: Uint8Array): Promise<string> {
 
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
+/** (#9395) The callees of the last program's direct calls, in order and each once. */
+export const directCalls = (): readonly string[] => structs.calls;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
