@@ -121,20 +121,30 @@ export interface DynamicMember {
 export const storesPlainField = ({ sealed }: DynamicMember, type: IrType): boolean =>
   sealed !== undefined && (type.kind === "string" || asVal(type)?.kind === "f64" || irTypeIsBoolean(type));
 
+/** The `[[Set]]` of a dynamic member that is only written. It converts the key itself, so nothing does before it. */
+export function writeMember(
+  builder: IrFunctionBuilder,
+  { target, key, sloppy, sealed }: DynamicMember,
+  value: IrValueId,
+): void {
+  if (sealed) sealed.write(builder, target, value, sloppy, key);
+  else builder.emitDynMemberSet(target, key, value, sloppy);
+}
+
 /** A dynamic member as a {@link CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
 export function memberReference(builder: IrFunctionBuilder, member: DynamicMember): CarrierReference {
-  const { target, sloppy, sealed } = member;
+  const { target, sealed } = member;
   if (sealed)
     return {
       read: () => sealed.readDynamic(builder, target, member.key),
-      write: (value) => sealed.write(builder, target, value, sloppy, member.key),
+      write: (value) => writeMember(builder, member, value),
     };
   const key = member.convertsKey
     ? builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [target, member.key], irDynamic())!
     : member.key;
   return {
     read: () => builder.emitDynMemberGet(target, key),
-    write: (value) => builder.emitDynMemberSet(target, key, value, sloppy),
+    write: (value) => writeMember(builder, { ...member, key }, value),
   };
 }
 

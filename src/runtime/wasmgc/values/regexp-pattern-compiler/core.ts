@@ -21,6 +21,7 @@ import {
   F_UMODE,
   K_CHAR,
   K_CPCLASS,
+  MAX_PROGRAM_LENGTH,
   N_CHILD,
   NODE_W,
   arrRef,
@@ -146,6 +147,7 @@ export function defineCoreHelpers(E: RxEnv): void {
     const slot = (k: number, v: X): X => as(E, sg(E, F_PROG), add(mul(get(PC), c(3)), c(k)), v);
     return [
       ...set(PC, sg(E, F_PC)),
+      ...if_(eq(get(PC), c(MAX_PROGRAM_LENGTH)), unsupported(E)),
       ...ss(E, F_PROG, call(fn.grow, sg(E, F_PROG), mul(add(get(PC), c(1)), c(3)))),
       ...slot(0, get(1)),
       ...slot(1, get(2)),
