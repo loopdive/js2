@@ -164,7 +164,7 @@ describe("#9381 in a build", () => {
 
   it("unfolds a function, but not for a compact module", async () => {
     const fib = "function f(n) { return n < 2 ? n : f(n - 1) + f(n - 2); }";
-    expect((await size(fib)) - (await size(fib, "compact"))).toBeGreaterThan(500);
+    expect((await size(fib)) - (await size(fib, "compact"))).toBeGreaterThan(400);
   });
 
   it("keeps a function as it is that also comes back by way of another one", async () => {

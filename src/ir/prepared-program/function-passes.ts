@@ -19,7 +19,7 @@ import { repeatComparisons } from "../passes/repeat-comparisons.js";
 import { searchInRuns } from "../passes/search-in-runs.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
-import { slotsToValues } from "../passes/slots-to-values.js";
+import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
@@ -102,7 +102,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const searched = choices.searchesInRuns ? hygiene(searchInRuns(batched)) : batched;
+      const searched = choices.searchesInRuns ? hygiene(searchInRuns(hygiene(plainSlotsToValues(batched)))) : batched;
       return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched)))));
     }),
     /** After `unfoldRecursion`, which is no stage for the same reason. */

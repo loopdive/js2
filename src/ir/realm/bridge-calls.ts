@@ -10,6 +10,7 @@
 import { ts } from "../../ts-api.js";
 import { isValueBridgeFile, RUN_REALM_JOBS, TEXT_CALLS } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
@@ -22,6 +23,7 @@ interface BridgeCallHost {
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 const TEXT = irDynamic();
+const STRING: IrType = { kind: "string" };
 
 interface RealmCall {
   readonly contract: string;
@@ -32,7 +34,7 @@ interface RealmCall {
 const REALM_CALLS: ReadonlyMap<string, RealmCall> = new Map([
   [TEXT_CALLS.create, { contract: "js.object.string-buffer", params: [F64], result: TEXT }],
   [TEXT_CALLS.put, { contract: "js.object.string-buffer-put", params: [TEXT, F64, F64], result: null }],
-  [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [TEXT, I32], result: F64 }],
+  [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [STRING, I32], result: F64 }],
 ]);
 
 /** The call's result, null when it has none, or `undefined` for any other call. */
@@ -52,8 +54,12 @@ export function lowerBridgeCall<Host extends BridgeCallHost>(
   if (!operation) return undefined;
   const operands = operation.params.map((type, index) => {
     const argument = call.arguments[index]!;
-    if (type !== I32) return lower(argument, host, type);
-    return builder.emitUnary("i32.trunc_sat_f64_s", lower(argument, host, F64), I32);
+    if (type === I32) return builder.emitUnary("i32.trunc_sat_f64_s", lower(argument, host, F64), I32);
+    if (type === STRING)
+      return builder.emitIntrinsic("js.value.as_string", [
+        coerceIrValueToExternref(builder, lower(argument, host, TEXT)),
+      ]);
+    return lower(argument, host, type);
   });
   return builder.emitCall(irIntrinsicFuncRef(operation.contract), operands, operation.result);
 }

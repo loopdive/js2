@@ -129,7 +129,7 @@ const SEARCHES = { ...UP, ...DOWN, ...ONE_BY_ONE };
 const irOf = (search: string, backend: "wasmgc" | "linear"): string =>
   annotateIr(
     "main.js",
-    `${MODULE}${FUNCTION(search)}\nexport function run() { fill(3, 5, 9); return find(DATA[1], DATA[2], DATA[3], DATA[4]) + find(60, 30, 4, 5); }`,
+    `${MODULE}${FUNCTION(search)}\nexport function run() { fill(3, 5, 9); return find(DATA[1], DATA[2], DATA[3], DATA[4]) + find(60, 130, 4, 50); }`,
     backend,
   );
 

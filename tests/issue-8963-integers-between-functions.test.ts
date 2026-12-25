@@ -25,7 +25,7 @@ const SIGNATURES: Record<string, readonly [string, string, string]> = {
   "a number that may be NaN": [COUNT, "return count(0, position / position);", "(%0: i32 from, %1: f64 end) -> i32"],
   "-0 as a result": [
     "function low(i) { while (i > 9) i = i - 7; return -i; }",
-    "return 1 / low(14) + low(12);",
+    "return 1 / low(0) + low(12);",
     "(%0: i32 i) -> f64",
   ],
   "a function that is a value too": [

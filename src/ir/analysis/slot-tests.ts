@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the condition of a branch says about the slots that it compares (#8892). */
-import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
+import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrInstr, IrInstrBinary, IrInstrIf, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
-import { mirroredRelation, negatedRelation, orderOf } from "./counter-bounds.js";
+import { mirroredRelation, negatedRelation } from "./counter-bounds.js";
 
-/** `slot ** power <relation> bound` holds, where neither is NaN. */
+/** `slot ** power <relation> bound` holds, where neither is NaN. Where one is, only `ne` can hold. */
 export interface SlotTest {
-  /** The program compared with this very relation, so neither is NaN. Otherwise the opposite one did not hold. */
+  /** A comparison held that no NaN passes. Otherwise the opposite one did not hold, or the two are not equal. */
   readonly excludesNaN: boolean;
   readonly slot: number;
   /** What the comparison read. A square is two reads. */
   readonly reads: readonly IrValueId[];
   readonly power: 1 | 2;
-  readonly relation: OrderRelation;
+  readonly relation: NumberRelation;
   readonly bound: IrValueId;
 }
 
@@ -77,17 +77,25 @@ function bothAsked(
   return skipped === cond || isOther ? [cond, last] : undefined;
 }
 
+/** The relation that the operator `op` asks for, of a slot that is read with its sign. */
+export function testedRelationOf(op: string): NumberRelation | undefined {
+  const comparison = numberComparisonOf(op);
+  return comparison?.operands === "uint32" ? undefined : comparison?.relation;
+}
+
 function testsOfComparison(
   { op, lhs, rhs }: IrInstrBinary,
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
-  const asked = orderOf(op)?.relation;
+  const asked = testedRelationOf(op);
   if (!asked) return [];
   const relation = holds ? asked : negatedRelation(asked);
+  // `!(a < b)` holds for NaN and so does `a != b`, but not `!(a != b)`.
+  const excludesNaN = relation === "eq" || (holds && relation !== "ne");
   return [
-    { ...slotPowerOf(lhs, defs), relation, bound: rhs, excludesNaN: holds },
-    { ...slotPowerOf(rhs, defs), relation: mirroredRelation(relation), bound: lhs, excludesNaN: holds },
+    { ...slotPowerOf(lhs, defs), relation, bound: rhs, excludesNaN },
+    { ...slotPowerOf(rhs, defs), relation: mirroredRelation(relation), bound: lhs, excludesNaN },
   ].filter((test): test is SlotTest => "slot" in test);
 }
 

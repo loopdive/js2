@@ -7,15 +7,19 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
-import type { IrFunction, IrModule } from "../nodes.js";
+import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
+import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { mathToOperators } from "../passes/math-operators.js";
+import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { widenIntegers } from "../passes/widen-integers.js";
 import { monomorphize } from "../passes/monomorphize.js";
@@ -134,11 +138,19 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
-  const functions = planned.map((fn) => foldIntoArms(readFlatStrings(fn)));
-  const ranges = new ProgramRanges(functions);
+  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+  const foldedRanges = new ProgramRanges(folded);
   // A checked program computes with f64.
-  const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges)));
-  const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
+  const { checkProofs: checked } = controls;
+  const divided = (fn: IrFunction): IrFunction => {
+    const integers = foldedRanges.rangesOf(fn);
+    const next = divideIntegers(mathOfIntegers(fn, integers), integers);
+    return next === fn ? fn : hygiene(next);
+  };
+  const functions = checked ? folded : mapArray(folded, divided);
+  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);
+  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
+  const numbered = checked ? checkProofs : narrowIntegers;
   const optimized = numbered(functions, ranges).map((fn) => {
     const leadsBack = reentryOf(fn);
     const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));

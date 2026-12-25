@@ -21,8 +21,8 @@ function finalIr(fileName: string, source: string, backend?: "wasmgc" | "linear"
 }
 
 /** `source` with its IR. */
-export function annotateIr(fileName: string, source: string): string {
-  return annotateProgramIr(finalIr(fileName, source), source);
+export function annotateIr(fileName: string, source: string, backend?: "wasmgc" | "linear"): string {
+  return annotateProgramIr(finalIr(fileName, source, backend), source);
 }
 
 export function findSlowSpots(fileName: string, source: string): SlowSpot[] {

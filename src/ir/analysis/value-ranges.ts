@@ -21,8 +21,10 @@ import {
   type IrInstrCall,
   type IrInstrGlobalGet,
   type IrInstrIf,
+  type IrInstrSelect,
   type IrValueId,
 } from "../core/nodes.js";
+import { asVal } from "../core/types.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
 import {
   int32Range,
@@ -33,9 +35,11 @@ import {
   type IntegerRange,
   type NumberRange,
 } from "./integer-range.js";
-import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
+import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { numberChoiceOf } from "./number-choices.js";
+import { quotientOf, roundedQuotientOf, signedRemainderOf, type RoundedQuotient } from "./integer-divisions.js";
 import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import type { SlotTest } from "./slot-tests.js";
 
@@ -67,6 +71,8 @@ export interface ProgramPlaces {
   stored(read: IrInstrGlobalGet | IrInstrBufferGet): Found | undefined;
   parameter(index: number): Found | undefined;
   result(call: IrInstrCall): Found | undefined;
+  /** Nobody can tell whether the value is `-0` or `0`, so that its range has the integer 0 for both. */
+  areZerosAlike(value: IrValueId): boolean;
 }
 
 /** The ranges of the values of one function. */
@@ -201,12 +207,14 @@ export class IntegerRanges {
   }
 
   private rangeOfDefinition(def: IrInstr): Found | undefined {
+    const { areZerosAlike } = this.program;
     switch (def.kind) {
       case "const": {
-        if (def.value.kind !== "i32" && def.value.kind !== "f64") return null;
-        const { value } = def.value;
+        if (def.value.kind !== "i32" && def.value.kind !== "f64" && def.value.kind !== "i64") return null;
+        const value = Number(def.value.value);
         if (Number.isNaN(value)) return ONLY_NAN;
-        return Number.isSafeInteger(value) && !Object.is(value, -0) ? { min: value, max: value } : null;
+        const isNegativeZero = Object.is(value, -0) && !areZerosAlike(def.result!);
+        return Number.isInteger(value) && !isNegativeZero ? rangeBetween(value, value) : null;
       }
       case "vec.len":
       case "string.len":
@@ -217,15 +225,23 @@ export class IntegerRanges {
       case "call":
         return this.program.result(def);
       case "unary": {
+        const quotient = roundedQuotientOf(def, this.defs);
+        if (quotient) return this.rangeOfQuotient(quotient, areZerosAlike(def.result!));
         const operand = this.found(def.rand);
-        return operand === undefined ? undefined : (unaryRange(def.op, operand ?? undefined) ?? null);
+        if (operand === undefined) return undefined;
+        return unaryRange(def.op, operand ?? undefined, areZerosAlike(def.result!)) ?? null;
       }
       case "binary": {
         const left = this.found(def.lhs);
         const right = this.found(def.rhs);
         if (left === undefined || right === undefined) return undefined;
         if (this.isExactTest(def, withoutNaN(right))) return HOLDS;
-        return binaryRange(def, left ?? undefined, right ?? undefined) ?? null;
+        const zerosAreAlike = areZerosAlike(def.result!);
+        // The remainder has the sign of its dividend, but for its zeros.
+        if (zerosAreAlike && signedRemainderOf(def, this.defs)) return left;
+        return (
+          this.rangeOfCutQuotient(def) ?? binaryRange(def, left ?? undefined, right ?? undefined, zerosAreAlike) ?? null
+        );
       }
       case "intrinsic": {
         const operands = def.args.map((arg) => this.found(arg));
@@ -233,14 +249,41 @@ export class IntegerRanges {
         return intrinsicRange(def.id, operands.map(withoutNaN)) ?? null;
       }
       case "if":
+        // Which arm runs is not known yet, and one that never does would stay in the range.
+        if (this.found(def.cond) === undefined) return undefined;
         return unionOfFound(this.answersOf(def).map((answer) => this.found(answer)));
       case "select":
-        return unionOfFound([this.found(def.whenTrue), this.found(def.whenFalse)]);
+        return this.rangeOfSelect(def);
       case "slot.read":
         return this.rangeOfRead(def.result!);
       default:
         return null;
     }
+  }
+
+  /** A choice that a magnitude or an extreme became has the range of that one. An i32 one past int32 wraps. */
+  private rangeOfSelect(select: IrInstrSelect): Found | undefined {
+    const [whenTrue, whenFalse] = [this.found(select.whenTrue), this.found(select.whenFalse)];
+    const either = unionOfFound([whenTrue, whenFalse]);
+    const choice = numberChoiceOf(select, this.defs);
+    if (!choice || whenTrue === undefined || whenFalse === undefined) return either;
+    const range =
+      choice.kind === "extreme"
+        ? intrinsicRange(choice.id, [whenTrue, whenFalse].map(withoutNaN))
+        : unaryRange("f64.abs", whenTrue ?? undefined, true);
+    return (asVal(select.resultType!)?.kind === "i32" ? int32Range(withoutNaN(range)) : range) ?? either;
+  }
+
+  private rangeOfQuotient({ rounding, lhs, rhs }: RoundedQuotient, areZerosAlike: boolean): Found | undefined {
+    const [left, right] = [this.found(lhs), this.found(rhs)];
+    if (left === undefined || right === undefined) return undefined;
+    return quotientRange(rounding, withoutNaN(left), withoutNaN(right), areZerosAlike) ?? null;
+  }
+
+  /** `a / b | 0` cuts off the fraction too, as long as the quotient is an int32. */
+  private rangeOfCutQuotient({ op, lhs, rhs }: IrInstrBinary): IntegerRange | undefined {
+    const quotient = op === "js.bitor" && this.constantOf(rhs) === 0 ? quotientOf(lhs, this.defs) : undefined;
+    return quotient && int32Range(withoutNaN(this.rangeOfQuotient({ ...quotient, rounding: "f64.trunc" }, true)));
   }
 
   /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
@@ -273,7 +316,10 @@ export class IntegerRanges {
   private withinLimits(range: IntegerRange, test: SlotTest): IntegerRange | undefined {
     const min = Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
     const max = Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
-    return min <= max ? rangeBetween(min, max) : undefined;
+    // What is not equal to an integer inside the range leaves a gap there.
+    const excluded = test.relation === "ne" && test.power === 1 ? this.constantOf(test.bound) : undefined;
+    const passing = { min: min === excluded ? min + 1 : min, max: max === excluded ? max - 1 : max };
+    return passing.min <= passing.max ? rangeBetween(passing.min, passing.max) : undefined;
   }
 
   /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */
