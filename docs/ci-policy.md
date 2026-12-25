@@ -245,7 +245,8 @@ The test262 workflows:
     shares the next one (#8956); if its own change cannot move test262, it then
     measures nothing. An entry behind a failed one waits too, because the queue
     will rebuild it, and one that conflicts does not part its neighbours (#9068).
-    A depth of up to 4 therefore costs one full run, not four.
+    A depth of 4 therefore costs one full run, not four. At most `max_entries_to_merge`
+    entries share a run, so raise it together with `max_entries_to_build` (#9308).
     The plan job `select IR standalone measurement scope` can run for
     up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.

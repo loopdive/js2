@@ -7,6 +7,7 @@
 // message; nothing is swallowed.
 //
 //   node --import tsx benchmarks/octane/worker-js2.mjs --bench richards --lane gc [--reps N|auto] [--tamper]
+import "../../scripts/lib/direct-path.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
