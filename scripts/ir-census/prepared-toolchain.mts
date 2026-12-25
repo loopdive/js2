@@ -74,7 +74,7 @@ export function harnessParts(harness: Harness, meta: Meta, body: string) {
 
 /** The literal runner assembly (`assembleOriginalHarness(...).primary`), the program CI measures. */
 export function realAssembly(tools: Toolchain, source: string, meta: Meta): Assembly {
-  const variant = tools.harness.assembleOriginalHarness(source, meta).primary;
+  const variant = tools.harness.assembleOriginalHarness(source, meta, { hasIterator: true }).primary;
   const starts: [number, string][] = [];
   let line = variant.strict ? 2 : 1;
   if (variant.bodyLineOffset > 0) {
