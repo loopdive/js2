@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 it.each([
   [
@@ -19,6 +19,14 @@ it.each([
   [
     "an indirect eval publishes the executed declaration and leaves the other name unresolved",
     '(0,eval)("{let local=4; if(false) function local(){} else function shared(){return 7;} }"); if(shared()!==7 || typeof local!=="undefined")throw 1;',
+  ],
+  [
+    "a published function reads the text's lexical",
+    'eval("{let local=1;if(false) function local(){} else function shared(){return local;} }");if(shared()!==1)throw 1;',
+  ],
+  [
+    "a later block publishes the name that a lexical cancelled before",
+    'eval("{let local=1;{function local(){}}}{function local(){return 5;}}");if(local()!==5)throw 1;',
   ],
   [
     "the surrounding lexical survives an eligible function in the other branch",
@@ -39,15 +47,3 @@ it("does not satisfy an incorrect publication assertion", async () => {
   expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).toThrow();
   expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("threw");
 }, 90000);
-
-it.each([
-  'eval("{local;let local=1;if(true) function local(){} else function shared(){} }");',
-  'eval("{let local=1;if(true) function local(){} else function shared(){return local;} }");',
-  'eval("{let local=1;{function local(){}}}{function local(){}}");',
-])(
-  "refuses unsupported lifetime or overlapping names in %s",
-  async (source) => {
-    expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain("no eval provider");
-  },
-  90000,
-);

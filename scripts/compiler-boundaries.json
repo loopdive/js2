@@ -4896,14 +4896,6 @@
       "nextBoundary": "Move TypeScript eval declaration and conflict proofs to the frontend with prepared Script admission."
     },
     {
-      "path": "src/ir/eval/lexical-block-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "7363",
-      "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
-    },
-    {
       "path": "src/ir/eval/eval-call-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4918,14 +4910,6 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
-    },
-    {
-      "path": "src/ir/eval/isolated-activation-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "7363",
-      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
       "path": "src/ir/eval/local-eval-var.ts",
@@ -5510,14 +5494,6 @@
       "destination": "frontend-ts",
       "owner": "8828",
       "nextBoundary": "Module evaluation order over the requests of the program's source files (#8828), pure apart from the TypeScript statement kinds; moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
-    },
-    {
-      "path": "src/ir/modules/early-module-reads.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "8828",
-      "nextBoundary": "Frontend source-shape refusal of reads that may run before their module on an import cycle (#8828); goes when the var and function homes are filled at link time (#8616), else moves with the other source-admission helpers."
     },
     {
       "path": "src/shared/var-declaration-lists.ts",
@@ -7321,6 +7297,14 @@
       "destination": "compiler",
       "owner": "3525-prepared-presentation",
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
+    },
+    {
+      "path": "src/test262/prepared-inlined-evals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8958",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: a source-text pre-pass that writes literal eval texts into their callers."
     },
     {
       "path": "src/test262/prepared-importable-modules.ts",

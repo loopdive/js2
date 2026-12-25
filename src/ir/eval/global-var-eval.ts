@@ -8,7 +8,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { catchParameterIsRedeclared } from "../../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
-import { mayObserveUnmodelledEvalRealm, validBlockBindings } from "./lexical-block-eval.js";
+import { mayObserveUnmodelledEvalRealm, validBlockBindings } from "./global-block-bindings.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 import type { scriptVarProperties } from "../realm/script-var-properties.js";
 
@@ -19,7 +19,7 @@ type ScriptVarBindings = Pick<ReturnType<typeof scriptVarProperties>, "names" | 
 export function publishingEvalNames(source: ts.SourceFile): ReadonlySet<string> | undefined {
   const blocks = annexBBlockFunctions(source);
   const mixed = blocks.some((fn) => !fn.writesVar);
-  if (mixed && (!blocks.some((fn) => fn.writesVar) || !validBlockBindings(source, false, true))) return;
+  if (mixed && (!blocks.some((fn) => fn.writesVar) || !validBlockBindings(source))) return;
   const lexical = new Set<ts.FunctionDeclaration>(blocks.filter((fn) => !fn.writesVar).map((fn) => fn.declaration));
   const declarations = [...source.statements.filter(ts.isFunctionDeclaration), ...blocks.map((fn) => fn.declaration)];
   const allowed = new Set<ts.Node>(declarations);
