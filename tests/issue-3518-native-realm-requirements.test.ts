@@ -197,6 +197,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean%",
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
+      // (#8928) the two global functions a call through a value runs
+      "%parseInt%",
+      "%parseFloat%",
       "%Array%",
       // (#8083) Array.from and Array.of, in §23.1.2 order
       "%Array.from%",

@@ -54,13 +54,13 @@ var out = make(new P(1))(4).a + "," + new P(1).copy().a;`,
 describe("#9147 the prototypes a member read holds", () => {
   const owners = (source: string): readonly string[] => {
     const { checker, sourceFiles } = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-    let name: ts.MemberName | undefined;
+    let access: ts.PropertyAccessExpression | undefined;
     const visit = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node) && node.name.text === "toString") name = node.name;
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "toString") access = node;
       ts.forEachChild(node, visit);
     };
     sourceFiles.forEach(visit);
-    return primitiveOwnersOf(checker)(name!);
+    return primitiveOwnersOf(checker)(access!);
   };
 
   it.each([

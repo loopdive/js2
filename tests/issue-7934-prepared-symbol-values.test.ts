@@ -225,7 +225,7 @@ var out = seen.join("|") + Object.keys(o).join(",");`,
 );
 
 it(
-  "a Symbol the realm cannot answer for is the run-time abort: a key's Symbol primitive, a species",
+  "a built-in's Symbol key, a key's Symbol primitive, a species",
   async () => {
     // (#8589) Array.prototype's @@unscopables is held wherever the program reads the key.
     await agreesWithNode(
@@ -235,20 +235,20 @@ var out = typeof Object.getOwnPropertyDescriptor(P, key);`,
       runnerOptions(),
     );
     await agreesWithNode(`var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`, true, runnerOptions());
-    const keyPrimitive = "ToPropertyKey of an object whose primitive is a Symbol";
-    await abortsAtRunTime(
+    // (#9136) A key object whose primitive is a Symbol is that Symbol.
+    await agreesWithNode(
       `var sym = Symbol(), obj = {}, key = { valueOf: function () { return sym; }, toString: null };
 obj[sym] = 0;
 var out = String(obj.hasOwnProperty(key));`,
+      true,
       runnerOptions(),
-      keyPrimitive,
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var sym = Symbol(), obj = {}, key = { toString: function () { return sym; } };
 obj[sym] = 7;
 var out = String(obj[key]);`,
+      true,
       runnerOptions(),
-      keyPrimitive,
     );
     // (#8441) An array's species is constructed.
     await agreesWithNode(

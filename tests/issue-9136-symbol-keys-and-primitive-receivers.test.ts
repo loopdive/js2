@@ -56,6 +56,8 @@ describe("#9136 a member of a primitive under a computed key", () => {
 
 describe("#9136 a member of a primitive that the program does not hold", () => {
   it.each([
+    ["a method, read", `Object.prototype.zz = 1; ${ID} var out = typeof (5)[id("toFixed")];`],
+    ["a method under a Symbol, read", `Object.prototype.zz = 1; ${ID} var out = typeof "s"[id(Symbol.iterator)];`],
     [
       "a well-known Symbol",
       `var out = [typeof "s"[Symbol.iterator], typeof (5)[Symbol.iterator]]; "s"[Symbol.iterator] = 1;
@@ -70,8 +72,6 @@ describe("#9136 a member of a primitive that the program does not hold", () => {
   ])("%s", { timeout: 120_000 }, agrees);
 
   it.each([
-    ["a method, read", `Object.prototype.zz = 1; var out = typeof (5)[id("toFixed")];`],
-    ["a method under a Symbol, read", `Object.prototype.zz = 1; var out = typeof "s"[id(Symbol.iterator)];`],
     ["`__proto__`, written", `var out = ""; (function () { "use strict"; (5)[id("__pro" + "to__")] = 1; })();`],
     [
       "a method, written past the root's setter",
