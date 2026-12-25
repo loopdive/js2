@@ -81,8 +81,8 @@ fi
 case "$TEST262_COMPILER_PATH" in
   legacy) ;;
   ir)
-    if [ "$TEST262_TARGET" != "standalone" ]; then
-      echo "ERROR: explicit IR Test262 measurement requires standalone; historical JS-host results are preserved"
+    if [ "$TEST262_TARGET" != "standalone" ] && [ "$TEST262_TARGET" != "linear" ]; then
+      echo "ERROR: explicit IR Test262 measurement requires standalone or linear; historical JS-host results are preserved"
       exit 2
     fi
     RESULT_PREFIX="${RESULT_PREFIX}-ir"

@@ -1513,7 +1513,6 @@ function prepareInitializedSources(
       diagnostic,
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
-    const functionValues = values.filter(isFunctionDeclarationValue);
     const own = ownSources(sourceFiles);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
@@ -1542,6 +1541,8 @@ function prepareInitializedSources(
       callGraph.uses,
       dynamicContracts,
       diagnostic,
+      startupSources,
+      imports.deferred,
     );
     const units: SourceUnitLowering = {
       input,
@@ -1561,7 +1562,7 @@ function prepareInitializedSources(
       exportedUnits,
       closureInvocations,
       closureCallableParameters,
-      functionValues,
+      functionValues: values.filter(isFunctionDeclarationValue),
       blockFunctionHomes,
       templateHomes: templates,
       directCalls,

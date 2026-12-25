@@ -5,6 +5,7 @@ import { skipTransparentExpressions } from "../../shared/transparent-expressions
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
+import { isLiteralDynamicCodeFile } from "../eval/literal-dynamic-code.js";
 import {
   callNativeMemberWithValues,
   functionObjectDynamicValue,
@@ -21,7 +22,8 @@ export function lowerPreparedTemplate(
   home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
 ): IrValueId | undefined {
-  if (home === undefined) return;
+  // Each run of an eval's text is a site of its own, which one home cannot hold.
+  if (home === undefined || isLiteralDynamicCodeFile(expr.getSourceFile())) return;
   const tag = skipTransparentExpressions(expr.tag);
   const member = ts.isPropertyAccessExpression(tag);
   if (member && (tag.expression.kind === ts.SyntaxKind.SuperKeyword || !ts.isIdentifier(tag.name))) return;
