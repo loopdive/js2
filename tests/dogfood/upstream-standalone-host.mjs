@@ -32,13 +32,16 @@ export async function instantiateWithServices(instantiate) {
   return instance;
 }
 
-/** Waits for the module's next timer and runs what is due; `false` when there is none before `deadline`. */
+/** Waits for the module's next timer and runs what is due, if that is before `deadline`: "ran", "late" or "none". */
 export function runNextTimer(exports, deadline) {
   const alarm = alarms.get(exports);
-  if (alarm.due > deadline) return false;
+  if (alarm.due === Infinity) return "none";
+  if (alarm.due > deadline) return "late";
   const rest = alarm.due - performance.now();
   if (rest > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, rest);
-  alarm.due = Infinity;
+  // A timer that throws does not keep the others from running (`wake-host.ts`).
+  alarm.due = 0;
   exports[RESUME]();
-  return true;
+  if (alarm.due === 0) alarm.due = Infinity;
+  return "ran";
 }

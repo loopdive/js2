@@ -90,6 +90,8 @@ export function standaloneHarnessExports({ count, run, name, error }, { language
 // ---- (#7013) standalone numeric test boundary (test-only) ----
 let __standaloneOutcome = 0;
 let __standaloneThrown = "";
+/** The test that runs: a promise of an earlier one, given up by now, says nothing about it. */
+let __standaloneRun = 0;
 ${doc("@param {any} value @returns {string}")}function __standaloneText(value${t(": any")})${t(": string")} {
   if (value === undefined || value === null) return "";
   return value && value.message !== undefined ? String(value.message) : String(value);
@@ -105,6 +107,7 @@ ${doc("@returns {number}")}export function upstreamStandaloneCount()${t(": numbe
 ${doc("@param {number} index @returns {number}")}export function upstreamStandaloneStart(index${t(": number")})${t(": number")} {
   __standaloneOutcome = 2;
   __standaloneThrown = "";
+  const __current = ++__standaloneRun;
   let result${t(": any")};
   try {
     result = ${run};
@@ -113,7 +116,10 @@ ${doc("@param {number} index @returns {number}")}export function upstreamStandal
     return __standaloneOutcome;
   }
   if (result && typeof result.then === "function") {
-    result.then(__standaloneSettle, __standaloneReject);
+    result.then(
+      (value${t(": any")}) => { if (__current === __standaloneRun) __standaloneSettle(value); },
+      (reason${t(": any")}) => { if (__current === __standaloneRun) __standaloneReject(reason); },
+    );
   } else {
     __standaloneSettle(result);
   }
@@ -267,6 +273,28 @@ export function drainStandaloneMicrotasks(exports) {
   return false;
 }
 
+/** Runs the module's timers as they fall due until the test settles, and says why it did not. */
+function waitForTimers(instance) {
+  const exports = instance.exports;
+  const deadline = performance.now() + TIMER_BUDGET_MS;
+  let thrown = "";
+  while (Number(exports.upstreamStandaloneOutcome()) === 2) {
+    try {
+      const next = runNextTimer(exports, deadline);
+      if (next === "ran") continue;
+      if (thrown) return thrown;
+      return next === "late"
+        ? `standalone: async test never settled (its next timer is due after more than ${TIMER_BUDGET_MS} ms)`
+        : "standalone: async test never settled (its job queue drained empty; it awaits host I/O)";
+    } catch (error) {
+      thrown ||= renderTrap(error, instance);
+    }
+  }
+  return "";
+}
+
+const renderTrap = (thrown, instance) => `trap: ${renderHarnessThrownText(thrown, instance)}${trapFrames(thrown)}`;
+
 /** Run one registered test through the numeric boundary. */
 function runStandaloneTest(instance, index, onStart) {
   const exports = instance.exports;
@@ -278,16 +306,10 @@ function runStandaloneTest(instance, index, onStart) {
     outcome = Number(exports.upstreamStandaloneStart(index));
     if (outcome === 2) {
       const quiet = drainStandaloneMicrotasks(exports);
+      const waited = waitForTimers(instance);
       outcome = Number(exports.upstreamStandaloneOutcome());
-      const deadline = performance.now() + TIMER_BUDGET_MS;
-      while (outcome === 2 && runNextTimer(exports, deadline)) {
-        outcome = Number(exports.upstreamStandaloneOutcome());
-      }
-      if (outcome === 2) {
-        error = quiet
-          ? "standalone: async test never settled (its job queue drained empty; it awaits host I/O)"
-          : "standalone: async test never settled (microtask queue did not go quiet)";
-      }
+      if (outcome === 2)
+        error = quiet ? waited : "standalone: async test never settled (microtask queue did not go quiet)";
     } else {
       // A synchronous outcome can still have queued jobs (fire-and-forget
       // promises inside the test); run them before the next test starts.
@@ -295,7 +317,7 @@ function runStandaloneTest(instance, index, onStart) {
     }
   } catch (thrown) {
     outcome = 0;
-    error = `trap: ${renderHarnessThrownText(thrown, instance)}${trapFrames(thrown)}`;
+    error = renderTrap(thrown, instance);
   }
   const passed = outcome === 1;
   if (!passed && error === "") {

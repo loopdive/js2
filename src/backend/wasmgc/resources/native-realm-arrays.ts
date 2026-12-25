@@ -286,17 +286,14 @@ const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow
  */
 const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
 
-/**
- * (#9011) Whether the operation `feature` lists the string keys of an object. (#8781) Its version of a realm answers that
- * realm's global object from the realm's key table (`buildOwnKeyListDefinition`), which no other realm's version reads:
- * those refuse the object.
- */
+/** (#9011) Whether the operation `feature` lists the string keys of an object. */
 export const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
 
 /**
  * (#8781) The receivers each of `rows` that refuses a partial receiver must refuse where they are another realm's: its
- * own, the front end's for a list that is not of the enumerable keys, and the global object for a list of the names
- * ({@link listsStringKeys}). A receiver without a row of its own has no `abort`.
+ * own, and for a list of more than the enumerable keys the front end's, and the global object where the list has the
+ * names: each realm answers those from its own key table (#9011, `buildOwnKeyListDefinition`), which no other realm's
+ * version reads. None of them is enumerable. A receiver without a row of its own has no `abort`.
  */
 export function nativePartialReceiverRefusals(
   tx: PhysicalModuleReservations,
@@ -312,7 +309,7 @@ export function nativePartialReceiverRefusals(
     const ids = [
       ...PARTIAL_RECEIVER_ROWS[feature](kernel.requests),
       ...(listed ? FRONT_END_PARTIALS : []),
-      ...(listsStringKeys(feature) ? [GLOBAL_OBJECT_ID] : []),
+      ...(listed && listsStringKeys(feature) ? [GLOBAL_OBJECT_ID] : []),
     ];
     const receivers = held.flatMap(({ id, receiver, abort }) =>
       ids.includes(id) ? [{ receiver, ...(abort !== undefined && { abort }) }] : [],
