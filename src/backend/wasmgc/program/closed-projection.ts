@@ -12,9 +12,9 @@ export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
 };
 
 /**
- * No outside code can hand the module an instance of a projected GC type. An exported variable (#9514) only shows what
- * it holds: a binding of a module is read-only for its importers, and JavaScript sees every reference of the module
- * alike. For the same reason the functions and tags only JavaScript uses do not count (#8773).
+ * No outside code can make an instance of a projected GC type and hand it to the module. An exported variable (#9514)
+ * takes nothing in: a binding of a module is read-only for its importers. The functions and tags only JavaScript uses
+ * (#8773) do take values, but JavaScript can only pass on what the module gave it, and it sees all references alike.
  */
 export function closedScalarInterface(mod: JavaScriptReadModule) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;

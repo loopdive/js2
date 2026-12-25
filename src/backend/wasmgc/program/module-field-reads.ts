@@ -31,7 +31,7 @@ function moduleOwner(ops: NeutralInstr[], i: number): number | undefined {
   if (save?.op === "local.set" && save.index === base.index && source?.op === "global.get") return source.index;
 }
 
-/** One live descriptor per (private global, literal), shared across all callers. Run
+/** One live descriptor per (variable's global, literal), shared across all callers. Run
  * after compact lowering so the binder can test for lazy storage without exposing it.
  * The receiver pass already checked descriptor identity and all structural writers. */
 export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralInstr>>(
