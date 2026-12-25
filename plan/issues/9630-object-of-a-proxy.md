@@ -1,9 +1,9 @@
 ---
 id: 9630
-title: "Object(proxy) ends the program"
+title: "Object(proxy), String(proxy), Array(proxy) and new Date(proxy) end the program"
 status: done
 sprint: current
-created: 2026-12-26
+created: 2026-12-25
 updated: 2026-12-26
 completed: 2026-12-26
 priority: high
@@ -17,7 +17,7 @@ goal: ir-full-coverage
 related: [8039, 8752, 9333]
 ---
 
-# Object(proxy) ends the program
+# Object(proxy), String(proxy), Array(proxy) and new Date(proxy) end the program
 
 ## Problem
 
@@ -25,10 +25,14 @@ related: [8039, 8752, 9333]
 does not say what happens with a proxy, so the chain aborts. A proxy is an object, so the answer is `p` itself. Three files of `intl402` hand
 a proxy to a constructor as its options (`NumberFormat`, `PluralRules`, `DateTimeFormat`, order of the reads).
 
+`String(p)`, `Array(p)`, `new Array(p)`, `new Date(p)` and `Number.isInteger(p)` stop for the same reason.
+
 ## Implementation Plan
 
 `src/ir/program/dynamic-object-constructors.ts`: `dynamicObjectConstruction` uses `answeringProxies.kindChain`, as its sibling
-`toObjectOrThrow` does. `toObjectOf` already answers an object of any kind with itself.
+`toObjectOrThrow` does. `toObjectOf` already answers an object of any kind with itself. The same word in the chains of
+`dynamic-array-constructors.ts`, `dynamic-wrapper-constructors.ts`, `dynamic-date.ts` and `dynamic-number-predicates.ts`, whose arms hold for a
+proxy as they are.
 
 ## Acceptance criteria
 

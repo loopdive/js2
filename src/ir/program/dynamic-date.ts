@@ -151,7 +151,7 @@ export function dynamicDateConstruction(
  * the text as NaN (`number`).
  */
 function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     result,
