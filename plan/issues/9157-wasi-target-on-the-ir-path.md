@@ -70,4 +70,10 @@ Acceptance:
 
 ## Result
 
-Filled in by the PR.
+- `compile(source, { target: "wasi" })` and `--target wasi` use the IR path. `tests/issue-9157-wasi-on-the-ir-path.test.ts`
+  compares streams and status of 18 programs with what node 25 gives; the same programs ran on Wasmtime 52.
+- Of the 805 programs of `scripts/prepared-byte-identity.mts`, 2 changed, both with target `wasi` (2026-12-25, against the
+  head of PR 8957).
+- Review with fresh context, about 95 programs against node: a module's timers still ran after the error that ends the
+  command, exports trapped before `_start`, a `main` with parameters was refused, a throwing getter escaped the report, and
+  an empty name printed a colon. All fixed, the first with tests of its own.

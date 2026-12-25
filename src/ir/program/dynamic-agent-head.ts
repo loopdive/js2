@@ -19,12 +19,7 @@ export const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: nu
 
 /** The agent's head into `head`; it has the last elements only in a program that needs them. */
 export function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
-  const [none, zero, start, initial] = Array.from({ length: 4 }, b.fresh) as [
-    IrValueId,
-    IrValueId,
-    IrValueId,
-    IrValueId,
-  ];
+  const [none, zero, start, initial] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const { schedulesAgents, isCommand } = b.program.objects;
   const elements = [none, start, ...(schedulesAgents || isCommand ? [none] : []), ...(isCommand ? [none] : [])];
   return [

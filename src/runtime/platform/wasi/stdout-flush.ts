@@ -31,8 +31,6 @@ interface Body {
   readonly body: Instr[];
 }
 
-/** The host's numbers for the two streams a program writes to. */
-export const STREAM = { output: 1, error: 2 } as const;
 /** `errno`: the call would block. */
 const ERRNO_AGAIN = 6;
 /** The most bytes UTF-8 needs for a code point. */
@@ -42,8 +40,8 @@ const REPLACEMENT = 0xfffd;
 const load = (address: number): Instr[] => [i32Const(address), { op: "i32.load", align: 2, offset: 0 }];
 
 /**
- * `(end, stream) -> (failed)`: writes the bytes of the host area up to `end`. A pipe that is full for now is waited for; whatever
- * else the host refuses is lost.
+ * `(end, stream) -> (failed)`: writes the bytes of the host area up to `end`. A pipe that is full for now is
+ * waited for; whatever else the host refuses is lost.
  */
 export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number }): Body {
   const [end, stream] = [0, 1];

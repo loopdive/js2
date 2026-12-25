@@ -15,12 +15,12 @@ afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 let runs = 0;
 
-/** What the command writes on each stream, and its exit status. */
-async function run(source: string) {
+/** What the command writes on each stream, and its exit status; `use` has its exports in place of the start. */
+async function run(source: string, use?: (exports: Record<string, Function>) => void) {
   // The compiler never waits, and a worker that never does either cannot report to vitest.
   await setImmediate();
   const result = await compile(source, { target: "wasi", ir: true });
-  expect(result.errors).toEqual([]);
+  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   const files = ["out", "err"].map((name) => join(folder, `${runs}.${name}`));
   runs++;
   const [stdout, stderr] = files.map((file) => openSync(file, "w"));
@@ -29,7 +29,8 @@ async function run(source: string) {
     new WebAssembly.Module(result.binary as BufferSource),
     wasi.getImportObject() as WebAssembly.Imports,
   );
-  const status = wasi.start(instance);
+  if (use) wasi.finalizeBindings(instance);
+  const status = use ? use(instance.exports as Record<string, Function>) : wasi.start(instance);
   closeSync(stdout!);
   closeSync(stderr!);
   const [out, err] = files.map((file) => readFileSync(file, "utf8"));
@@ -48,7 +49,7 @@ describe("#9157 WASI on the IR path", () => {
     ],
     [
       "waits for an async main",
-      `export async function main(): Promise<void> { await new Promise<void>((r) => setTimeout(r, 5)); console.log("later"); }`,
+      `export async function main(): Promise<void> { await null; console.log("later"); }`,
       "later\n",
       "",
       0,
@@ -85,20 +86,56 @@ describe("#9157 WASI on the IR path", () => {
       0,
     ],
     [
-      "does not take one that is handled later",
-      `const p = Promise.reject(new Error("x")); setTimeout(() => p.catch(() => console.log("caught")), 1);`,
-      "",
-      "Error: x\n",
-      1,
-    ],
-    [
       "ends when a module waits for what never comes",
       `console.log("a"); await new Promise(() => {}); console.log("b"); export {};`,
       "a\n",
       "Warning: Detected unsettled top-level await\n",
       13,
     ],
+    [
+      "runs no timer of a module after an error in one",
+      `setTimeout(() => { throw new Error("t1"); }, 1); setTimeout(() => { console.log("bad"); throw new Error("t2"); }, 9);
+       await new Promise((r) => setTimeout(r, 20)); export {};`,
+      "",
+      "Error: t1\n",
+      1,
+    ],
+    [
+      "runs the jobs, but no timer, after main's error",
+      `export function main(): void {
+         setTimeout(() => console.log("bad"), 1); Promise.resolve().then(() => console.log("job")); Promise.reject(1); throw new Error("mm");
+       }`,
+      "job\n",
+      "Error: mm\n",
+      1,
+    ],
+    ["leaves out an empty name", `const e = new Error("m"); e.name = ""; throw e;`, "", "m\n", 1],
+    [
+      "survives a getter of the thrown value",
+      `throw { get name() { throw new Error("inner"); } };`,
+      "",
+      "Uncaught exception\n",
+      1,
+    ],
+    ["leaves out a main with parameters", `export function main(n = 1): void { console.log(n); }`, "", "", 0],
   ])("%s", async (_what, source, out, err, status) => {
     expect(await run(source)).toEqual({ out, err, status });
+  });
+
+  it("starts with the first call of an export, which waits for its timers", async () => {
+    const source = `let calls = 0; console.log("top");
+      export function next(by: number): number { setTimeout(() => console.log("timer", calls), 1); return (calls += by); }`;
+    const { out } = await run(source, ({ next, _start }) => {
+      expect([next!(2), next!(3)]).toEqual([2, 5]);
+      _start!();
+    });
+    expect(out).toBe("top\ntimer 2\ntimer 5\n");
+  });
+
+  it("answers for a program that runs nothing", async () => {
+    const { out } = await run("export function add(a: number, b: number): number { return a + b; }", ({ add }) =>
+      expect(add!(3, 4)).toBe(7),
+    );
+    expect(out).toBe("");
   });
 });

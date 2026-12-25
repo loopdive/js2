@@ -239,7 +239,8 @@ With `--target wasi` both paths make a command. It runs the modules, then the ex
 `main` if that takes no arguments and returns nothing or a promise of nothing. On the IR
 path `console.error` and `console.warn` write to the error stream. An error that nothing
 catches, also one in a timer or in a rejected promise, is printed there and ends the
-command with status 1. A top-level `await` that nothing can end gives status 13, as in
+command with status 1. An exported function that a host calls first runs the modules and
+`main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
 
 ### `--utf8-storage`

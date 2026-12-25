@@ -93,6 +93,8 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
   );
 }
 
+const isFunction = ({ flags }: ts.Symbol): boolean => (flags & ts.SymbolFlags.Function) !== 0;
+
 /**
  * What the checked program asks for beyond its answers: things of the host, exports that take or return no data, and
  * an importer that waits for a module, as the bridge would have to for `bridged`.
@@ -107,7 +109,7 @@ function programLacks(
     (source) => !source.isDeclarationFile && source.statements.some(suspendsAtAwait),
   );
   const isImported = (source: ts.SourceFile): boolean => bridged || source !== ast.entryFile;
-  const functions = hasBridge(options) ? lost.filter(({ flags }) => flags & ts.SymbolFlags.Function) : [];
+  const functions = hasBridge(options) ? lost.filter(isFunction) : [];
   return [
     ...hostNeeds(ast, isWasiCommand(options)),
     ...functions.map(({ name }) => `the export '${name}'`),
@@ -123,14 +125,14 @@ function addBridge(
   program: JavaScriptProgram,
   targets: readonly BridgedExport[],
   ast: MultiTypedAST,
-  callsMain: boolean,
+  { isCommand, callsMain }: { readonly isCommand: boolean; readonly callsMain: boolean },
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
-    callsMain,
+    isCommand ? { callsMain } : undefined,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry;
@@ -195,14 +197,16 @@ export async function compileOnIrPath(
   if (ast.sourceFiles.some(fails)) return failResult(errors);
 
   const targets = programExports(ast, options);
-  const callsMain = isWasiCommand(options) && startsWithMain(ast);
+  const isCommand = isWasiCommand(options);
+  const callsMain = isCommand && startsWithMain(ast);
   const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
-  const bridged = ts.isExternalModule(ast.entryFile) && (targets.length > 0 || callsMain);
+  const hasFunctions = targets.length > 0 || callsMain || lost.some(isFunction);
+  const bridged = ts.isExternalModule(ast.entryFile) && hasFunctions;
   const lacks = options.ir ? [] : programLacks(ast, lost, bridged, options);
   if (lacks.length > 0) return { lacks };
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
-  const entry = bridged ? addBridge(javaScript, targets, ast, callsMain) : javaScript.entry;
+  const entry = bridged ? addBridge(javaScript, targets, ast, { isCommand, callsMain }) : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,
     entry,

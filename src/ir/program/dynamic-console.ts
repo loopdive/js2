@@ -18,7 +18,8 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 import type { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
-import { STREAM, printLine } from "./dynamic-console-line.js";
+import { STREAM, type Stream } from "../../shared/contracts/host-io.js";
+import { printLine } from "./dynamic-console-line.js";
 
 /** Every abort of this module starts so: a program that holds one gets the console library (`console-library.ts`). */
 export const CONSOLE_ABORT_PREFIX = "console output of ";
@@ -39,12 +40,7 @@ export const consoleMethod =
   (b, call, result) =>
     consoleWrite(b, ERROR_METHODS.has(name) ? STREAM.error : STREAM.output, call, result);
 
-function consoleWrite(
-  b: ObjectStaticBuilders,
-  stream: (typeof STREAM)[keyof typeof STREAM],
-  call: BuiltinCall,
-  result: IrValueId,
-): IrInstr[] {
+function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
   const output = b.slot("console line", { kind: "externref" });
   const [newline, line, stored, text] = Array.from({ length: 4 }, b.fresh);

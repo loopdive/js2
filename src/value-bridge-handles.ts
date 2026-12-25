@@ -93,12 +93,15 @@ class BridgeSources {
   }
 }
 
-/** The two sources for `targets`, which `program` (a module specifier) exports. The start ends with a call of its `main`. */
+/**
+ * The two sources for `targets`, which `program` (a module specifier) exports. The start of a `command` may end with a
+ * call of its `main`.
+ */
 export function handleBridge(
   targets: readonly BridgedExport[],
   specifiers: { readonly program: string; readonly bridge: string },
   names: PreludeTarget["names"],
-  callsMain: boolean,
+  command?: { readonly callsMain: boolean },
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -107,11 +110,12 @@ export function handleBridge(
     sources.add(`import { ${exportName} as ${localName} } from ${program};\n`);
   }
   sources.add(STARTUP_STATEMENT);
-  if (callsMain) sources.add(`import { main as ${B}main } from ${program};\n${B}main();\n`);
+  if (command?.callsMain) sources.add(`import { main as ${B}main } from ${program};\n${B}main();\n`);
   sources.add(`function ${RUN_REALM_JOBS}() {}\n`);
-  // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued.
+  // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued; (#9157) a command's also waits
+  // for the timers it started, as nobody else does.
   const asTask = (call: string): string =>
-    names(QUEUES_JOBS) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
+    names(QUEUES_JOBS) || (command && names(TIMERS)) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
@@ -142,6 +146,7 @@ function addValueFunctions(
   );
 }
 
+const TIMERS = /\bset(?:Timeout|Interval)\b/;
 const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
 
 function addNumberFunction(

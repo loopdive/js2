@@ -8,11 +8,11 @@
  * promise that is rejected already joins its list of reactions, which is otherwise empty, so whether somebody reacted
  * is asked only when the jobs have run.
  */
-import { HOST_EXIT } from "../../shared/contracts/host-io.js";
+import { HOST_EXIT, STREAM } from "../../shared/contracts/host-io.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
-import { STREAM, printLine } from "./dynamic-console-line.js";
+import { printLine } from "./dynamic-console-line.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, argumentOf, realmCall, vectorOf } from "./dynamic-realm-calls.js";
@@ -21,14 +21,6 @@ import { BOOLEAN, CARRIER, booleanOf, nullConst, numberConst, statementIf } from
 const REJECTION = Object.freeze({ before: 0, promise: 1 } as const);
 /** node's exit status for a module that still waits when nothing is left to run. */
 const UNSETTLED_AWAIT = 13;
-
-const isNull = (value: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "unary",
-  op: "ref.is_null",
-  rand: value,
-  result,
-  resultType: BOOLEAN,
-});
 
 /** Notes that `promise` was rejected while it held `count` reactions. */
 export function noteRejection(
@@ -68,59 +60,73 @@ export function noteReaction(
   ];
 }
 
-/** Once the jobs have run: throws the reason of the first promise that was rejected and that nothing reacted to. */
-export function throwUnhandledRejection(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
-  if (!b.program.objects.isCommand) return [];
-  const place = b.slot("rejection", VALUE);
-  const unhandled = b.slot("unhandled rejection", VALUE);
-  const [head, none, current, ended, more, rejection] = Array.from({ length: 6 }, b.fresh) as IrValueId[];
-  const [rejected, reason, reactions, count, zero, isUnhandled] = Array.from({ length: 6 }, b.fresh) as IrValueId[];
-  const [first, absent, thrown] = Array.from({ length: 3 }, b.fresh) as IrValueId[];
-  const last = argumentOf(b, head!, HEAD.rejection);
+/** Whether nothing reacted to the rejected `promise`, into `result`. */
+function isUnhandled(b: ObjectStaticBuilders, promise: IrValueId, result: IrValueId): IrInstr[] {
+  const [rejected, reason, reactions, count, zero] = Array.from({ length: 5 }, b.fresh);
+  return [
+    // Settled again as it is, the promise answers the reactions it holds.
+    numberConst(PROMISE_STATE.rejected, rejected!),
+    realmCall("js.object.promise-result", [promise], reason!),
+    realmCall("js.object.promise-settle", [promise, rejected!, reason!], reactions!),
+    argumentCount(reactions!, count!),
+    numberConst(0, zero!),
+    booleanOf("f64.eq", count!, zero!, result),
+  ];
+}
+
+/** Whether `value` is one, into `result`. */
+const isPresent = (b: ObjectStaticBuilders, value: IrValueId, result: IrValueId): IrInstr[] => {
+  const absent = b.fresh();
+  return [
+    { kind: "unary", op: "ref.is_null", rand: value, result: absent, resultType: BOOLEAN },
+    { kind: "unary", op: "i32.eqz", rand: absent, result, resultType: BOOLEAN },
+  ];
+};
+
+/** Empties the list in `head`; the first promise in it that nothing reacted to into `first` (null: none). */
+function takeUnhandled(b: ObjectStaticBuilders, head: IrValueId, first: IrValueId): IrInstr[] {
+  const [place, found] = [b.slot("rejection", VALUE), b.slot("unhandled rejection", VALUE)];
+  const [none, current, more, rejection, unhandled] = Array.from({ length: 5 }, b.fresh);
+  const last = argumentOf(b, head, HEAD.rejection);
   const promise = argumentOf(b, rejection!, REJECTION.promise);
   const before = argumentOf(b, rejection!, REJECTION.before);
   return [
-    ...agentHead(b, instr, head!),
     ...last.instrs,
     writeSlot(place, last.value),
     nullConst(none!),
-    writeSlot(unhandled, none!),
-    ...setElement(b, head!, HEAD.rejection, none!),
+    writeSlot(found, none!),
+    ...setElement(b, head, HEAD.rejection, none!),
     {
       kind: "while.loop",
-      cond: [
-        readSlot(place, current!, CARRIER),
-        isNull(current!, ended!),
-        { kind: "unary", op: "i32.eqz", rand: ended!, result: more!, resultType: BOOLEAN },
-      ],
+      cond: [readSlot(place, current!, CARRIER), ...isPresent(b, current!, more!)],
       condValue: more!,
       body: [
         readSlot(place, rejection!, CARRIER),
         ...promise.instrs,
         ...before.instrs,
-        // Settled again as it is, the promise answers the reactions it holds.
-        numberConst(PROMISE_STATE.rejected, rejected!),
-        realmCall("js.object.promise-result", [promise.value], reason!),
-        realmCall("js.object.promise-settle", [promise.value, rejected!, reason!], reactions!),
-        argumentCount(reactions!, count!),
-        numberConst(0, zero!),
-        booleanOf("f64.eq", count!, zero!, isUnhandled!),
-        statementIf(isUnhandled!, [writeSlot(unhandled, promise.value)]),
+        ...isUnhandled(b, promise.value, unhandled!),
+        statementIf(unhandled!, [writeSlot(found, promise.value)]),
         writeSlot(place, before.value),
       ],
       result: null,
       resultType: null,
     },
-    readSlot(unhandled, first!, CARRIER),
-    isNull(first!, absent!),
-    statementIf(
-      absent!,
-      [],
-      [
-        realmCall("js.object.promise-result", [first!], thrown!),
-        { kind: "throw", value: thrown!, result: null, resultType: null },
-      ],
-    ),
+    readSlot(found, first, CARRIER),
+  ];
+}
+
+/** Once the jobs have run: throws the reason of the first promise that was rejected and that nothing reacted to. */
+export function throwUnhandledRejection(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
+  if (!b.program.objects.isCommand) return [];
+  const [head, first, present, reason] = Array.from({ length: 4 }, b.fresh);
+  return [
+    ...agentHead(b, instr, head!),
+    ...takeUnhandled(b, head!, first!),
+    ...isPresent(b, first!, present!),
+    statementIf(present!, [
+      realmCall("js.object.promise-result", [first!], reason!),
+      { kind: "throw", value: reason!, result: null, resultType: null },
+    ]),
   ];
 }
 

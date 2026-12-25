@@ -323,6 +323,13 @@ export function drainAgentJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr
   return mayHoldWaiters(b.program) ? [expireInOrder(b, instr, jobs)] : jobs;
 }
 
+/**
+ * The legalized helper call after an error that ends the start: what is left to run runs. (#9157) A command ends with that
+ * error, so no time passes for it any more.
+ */
+export const drainLastJobs = (b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] =>
+  b.program.objects.isCommand ? drainJobs(b, instr) : drainAgentJobs(b, instr);
+
 type Call = Extract<IrInstr, { kind: "call" }>;
 type EntryAlgorithm = readonly [name: string, algorithm: (b: ObjectStaticBuilders, instr: Call) => IrInstr[]];
 
