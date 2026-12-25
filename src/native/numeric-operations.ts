@@ -1,152 +1,244 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The number instructions of WebAssembly as C expressions. C calculates integers here as unsigned numbers only: their
-// overflow is defined, that of signed ones is not. Names of functions refer to `runtime.c`.
+// The number instructions of WebAssembly as LLVM instructions. Where LLVM leaves a case undefined that WebAssembly
+// defines (a division by zero, a number too large for an integer), a function of the library tests for it.
 
 import type { NumericType } from "./decode-module.js";
+import { define, intrinsic, RARELY, trap } from "./llvm-library.js";
+
+export const LLVM_NUMBERS = { i32: "i32", i64: "i64", f32: "float", f64: "double", v128: "<16 x i8>" } as const;
 
 export interface Operation {
   readonly operands: readonly NumericType[];
   readonly result: NumericType;
-  readonly c: (...operands: string[]) => string;
-  /** It can trap, so it has to happen where it stands. */
-  readonly traps?: true;
+  /** One LLVM instruction. */
+  readonly text: (...operands: string[]) => string;
+  /** The instruction gives an `i1` that stands for the `i32` 0 or 1. */
+  readonly test?: true;
 }
 export interface MemoryOperation {
   readonly type: NumericType;
-  /** The C type in memory. */
-  readonly stored: string;
+  /** What lies in memory, where it is not the value itself, and how it becomes the value. */
+  readonly stored?: string;
+  readonly extend?: "sext" | "zext";
   readonly store?: true;
 }
 
-type Shape = (a: string, b: string) => string;
-const infix =
-  (operator: string): Shape =>
-  (a, b) =>
-    `(${a} ${operator} ${b})`;
-const call =
-  (name: string) =>
-  (...operands: string[]) =>
-    `${name}(${operands.join(", ")})`;
-const signedInfix =
-  (type: string, operator: string): Shape =>
-  (a, b) =>
-    `((${type})${a} ${operator} (${type})${b})`;
-
 export const NUMERIC_OPERATIONS = new Map<number, Operation>();
-function define(
-  opcode: number,
-  operands: readonly NumericType[],
-  result: NumericType,
-  c: Operation["c"],
-  traps?: true,
-) {
-  NUMERIC_OPERATIONS.set(opcode, { operands, result, c, ...(traps && { traps }) });
-}
+type Text = Operation["text"];
+const add = (opcode: number, operands: readonly NumericType[], result: NumericType, text: Text, test?: true): void => {
+  NUMERIC_OPERATIONS.set(opcode, { operands, result, text, ...(test && { test }) });
+};
+const call =
+  (result: string, name: string, ...types: string[]): Text =>
+  (...operands) =>
+    `call ${result} @${name}(${operands.map((operand, i) => `${types[i]} ${operand}`).join(", ")})`;
 
-for (const [type, signed, compare, count, arithmetic] of [
-  ["i32", "s32", 0x45, 0x67, 0x6a],
-  ["i64", "s64", 0x50, 0x79, 0x7c],
+for (const [type, compare, count, arithmetic] of [
+  ["i32", 0x45, 0x67, 0x6a],
+  ["i64", 0x50, 0x79, 0x7c],
 ] as const) {
   const two = [type, type] as const;
-  const bits = type === "i32" ? 31 : 63;
-  define(compare, [type], "i32", (a) => `(u32)(${a} == 0)`);
-  const comparisons = ["==", "!=", "<s", "<", ">s", ">", "<=s", "<=", ">=s", ">="];
-  comparisons.forEach((operator, i) => {
-    const c = operator.endsWith("s") ? signedInfix(signed, operator.slice(0, -1)) : infix(operator);
-    define(compare + 1 + i, two, "i32", (a, b) => `(u32)${c(a!, b!)}`);
+  const bits = type === "i32" ? 32 : 64;
+  const infix =
+    (name: string): Text =>
+    (a, b) =>
+      `${name} ${type} ${a}, ${b}`;
+  add(compare, [type], "i32", (a) => `icmp eq ${type} ${a}, 0`, true);
+  ["eq", "ne", "slt", "ult", "sgt", "ugt", "sle", "ule", "sge", "uge"].forEach((condition, i) =>
+    add(compare + 1 + i, two, "i32", infix(`icmp ${condition}`), true),
+  );
+  ["ctlz", "cttz"].forEach((name, i) =>
+    add(count + i, [type], type, (a) => intrinsic(`llvm.${name}.${type}`, type, `${type} ${a}`, "i1 false")),
+  );
+  add(count + 2, [type], type, (a) => intrinsic(`llvm.ctpop.${type}`, type, `${type} ${a}`));
+  ["add", "sub", "mul"].forEach((name, i) => add(arithmetic + i, two, type, infix(name)));
+  ["div", "rem"].forEach((name, i) => {
+    const divides = name === "div";
+    const refuse = ["%zero = icmp eq " + `${type} %b, 0`, `br i1 %zero, label %stop, label %go, ${RARELY}`];
+    const stop = ["stop:", ...trap("integer divide by zero"), "go:"];
+    define(`${type}_${name}_u`, type, two, [
+      ...refuse,
+      ...stop,
+      `%r = u${name} ${type} %a, %b`,
+      `ret ${type} %r`,
+    ]);
+    // The smallest number divided by -1: too large as a quotient, 0 as a remainder.
+    const least = -(1n << BigInt(bits - 1));
+    define(`${type}_${name}_s`, type, two, [
+      ...refuse,
+      ...stop,
+      `%minus = icmp eq ${type} %b, -1`,
+      ...(divides
+        ? [
+            `%least = icmp eq ${type} %a, ${least}`,
+            "%over = and i1 %minus, %least",
+            `br i1 %over, label %large, label %fits, ${RARELY}`,
+            "large:",
+            ...trap("integer overflow"),
+          ]
+        : [`br i1 %minus, label %none, label %fits, ${RARELY}`, "none:", `ret ${type} 0`]),
+      "fits:",
+      `%r = s${name} ${type} %a, %b`,
+      `ret ${type} %r`,
+    ]);
+    ["s", "u"].forEach((sign, k) =>
+      add(arithmetic + 3 + 2 * i + k, two, type, call(type, `${type}_${name}_${sign}`, type, type)),
+    );
   });
-  ["clz", "ctz", "popcnt"].forEach((name, i) => define(count + i, [type], type, call(`${type}_${name}`)));
-  ["+", "-", "*"].forEach((operator, i) => define(arithmetic + i, two, type, infix(operator) as Operation["c"]));
-  ["div_s", "div_u", "rem_s", "rem_u"].forEach((name, i) =>
-    define(arithmetic + 3 + i, two, type, call(`${type}_${name}`), true),
+  ["and", "or", "xor"].forEach((name, i) => add(arithmetic + 7 + i, two, type, infix(name)));
+  ["shl", "ashr", "lshr"].forEach((name, i) => {
+    define(`${type}_${name}`, type, two, [
+      `%n = and ${type} %b, ${bits - 1}`,
+      `%r = ${name} ${type} %a, %n`,
+      `ret ${type} %r`,
+    ]);
+    add(arithmetic + 10 + i, two, type, (a, b) =>
+      b!.startsWith("%")
+        ? `call ${type} @${type}_${name}(${type} ${a}, ${type} ${b})`
+        : `${name} ${type} ${a}, ${BigInt(b!) & BigInt(bits - 1)}`,
+    );
+  });
+  ["fshl", "fshr"].forEach((name, i) =>
+    add(arithmetic + 13 + i, two, type, (a, b) =>
+      intrinsic(`llvm.${name}.${type}`, type, `${type} ${a}`, `${type} ${a}`, `${type} ${b}`),
+    ),
   );
-  ["&", "|", "^"].forEach((operator, i) => define(arithmetic + 7 + i, two, type, infix(operator) as Operation["c"]));
-  define(arithmetic + 10, two, type, (a, b) => `(${a} << (${b} & ${bits}))`);
-  define(
-    arithmetic + 11,
-    two,
-    type,
-    (a, b) => `(${type === "i32" ? "u32" : "u64"})((${signed})${a} >> (${b} & ${bits}))`,
-  );
-  define(arithmetic + 12, two, type, (a, b) => `(${a} >> (${b} & ${bits}))`);
-  ["rotl", "rotr"].forEach((name, i) => define(arithmetic + 13 + i, two, type, call(`${type}_${name}`)));
 }
 
-for (const [type, compare, unary, binary, suffix] of [
-  ["f32", 0x5b, 0x8b, 0x92, "f"],
-  ["f64", 0x61, 0x99, 0xa0, ""],
+for (const [type, llvm, bits, compare, unary, binary] of [
+  ["f32", "float", "i32", 0x5b, 0x8b, 0x92],
+  ["f64", "double", "i64", 0x61, 0x99, 0xa0],
 ] as const) {
   const two = [type, type] as const;
-  ["==", "!=", "<", ">", "<=", ">="].forEach((operator, i) =>
-    define(compare + i, two, "i32", (a, b) => `(u32)(${a} ${operator} ${b})`),
+  const infix =
+    (name: string): Text =>
+    (a, b) =>
+      `${name} ${llvm} ${a}, ${b}`;
+  const own =
+    (name: string): Text =>
+    (...operands) =>
+      intrinsic(`llvm.${name}.${type}`, llvm, ...operands.map((operand) => `${llvm} ${operand}`));
+  ["oeq", "une", "olt", "ogt", "ole", "oge"].forEach((condition, i) =>
+    add(compare + i, two, "i32", infix(`fcmp ${condition}`), true),
   );
-  const builtin = (name: string) => call(`__builtin_${name}${suffix}`);
-  [builtin("fabs"), (a: string) => `(-${a})`, builtin("ceil"), builtin("floor"), builtin("trunc")].forEach((c, i) =>
-    define(unary + i, [type], type, c as Operation["c"]),
-  );
-  define(unary + 5, [type], type, builtin("rint"));
-  define(unary + 6, [type], type, builtin("sqrt"));
-  ["+", "-", "*", "/"].forEach((operator, i) => define(binary + i, two, type, infix(operator) as Operation["c"]));
-  ["min", "max"].forEach((name, i) => define(binary + 4 + i, two, type, call(`${type}_${name}`)));
-  define(binary + 6, two, type, builtin("copysign"));
+  const alone: Text[] = [own("fabs"), (a) => `fneg ${llvm} ${a}`, ...["ceil", "floor", "trunc", "rint", "sqrt"].map(own)];
+  alone.forEach((text, i) => add(unary + i, [type], type, text));
+  ["fadd", "fsub", "fmul", "fdiv"].forEach((name, i) => add(binary + i, two, type, infix(name)));
+  // Not a number wins, and -0 is less than 0.
+  ["min", "max"].forEach((name, i) => {
+    define(`${type}_${name}`, llvm, [llvm, llvm], [
+      `%unordered = fcmp uno ${llvm} %a, %b`,
+      `br i1 %unordered, label %nan, label %numbers, ${RARELY}`,
+      "nan:",
+      `%sum = fadd ${llvm} %a, %b`,
+      `ret ${llvm} %sum`,
+      "numbers:",
+      `%x = bitcast ${llvm} %a to ${bits}`,
+      `%y = bitcast ${llvm} %b to ${bits}`,
+      `%signs = ${name === "min" ? "or" : "and"} ${bits} %x, %y`,
+      `%same = bitcast ${bits} %signs to ${llvm}`,
+      `%equal = fcmp oeq ${llvm} %a, %b`,
+      `%first = fcmp ${name === "min" ? "olt" : "ogt"} ${llvm} %a, %b`,
+      `%other = select i1 %first, ${llvm} %a, ${llvm} %b`,
+      `%r = select i1 %equal, ${llvm} %same, ${llvm} %other`,
+      `ret ${llvm} %r`,
+    ]);
+    add(binary + 4 + i, two, type, call(llvm, `${type}_${name}`, llvm, llvm));
+  });
+  add(binary + 6, two, type, own("copysign"));
 }
 
-define(0xa7, ["i64"], "i32", (a) => `(u32)${a}`);
-define(0xac, ["i32"], "i64", (a) => `(u64)(s64)(s32)${a}`);
-define(0xad, ["i32"], "i64", (a) => `(u64)(u32)${a}`);
-define(0xb6, ["f64"], "f32", (a) => `(f32)${a}`);
-define(0xbb, ["f32"], "f64", (a) => `(f64)${a}`);
-for (const [to, trunc, convert, reinterpret] of [
+const convert =
+  (instruction: string, from: string, to: string): Text =>
+  (a) =>
+    `${instruction} ${from} ${a} to ${to}`;
+add(0xa7, ["i64"], "i32", convert("trunc", "i64", "i32"));
+add(0xac, ["i32"], "i64", convert("sext", "i32", "i64"));
+add(0xad, ["i32"], "i64", convert("zext", "i32", "i64"));
+add(0xb6, ["f64"], "f32", convert("fptrunc", "double", "float"));
+add(0xbb, ["f32"], "f64", convert("fpext", "float", "double"));
+
+/** The numbers between these two, both outside, have an integer part that fits. */
+const BOUNDS: Readonly<Record<string, readonly [least: number, most: number]>> = {
+  // A float next to -2^31 is further away than 1, so the smallest integer itself is the bound there.
+  i32_f32_s: [-(2 ** 31) - 256, 2 ** 31],
+  i32_f32_u: [-1, 2 ** 32],
+  i32_f64_s: [-(2 ** 31) - 1, 2 ** 31],
+  i32_f64_u: [-1, 2 ** 32],
+  i64_f32_s: [-(2 ** 63) - 2 ** 40, 2 ** 63],
+  i64_f32_u: [-1, 2 ** 64],
+  i64_f64_s: [-(2 ** 63) - 2 ** 11, 2 ** 63],
+  i64_f64_u: [-1, 2 ** 64],
+};
+for (const [to, trunc, from, reinterpret] of [
   ["i32", 0xa8, 0xb2, 0xbc],
   ["i64", 0xae, 0xb4, 0xbd],
 ] as const) {
-  const letter = to === "i32" ? "32" : "64";
-  (["f32", "f64"] as const).forEach((from, f) =>
-    ["s", "u"].forEach((sign, s) => {
-      define(trunc + 2 * f + s, [from], to, call(`${to}_trunc_${from}_${sign}`), true);
-      define(convert + 5 * f + s, [to], from, (a) => `(${from})(${sign}${letter})${a}`);
+  (["f32", "f64"] as const).forEach((float, f) =>
+    (["s", "u"] as const).forEach((sign, s) => {
+      const llvm = LLVM_NUMBERS[float];
+      const [least, most] = BOUNDS[`${to}_${float}_${sign}`]!;
+      const name = define(`${to}_trunc_${float}_${sign}`, to, [llvm], [
+        `%above = fcmp ogt ${llvm} %a, ${doubleBits(least)}`,
+        `%below = fcmp olt ${llvm} %a, ${doubleBits(most)}`,
+        "%inside = and i1 %above, %below",
+        "%outside = xor i1 %inside, true",
+        `br i1 %outside, label %stop, label %go, ${RARELY}`,
+        "stop:",
+        `%unordered = fcmp uno ${llvm} %a, %a`,
+        "br i1 %unordered, label %nan, label %large",
+        "nan:",
+        ...trap("invalid conversion to integer"),
+        "large:",
+        ...trap("integer overflow"),
+        "go:",
+        `%r = fpto${sign}i ${llvm} %a to ${to}`,
+        `ret ${to} %r`,
+      ]);
+      add(trunc + 2 * f + s, [float], to, call(to, name, llvm));
+      add(from + 5 * f + s, [to], float, convert(`${sign}itofp`, to, llvm));
       // The saturating ones follow the prefix 0xfc.
-      const saturating = (to === "i32" ? 0 : 4) + 2 * f + s;
-      define(0xfc00 + saturating, [from], to, call(`${to}_trunc_sat_${from}_${sign}`));
+      add(0xfc00 + (to === "i32" ? 0 : 4) + 2 * f + s, [float], to, (a) =>
+        intrinsic(`llvm.fpto${sign}i.sat.${to}.${float}`, to, `${llvm} ${a}`),
+      );
     }),
   );
   const float = to === "i32" ? "f32" : "f64";
-  define(reinterpret, [float], to, call(`${to}_reinterpret_${float}`));
-  define(reinterpret + 2, [to], float, call(`${float}_reinterpret_${to}`));
+  add(reinterpret, [float], to, convert("bitcast", LLVM_NUMBERS[float], to));
+  add(reinterpret + 2, [to], float, convert("bitcast", to, LLVM_NUMBERS[float]));
 }
-[8, 16].forEach((width, i) => {
-  define(0xc0 + i, ["i32"], "i32", (a) => `(u32)(s32)(s${width})${a}`);
-  define(0xc2 + i, ["i64"], "i64", (a) => `(u64)(s64)(s${width})${a}`);
-});
-define(0xc4, ["i64"], "i64", (a) => `(u64)(s64)(s32)${a}`);
+for (const [opcode, type, width] of [
+  [0xc0, "i32", 8],
+  [0xc1, "i32", 16],
+  [0xc2, "i64", 8],
+  [0xc3, "i64", 16],
+  [0xc4, "i64", 32],
+] as const) {
+  const name = define(`${type}_extend${width}`, type, [type], [
+    `%low = trunc ${type} %a to i${width}`,
+    `%r = sext i${width} %low to ${type}`,
+    `ret ${type} %r`,
+  ]);
+  add(opcode, [type], type, call(type, name, type));
+}
 
+/** LLVM writes the bits of a number as those of a double, also for a float. */
+export function doubleBits(value: number): string {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  return `0x${view.getBigUint64(0).toString(16).toUpperCase().padStart(16, "0")}`;
+}
+
+const FULL: readonly NumericType[] = ["i32", "i64", "f32", "f64"];
+const part = (type: NumericType, stored: string, extend: "sext" | "zext"): MemoryOperation => ({ type, stored, extend });
 export const MEMORY_OPERATIONS: Readonly<Record<number, MemoryOperation>> = Object.fromEntries(
-  (
-    [
-      ["i32", "u32"],
-      ["i64", "u64"],
-      ["f32", "f32"],
-      ["f64", "f64"],
-      ["i32", "s8"],
-      ["i32", "u8"],
-      ["i32", "s16"],
-      ["i32", "u16"],
-      ["i64", "s8"],
-      ["i64", "u8"],
-      ["i64", "s16"],
-      ["i64", "u16"],
-      ["i64", "s32"],
-      ["i64", "u32"],
-      ["i32", "u32", true],
-      ["i64", "u64", true],
-      ["f32", "f32", true],
-      ["f64", "f64", true],
-      ["i32", "u8", true],
-      ["i32", "u16", true],
-      ["i64", "u8", true],
-      ["i64", "u16", true],
-      ["i64", "u32", true],
-    ] as const
-  ).map(([type, stored, store], i) => [0x28 + i, { type, stored, ...(store && { store }) }]),
+  [
+    ...FULL.map((type): MemoryOperation => ({ type })),
+    ...(["i8", "i16"] as const).flatMap((stored) => [part("i32", stored, "sext"), part("i32", stored, "zext")]),
+    ...(["i8", "i16", "i32"] as const).flatMap((stored) => [part("i64", stored, "sext"), part("i64", stored, "zext")]),
+    ...FULL.map((type): MemoryOperation => ({ type, store: true })),
+    ...(["i8", "i16"] as const).map((stored): MemoryOperation => ({ type: "i32", stored, store: true })),
+    ...(["i8", "i16", "i32"] as const).map((stored): MemoryOperation => ({ type: "i64", stored, store: true })),
+  ].map((operation, i) => [0x28 + i, operation]),
 );

@@ -1,24 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Runs the machine's own C compiler on a translated module.
+// Runs the machine's own clang on a translated module and the runtime beside it.
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { moduleToC } from "./module-to-c.js";
+import { moduleToLlvm } from "./module-to-llvm.js";
+import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
+import { WASI_RUNTIME_C } from "./wasi-c.js";
 
-/** Tried in this order when nobody names a compiler: clang's code was the faster one in our measurements. */
-const COMPILERS = ["clang", "cc", "gcc"];
+/** The first release that reads LLVM text with pointers that have no type of their own. */
+const OLDEST_CLANG = 15;
+const NAMES = ["clang", "cc", ...Array.from({ length: 10 }, (_, i) => `clang-${OLDEST_CLANG + 9 - i}`)];
 
-const FLAGS = [
-  "-std=gnu11",
-  "-O2",
-  // JavaScript's numbers: a product and a sum are rounded one by one.
-  "-ffp-contract=off",
-  "-fno-strict-aliasing",
-  "-w",
-];
+const FLAGS = ["-O3", "-w"];
 /** Rounding, counting bits and shuffling bytes as instructions, on every x86-64 processor since about 2009. */
 const X64_FLAGS = ["-march=x86-64-v2"];
 
@@ -30,32 +26,51 @@ export class NativeBuildError extends Error {
 }
 
 /** Writes the WASI command `binary`, which keeps its objects in linear memory, as a program for this machine. */
-export function buildExecutable(binary: Uint8Array, output: string, compiler = process.env.CC): { compiler: string } {
+export function buildExecutable(binary: Uint8Array, output: string, wanted = process.env.CC): { compiler: string } {
   if (process.platform === "win32")
     throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
-  const chosen = compiler || COMPILERS.find((name) => spawnSync(name, ["--version"], { stdio: "ignore" }).status === 0);
-  if (!chosen)
-    throw new NativeBuildError(
-      "no C compiler found. Install clang or gcc (on macOS: xcode-select --install), or name one in the variable CC",
-    );
-  const text = moduleToC(binary);
+  const compiler = findClang(wanted);
+  const text = moduleToLlvm(binary);
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
-    const source = join(folder, "program.c");
-    writeFileSync(source, text);
+    const program = join(folder, "program.ll");
+    const runtime = join(folder, "runtime.c");
+    writeFileSync(program, text);
+    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, MAIN_C].join("\n"));
     const flags = process.arch === "x64" ? [...FLAGS, ...X64_FLAGS] : FLAGS;
-    const [command, ...own] = chosen.split(/\s+/);
-    const run = spawnSync(command!, [...own, ...flags, source, "-o", unfinished, "-lm", ...STRIP], {
+    const [command, ...own] = compiler.split(/\s+/);
+    const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, "-lm", ...STRIP], {
       encoding: "utf8",
     });
-    if (run.error) throw new NativeBuildError(`cannot run ${chosen}: ${run.error.message}`);
-    if (run.status !== 0) throw new NativeBuildError(`${chosen} failed:\n${run.stderr.slice(0, 4000)}`);
+    if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);
+    if (run.status !== 0) throw new NativeBuildError(`${compiler} failed:\n${run.stderr.slice(0, 4000)}`);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });
     rmSync(unfinished, { force: true });
   }
-  return { compiler: chosen };
+  return { compiler };
+}
+
+/** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */
+function clangVersion(compiler: string): number | undefined {
+  const [command, ...own] = compiler.split(/\s+/);
+  const { stdout } = spawnSync(command!, [...own, "--version"], { encoding: "utf8" });
+  const found = /(Apple )?clang version (\d+)\.(\d+)\.(\d+)/.exec(stdout ?? "");
+  if (!found) return undefined;
+  const [major, minor, patch] = found.slice(2).map(Number) as [number, number, number];
+  if (!found[1] || major > 14) return major;
+  return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
+}
+
+function findClang(wanted: string | undefined): string {
+  const fits = (compiler: string): boolean => (clangVersion(compiler) ?? 0) >= OLDEST_CLANG;
+  // CC often names gcc for other tools, which cannot read LLVM text.
+  const chosen = [...(wanted ? [wanted] : []), ...NAMES].find(fits);
+  if (chosen) return chosen;
+  throw new NativeBuildError(
+    `native programs need clang ${OLDEST_CLANG} or newer, and none was found. Install it (on Debian and Ubuntu: apt install clang, on macOS: xcode-select --install), or name one in the variable CC`,
+  );
 }
