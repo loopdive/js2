@@ -337,12 +337,7 @@ import {
   type MultiPreparedProgramOverlayResult,
 } from "./multi-prepared-program.js";
 import * as irTimerShim from "./ir-timer-shim-planning.js";
-import { buildLeakedHostImportError, scanForLeakedHostImports } from "./host-import-allowlist.js";
-import {
-  hasCertifiedStandaloneClockCapabilityProvider,
-  isValidatedPlatformCapabilityImport,
-} from "../capability-registry.js";
-import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
+import { reportLeakedHostImports } from "./registry/leaked-host-imports.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
@@ -7085,7 +7080,7 @@ export function generateModule(
   // (#2094) Emit-time backstop for the addImport gate: scan the finished
   // import section for host imports that leaked into a standalone/strict
   // binary and report each as a structured compile error.
-  assertNoLeakedHostImports(ctx, mod);
+  reportLeakedHostImports(ctx, mod, options?.nodeBuiltins);
 
   return {
     module: mod,
@@ -7099,100 +7094,6 @@ export function generateModule(
     programAbi: ctx.programAbiSession?.publication,
     moduleInitPlanning,
   };
-}
-
-/**
- * (#2094) Post-link import-section scan — emit-time backstop for the `addImport`
- * gate. A host import that survived dead-import elimination bypassed the per-call
- * gate (stale funcMap index / direct `mod.imports.push`) and would fail
- * instantiation in a hostless runtime (#2073/#2075); this turns that into a clean
- * `success: false` CE.
- *
- * Severity by target: wasi / explicit `--no-host-imports` (`strictNoHostImports`)
- * → **error** (fails the build). Plain `--target standalone` → **warning**
- * (#2961 phase 1): every leak gets a source-located advisory but the binary is
- * emitted UNCHANGED (the addImport gate stays strict-only, nothing dropped), so
- * the `host_free_pass` floor cannot move. #2961 ratchets standalone to a hard
- * error once the allowlist stabilizes; `JS2WASM_STANDALONE_LEAK_SCAN=0` disables
- * the standalone scan for A/B. No-op for host/WasmGC builds.
- */
-function assertNoLeakedHostImports(ctx: CodegenContext, mod: WasmModule): void {
-  const severity: "error" | "warning" | null = ctx.strictNoHostImports
-    ? "error"
-    : // (#6686) audits the standalone deliverable, not the regime in a JS env
-      ctx.targetProfile.target === "standalone" && readEnv("JS2WASM_STANDALONE_LEAK_SCAN") !== "0"
-      ? "warning"
-      : null;
-  if (severity === null) return;
-  // #2783 — `--link`'d namespaces survive as link-time imports, not leaks.
-  const hasCertifiedStandaloneTimerProvider = (module: string, name: string): boolean => {
-    if (
-      !ctx.requiresStandaloneTimerCallbackDispatch ||
-      ctx.targetProfile.environment !== "none" ||
-      module !== "env" ||
-      name !== "__timer_set_timeout"
-    ) {
-      return false;
-    }
-    return mod.imports.some(
-      (entry, index) =>
-        entry.module === module &&
-        entry.name === name &&
-        isValidatedPlatformCapabilityImport(mod, index, "timers", "embedder", "none"),
-    );
-  };
-  const hasCertifiedStandaloneDomProvider = (module: string, name: string): boolean => {
-    if (
-      !ctx.requiresStandaloneDomCapability ||
-      ctx.targetProfile.environment !== "none" ||
-      module !== "env" ||
-      !isDomCapabilityImportName(name)
-    ) {
-      return false;
-    }
-    return mod.imports.some(
-      (entry, index) =>
-        entry.module === module &&
-        entry.name === name &&
-        isValidatedPlatformCapabilityImport(mod, index, "dom", "embedder", "none"),
-    );
-  };
-  const hasCertifiedStandaloneDomInteractionProvider = (module: string, name: string): boolean => {
-    if (
-      !ctx.requiresStandaloneDomInteractionCapability ||
-      ctx.targetProfile.environment !== "none" ||
-      module !== "env" ||
-      !isDomInteractionImportName(name)
-    ) {
-      return false;
-    }
-    return mod.imports.some(
-      (entry, index) =>
-        entry.module === module &&
-        entry.name === name &&
-        isValidatedPlatformCapabilityImport(mod, index, "dom-interaction", "embedder", "none"),
-    );
-  };
-  const hasCertifiedStandaloneClockProvider = (module: string, name: string): boolean => {
-    if (module !== "env" || name !== "__date_now") {
-      return false;
-    }
-    return hasCertifiedStandaloneClockCapabilityProvider(
-      mod,
-      ctx.requiresStandaloneClockCapability === true,
-      ctx.targetProfile.environment,
-    );
-  };
-  const leaks = scanForLeakedHostImports(mod.imports, ctx.linkedNamespaces).filter(
-    ({ module, name }) =>
-      !hasCertifiedStandaloneTimerProvider(module, name) &&
-      !hasCertifiedStandaloneDomProvider(module, name) &&
-      !hasCertifiedStandaloneDomInteractionProvider(module, name) &&
-      !hasCertifiedStandaloneClockProvider(module, name),
-  );
-  for (const leak of leaks) {
-    reportErrorNoNode(ctx, buildLeakedHostImportError(leak, severity), severity);
-  }
 }
 
 function finalizeStandaloneTimerCallbackExports(ctx: CodegenContext): void {
@@ -10757,7 +10658,7 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
   }
 
   // (#2094) Emit-time backstop for the addImport gate — see generateModule.
-  profilePhase("assert-no-leaked-host-imports", () => assertNoLeakedHostImports(ctx, mod));
+  profilePhase("assert-no-leaked-host-imports", () => reportLeakedHostImports(ctx, mod, options?.nodeBuiltins));
 
   // (#4134) `JS2WASM_CHECK_FRAMES=1` reports every function whose body reads or
   // writes a local its own frame never declares, AT THE END OF CODEGEN.
