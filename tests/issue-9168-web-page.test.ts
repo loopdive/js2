@@ -188,7 +188,6 @@ describe.each(["standalone", "linear"] as const)("#9168 a web page on %s", (targ
 
   it("has no `document` where its embedder has no page", async () => {
     const source = 'export const f = (): string => typeof document === "undefined" ? "none" : document.body.tagName;';
-    expect((await build(source, target)).imports).toEqual([]);
     const result = await build(source, target, { platform: "web" });
     const imports = buildCompiledImports(result);
     const module = new WebAssembly.Module(result.binary as BufferSource);

@@ -115,7 +115,7 @@ describe("#8016 — the module boundary's shape", () => {
     const startup = module.functions[boundary.startup]!;
     const entry = module.functions[exported("read")!]!;
     expect(startupAdapterCalls(module, startup, guard)).toEqual(named("<module-init>"));
-    expect(boundaryEntryTarget(module, entry, guard, false)).toBe(named(false)[0]);
+    expect(boundaryEntryTarget(module, entry, guard, false)).toBe(named("read")[0]);
     const accepted = Object.entries({
       "a guarded start-up read as a plain one": startupAdapterCalls(module, startup, undefined),
       "a start-up that runs again once evaluated": startupAdapterCalls(
@@ -218,21 +218,14 @@ describe("#8016 — the module boundary's shape", () => {
   );
 
   it(
-    "an export that reads `arguments` keeps the passes over the finished module, and today's answer",
+    "an export that reads `arguments` keeps the passes over the finished module, and answers",
     async () => {
       const { wat, exports } = await started(
         `var seed = 1; seed = seed + 1;\nexport function f(a: number): number { return +arguments.length + seed; }`,
       );
       // The passes ran: they leave no `externref` parameter (with a non-scalar export, which keeps them off, 41 stay).
       expect(wat.match(/\(param[^)]*externref/g)).toBeNull();
-      // Pre-existing, as on the base (Node: 3): no caller published an argument count, so the argument reader traps.
-      let stack = "";
-      try {
-        exports.f!(5);
-      } catch (error) {
-        stack = String((error as Error).stack);
-      }
-      expect(stack).toMatch(/^RuntimeError: unreachable\n\s+at __closure_arguments_length /);
+      expect(exports.f!(5)).toBe(3);
     },
     SLOW,
   );
