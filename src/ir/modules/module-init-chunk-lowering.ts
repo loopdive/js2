@@ -40,7 +40,7 @@ import {
   planModuleInitChunks,
 } from "../../shared/module-init-chunk-plan.js";
 
-/** The resolver's answers about the `<module-init>` and the homes it owns (`IrFromAstResolver` extends it). */
+/** The resolver's answers the `<module-init>` lowering reads (`IrFromAstResolver` extends it). */
 export interface ModuleInitResolver {
   /** Restricted lexical binding that fails GlobalDeclarationInstantiation. */
   restrictedGlobal?(): string | undefined;
@@ -65,8 +65,6 @@ export interface ModuleInitResolver {
    * `export default <expression>`, (#7840) a class declaration's.
    */
   declarationHome?(statement: ts.ExportAssignment | ts.ClassDeclaration): ModuleBindingGlobal | undefined;
-  /** (#9123) The home of a tagged template's template object, which any code of the source may fill. */
-  templateObjectHome?(site: ts.TaggedTemplateExpression): ModuleBindingGlobal | undefined;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */

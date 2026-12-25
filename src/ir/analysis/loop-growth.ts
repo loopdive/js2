@@ -7,7 +7,7 @@
  * found by walking the definitions back, over steps by an integer, to that merge. The steps only add up to that
  * difference where f64 rounds none of the sums, so each answer is checked against the farthest one of them.
  */
-import type { IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrBinary, IrInstrIf, IrValueId } from "../core/nodes.js";
 import {
   addRanges,
   multiplyRanges,
@@ -26,6 +26,7 @@ export interface KnownRanges {
   readonly reaching: SlotSsa["reaching"];
   readonly rangeOf: (value: IrValueId) => IntegerRange | undefined;
   readonly rangeOfDef: (def: SlotDef) => IntegerRange | undefined;
+  readonly answersOf: (branch: IrInstrIf) => readonly IrValueId[];
 }
 
 interface Movement {
@@ -128,8 +129,16 @@ class Walk {
 
   private toValue(value: IrValueId): Movement | undefined {
     const def = this.known.defs.get(value);
-    if (def?.kind === "slot.read") return this.toDef(this.known.reaching.get(value));
-    return def?.kind === "binary" ? this.once(value, () => this.toResult(def)) : undefined;
+    switch (def?.kind) {
+      case "slot.read":
+        return this.toDef(this.known.reaching.get(value));
+      case "binary":
+        return this.once(value, () => this.toResult(def));
+      case "if":
+        return this.once(value, () => this.known.answersOf(def).map(this.toValue, this).reduce(either));
+      default:
+        return undefined;
+    }
   }
 
   /** An i32 sum that may wrap has no range, and neither has a slot that it flows to. Nobody asks how that one moves. */

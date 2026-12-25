@@ -120,10 +120,10 @@ export interface IrDirectCallSignature extends IrClosureSignature {
   readonly leadingFunctionObject?: true;
   /**
    * (#8167) A derived class's constructor takes its frame as leading parameters before `params`: the heritage, the
-   * object `new` made, its `new.target` and the record of its `this` binding (`derived-constructors.ts`). Only its
-   * trampoline calls it.
+   * object `new` made, its `new.target` and, where it has one, the record of its `this` binding
+   * (`derived-constructors.ts`): this many. Only its trampoline calls it.
    */
-  readonly leadingDerivedFrame?: true;
+  readonly leadingDerivedFrame?: number;
   /**
    * (#8385) A class member whose code refers to a private name, or a derived constructor that runs an initializer unit,
    * takes its class's record as a leading parameter before `params` (`class-record.ts`). Only its trampoline calls it.
@@ -951,6 +951,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
+  /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
+  templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.

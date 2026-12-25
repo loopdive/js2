@@ -7,7 +7,6 @@
  */
 import type { ts } from "../../ts-api.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
-import { repeatedTemplates } from "../arrays/template-object-homes.js";
 import { createsFunctionObjects, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import type { BuildIrUnitInventoryOptions } from "../identity.js";
 import { sourceOwnsModuleInitUnit } from "../modules/module-init.js";
@@ -43,7 +42,7 @@ export const sourcesWithoutCode = (
  * evaluation order, that runs code, else the entry's.
  */
 export function startupPrologues(
-  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "resolver">,
+  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "templateSites" | "resolver">,
   startupSources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   { evaluatedClass, initializedWithoutCode }: StartupInventoryOptions,
@@ -51,6 +50,7 @@ export function startupPrologues(
   const sources = new Set(contracts.declarationValues.map((declaration) => declaration.getSourceFile()));
   if (contracts.resolver.realmBuiltinCaller?.() === true)
     sources.add(startupSources.find((source) => runsCode(source, evaluatedClass)) ?? entry);
-  for (const source of initializedWithoutCode) if (repeatedTemplates(source).length > 0) sources.add(source);
+  for (const site of contracts.templateSites)
+    if (initializedWithoutCode.has(site.getSourceFile())) sources.add(site.getSourceFile());
   return { sources, idle: [...initializedWithoutCode].filter((source) => !sources.has(source)) };
 }

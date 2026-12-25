@@ -660,7 +660,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
     if (
       binding.declarationOrdinal !== index ||
       span.start < end ||
-      !["var", "let", "const", "block-function", "template-object"].includes(binding.declarationKind) ||
+      !["var", "let", "const", "block-function"].includes(binding.declarationKind) ||
       binding.mutable !== (binding.declarationKind !== "const") ||
       binding.initialization !== (lexical ? "tdz" : "undefined-at-instantiation") ||
       binding.names.length !== 1 ||

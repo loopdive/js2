@@ -1,25 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { templateTexts, type TemplateTexts } from "../../shared/template-texts.js";
+import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
-import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { demoteToLegacy } from "../outcomes.js";
 import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
 import {
+  functionObjectDynamicValue,
   callFunctionObject,
   dynamicMemberRead,
-  functionObjectDynamicValue,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
-import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+import { demoteToLegacy } from "../outcomes.js";
+import { irDynamic, irVal, type IrGlobalRef, type IrValueId } from "../nodes.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
-import { isRepeatedTemplate } from "./template-object-homes.js";
-
-/** TypeScript's `ContainsInvalidEscape`: the cooked string is undefined (§12.9.6.1 TV). */
-const INVALID_ESCAPE = 1 << 11;
 
 /**
  * §13.3.11 a tagged template whose tag is no Reference with a lowering of its own (`reference-forms.ts`): the tag, a
@@ -27,11 +23,11 @@ const INVALID_ESCAPE = 1 << 11;
  */
 export function lowerPreparedTemplate(
   expr: ts.TaggedTemplateExpression,
-  home: ModuleBindingGlobal | undefined,
+  home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
 ): IrValueId {
-  const tag = skipOuterExpressions(expr.tag);
-  const boxed = (source: ts.Expression) => functionObjectDynamicValue(host.lowerExpression(source), source, host);
+  const tag = skipTransparentExpressions(expr.tag);
+  const boxed = (e: ts.Expression) => functionObjectDynamicValue(host.lowerExpression(e), e, host);
   if (!ts.isPropertyAccessExpression(tag) && !ts.isElementAccessExpression(tag))
     return callTemplateTag(expr, boxed(tag), host.builder.emitDynUndefined(), home, host);
   const receiver = boxed(tag.expression);
@@ -40,53 +36,39 @@ export function lowerPreparedTemplate(
 }
 
 /**
- * The call of the function value `callee`, the tag's, with the site's template object and its substitutions. `home`
- * holds the template object of a site that may run again (`template-object-homes.ts`).
+ * The call of the function value `callee`, the tag's, with the site's template object, which (#8955) `home` holds from
+ * the site's first run on, and the substitutions. The text of an `eval` or `Function` call has no homes.
  */
 export function callTemplateTag(
   expr: ts.TaggedTemplateExpression,
   callee: IrValueId,
   receiver: IrValueId,
-  home: ModuleBindingGlobal | undefined,
+  home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
   prototypeMethod?: string,
 ): IrValueId {
-  if (!home && isRepeatedTemplate(expr))
+  if (home === undefined)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in code run on demand (${host.funcName})`);
   const b = host.builder;
-  const { template } = expr;
-  const strings = home ? cachedTemplateObject(b, template, home) : templateObject(b, template);
-  const substitutions = ts.isTemplateExpression(template) ? template.templateSpans.map((span) => span.expression) : [];
-  const values = substitutions.map((source) =>
-    b.emitCoerceToExternref(functionObjectDynamicValue(host.lowerExpression(source), source, host)),
-  );
-  return callFunctionObject(b, callee, receiver, [strings, ...values], prototypeMethod);
-}
-
-/** The site's template object, made by its first evaluation. */
-function cachedTemplateObject(
-  b: IrFunctionBuilder,
-  template: ts.TemplateLiteral,
-  home: ModuleBindingGlobal,
-): IrValueId {
-  const cached = b.emitGlobalGet(home.globalRef, home.type);
-  return b.emitIfElseValue(
-    b.emitRefIsNull(cached),
+  const texts = templateTexts(expr.template);
+  const object = b.emitIfElseValue(
+    b.emitDynTruthy(b.emitGlobalGet(home, irDynamic())),
+    () => b.emitGlobalGet(home, irDynamic()),
     () => {
-      const made = templateObject(b, template);
-      b.emitGlobalSet(home.globalRef, made);
+      const made = templateObject(b, texts);
+      b.emitGlobalSet(home, made);
       return made;
     },
-    () => cached,
-    home.type,
+    irDynamic(),
   );
+  const values = texts.substitutions.map((source) =>
+    b.emitCoerceToExternref(functionObjectDynamicValue(host.lowerExpression(source), source, host)),
+  );
+  return callFunctionObject(b, callee, receiver, [object, ...values], prototypeMethod);
 }
 
-/** §13.2.8.4 GetTemplateObject, steps 5 to 15: the frozen array of cooked strings and its frozen `raw`. */
-function templateObject(b: IrFunctionBuilder, template: ts.TemplateLiteral): IrValueId {
-  const parts = ts.isTemplateExpression(template)
-    ? [template.head, ...template.templateSpans.map((span) => span.literal)]
-    : [template];
+/** The frozen array of the cooked texts, whose `raw` is the frozen array of the raw ones (§13.2.8.4 steps 5-16). */
+function templateObject(b: IrFunctionBuilder, texts: TemplateTexts): IrValueId {
   const string = (text: string) => b.emitCoerceToExternref(b.emitStringConst(text));
   const number = (value: number) => b.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
   const array = (values: readonly (string | undefined)[]) => {
@@ -95,20 +77,17 @@ function templateObject(b: IrFunctionBuilder, template: ts.TemplateLiteral): IrV
       number(index),
       text === undefined ? b.emitCoerceToExternref(b.emitDynUndefined()) : string(text),
     ]);
-    return b.emitCoerceToExternref(
-      b.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [length, ...entries], irDynamic())!,
-    );
+    return b.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [length, ...entries], irDynamic())!;
   };
   const freeze = (object: IrValueId) => {
     const flag = b.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" }));
     b.emitCall(irIntrinsicFuncRef("js.object.set-integrity"), [object, flag], irVal({ kind: "i32", boolean: true }));
   };
-  const raw = array(parts.map((part) => (part.rawText ?? part.text).replace(/\r\n?/g, "\n")));
+  const raw = b.emitCoerceToExternref(array(texts.raw));
   freeze(raw);
-  const hasInvalidEscape = (part: ts.Node) =>
-    ((part as { templateFlags?: number }).templateFlags ?? 0) & INVALID_ESCAPE;
-  const cooked = array(parts.map((part) => (hasInvalidEscape(part) ? undefined : part.text)));
-  emitDefineDataProperty(b, cooked, string("raw"), raw, NON_ENUMERABLE_DATA_DESCRIPTOR);
-  freeze(cooked);
+  const cooked = array(texts.cooked);
+  const object = b.emitCoerceToExternref(cooked);
+  emitDefineDataProperty(b, object, string("raw"), raw, NON_ENUMERABLE_DATA_DESCRIPTOR);
+  freeze(object);
   return cooked;
 }

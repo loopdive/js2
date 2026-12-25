@@ -1,10 +1,10 @@
 ---
 id: 9123
-title: "Prepared path: tagged templates in functions and loops, and tags of any form"
+title: "Prepared path: tagged templates with tags of any form"
 status: done
-completed: 2026-12-24
+completed: 2026-12-25
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -13,34 +13,33 @@ area: ir
 es_edition: ES2015
 goal: ir-full-coverage
 sprint: current
-related: [8217, 7372, 8385, 8901]
+related: [8217, 8385, 8855, 8901, 8955]
 ---
 
-# #9123 — Tagged templates that run again
+# #9123 — Tagged templates with tags of any form
 
 ## Problem
 
-A tagged template hands its tag the same frozen array of strings each time it runs (§13.2.8.4 GetTemplateObject).
-Libraries such as `lit` use that array as a cache key. The Prepared path had no place to keep it, so it compiled a
-tagged template only as a statement of a script, which runs once. Every one in a function or a loop was refused, and so
-was a tag other than a name, a function expression, a call or `a.b`: `` a[k]`x` ``, ``f`x``y` ``, ``super.m`x` ``,
-``this.#m`x` ``.
+#8955 gives each tagged template a home for its template object, so one in a function or a loop works. It still refused
+a tag that is a computed member (`` a[k]`x` ``), a `super` or private member (`` super.m`x` ``, `` this.#m`x` ``) or a
+name under a `with`. A module without top-level code has no initializer to own the homes, so its templates were refused
+too.
+
+This issue first carried a second version of the homes, written at the same time as #8955. That one is dropped.
 
 ## Implementation Plan
 
-- `arrays/template-object-homes.ts` (new) says which templates may run again and gives each a home: a global of the
-  source's module-init, null until the first evaluation. It is planned as the homes of declaration values (#7354 F1b)
-  and block functions (#7372) are: a startup binding, of the new kind `template-object`, then `moduleInitDynamicHome`.
-- `arrays/prepared-tagged-template.ts` reads the home, and makes and stores the object where it is null. The tag is any
-  expression. Its member read is `dynamicMemberRead`, which calls of members use, not a copy of it.
-- `lowering/reference-forms.ts` takes a tagged template beside a call, so the tags that are private names, `super`
-  members and names under a `with` need no code of their own.
+- `arrays/prepared-tagged-template.ts`: the tag is any expression, and its member read is `dynamicMemberRead`, which
+  calls of members use. `callTemplateTag` makes the call for it and for the references below.
+- `lowering/reference-forms.ts` takes a tagged template beside a call, so tags that are private names, `super` members
+  and names under a `with` need no code of their own.
+- `prepared-program/startup-prologues.ts`: a source without top-level code keeps its initializer when it has a tagged
+  template (#8855).
 
-Code quality: one implementation of the call, one test of whether a template may run again, `from-ast.ts` does not grow.
-
-A source without top-level code owns an initializer when it has such a home (`startup-prologues.ts`, #8855).
+Code quality: one implementation of the call; no list of tag forms; `from-ast.ts` does not grow.
 
 ## Result
 
-Of 228 test262 files that use tagged templates or the harness's `deepEqual`, 32 more pass and none is lost. Open: template
-objects of texts that `eval` or `Function` runs, whose homes would outlive the text, and of a second realm.
+`tests/issue-9123-tagged-templates.test.ts` compares the forms with Node. No test262 file uses them: 151 files on tagged
+templates and `deepEqual` answer as with #8955 alone. Open: template objects of texts that `eval` or `Function` runs,
+whose homes would outlive the text, and of a second realm.

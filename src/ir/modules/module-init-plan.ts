@@ -14,7 +14,7 @@ import {
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
-import { repeatedTemplates, templateObjectBindings } from "../arrays/template-object-homes.js";
+import { templateBindings } from "../arrays/template-homes.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { importsName } from "./module-declares.js";
@@ -118,8 +118,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
-  /** (#9123) The source's last bindings hold the template objects of its `repeatedTemplates`. */
-  readonly templateObjects?: boolean;
+  /** (#8955) The source's tagged templates, whose homes come last (`templateBindings`). */
+  readonly templateSites?: readonly ts.TaggedTemplateExpression[];
 }
 
 export interface LegacyModuleInitStaticEntry {
@@ -329,6 +329,16 @@ function defaultExportHome(
 ): IrBindingId | null {
   const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
   return declaration && ts.isClassDeclaration(declaration) ? (homes.get(declaration) ?? null) : null;
+}
+
+/** The homes of the script's Annex B block functions, after those of its function values. */
+function blockFunctionHomes(
+  { sourceFile, scriptVarModel, blockFunctions = [], scriptVarProperty }: BuildIrModuleInitPlanInput,
+  sourceId: IrSourceId,
+  declarationValues: Parameters<typeof blockFunctionFirstOrdinal>[1],
+): IrModuleInitBindingIntent[] {
+  const firstOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
+  return blockFunctionBindings(sourceFile, sourceId, blockFunctions, firstOrdinal, scriptVarProperty);
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */
@@ -587,7 +597,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ),
   );
   bindings.push(...valueBindings);
-  bindings.push(...hiddenHomeBindings(input, sourceId, bindings));
+  bindings.push(...blockFunctionHomes(input, sourceId, declarationValues));
+  bindings.push(...templateBindings(sourceFile, sourceId, input.templateSites ?? [], bindings));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
@@ -627,21 +638,6 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;
-}
-
-/** The homes no name of the source reads as such: its block functions', then its tagged templates', after `declared`. */
-function hiddenHomeBindings(
-  input: BuildIrModuleInitPlanInput,
-  sourceId: IrSourceId,
-  declared: readonly IrModuleInitBindingIntent[],
-): IrModuleInitBindingIntent[] {
-  const { sourceFile, scriptVarModel, declarationValues = [], blockFunctions = [] } = input;
-  // The homes belong to the module-init, which a source without top-level code has none of.
-  const holdsTemplates = input.templateObjects && input.identityContext.moduleInitUnitIdBySourceFile.has(sourceFile);
-  const templates = holdsTemplates ? repeatedTemplates(sourceFile) : [];
-  const ordinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
-  const homes = blockFunctionBindings(sourceFile, sourceId, blockFunctions, ordinal, input.scriptVarProperty);
-  return [...homes, ...templateObjectBindings(sourceFile, sourceId, templates, [...declared, ...homes])];
 }
 
 /**
