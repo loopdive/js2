@@ -188,10 +188,6 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
     ["an accessor", `class A { constructor(v) { this.v = v; } get w() { return this.v; } get2() { return this.w; } }`],
     ["a private field", `class A { #n; constructor(v) { this.#n = v; this.v = v; } get2() { return this.#n; } }`],
     ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + 2]() { return this.v; } }`],
-    [
-      "a static block",
-      `class A { static { A.k = 1; } constructor(v) { this.v = v; } get2() { return this.v + A.k; } }`,
-    ],
     ["super", `class A { constructor(v) { this.v = v; } get2() { return typeof super.toString + this.v; } }`],
     ["new.target", `class A { constructor(v) { this.v = v; this.t = new.target === A; } get2() { return this.t; } }`],
     ["arguments", `class A { constructor(v) { this.v = arguments.length; } get2() { return this.v; } }`],
@@ -206,4 +202,12 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
   ])("give a class with %s no struct", (_, source) =>
     agrees(`${source} function test() { return [new A("abc").get2(), new A(1).get2()].join(); }`, []),
   );
+
+  // (#9150) A static block runs with the class and not with its instances.
+  it("give the instances of a class with a static block a struct", () =>
+    agrees(
+      `class A { static { A.k = 1; } constructor(v) { this.v = v; } get2() { return this.v + A.k; } }
+       function test() { return [new A("abc").get2(), new A(1).get2()].join(); }`,
+      ["A"],
+    ));
 });

@@ -76,12 +76,14 @@ export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
   readonly contexts = new Contexts();
-  readonly clock = new Clock();
+  readonly clock: Clock;
   readonly functions = new Functions(this);
   readonly outside: Outside;
   /** The code that is walked. */
   at: ts.Node;
   readonly thrown = new Cell(this.growth);
+  /** (#9383) What the language itself reads properties of, or gives some: no expression of the program shows that. */
+  readonly takenApart = new Cell(this.growth);
   readonly conversions = new Conversions(this);
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
@@ -90,12 +92,14 @@ export class ProgramFlow implements Machine {
 
   constructor(
     private readonly source: ts.SourceFile,
+    sources: Iterable<ts.SourceFile>,
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
     private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
+    this.clock = new Clock(sources);
     this.at = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
@@ -284,6 +288,7 @@ export class ProgramFlow implements Machine {
         const isBuiltIn = known.length > 0 && !isOwn;
         const iterator = this.call(isBuiltIn ? only(...known) : method, iterable, { listed: [] }, at);
         const step = awaited(this.callMethod(iterator, "next", sent, at));
+        this.takenApart.add(join(iterator, step));
         // What ends the generator of a `yield*` from outside gets to its iterator too.
         const ended = { listed: delegate ? [this.outside.anything] : [] };
         const ends = (delegate ? ["return", "throw"] : ["return"]).map((method) =>

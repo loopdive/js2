@@ -49,6 +49,7 @@ export interface SealedConstructionSite extends SealedShape {
   /** With `run`: whether F itself is needed only for its `prototype`. */
   readonly isSteady: boolean;
   readonly mayReturnInstance: boolean;
+  readonly isTemporary: boolean;
 }
 
 /** What `new` gives: `instance`, unless the constructor's `result` is another one. */
@@ -67,6 +68,7 @@ export const constructedBy = (
       )
     : instance;
 
+type AllocationSite = SealedShape & Pick<SealedConstructionSite, "prototypeHome" | "isTemporary">;
 /** What slots hold from the start, by field. */
 type Contents = ReadonlyMap<string, IrValueId>;
 const NO_CONTENTS: Contents = new Map();
@@ -77,7 +79,7 @@ const NO_CONTENTS: Contents = new Map();
  */
 export function allocateSealedInstance(
   builder: IrFunctionBuilder,
-  site: SealedShape & Pick<SealedConstructionSite, "prototypeHome">,
+  site: AllocationSite,
   readPrototype: () => IrValueId,
   given: Contents = NO_CONTENTS,
 ): IrValueId {
@@ -85,25 +87,25 @@ export function allocateSealedInstance(
   if (!prototypeHome) return firstInstance(builder, site, readPrototype(), given);
   if (![...slots].some(([key, { field }]) => field.isInherited && !given.has(key)))
     return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype), given);
-  const make = () => firstInstance(builder, site, readPrototype(), NO_CONTENTS);
+  const make = () => firstInstance(builder, { ...site, isTemporary: false }, readPrototype(), NO_CONTENTS);
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const own = new Map([...given].map(([key, content]) => [slotOf(key), content]));
   const contents = shape.fields.map(({ name, type }) => own.get(name) ?? builder.emitClassGet(model, name, type));
-  return builder.emitBox(builder.emitClassNew(shape, contents), irDynamic());
+  return builder.emitBox(builder.emitClassNew(shape, contents, site.isTemporary), irDynamic());
 }
 
 /** An instance with what it finds on `prototype`. */
 function firstInstance(
   builder: IrFunctionBuilder,
-  { shape, slots }: SealedShape,
+  { shape, slots, isTemporary }: AllocationSite,
   prototype: IrValueId,
   given: Contents,
 ): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots].map(([key, slot]) => given.get(key) ?? initialContent(builder, slot, inherited));
   return builder.emitBox(
-    builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents]),
+    builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents], isTemporary),
     irDynamic(),
   );
 }
@@ -126,6 +128,7 @@ export interface SealedSites {
   /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
+  isInitialized: SealedView["isInitialized"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
   /**
@@ -199,10 +202,11 @@ export function sealedSites(
       const given = new Map(
         values.map(([key, value]) => [key, intoContent(builder, value, shape.slots.get(key)!.storage)]),
       );
-      const site = { ...shape, prototypeHome: homes.prototype(maker) };
+      const site = { ...shape, prototypeHome: homes.prototype(maker), isTemporary: false };
       return allocateSealedInstance(builder, site, () => literalPrototype(builder), given);
     },
     constantOf: facts.constantOf,
+    isInitialized: facts.isInitialized,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);
       if (kind !== "int32" && kind !== "number") return undefined;
@@ -226,12 +230,12 @@ export function sealedSites(
     construction(node) {
       const known = constructions.get(node);
       if (!known) return undefined;
-      const { maker, callable, isSteady, mayReturnInstance } = known;
+      const { maker, callable, ...rest } = known;
       const body = callable && bodies.get(callable)!;
       const run: SealedConstructionSite["run"] =
         body && ((builder, instance, given) => runBody(builder, body, instance, given));
       const prototypeHome = homes.prototype(maker);
-      return { ...shapes.of.get(maker)!, prototypeHome, run, isSteady, mayReturnInstance };
+      return { ...shapes.of.get(maker)!, prototypeHome, run, ...rest };
     },
     isInstanceOf(builder, value, target, readPrototype) {
       const { header } = shapes;

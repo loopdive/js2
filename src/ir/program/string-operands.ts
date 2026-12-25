@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7931) The string operands of the built-in String and RegExp methods: ToString of an argument (one the call does
- * not pass is "undefined"), as a native string or as the carrier the realm's string callables take, and whether a
- * string holds a literal.
+ * not pass is "undefined"), as a native string or as the carrier most of the realm's string callables take, and whether
+ * a string holds a literal or (#8903) which literal it is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { carried, numberConst } from "./dynamic-value-types.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import { positions } from "./string-positions.js";
 
 /** ToString of an argument into the native string `result`. */
@@ -29,6 +31,14 @@ export function argumentString(
   return [...argumentText(b, instr, value, text), carried(text, result)];
 }
 
+/** `then` where the argument `value` is undefined; any other value is the abort `reason`. */
+export const whereAbsent =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, reason: string): Arm =>
+  (r) => {
+    const absent = b.holds(instr, value, ["undefined"]);
+    return [...absent.instrs, b.branch(absent.cond, then, (s) => b.abort(instr, reason, s), r, CARRIER)];
+  };
+
 /** (#9135) ToNumber of a position or count argument into the Number `result`; one the call does not pass is 0. */
 export const argumentNumber = (
   b: ObjectStaticBuilders,
@@ -36,6 +46,29 @@ export const argumentNumber = (
   value: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] => (value === undefined ? [numberConst(0, result)] : b.toNumber(instr, value, result));
+
+/** (#8903) The arm of the one of `cases` whose literal the string carrier `value` is, else `otherwise`. */
+export const byLiteral = (
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic" | "branch">,
+  instr: IrInstr,
+  value: IrValueId,
+  cases: readonly (readonly [literal: string, arm: Arm])[],
+  otherwise: Arm,
+  resultType: IrType,
+): Arm =>
+  cases.reduceRight<Arm>(
+    (next, [literal, arm]) =>
+      (r) => {
+        const [text, candidate, same] = [b.fresh(), b.fresh(), b.fresh()];
+        return [
+          b.text(literal, text),
+          carried(text, candidate),
+          b.intrinsic(instr, "js.value.strict_eq", [value, candidate], same),
+          b.branch(same, arm, next, r, resultType),
+        ];
+      },
+    otherwise,
+  );
 
 /** The substring of the string carrier `text` between the i32 positions `start` and `end`, a native string. */
 export function substringText(
@@ -53,7 +86,7 @@ export function substringText(
   ];
 }
 
-/** Append the read of the code unit of the string carrier `text` at the i32 `at` to `body`: an i32, 0 past the end. */
+/** Append the read of the code unit of the native string `text` at the i32 `at` to `body`: an i32, 0 past the end. */
 export function codeUnitAt(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
@@ -70,7 +103,7 @@ export function codeUnitAt(
 export const [LEADING_SURROGATE, TRAILING_SURROGATE, SURROGATE_COUNT, SUPPLEMENTARY] = [0xd800, 0xdc00, 0x400, 0x10000];
 
 /**
- * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`: the code units there and after
+ * Append CodePointAt (§11.1.4) of the native string `text` at the i32 `at` to `body`: the code units there and after
  * it (`next`), and `choose`, which answers `pair` where they are a leading and a trailing surrogate, else `single`.
  */
 function surrogatesAt(
@@ -90,7 +123,7 @@ function surrogatesAt(
   return { unit, next, choose };
 }
 
-/** Append how many code units the code point of `text` at the i32 `at` spans to `body`: an i32, two for a pair. */
+/** Append how many units the code point of the native string `text` at the i32 `at` spans to `body`: an i32, 2 for a pair. */
 export function codePointWidth(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
@@ -102,7 +135,7 @@ export function codePointWidth(
   return surrogatesAt(b, body, text, at, one).choose(two, one);
 }
 
-/** Append the code point of `text` at the i32 `at`, an index of it, to `body`: an i32. */
+/** Append the code point of the native string `text` at the i32 `at`, an index of it, to `body`: an i32. */
 export function codePointValue(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
