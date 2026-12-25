@@ -14,7 +14,7 @@ import { ts } from "../../ts-api.js";
 
 export interface ScriptPropertyHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: Pick<IrFromAstResolver, "scriptPropertyMayBeAbsent">;
+  readonly resolver?: Pick<IrFromAstResolver, "scriptPropertyMayBeAbsent" | "unboundGlobalName">;
   readonly functionCodeStrict?: boolean;
 }
 
@@ -35,13 +35,16 @@ export function scriptPropertyReference(id: ts.Identifier, cx: ScriptPropertyHos
   return reference;
 }
 
-/** The ReferenceError of `id` where no binding answers it: the global object lacks the property only a write creates. */
+/**
+ * The ReferenceError of `id` where no binding answers it: the global object lacks the property only a write creates,
+ * or (#9370) one every read asks it for, which a `delete` may have removed (a replaced built-in's).
+ */
 export function throwIfUnresolvable(
   id: ts.Identifier,
   reference: { readonly target: IrValueId; readonly key: IrValueId },
   cx: ScriptPropertyHost,
 ): void {
-  if (!cx.resolver?.scriptPropertyMayBeAbsent?.(id)) return;
+  if (!cx.resolver?.scriptPropertyMayBeAbsent?.(id) && cx.resolver?.unboundGlobalName?.(id) !== "global-object") return;
   const present = emitPreparedHasProperty(cx.builder, reference.target, reference.key);
   const unresolvable = cx.builder.collectBodyInstrs(() => lowerUnresolvableRead(id.text, cx.builder));
   cx.builder.emitIfStmt({ cond: present, then: [], else: unresolvable });

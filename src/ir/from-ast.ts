@@ -659,7 +659,7 @@ import {
   isTypeofOperand,
   readsGlobalCarrier,
   unboundIdentifierDetail,
-  writesScriptProperty,
+  storesGlobalObjectProperty,
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
@@ -12650,7 +12650,7 @@ function identifierWriteTarget(
   if (reference) return { kind: "immutable", reference };
   const binding = cx.scope.get(id.text);
   if (binding) return { kind: "scope", binding };
-  if (writesScriptProperty(id, cx.resolver)) return { kind: "script-property" };
+  if (storesGlobalObjectProperty(id, cx.resolver)) return { kind: "script-property" };
   const readable = cx.resolver?.resolveModuleBinding?.(id);
   if (!readable) return undefined;
   requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
@@ -12896,7 +12896,7 @@ function lowerCompoundAssignment(
     refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
-  if (!cx.scope.has(id.text) && writesScriptProperty(id, cx.resolver))
+  if (!cx.scope.has(id.text) && storesGlobalObjectProperty(id, cx.resolver))
     return lowerCarrierCompound(id, compoundOp, rhs, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx)
       .updated;
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
@@ -13047,7 +13047,7 @@ function lowerIncrementDecrement(
   const op = expr.operator;
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
-  if (!cx.scope.has(id.text) && writesScriptProperty(id, cx.resolver))
+  if (!cx.scope.has(id.text) && storesGlobalObjectProperty(id, cx.resolver))
     return lowerCarrierCompound(id, op, null, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {

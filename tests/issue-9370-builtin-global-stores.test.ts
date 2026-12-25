@@ -35,4 +35,16 @@ function g(Date) { Date = 1; return Date; } print(g(0)); print(typeof Date);`,
     "delete after the store",
     `Number = 1; print(delete Number); try { Number; } catch (e) { print(e.name); } print(typeof Number);`,
   ],
+  [
+    "a compound write after delete reads the missing property",
+    `print(delete Math); try { Math += 1; print("no"); } catch (e) { print(e.name); } print(typeof Math);
+function d() { return delete JSON; } d(); function s() { "use strict"; try { JSON += 1; print("no"); } catch (e) { print(e.name); } }
+s(); print(typeof JSON);`,
+  ],
+  [
+    "a strict write after delete is unresolvable; a sloppy one creates the property",
+    `function d() { return delete Number; } print(d());
+(function () { "use strict"; try { Number = 1; print("no"); } catch (e) { print(e.name); } })(); print(typeof Number);
+Number = 4; print(Number); print(Object.getOwnPropertyDescriptor(globalThis, "Number").enumerable);`,
+  ],
 ])("agrees with node: %s", async (_name, program) => printsAsNode(program), 600_000);

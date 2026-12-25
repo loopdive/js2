@@ -50,6 +50,7 @@ import {
   readsGlobalFunction,
   readsInheritedGlobal,
   realmIntrinsicRead,
+  storesGlobalObjectProperty,
 } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
@@ -705,8 +706,7 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
     resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
     readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
-    resolver?.readsScriptVarProperty?.(node) === true ||
-    resolver?.unboundGlobalName?.(node) === "global-object" ||
+    storesGlobalObjectProperty(node, resolver) ||
     readsInheritedGlobal(node, resolver)
   );
 }

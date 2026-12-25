@@ -156,11 +156,11 @@ export function classifyIdentifierRead<Binding>(
 }
 
 /**
- * Whether a write of `expr`, which no scope binds, stores into the global object's property of its name, where a read
- * of it finds the store: a Script's property, or (#9370) a name every read asks the global object for, as a built-in's
- * the program replaces (`Object = 12`, §9.1.1.4.5 SetMutableBinding of the object record).
+ * Whether `expr`, which no scope binds, names a property of the global object that its reads and writes share: a
+ * Script's property, or (#9370) a name every read asks the global object for, as a built-in's the program replaces
+ * (`Object = 12`, §9.1.1.4.5 SetMutableBinding of the object record).
  */
-export const writesScriptProperty = (
+export const storesGlobalObjectProperty = (
   expr: ts.Identifier,
   resolver: Pick<IrFromAstResolver, "readsScriptVarProperty" | "unboundGlobalName"> | undefined,
 ): boolean =>
