@@ -8002,6 +8002,14 @@
       "nextBoundary": "The syntax questions which reads of `constructor` and the conversion methods hand on what the realm holds (#9147); moves with source-plain-objects.ts, its only user, under frontend/ts."
     },
     {
+      "path": "src/ir/objects/function-prototypes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9007",
+      "nextBoundary": "Reads the source for `source-plain-objects.ts` (#9007); moves with it."
+    },
+    {
       "path": "src/ir/objects/new-target-survey.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8221,6 +8229,11 @@
     },
     {
       "path": "src/ir/program/proxy-dispatch.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prototype-chain-links.ts",
       "state": "clean",
       "layer": "ir-program"
     },

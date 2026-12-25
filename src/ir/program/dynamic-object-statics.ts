@@ -59,6 +59,7 @@ import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynam
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOrThrow } from "./dynamic-typed-array-resize.js";
+import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import {
   byKernelObject,
   ownKeyList,
@@ -750,8 +751,8 @@ function ordinaryObjectStatic(
       );
     }
     case "create":
-      // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
-      // realm's creation takes: the abort), `null` ends the chain, (#8596) a proxy links by the proxy carrier.
+      // The prototype must be an object or null: an ordinary object links, `null` ends the chain, (#8596) a proxy and
+      // (#9007) a function link by the proxy carrier.
       return b.answeringProxies.kindChain(
         instr,
         first,
@@ -765,13 +766,12 @@ function ordinaryObjectStatic(
                 ? realmCall("js.object.create-null", [], object)
                 : undefined;
           if (create) return [create, ...defineProperties(b, instr, "create", object, second)(r)];
-          if (kind === "proxy") {
-            const [target, handler] = [b.fresh(), b.fresh()];
+          if (linksByProxy(kind, b.memberAccess.proxies)) {
+            const own = b.fresh();
             return [
               realmCall("js.object.create-null", [], object),
-              ...defineProperties(b, instr, "create", object, second)(target),
-              realmCall("js.object.create-null", [], handler),
-              realmCall("js.object.create-linked", [target, handler, first], r),
+              ...defineProperties(b, instr, "create", object, second)(own),
+              ...linkedObject(b, own, first)(r),
             ];
           }
           return isKernelObject(kind)
