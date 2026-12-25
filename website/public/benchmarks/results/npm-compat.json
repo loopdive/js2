@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-25T19:38:39.973Z",
+  "generatedAt": "2026-12-25T20:06:46.572Z",
   "measuredRange": {
     "oldest": "2026-12-25T16:52:00.981Z",
-    "newest": "2026-12-25T19:37:40.905Z"
+    "newest": "2026-12-25T20:05:35.627Z"
   },
   "correctness": {
     "definition": {
@@ -5704,7 +5704,7 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 187584,
+        "durationMs": 134613,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 2,
@@ -5764,7 +5764,7 @@
           "implementationInvalidTests": 79,
           "compile": {
             "success": false,
-            "durationMs": 101938,
+            "durationMs": 69379,
             "binaryBytes": 0,
             "invalidBatches": 115
           },
@@ -5784,7 +5784,7 @@
           "implementationInvalidTests": 14,
           "compile": {
             "success": false,
-            "durationMs": 62782,
+            "durationMs": 42004,
             "binaryBytes": 0,
             "invalidBatches": 60
           },
@@ -5804,7 +5804,7 @@
           "implementationInvalidTests": 17,
           "compile": {
             "success": false,
-            "durationMs": 37349,
+            "durationMs": 24824,
             "binaryBytes": 0,
             "invalidBatches": 35
           },
@@ -5824,7 +5824,7 @@
           "implementationInvalidTests": 2,
           "compile": {
             "success": false,
-            "durationMs": 1717,
+            "durationMs": 1101,
             "binaryBytes": 0,
             "invalidBatches": 2
           },
@@ -11924,30 +11924,30 @@
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 70150.24676000001,
-            "preparedCompileDurationMs": 70108.98739000001,
-            "binaryBytes": 5516298,
+            "compileDurationMs": 56252.983295000005,
+            "preparedCompileDurationMs": 56226.230398,
+            "binaryBytes": 6103701,
             "optimizationLevel": 0,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O1 skipped: needs at least 33098 ms, 14091 ms available",
+            "optimizationLevelReason": "-O1 skipped: needs at least 36622 ms, 30528 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 137907 ms, 8454 ms available"
+                "detail": "needs at least 152593 ms, 18317 ms available"
               },
               {
                 "level": 2,
                 "outcome": "skipped",
-                "detail": "needs at least 82744 ms, 8454 ms available"
+                "detail": "needs at least 91556 ms, 18317 ms available"
               },
               {
                 "level": 1,
                 "outcome": "skipped",
-                "detail": "needs at least 33098 ms, 14091 ms available"
+                "detail": "needs at least 36622 ms, 30528 ms available"
               }
             ],
-            "rawBinaryBytes": 5516298,
+            "rawBinaryBytes": 6103701,
             "optimizeDurationMs": 0
           },
           "standaloneDynamic": {
@@ -11959,36 +11959,36 @@
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 70997.729187,
-            "preparedCompileDurationMs": 70955.981018,
-            "binaryBytes": 5516403,
+            "compileDurationMs": 56339.240567,
+            "preparedCompileDurationMs": 56312.132978999995,
+            "binaryBytes": 6103806,
             "optimizationLevel": 0,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O1 skipped: needs at least 33098 ms, 13521 ms available",
+            "optimizationLevelReason": "-O1 skipped: needs at least 36623 ms, 30541 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 137910 ms, 8112 ms available"
+                "detail": "needs at least 152595 ms, 18324 ms available"
               },
               {
                 "level": 2,
                 "outcome": "skipped",
-                "detail": "needs at least 82746 ms, 8112 ms available"
+                "detail": "needs at least 91557 ms, 18324 ms available"
               },
               {
                 "level": 1,
                 "outcome": "skipped",
-                "detail": "needs at least 33098 ms, 13521 ms available"
+                "detail": "needs at least 36623 ms, 30541 ms available"
               }
             ],
-            "rawBinaryBytes": 5516403,
+            "rawBinaryBytes": 6103806,
             "optimizeDurationMs": 0
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-25T19:37:40.905Z",
+      "measuredAt": "2026-12-25T20:05:35.627Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
