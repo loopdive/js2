@@ -292,6 +292,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.collection-after": declaration("js.object.collection-after", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.collection-entry": declaration("js.object.collection-entry", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
   "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
@@ -387,6 +388,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#9327) the watcher of rejections.
   "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   "js.object.rejection-watcher": declaration("js.object.rejection-watcher", [EXTERNAL], [EXTERNAL]),
+  "js.object.async-context": declaration("js.object.async-context", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and the text of an error with a
   // converted `name` and `message` (§20.5.3.4 steps 7 to 9).

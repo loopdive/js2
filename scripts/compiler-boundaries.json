@@ -3746,6 +3746,14 @@
       "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
     },
     {
+      "path": "src/cli-performance-report.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9476",
+      "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
+    },
+    {
       "path": "src/cli.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4840,6 +4848,14 @@
       "destination": "ir-runtime",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate the complete type closure of IR-only async preparation from mixed identity, runtime-policy and compatibility contracts before placement in ir-runtime."
+    },
+    {
+      "path": "src/ir/async/suspending-helper-groups.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9474",
+      "nextBoundary": "Which instructions of a suspending body share a derived helper: pure IR; moves with async-linear-prepare.ts."
     },
     {
       "path": "src/ir/async/suspending-state-graph.ts",

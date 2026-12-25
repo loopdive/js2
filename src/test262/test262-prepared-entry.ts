@@ -53,6 +53,8 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { programPerformanceReport } from "../compiler/program-performance-report.js";
+import type { PerformanceReport } from "../ir/text/performance-report.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -362,6 +364,7 @@ interface ResultRecord {
   readonly abortBodies?: readonly AbortBodyRow[];
   readonly abortSites?: readonly AbortSiteRow[];
   readonly unsupportedCode?: readonly UnsupportedCode[];
+  readonly performanceReport?: PerformanceReport;
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
 function current(result: CompileResult): ResultRecord | undefined {
@@ -419,6 +422,10 @@ export function requiredPreparedAbortSites(result: CompileResult): readonly Abor
 /** (#9021) The places of a program compiled with `unsupportedCode: "throw"` that throw because they are not supported. */
 export function requiredPreparedUnsupportedCode(result: CompileResult): readonly UnsupportedCode[] | undefined {
   return current(result)?.unsupportedCode;
+}
+/** (#9476) The report of a program compiled with `performanceReport: true`. */
+export function requiredPreparedPerformanceReport(result: CompileResult): PerformanceReport | undefined {
+  return current(result)?.performanceReport;
 }
 /** Only the shared compiler's real syntax/early branch can supply this observation. */
 export function requiredPreparedFrontendFailure(result: CompileResult): RequiredPreparedFrontendFailure | undefined {
@@ -936,6 +943,12 @@ function presentAnalyzed(
           abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
         }
       : {}),
+    ...(outcome.program.sourceFunctions && {
+      performanceReport: programPerformanceReport(outcome.program.sourceFunctions, exactFiles, located, {
+        emission: outcome.emission,
+        binary: result.binary,
+      }),
+    }),
     ...(throws && {
       unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
     }),
