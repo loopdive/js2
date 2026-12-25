@@ -661,6 +661,7 @@
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
+        "src/runtime/wasmgc/values/known-property-table.ts",
         "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
         "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
         "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
@@ -8241,6 +8242,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/key-hash-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/known-property-table.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
