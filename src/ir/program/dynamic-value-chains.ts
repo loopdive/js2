@@ -534,6 +534,7 @@ export function conversionBuilders(
     const nan = fresh();
     return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
   };
+  const rootHoldsMethods = holdsFamily(program, "object");
   const errors = { carrier: CARRIER, fresh, text };
   /** The kinds a conversion method's result answers with (§7.1.1.1 step 2.b.ii): every admitted one but objects. */
   const primitives = admitted.filter((kind) => !IS_OBJECT[kind]);
@@ -599,8 +600,8 @@ export function conversionBuilders(
         }),
       ],
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
-      rootHoldsMethods: holdsFamily(program, "object"),
-      ...(holdsFamily(program, "object") ? {} : { rootToString: rootToString(instr) }),
+      rootHoldsMethods,
+      ...(rootHoldsMethods ? {} : { rootToString: rootToString(instr) }),
       ...(holdsFamily(program, "date")
         ? {
             isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),

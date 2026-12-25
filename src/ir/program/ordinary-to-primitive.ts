@@ -24,7 +24,6 @@ import { irClosureMethodReference } from "../core/closure-invocation-callables.j
 import { realmCall, typeError, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { carried } from "./dynamic-value-types.js";
-import type { Arm } from "./dynamic-value-chains.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
 
 /** The builders OrdinaryToPrimitive is written with. */
