@@ -64,7 +64,7 @@ export function sealedCallables(
   };
 
   const describe = (fn: SealedFunction, context: Context | undefined): SealedCallable | undefined => {
-    if (readsThis(fn) && !receivesObject(fn)) return undefined;
+    if (!hasProperThis(fn, receivesObject)) return undefined;
     const passed = handedOn(fn);
     if (!passed) return undefined;
     const isApart = context !== undefined || passed.length > fn.parameters.length;
@@ -106,11 +106,16 @@ export function hasPlainBody(
   const { context } = made.origin;
   const fn = made.origin.at as ts.Node;
   if (!isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
-  const isBound = (): boolean => !readsThis(fn) || receivesObject(fn);
-  return !(context && makesFunctions(fn)) && known.flow.contexts.within(context, isBound);
+  return (
+    !(context && makesFunctions(fn)) && known.flow.contexts.within(context, () => hasProperThis(fn, receivesObject))
+  );
 }
 
 const readsThis = ({ body }: SealedFunction): boolean => bodyReferencesOwnThis(body);
+
+/** Whether its code binds `this` as it is given: it reads none, or gets an object in every call. */
+const hasProperThis = (fn: SealedFunction, receivesObject: (fn: ts.Node) => boolean): boolean =>
+  !readsThis(fn) || receivesObject(fn);
 
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
 const makesFunctions = ({ body }: SealedFunction): boolean =>

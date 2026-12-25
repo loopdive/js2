@@ -304,7 +304,8 @@ export class AbstractObject {
   }
 
   isAlways(name: string): boolean {
-    const isStarted = this.#start === "all" ? this.#properties.get(name) !== undefined : this.#start?.has(name);
+    // What only later statements store is not there yet, also where the constructor seems never to come to its end.
+    const isStarted = this.#start === "all" ? this.#properties.current(name, false).length > 0 : this.#start?.has(name);
     if (
       !(this.#always.has(name) || isStarted || this.#isSettled(name)) ||
       this.isRemoved(name) ||
