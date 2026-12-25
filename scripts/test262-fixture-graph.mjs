@@ -12,6 +12,8 @@ import { moduleBesideScript, typedModuleName, typedModuleSource } from "../src/s
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(ROOT, "test262");
 const NAMESPACE_TEST_PREFIX = "language/module-code/namespace/";
+// (#9336) A module may also defer itself.
+const SELF_NAMESPACE_TEST_PREFIXES = [NAMESPACE_TEST_PREFIX, "language/import/import-defer/"];
 const requireParser = createRequire(join(ROOT, "package.json"));
 let parser;
 
@@ -243,7 +245,7 @@ export function hasSelfModuleImport(testPath, entrySource, { test262Root = TEST2
 export function hasPinnedNamespaceSelfModuleImport(entryFile, entrySource, { test262Root = TEST262_ROOT } = {}) {
   if (typeof entryFile !== "string" || typeof entrySource !== "string" || !entryFile.startsWith("./")) return false;
   const testPath = entryFile.slice(2);
-  if (!testPath.startsWith(NAMESPACE_TEST_PREFIX)) return false;
+  if (!SELF_NAMESPACE_TEST_PREFIXES.some((prefix) => testPath.startsWith(prefix))) return false;
   if (testPath.split("/").some((segment) => segment.length === 0 || segment === "." || segment === "..")) return false;
 
   try {

@@ -34,7 +34,6 @@ import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { importPhase } from "../../shared/import-calls.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
@@ -44,7 +43,7 @@ import {
   type ModuleExports,
 } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
+import { type DynamicImports, isImportCall, loadedModules } from "./dynamic-imports.js";
 import { hostImportMetaMember } from "./import-meta.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -313,12 +312,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     else if (isImportMeta(node)) refuseImportMeta(input, node);
     else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "")
       refuse(input, node, "`new import.meta…`: TypeScript reads no callee there; write `new (import.meta.X)()`");
-    else if (isImportCall(node))
-      imports.sitesOf
-        .get(node.getSourceFile())
-        ?.get(importPhase(node))
-        ?.targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)])
-        .forEach((module) => readsNamespace(node, module));
+    else if (isImportCall(node)) loadedModules(node, imports).forEach((module) => readsNamespace(node, module));
     else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
       if (member) visitNamespaceMember(node, member);

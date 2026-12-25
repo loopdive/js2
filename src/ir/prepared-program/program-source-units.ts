@@ -3,7 +3,7 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
-import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { evaluatedNamespaceHelper, importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
@@ -319,9 +319,13 @@ function lowerUnitOnce(
     importCall: (call) => {
       const unsupported = unsupportedUseAt(call);
       if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
-      return isImportCall(call) && lowering.imports.sitesOf.has(source)
-        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source), importPhase(call)))
-        : undefined;
+      if (!isImportCall(call) || !lowering.imports.sitesOf.has(source)) return undefined;
+      const evaluated = lowering.imports.evaluated.get(call);
+      return irRuntimeFuncRef(
+        evaluated
+          ? evaluatedNamespaceHelper(sourceIndex(identity, evaluated))
+          : importCallHelper(sourceIndex(identity, source), importPhase(call)),
+      );
     },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
@@ -535,23 +539,28 @@ const sourceIndex = ({ inventory, sourceIdBySourceFile }: SourceUnitLowering["id
 /** (#8894) The program's modules as its `import()` functions reach them. The refusals admit none without a namespace. */
 function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
   const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
-  const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
+  const homeOf = (declaration: ts.Declaration) => globalByDeclaration.get(declaration)!.binding;
   return {
     importsOf: (source, phase) => {
       const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
       const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
-      const modules = targets.map((target) => ({
-        ...names(target),
-        namespace: namespaceOf(target.module),
-        evaluates: imports.evaluationOrder(target.module).map((evaluated) => sourceIndex(identity, evaluated)),
-      }));
+      const modules = targets.map((target) => {
+        const defers = phase === "defer";
+        const namespace = homeOf(defers ? imports.deferredNamespaces.get(target.module)! : target.module);
+        const evaluated = imports.evaluationOrder(defers ? imports.evaluator! : target.module);
+        return { ...names(target), namespace, evaluates: evaluated.map((source) => sourceIndex(identity, source)) };
+      });
       return { modules, unloadable: unloadable.map(names), takeOptions };
     },
     deferredModule: (source) => {
       const module = sourceAt(source);
       const unitId = identity.moduleInitUnitIdBySourceFile.get(module)!;
       const initializer = irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName });
-      return { initializer, namespace: namespaceOf(module) };
+      return { initializer, namespace: homeOf(module) };
+    },
+    evaluatedModule: (source) => {
+      const module = sourceAt(source);
+      return { evaluates: imports.deferred.has(module), namespace: homeOf(module) };
     },
   };
 }

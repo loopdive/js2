@@ -1308,7 +1308,7 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
-  { importable }: DynamicImports,
+  { importable, evaluator }: DynamicImports,
   uninitialized: ReadonlySet<ts.SourceFile>,
 ): StartupInventoryOptions {
   const evaluatedClass = createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined;
@@ -1326,7 +1326,7 @@ function sourceInventoryOptions(
     ),
     evaluatedClass,
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
-    startupSources: sourcesOfLibraries(input.sourceFiles),
+    startupSources: [...sourcesOfLibraries(input.sourceFiles), ...(evaluator ? [evaluator] : [])],
   };
 }
 

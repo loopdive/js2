@@ -46,6 +46,7 @@ import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
+import { importPhase } from "../../shared/import-calls.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import {
   holdsDisposableStacks,
@@ -1067,7 +1068,7 @@ function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
   // (#8722) A module that awaits runs as a coroutine too; its evaluation fails with an Error if it never settles.
   if (ts.isSourceFile(node)) return suspendsAtAwait(node) ? FAILING_COROUTINE : [];
   // (#8894) An `import()` is one of its own, which lists the attributes of its options in an array.
-  if (isImportCall(node))
+  if (isImportCall(node) && importPhase(node) !== "evaluate")
     return node.arguments.length > 1 ? [...FAILING_COROUTINE, "array", "object"] : FAILING_COROUTINE;
   return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
 }

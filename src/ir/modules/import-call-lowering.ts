@@ -13,6 +13,7 @@ import {
   evaluateModuleHelper,
   type ImportPhase,
 } from "../../shared/contracts/dynamic-import-helper.js";
+import { type ImportCall, importPhase } from "../../shared/import-calls.js";
 import type { ModuleType } from "../../shared/contracts/typed-module.js";
 import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { emitCoroutineStart } from "../async/generator-closures.js";
@@ -43,6 +44,7 @@ export function lowerImportCall<C extends { readonly builder: IrFunctionBuilder 
   cx: C,
   lower: (operand: ts.Expression, cx: C) => IrValueId,
 ): IrValueId {
+  if (importPhase(call as ImportCall) === "evaluate") return cx.builder.emitCall(importModule, [], DYNAMIC);
   const [specifier, options] = call.arguments;
   const operands = [lower(specifier!, cx), options ? lower(options, cx) : cx.builder.emitDynUndefined()];
   return cx.builder.emitCall(importModule, operands, DYNAMIC);
@@ -83,6 +85,8 @@ export interface SourceImports {
 export interface ImportCallPlan {
   importsOf(source: number, phase: ImportPhase): SourceImports;
   deferredModule(source: number): DeferredModule;
+  /** The namespace object of a module, and whether the first question for it evaluates the module: not startup's. */
+  evaluatedModule(source: number): { readonly evaluates: boolean; readonly namespace: ModuleBindingGlobal };
 }
 
 /** Lift the function a helper symbol of `dynamic-import-helper.ts` names into `host`. */
@@ -93,9 +97,10 @@ export function liftDynamicImport(
 ): IrFuncRef | undefined {
   const helper = dynamicImportHelper(symbol);
   if (helper === undefined) return undefined;
-  return helper.kind === "evaluate"
-    ? liftModuleEvaluation(host, plan.deferredModule(helper.source))
-    : liftImportCall(host, plan.importsOf(helper.source, helper.phase), helper.phase);
+  if (helper.kind === "import") return liftImportCall(host, plan.importsOf(helper.source, helper.phase), helper.phase);
+  return helper.kind === "namespace"
+    ? liftEvaluatedNamespace(host, helper.source, plan)
+    : liftModuleEvaluation(host, plan.deferredModule(helper.source));
 }
 
 const PARAMETERS = [
@@ -163,6 +168,15 @@ function loadModule(
   for (const module of unloadable) where(module, () => answerUnloadable(builder, phase));
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
+}
+
+/** (#9336) `import.evaluate()`: run the body of a module once, if startup does not, and answer its namespace object. */
+function liftEvaluatedNamespace(host: LiftedFunctionHost, source: number, plan: ImportCallPlan): IrFuncRef {
+  const { evaluates, namespace } = plan.evaluatedModule(source);
+  return liftFunction(host, "__evaluated_namespace", [], [DYNAMIC], (builder) => {
+    if (evaluates) builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(source)), [], null);
+    return [builder.emitGlobalGet(namespace.globalRef, namespace.type)];
+  });
 }
 
 /** §16.2.1.6.1.3 Evaluate of one module without its requests: at most once, and an earlier error is thrown again. */

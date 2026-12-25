@@ -17,6 +17,8 @@ import {
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
+import { withDeferredModules } from "./deferred-modules.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
@@ -174,6 +176,7 @@ function sourceGraph(files: Record<string, string>, entryFile: string): Record<s
     if (typeof value !== "string") invalidRequest(`source must be a string: ${key}`);
     const normalized = normalizeMultiFileName(key);
     if (names.has(normalized)) invalidRequest("duplicate normalized source name");
+    if (isDeferredModulesFile(normalized)) invalidRequest(`source name ${key} is reserved for deferred modules`);
     names.add(normalized);
     Object.defineProperty(copy, key, { value, enumerable: true });
   }
@@ -559,7 +562,7 @@ function present(
   pipeline: Pipeline = runPreparedIrPipelinePresentation,
   located?: LocatePlace,
 ): CompileResult {
-  const importable = importableNames(options.importableModules);
+  const importable = new Set(importableNames(options.importableModules));
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
   checkProjectResolutions(options.projectResolutions, exactFiles);
   const profile = resolveCompileTargetProfile(options);
@@ -623,8 +626,11 @@ function present(
       [unlinked],
       frontendFailure("resolution", [unlinked], profile, suppliedAst.sourceFiles, exactFiles),
     );
-  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
-  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
+  const deferringFiles = withDeferredModules(parserFiles, suppliedAst);
+  if (deferringFiles !== parserFiles) importable.add(deferredModulesFile(suppliedAst.entryFile.fileName));
+  const deferringAst = deferringFiles === parserFiles ? suppliedAst : analyze(deferringFiles);
+  const analyzedFiles = elide(deferringFiles, deferringAst, profile, options, importable);
+  const analyzedAst = analyzedFiles === deferringFiles ? deferringAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
   const entryKey = Object.keys(analyzedFiles).find(
