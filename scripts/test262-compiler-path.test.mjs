@@ -366,6 +366,22 @@ test("actual worker admission refuses missing strict APIs before any compiler ca
   assert.equal(compileCalls, 2);
 });
 
+// These reporting controls use serialized observations; they grant no compiler
+// or runtime ownership and do not count as a Test262 corpus execution.
+const frontendProof = {
+  schema: "test262-prepared-frontend-report-v1",
+  requestVersion: 1,
+  jobId: 4,
+  workerPid: 7,
+  backend: "wasmgc",
+  target: "standalone",
+  sourceSha256: "0".repeat(64),
+  sources: [{ file: "test.js", sourceSha256: "0".repeat(64) }],
+  phase: "syntax",
+  expectedPhase: "parse",
+  errorType: "SyntaxError",
+  diagnostics: [{ severity: "error", code: "syntax", message: "actual grammar rejection" }],
+};
 test("verified frontend negatives remain distinct from executed IR cases", () => {
   const row = {
     compilerPath: "ir",
