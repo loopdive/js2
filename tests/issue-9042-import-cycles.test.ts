@@ -144,13 +144,13 @@ describe("#9042 import cycles", { timeout: 240_000 }, () => {
     await typedModulesAnswer(files, "110");
   });
 
-  it("refuses by name an early read of a var that its annotation leaves no home", async () => {
+  it("answers undefined for an early read of an annotated var", async () => {
     const files = {
       "a.ts": `import { early } from "./b.ts"; export var n: number = 5; export const s = early;`,
       "b.ts": `import { n } from "./a.ts"; export const early = String(n);`,
-      "entry.mjs": `import { s } from "./a.ts"; var out = s;`,
+      "entry.ts": `import { s } from "./a.ts"; var out = s;`,
     };
-    expect(await modulesRefusal(files)).toContain("module var n may be read before its module has run");
+    await typedModulesAnswer(files, "undefined");
   });
 
   it("(#9243) reads undefined early from a var that the entry forwards", async () => {

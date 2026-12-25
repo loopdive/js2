@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { moduleRequests } from "../src/ir/modules/module-requests.js";
+import { moduleRequests } from "../src/shared/module-requests.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { type ModuleFiles, modulesAgreeWithNode, typedModulesAnswer } from "./helpers/prepared-module-agreement.js";
 

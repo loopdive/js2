@@ -119,17 +119,19 @@ export function dedupeDiagnosticsFrom(ctx: CodegenContext, mark: number): void {
  *
  * #1921 — defaults to `severity: "error"` (see {@link reportError}).
  */
-export function reportErrorNoNode(ctx: CodegenContext, message: string, severity: ReportSeverity = "error"): void {
-  if (ctx.lastKnownNode) {
-    const loc = extractLocation(ctx.lastKnownNode);
-    ctx.errors.push({
-      message,
-      line: loc.line,
-      column: loc.column,
-      severity,
-      ...(loc.file ? { file: loc.file } : {}),
-    });
-  } else {
-    ctx.errors.push({ message, line: 0, column: 0, severity });
-  }
+export function reportErrorNoNode(
+  ctx: CodegenContext,
+  message: string,
+  severity: ReportSeverity = "error",
+  code?: string,
+): void {
+  const place = ctx.lastKnownNode ? extractLocation(ctx.lastKnownNode) : { line: 0, column: 0, file: undefined };
+  ctx.errors.push({
+    message,
+    line: place.line,
+    column: place.column,
+    severity,
+    ...(place.file ? { file: place.file } : {}),
+    ...(code ? { code } : {}),
+  });
 }
