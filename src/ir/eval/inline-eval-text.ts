@@ -72,7 +72,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   if (!isHeld && !(callee && calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier))) return undefined;
   if (callee && !facts.isBuiltin(callee.evalIdentifier)) return undefined;
   const [source, ...ignored] = call.arguments;
-  if (!source) return callee && "void 0";
+  if (!source) return "void 0";
   const run = (constant: string, kind: TextKind): string | undefined => {
     const text = withOwnEvals(constant, facts.mayReplaceEval, false);
     const site = evalTextSite(call, callee?.direct === true, text);
