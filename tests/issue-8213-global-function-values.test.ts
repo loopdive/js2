@@ -86,7 +86,8 @@ var out = typeof f + ":" + f.name + ":" + f.length;`,
   120000,
 );
 
-// The realm leaves out the property of a name whose other reads would not see it, so its access aborts by name.
+// The realm leaves out the property of a name that a script declares, and (#9347) keeps the one of a name that a script
+// calls where code may write it: the write or delete aborts by name.
 it.each([
   `var isNaN = 4; out = globalThis.isNaN;`,
   `var eval = 1; g.eval = 6; out = eval;`,
@@ -95,6 +96,10 @@ it.each([
   `delete g.isNaN; try { out = isNaN(1); } catch (e) { out = e.name; }`,
   `Object.defineProperty(g, "isNaN", { value: function () { return "mine"; } }); out = isNaN(1);`,
   `g["parse" + "Float"] = function () { return "mine"; }; out = parseFloat("1");`,
+  // (#9347) The value read keeps the property there.
+  `var c = parseInt; g["parse" + "Int"] = function () { return "mine"; }; out = parseInt("5");`,
+  `var c = parseInt; delete g["parse" + "Int"]; try { out = parseInt("5"); } catch (e) { out = e.name; }`,
+  `var c = parseInt; Object.defineProperty(g, "parse" + "Int", { value: c.bind(null, "7") }); out = parseInt("5");`,
   // Number's complete row holds the same functions for `Number.parseInt` and `Number.parseFloat`.
   `Object.assign(g, { parseInt: function () { return "mine"; } }); out = parseInt("5");`,
   `g.parseInt = function () { return "mine"; }; Object.getOwnPropertyNames(Number); out = parseInt("5");`,
@@ -113,6 +118,24 @@ it(
     agreesWithNode(
       `var isNaN = 4, g = globalThis;
 var out = typeof g.parseInt + isNaN + isFinite(3) + typeof g.isFinite + (g.parseFloat === parseFloat);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  120000,
+);
+
+// (#9347) `define` may write any key of the global object, so a write of a called name aborts, not its read.
+it(
+  "keeps the property of a function that a script calls beside a write of an unknown key",
+  () =>
+    agreesWithNode(
+      `var g = globalThis, copy = {};
+function define(object, key, value) { Object.defineProperty(object, key, { value: value, configurable: true }); }
+define(g, "mi" + "ne", 1);
+copy.parse = parseInt;
+var out = [parseInt("12px", 10), copy.parse === g.parseInt, parseFloat("2"), g.mine,
+  copy.parse.name, "parseInt" in g, typeof Object.getOwnPropertyDescriptor(g, "parseFloat").value].join();`,
       true,
       runnerOptions(),
       freshRealmOut,

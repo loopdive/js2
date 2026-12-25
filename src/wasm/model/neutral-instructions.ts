@@ -8,7 +8,7 @@
 // neutral. A `TypeHandle` names a declared record or sequence type, not a layout. A reference type in a `ValType` is
 // read the same way: `ref` is an object of a declared type, `externref` a JavaScript value, `anyref` any object.
 
-import type { BlockType, FuncHandle, Instr, LocalDef, TryTableCatch, TypeHandle } from "./instructions.js";
+import type { BlockType, FuncHandle, Instr, LocalDef, Positioned, TryTableCatch, TypeHandle } from "./instructions.js";
 
 type GcOp =
   | `struct.${string}`
@@ -129,16 +129,18 @@ export type ObjectOperation =
   /** (#8731) `function.call` that gives up its caller's frame, as `return_call` does. */
   | { op: "function.tail_call"; type: TypeHandle };
 
-/** Only a plain instruction carries a source position. */
-export type NeutralInstr = PlainInstr | ((NestedInstr | ObjectOperation) & { sourcePos?: undefined });
+export type NeutralInstr = PlainInstr | ((NestedInstr | ObjectOperation) & Positioned);
 /** What the IR lowering writes: neutral operations, and backend instructions where no neutral operation exists yet. */
 export type LoweredInstr =
   | Instr
-  | ObjectOperation
-  | Block<"block", LoweredInstr>
-  | Loop<LoweredInstr>
-  | Conditional<LoweredInstr>
-  | TryTable<LoweredInstr>;
+  | ((
+      | ObjectOperation
+      | Block<"block", LoweredInstr>
+      | Loop<LoweredInstr>
+      | Conditional<LoweredInstr>
+      | TryTable<LoweredInstr>
+    ) &
+      Positioned);
 
 export interface NeutralFunction {
   readonly locals: LocalDef[];

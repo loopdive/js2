@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FuncTypeDef,
@@ -277,7 +278,8 @@ export function guardSourceEntries<
         abi.params.length !== dispatcher.arity + 2 ||
         abi.params.some((p) => p.kind !== "anyref") ||
         abi.results.length !== 1 ||
-        abi.results[0]!.kind !== "anyref"
+        abi.results[0]!.kind !== "anyref" ||
+        forcesMiss()
       )
         continue;
       const carrier = (selected ??= reserveCarrier(target.allocation, base));

@@ -3,7 +3,14 @@
 // (#8381) Lowering of one function body: control flow, variables and calls. The walk keeps the declared type of every
 // operand, because the same object operation becomes different code for a `JSValue` and for an address.
 
-import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
+import {
+  type BlockType,
+  type Instr,
+  type LocalDef,
+  SOURCE_POS,
+  type TryTableCatch,
+  type ValType,
+} from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
@@ -134,6 +141,7 @@ class FunctionLowering implements FunctionLocals {
 
   /** Whether control goes on behind the instruction. */
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
+    stack.position = instr[SOURCE_POS] ?? stack.position;
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
     else if (instr.op === "function.call")
