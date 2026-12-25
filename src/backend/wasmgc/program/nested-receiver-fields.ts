@@ -14,6 +14,7 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -401,7 +402,7 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage<Neutral
                 : match(call, plan.fused)
                   ? plan.fused
                   : undefined;
-              if (diagnostic?.op === "i32.const" && target !== undefined) {
+              if (diagnostic?.op === "i32.const" && target !== undefined && !forcesMiss()) {
                 const slot = plan.fields.get(key.index)!;
                 const predicate = target === readers.predicate;
                 const inline = predicate ? predicateBudget > 0 : slot === hotSlot && valueBudget > 0;
