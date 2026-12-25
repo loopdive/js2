@@ -4,7 +4,6 @@ import {
   ifEmpty,
   localGet as get,
   localSet as set,
-  localTee as tee,
   objectNull,
   nullableRef,
   recordGet,
@@ -232,30 +231,4 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
       get(1),
     ],
   };
-}
-
-/** Retain the ordinary non-null load in place. The slow edge sees the original operand
- * once even if the caller got it via an effectful expression. */
-export function mapRead(d: RecordLayout, expand: number, base: number, table: number): NeutralInstr[] {
-  return [
-    tee(base),
-    recordGet(d.object, O.props),
-    tee(table),
-    { op: "object.is_null" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: nullableRef(d.propMap) },
-      then: [
-        get(base),
-        { op: "object.is", type: d.record },
-        {
-          op: "if",
-          blockType: { kind: "val", type: nullableRef(d.propMap) },
-          then: [get(base), { op: "object.as", type: d.record }, { op: "call", funcIdx: expand }],
-          else: [get(table)],
-        },
-      ],
-      else: [get(table)],
-    },
-  ];
 }

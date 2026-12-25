@@ -12,7 +12,7 @@ import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/val
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import type { RecordLayout } from "./compact-record-storage.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 /** Prototypes to search. A longer way takes the ordinary Set. */
 const LEVELS = 4;
@@ -21,7 +21,7 @@ const LEVELS = 4;
  * Whether the nearest prototype that has the key (parameter 1) holds it as a writable data property: then an assignment
  * creates an own property (§10.1.9.2), as it does for an absent key. The caller has proved that the record lacks it.
  */
-export function shadowsData(d: RecordLayout, typeIdx: number): WasmFunction<NeutralInstr> {
+export function shadowsData(d: NativeReceiverSlots, typeIdx: number): WasmFunction<NeutralInstr> {
   const [cursor, cell] = [3, 4];
   const no = ifEmpty([n(0), { op: "return" }]);
   const level: NeutralInstr[] = [

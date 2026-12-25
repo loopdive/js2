@@ -23,6 +23,7 @@ import { FRESH_RECORD_VALUES, type FreshRecordInitializer } from "../../../share
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { ParentAbsence } from "./compact-record-parents.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
 import {
   readKey,
@@ -48,7 +49,7 @@ interface RecordKey {
   readonly keyHash: number;
 }
 
-function parentLocals(d: RecordLayout, first: number) {
+function parentLocals(d: NativeReceiverSlots, first: number) {
   const i32 = { kind: "i32" } as const;
   return localSlotTable(first, {
     cursor: { name: "cursor", type: nullableRef(d.object) },
@@ -63,7 +64,7 @@ function parentLocals(d: RecordLayout, first: number) {
 }
 
 function parentGuard(
-  d: RecordLayout,
+  d: NativeReceiverSlots,
   keys: readonly RecordKey[],
   object: number,
   at: ReturnType<typeof parentLocals>["at"],
@@ -89,7 +90,7 @@ function parentGuard(
 /** Recheck the live chain before each append or negative read. The grouped initializer
  * shares the same walk and checks all its keys before the first store. */
 export function absentOnParents(
-  d: RecordLayout,
+  d: NativeReceiverSlots,
   typeIdx: number,
   cache: ParentAbsence | undefined,
 ): WasmFunction<NeutralInstr> {
@@ -428,13 +429,15 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
   ];
 }
 
+export type LiveRecord = Pick<RecordLayout, "record" | "object" | "state">;
+
 interface ExistingKey {
   readonly position: number;
   readonly key: NeutralInstr;
 }
 
 /** A miss exits the innermost block before publishing a value or invoking user code. */
-function guardRecord(d: RecordLayout, receiver: number, owner: number, checkMap: boolean): NeutralInstr[] {
+function guardRecord(d: LiveRecord, receiver: number, owner: number, checkMap: boolean): NeutralInstr[] {
   return [
     get(receiver),
     objectIs(d.record),
@@ -454,7 +457,7 @@ function guardRecord(d: RecordLayout, receiver: number, owner: number, checkMap:
   ];
 }
 
-export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): NeutralInstr[] {
+export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number): NeutralInstr[] {
   return guardRecord(d, receiver, owner, true);
 }
 

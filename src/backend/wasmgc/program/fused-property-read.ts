@@ -25,6 +25,7 @@ import { specializeReceiverReads } from "./receiver-layout.js";
 import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
+import { wideRecords } from "./wide-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
 import { outlineBackwardArrayScans } from "./outline-backward-array-scan.js";
 import { outlineCursorSliceMisses, outlineScannerDispatchMisses } from "./outline-cursor-slice-miss.js";
@@ -344,7 +345,12 @@ export function fusePropertyReads<
         specializeReads: undefined,
         inlineSites: undefined,
       };
-  const bound = receivers ? receivers.bindFields(result.module, identity) : result.module;
+  // Compact records leave the module as it is where they know none of its constructors.
+  const recorded =
+    result.module === fused && layout?.records && !layout.recordsOnly
+      ? wideRecords(fused, layout, { get: slots.get, fused: helper })
+      : result.module;
+  const bound = receivers ? receivers.bindFields(recorded, identity) : recorded;
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
   const fields =
