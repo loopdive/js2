@@ -6,6 +6,7 @@
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { isPrivateNamePosition } from "../../shared/private-names.js";
+import { isValidRegExpLiteralText } from "../../shared/regexp-static.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
@@ -1130,19 +1131,8 @@ on([ts.SyntaxKind.PrivateIdentifier], (ctx, node) => {
 // escapes, invalid modifiers, etc. that TS's semantic checker would
 // catch but we skip with skipSemanticDiagnostics in the worker pool.
 on([ts.SyntaxKind.RegularExpressionLiteral], (ctx, node) => {
-  if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
-    const text = (node as ts.RegularExpressionLiteral).text;
-    const lastSlash = text.lastIndexOf("/");
-    if (lastSlash > 0) {
-      const pattern = text.slice(1, lastSlash);
-      const flags = text.slice(lastSlash + 1);
-      try {
-        new RegExp(pattern, flags);
-      } catch {
-        ctx.addError(node, `Invalid regular expression: ${text}`);
-      }
-    }
-  }
+  const { text } = node as ts.RegularExpressionLiteral;
+  if (!isValidRegExpLiteralText(text)) ctx.addError(node, `Invalid regular expression: ${text}`);
 });
 
 // ── Class method named "constructor" restrictions ─────────────────
