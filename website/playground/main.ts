@@ -4181,7 +4181,6 @@ function setupEditorHandlers(ed: monaco.editor.IStandaloneCodeEditor) {
 // ─── Compile / Run ──────────────────────────────────────────────────────
 let lastResult: CompileResult | null = null;
 let hasCompiledOnce = false;
-let autoCycleTimer: ReturnType<typeof setInterval> | null = null;
 
 function hasExportedMain(result: CompileResult): boolean {
   return result.hasMain === true;
@@ -4196,6 +4195,7 @@ function hasTopLevelMainDeclaration(source: string): boolean {
 
 async function compileOnly() {
   const source = inputFile.model.getValue();
+  endRun();
   consolePre.textContent = "";
   errorsPre.textContent = "";
   previewPanel.innerHTML = "";
@@ -4276,15 +4276,19 @@ async function compileOnly() {
   syncT262FailureAnnotations();
 }
 
-/** Output of the running program is read from its stdout sink until the next Run. */
-let stdoutPoll: ReturnType<typeof setInterval> | null = null;
-/** What the last run printed. */
-let consoleLines: string[] = [];
+/** What ends the current run: its program's timers, the reading of its output, and the cycle through its demos. */
+let runCleanups: (() => void)[] = [];
+
+/** Ends the current run and starts the list of the next one. A run whose list is no longer the current one is over. */
+function endRun(): (() => void)[] {
+  runCleanups.forEach((cleanup) => cleanup());
+  return (runCleanups = []);
+}
 
 /**
  * Instantiate a standalone program with the playground's explicit capabilities
- * (#8059): `page` stands in for `document.body`, plus the browser clock. The
- * embedder refuses any other import.
+ * (#8059): `page` stands in for `document.body`, plus the browser's clocks and
+ * timers. The embedder refuses any other import.
  */
 function instantiateInPlayground(
   result: CompileResult,
@@ -4298,14 +4302,12 @@ function instantiateInPlayground(
 async function runOnly() {
   if (!lastResult) return;
   const result = lastResult;
+  const cleanups = endRun();
+  const isOver = (): boolean => runCleanups !== cleanups;
 
   consolePre.textContent = "";
   errorsPre.textContent = "";
   previewPanel.innerHTML = "";
-  if (stdoutPoll !== null) {
-    clearInterval(stdoutPoll);
-    stdoutPoll = null;
-  }
 
   // Use compile-time metadata to determine execution intent (#907)
   const hasMain = result.hasMain === true;
@@ -4319,9 +4321,8 @@ async function runOnly() {
 
   const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page");
   const lines: string[] = [];
-  consoleLines = lines;
   const log = (line: string): void => {
-    if (consoleLines !== lines) return; // An async main of an earlier run.
+    if (isOver()) return;
     lines.push(line);
     consolePre.textContent = lines.join("\n");
   };
@@ -4330,10 +4331,12 @@ async function runOnly() {
   try {
     // This runs the top-level code too (#907).
     program = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
+    if (isOver()) return program.stop();
     const wasmExports = program.exports;
     showOutputPanel(usesPage && typeof wasmExports.main === "function" ? "preview" : "console");
-    // Promise jobs and event handlers keep printing after main returns.
-    stdoutPoll = setInterval(program.flushStdout, 100);
+    // Timers, promise jobs and event handlers keep printing after main returns.
+    const stdoutPoll = setInterval(program.flushStdout, 100);
+    cleanups.push(program.stop, () => clearInterval(stdoutPoll));
 
     if (typeof wasmExports.main === "function") {
       const answer = await (wasmExports.main as () => unknown)();
@@ -4346,15 +4349,13 @@ async function runOnly() {
     }
 
     // Auto-cycle demos if nextDemo is exported
-    if (autoCycleTimer !== null) {
-      clearInterval(autoCycleTimer);
-      autoCycleTimer = null;
-    }
-    if (typeof wasmExports.nextDemo === "function") {
+    if (typeof wasmExports.nextDemo === "function" && !isOver()) {
       const nd = wasmExports.nextDemo as () => void;
-      autoCycleTimer = setInterval(() => nd(), 8000);
+      const autoCycleTimer = setInterval(() => nd(), 8000);
+      cleanups.push(() => clearInterval(autoCycleTimer));
     }
   } catch (e) {
+    if (isOver()) return;
     program?.flushStdout();
     errorsPre.textContent = `Runtime: ${e}`;
     showOutputPanel("errors");
