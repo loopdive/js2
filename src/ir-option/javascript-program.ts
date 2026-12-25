@@ -3,8 +3,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { CompileError } from "../index.js";
-import { collectModuleInitPopulation, isModuleInitDefaultExport } from "../ir/modules/module-init.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 
@@ -55,23 +54,9 @@ function typeExportEdits(statement: ts.Statement, checker: ts.TypeChecker): Text
     .map((specifier) => [specifier.getStart(), specifier.getStart(), "type "]);
 }
 
-/** `export default (a) => …`: the IR path has no place for a function that only an export names, so give it a name. */
-function defaultExportEdits(statement: ts.Statement): TextEdit[] {
-  const hasPlace: boolean = isModuleInitDefaultExport(statement);
-  if (!ts.isExportAssignment(statement) || statement.isExportEquals || hasPlace) return [];
-  const name = `${VALUE_BRIDGE_PREFIX}default`;
-  return [
-    [statement.getStart(), statement.expression.getStart(), `const ${name} = `],
-    [statement.getEnd(), statement.getEnd(), `; export { ${name} as default };`],
-  ];
-}
-
 /** The source with the exports the IR path takes; every line stays where it is. */
 function plainExports(source: ts.SourceFile, checker: ts.TypeChecker): string {
-  const edits = source.statements.flatMap((statement) => [
-    ...typeExportEdits(statement, checker),
-    ...defaultExportEdits(statement),
-  ]);
+  const edits = source.statements.flatMap((statement) => typeExportEdits(statement, checker));
   let { text } = source;
   for (const [start, end, replacement] of edits.reverse()) {
     text = text.slice(0, start) + replacement + text.slice(end);

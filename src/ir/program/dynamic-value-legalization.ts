@@ -772,28 +772,28 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);
 }
 
-/** A source global as the producer hands it over: its storage, and the unit that initialises it. */
+/** The storage of a source global. */
 interface SourceGlobal {
   readonly binding: { readonly globalRef: IrGlobalRef; readonly type: IrType };
-  readonly identity: { readonly storageOwnerUnitId: IrUnitId };
 }
 
 /**
  * (#7354 H) The globals arm, over functions already legalized. A dynamic global (a script `var` without a
  * proven typed home) is stored as the carrier. JavaScript hoists such a `var` with the value `undefined`, so
- * its storage owner, the script's module-init, stores `undefined` before its first statement; nothing runs
- * before that, so the physical global's own default (a null externref, outside the admitted set) is never
- * read.
+ * the unit `storedBy` names stores `undefined` before its first statement: the storage owner, the source's
+ * module-init, or (#9042) an earlier one where code that runs before the owner may read the global. So the physical
+ * global's own default (a null externref, outside the admitted set) is never read.
  */
 export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   functions: readonly IrFunction[],
   globals: readonly Global[],
+  storedBy: (global: Global) => IrUnitId | undefined,
 ): { readonly functions: readonly IrFunction[]; readonly globals: readonly Global[] } {
   const dynamic = globals.filter((global) => global.binding.type.kind === "dynamic");
   if (dynamic.length === 0) return { functions, globals };
   return {
     functions: functions.map((fn) => {
-      const owned = dynamic.filter((global) => global.identity.storageOwnerUnitId === fn.unitId);
+      const owned = dynamic.filter((global) => storedBy(global) === fn.unitId);
       return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned);
     }),
     globals: globals.map((global) =>
