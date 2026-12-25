@@ -1,99 +1,42 @@
-// The performance page shows the source of the four programs it charts against
-// V8 (`fib`, `loop`, `string`, `array`), which stood on the landing page until
-// #8924.
-//
-// Inlining source into the page is only honest if it cannot drift from the
-// file that is actually compiled and timed. These tests pin that: each snippet
-// must appear VERBATIM in its source file, and every charted benchmark must
-// have a snippet.
-import { existsSync, readFileSync } from "node:fs";
+// The benchmark page shows the source of each program from the file that is compiled and timed, so the two cannot drift
+// apart. These tests pin that the part it cuts out of the file is the one that is measured.
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { measuredPart, suiteProgram } from "../website/components/benchmark-programs.js";
 
-const ROOT = join(import.meta.dirname ?? ".", "..");
-const PAGE = join(ROOT, "website", "public", "benchmarks", "performance.html");
-const BENCH_DIR = join(ROOT, "website", "playground", "examples", "benchmarks");
-const SIDEBAR_JSON = join(ROOT, "benchmarks", "results", "playground-benchmark-sidebar.json");
+const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
+const rows = (file: string) => JSON.parse(read(`benchmarks/results/${file}`));
 
-const html = readFileSync(PAGE, "utf-8");
+describe("sources on the benchmark page", () => {
+  const generator = read("scripts/generate-playground-benchmark-sidebar.mjs");
+  const kernels = rows("playground-benchmark-sidebar.json").map(({ path }: { path: string }) => path);
 
-/** Undo the HTML entities the inlined <pre> blocks must use. */
-function unescapeHtml(s: string): string {
-  return s
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-/** The `<pre>` body of each `data-test="<id>"` group in the V8 section. */
-function inlinedSources(): Map<string, string> {
-  const out = new Map<string, string>();
-  const start = html.indexOf('id="v8-benchmarks"');
-  expect(start, "V8 section not found").toBeGreaterThan(0);
-  const section = html.slice(start, html.indexOf("</section>", start));
-
-  for (const m of section.matchAll(
-    /data-test="([^"]+)"[\s\S]*?<pre class="report-code-block">\n([\s\S]*?)<\/pre\s*\n?\s*>/g,
-  )) {
-    out.set(m[1], unescapeHtml(m[2]));
-  }
-  return out;
-}
-
-describe("performance page — sources of the V8 benchmarks", () => {
-  it("shows a source block for every charted benchmark", () => {
-    const charted = (JSON.parse(readFileSync(SIDEBAR_JSON, "utf-8")) as Array<{ path: string }>).map((r) =>
-      r.path.replace(/^examples\/benchmarks\//, "").replace(/\.ts$/, ""),
-    );
-    expect(charted.length).toBeGreaterThan(0);
-
-    const shown = inlinedSources();
-    for (const id of charted) {
-      expect(shown.has(id), `no source block for charted benchmark "${id}"`).toBe(true);
-    }
+  it.each(kernels)("shows the timed function of %s without the playground card", (path) => {
+    const [, exportName] = new RegExp(`${path}["'][^}]*exportName:\\s*["']([^"']+)["']`).exec(generator)!;
+    const source = measuredPart(read(`website/playground/${path}`));
+    expect(source).toContain(`function ${exportName}(`);
+    expect(source).not.toMatch(/^import |^export function main\(/m);
   });
 
-  it("inlines the measured kernel verbatim from its source file", () => {
-    const shown = inlinedSources();
-    expect(shown.size).toBeGreaterThan(0);
+  const wasmtime = new Set(rows("wasm-host-wasmtime-hot-runtime.json").map(({ name }: { name: string }) => name));
 
-    for (const [id, snippet] of shown) {
-      const file = join(BENCH_DIR, `${id}.ts`);
-      expect(existsSync(file), `${id}.ts missing from ${BENCH_DIR}`).toBe(true);
-      const source = readFileSync(file, "utf-8");
-
-      // Verbatim, not merely similar — a paraphrased benchmark is a lie about
-      // what was measured.
-      expect(
-        source.includes(snippet.trim()),
-        `the source shown on the performance page for "${id}" is not present verbatim in ${id}.ts`,
-      ).toBe(true);
-    }
+  it.each([...wasmtime])("shows the Wasmtime program %s without its settings", (name) => {
+    const source = measuredPart(read(`website/public/benchmarks/competitive/programs/${name}.js`));
+    expect(source).toMatch(/^export function run\(/m);
+    expect(source).not.toContain("export const benchmark");
   });
 
-  it("shows the exported function the harness actually times", () => {
-    // The generator times one named export per file; showing any other function
-    // would misattribute the measurement.
-    const generator = readFileSync(join(ROOT, "scripts", "generate-playground-benchmark-sidebar.mjs"), "utf-8");
-    const shown = inlinedSources();
+  const micro = new Set<string>(rows("latest.json").map(({ name }: { name: string }) => name));
+  const files: Record<string, string> = { string: "strings", array: "arrays" };
 
-    for (const [id, snippet] of shown) {
-      const entry = new RegExp(`examples/benchmarks/${id}\\.ts["'][^}]*exportName:\\s*["']([^"']+)["']`).exec(
-        generator,
-      );
-      expect(entry, `generator has no entry for ${id}.ts`).not.toBeNull();
-      const exportName = entry?.[1] ?? "";
-      expect(snippet, `source for "${id}" omits the timed export ${exportName}`).toContain(`function ${exportName}(`);
-    }
-  });
-
-  it("does not show the playground DOM scaffolding as if it were measured", () => {
-    // Each benchmark file also exports main() to draw the playground card. It
-    // is compiled but never timed, so including it would overstate the kernel.
-    for (const [id, snippet] of inlinedSources()) {
-      expect(snippet, `source for "${id}" includes untimed main() scaffolding`).not.toContain("export function main(");
+  it("finds every micro benchmark in the file of its suite", () => {
+    expect(micro.size).toBeGreaterThan(20);
+    for (const name of micro) {
+      const suite = name.split("/")[0];
+      const text = read(`benchmarks/suites/${files[suite] ?? suite}.ts`);
+      expect(text).toContain(`name: "${name}"`);
+      expect(suiteProgram(text, name)).toMatch(/function /);
     }
   });
 });

@@ -4,9 +4,10 @@
  * ordinary object with private slots: its keys and its values, two vectors appended in insertion order, the count of its
  * live entries and (#8482) of the removed ones before the first live, and the hash index of its entries
  * (`collection-index-bodies.ts`). A removed entry stays in place with a tombstone as its key (the keys vector itself,
- * which is no program value), so an entry's index never changes and an iteration in progress passes over it; the
- * vectors only grow. (#9273) A collection without values of its own (a Set) has the one vector as both. Keys are
- * compared by SameValue: the caller canonicalizes -0.
+ * which is no program value). (#9486) Once most entries are removed ones, the live ones move together, and their indices
+ * change (`collection-compaction-bodies.ts`): an iteration remembers a place between entries, not an index. (#9273) A
+ * collection without values of its own (a Set) has the one vector as both. Keys are compared by SameValue: the caller
+ * canonicalizes -0.
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
@@ -19,7 +20,25 @@ import {
   type CollectionIndexOperands,
   type IndexedCollection,
 } from "./collection-index-bodies.js";
-import { counterLoopInstrs, i32Const, i32If, i32Local, ifEmpty, localGet, localSet, localTee } from "./emit-idioms.js";
+import {
+  buildCompactionDefinition,
+  indexAtPlace,
+  indexAtPlaceLocals,
+  placeAfter,
+  VECTOR_FIELD,
+  type CompactedCollection,
+} from "./collection-compaction-bodies.js";
+import {
+  counterLoopInstrs,
+  i32Const,
+  i32If,
+  i32Local,
+  ifEmpty,
+  localGet,
+  localSet,
+  localTee,
+  nullableRef,
+} from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
@@ -34,8 +53,11 @@ export const COLLECTION_SLOT = Object.freeze({
   index: 4,
   filled: 5,
   whole: 6,
+  dropped: 7,
+  places: 8,
 } as const);
-const VECTOR_FIELD = { length: 0, data: 1 } as const;
+/** So many removed entries never make the live ones move. */
+const TOLERATED_REMOVED = 32;
 
 export interface CollectionOperands extends CollectionIndexOperands {
   readonly collectionTypeIdx: number;
@@ -47,6 +69,7 @@ export interface CollectionOperands extends CollectionIndexOperands {
   readonly vectorArrayTypeIdx: number;
   /** The realm's `() -> vector` and `(vector, value)` append, both over externrefs. */
   readonly newVector: FuncHandle;
+  readonly compact: FuncHandle;
   readonly push: FuncHandle;
   readonly sameValue: FuncHandle;
 }
@@ -55,16 +78,31 @@ export interface CollectionOperands extends CollectionIndexOperands {
 type CollectionLayout = Pick<
   CollectionOperands,
   "collectionTypeIdx" | "firstSlot" | "vectorTypeIdx" | "vectorArrayTypeIdx" | "indexTypeIdx"
->;
+> & {
+  /** The local that has the collection already cast, where a body has one ({@link castOnce}). */
+  readonly typed?: number;
+};
 
 const COLLECTION = 0;
 
 /** The collection in param 0, cast. */
-const collection = (d: CollectionLayout): NeutralInstr[] => [
-  localGet(COLLECTION),
-  { op: "value.to_object" },
-  { op: "object.as", type: d.collectionTypeIdx },
-];
+const collection = (d: CollectionLayout): NeutralInstr[] =>
+  d.typed === undefined
+    ? [localGet(COLLECTION), { op: "value.to_object" }, { op: "object.as", type: d.collectionTypeIdx }]
+    : [localGet(d.typed)];
+/** The body `build` makes for `d` with the collection cast once, into the new local after `locals` and `params`. */
+function castOnce(
+  d: CollectionOperands,
+  params: number,
+  locals: LocalDef[],
+  build: (d: CollectionOperands & CollectionLayout) => NeutralInstr[],
+): SourceObjectDefinition {
+  const typed = params + locals.length;
+  return {
+    locals: [...locals, { name: "typed", type: nullableRef(d.collectionTypeIdx) }],
+    body: [...collection(d), localSet(typed), ...build({ ...d, typed })],
+  };
+}
 const vectorData = (d: CollectionLayout, slot: number): NeutralInstr[] => [
   ...readSlot(d, slot),
   { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_FIELD.data },
@@ -78,7 +116,7 @@ const writeSlot = (d: CollectionLayout, slot: number, value: NeutralInstr[]): Ne
   ...value,
   { op: "record.set", type: d.collectionTypeIdx, field: d.firstSlot + slot },
 ];
-/** The number of entries ever appended, live or removed. */
+/** The number of entries the vectors have, live or removed. */
 const used = (d: CollectionLayout): NeutralInstr[] => [
   ...readSlot(d, COLLECTION_SLOT.keys),
   { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_FIELD.length },
@@ -124,6 +162,19 @@ const indexed = (d: CollectionLayout): IndexedCollection => ({
   keyAt: (index) => keyAt(d, index),
   isLive: (index) => isLive(d, index),
 });
+/** The collection as its compaction sees it. */
+const compacted = (d: CollectionLayout): CompactedCollection => ({
+  ...indexed(d),
+  vectorTypeIdx: d.vectorTypeIdx,
+  vectorArrayTypeIdx: d.vectorArrayTypeIdx,
+  indexTypeIdx: d.indexTypeIdx,
+  vectors: [COLLECTION_SLOT.keys, COLLECTION_SLOT.values].map((slot) => readSlot(d, slot)),
+  dropped: readSlot(d, COLLECTION_SLOT.dropped),
+  places: readSlot(d, COLLECTION_SLOT.places),
+  setFirst: (value) => writeSlot(d, COLLECTION_SLOT.first, value),
+  setDropped: (value) => writeSlot(d, COLLECTION_SLOT.dropped, value),
+  setPlaces: (value) => writeSlot(d, COLLECTION_SLOT.places, value),
+});
 /** Turn the entry at the i32 local `index` into a tombstone that holds no value; the key last, which may be both. */
 const bury = (d: CollectionOperands, index: number): NeutralInstr[] => [
   ...store(d, COLLECTION_SLOT.values, index, [{ op: "value.null" }]),
@@ -138,6 +189,17 @@ const toIndex = (param: number, local: number): NeutralInstr[] => [
   localSet(local),
 ];
 const answerIndex = (local: number): NeutralInstr[] => [localGet(local), { op: "f64.convert_i32_s" }, { op: "return" }];
+/** Whether more than half of the entries, and more than a few, are removed ones. */
+const mostAreRemoved = (d: CollectionOperands): NeutralInstr[] => [
+  ...used(d),
+  ...readSlot(d, COLLECTION_SLOT.size),
+  i32Const(1),
+  { op: "i32.shl" },
+  { op: "i32.sub" },
+  i32Const(TOLERATED_REMOVED),
+  { op: "i32.gt_s" },
+];
+const compact = (d: CollectionOperands): NeutralInstr[] => [localGet(COLLECTION), { op: "call", funcIdx: d.compact }];
 const NONE: NeutralInstr = { op: "f64.const", value: -1 };
 
 /** A new, empty vector as its typed reference. */
@@ -171,6 +233,8 @@ export function buildCollectionCreate(
     { op: "object.null", type: d.indexTypeIdx },
     i32Const(0),
     i32Const(0),
+    i32Const(0),
+    { op: "object.null", type: d.indexTypeIdx },
     { op: "record.new", type: d.collectionTypeIdx },
     { op: "value.from_object" },
   ];
@@ -256,22 +320,42 @@ export function buildCollectionFind(d: CollectionOperands): SourceObjectDefiniti
 export const buildCollectionIndexAdd = (d: CollectionLayout): SourceObjectDefinition =>
   buildIndexAddDefinition(d, indexed(d));
 
-/** `(collection, from) -> index`: the first live entry at or after `from`, or -1. */
+/** {@link buildCompactionDefinition} for a collection. */
+export const buildCollectionCompact = (d: CollectionLayout): SourceObjectDefinition =>
+  buildCompactionDefinition(compacted(d));
+
+/**
+ * `(collection, place) -> index`: the first live entry behind `place`, or -1. The place 0 is before every entry;
+ * {@link buildCollectionAfter} answers the others.
+ */
 export function buildCollectionNext(d: CollectionOperands): SourceObjectDefinition {
-  const INDEX = 2;
-  const first = readSlot(d, COLLECTION_SLOT.first);
-  return {
-    locals: [i32Local("index")],
-    body: [
-      ...toIndex(1, INDEX),
+  const [PLACE, INDEX] = [2, 3] as const;
+  const locals = [i32Local("place"), i32Local("index"), ...indexAtPlaceLocals(d)];
+  return castOnce(d, 2, locals, (d) => {
+    const first = readSlot(d, COLLECTION_SLOT.first);
+    return [
+      localGet(1),
+      { op: "i32.trunc_sat_f64_u" },
+      localTee(PLACE),
+      ifEmpty(indexAtPlace(compacted(d), PLACE, INDEX, INDEX + 1)),
       localGet(INDEX),
       ...first,
       { op: "i32.lt_s" },
       ifEmpty([...first, localSet(INDEX)]),
       ...scan(d, INDEX, [...isLive(d, [localGet(INDEX)]), ifEmpty(answerIndex(INDEX))]),
       NONE,
-    ],
-  };
+    ];
+  });
+}
+
+/** `(collection, index) -> place`: the place right behind the entry `index`. It stays right when entries move. */
+export function buildCollectionAfter(d: CollectionOperands): SourceObjectDefinition {
+  const INDEX = 2;
+  return castOnce(d, 2, [i32Local("index")], (d) => [
+    ...toIndex(1, INDEX),
+    ...placeAfter(compacted(d), INDEX),
+    { op: "f64.convert_i32_u" },
+  ]);
 }
 
 /** `(collection, index, part) -> value`: the key (part 0) or the value of the entry `index`. */
@@ -319,6 +403,8 @@ export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinitio
       { op: "f64.sub" },
       { op: "i32.trunc_sat_f64_u" },
       localSet(HASH),
+      ...mostAreRemoved(d),
+      ifEmpty(compact(d)),
       ...append(COLLECTION_SLOT.keys, 2),
       ...readSlot(d, COLLECTION_SLOT.keys),
       ...readSlot(d, COLLECTION_SLOT.values),
@@ -350,21 +436,14 @@ export function buildCollectionRemove(d: CollectionOperands): SourceObjectDefini
 }
 
 /** `(collection)`: remove every entry. */
-export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinition {
-  const INDEX = 1;
-  return {
-    locals: [i32Local("index")],
-    body: [
-      ...readSlot(d, COLLECTION_SLOT.first),
-      localSet(INDEX),
-      ...scan(d, INDEX, bury(d, INDEX)),
-      ...writeSlot(d, COLLECTION_SLOT.first, [localGet(INDEX)]),
-      ...writeSlot(d, COLLECTION_SLOT.size, [i32Const(0)]),
-      ...writeSlot(d, COLLECTION_SLOT.index, [{ op: "object.null", type: d.indexTypeIdx }]),
-      ...writeSlot(d, COLLECTION_SLOT.filled, [i32Const(0)]),
-    ],
-  };
-}
+export const buildCollectionClear = (d: CollectionOperands): SourceObjectDefinition => ({
+  locals: [],
+  body: [
+    ...writeSlot(d, COLLECTION_SLOT.first, used(d)),
+    ...writeSlot(d, COLLECTION_SLOT.size, [i32Const(0)]),
+    ...compact(d),
+  ],
+});
 
 /**
  * The `size` getter `(this) -> number` of the collection whose brand is `brand` (§24.1.3.10, §24.2.3.9): the count of
