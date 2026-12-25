@@ -712,6 +712,11 @@ inline gate from #1951). Its rule is:
 > **defer** ⟸ the queue is _positively_ busy **and** the artifact is
 > _positively_ fresh. Everything else proceeds.
 
+With `--wait-minutes` (#9610, used by `benchmark-refresh.yml`) a push past the
+staleness floor waits until the oldest merge group is at most two minutes old, which
+is right after a round has landed. On 2026-12-25 at 22:49Z a push in the middle of a
+round threw away 15 minutes of checks of eight PRs.
+
 Two design points that are easy to get wrong:
 
 - **Fail-open is correct here, and it is not a violation of "a detector must be
