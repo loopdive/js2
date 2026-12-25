@@ -604,7 +604,7 @@ function present(
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
       : literalDynamicCodeTexts(
-          entryKey,
+          normalizeMultiFileName(entryKey),
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),

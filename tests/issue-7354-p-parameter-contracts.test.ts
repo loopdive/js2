@@ -45,7 +45,11 @@ async function run(source: string): Promise<"returned" | "threw"> {
     spy.mockImplementation(() => {
       throw new Error("strict request entered a direct generator");
     });
-  const result = await compile(source, options());
+  return runs(await compile(source, options()));
+}
+
+/** Run the top-level code of a compiled program and report whether it threw. */
+function runs(result: Awaited<ReturnType<typeof compile>>): "returned" | "threw" {
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -186,16 +190,17 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
 
   it("keeps the gc target without a dynamic carrier: an untyped parameter used only from top level has no contract", async () => {});
 
-  // The contract reads no call site, so a caller in another source cannot unsettle it. A cross-script call to such a
-  // function is refused before it would matter (a script has no AST-site plan for it).
-  it("refuses a call from another script", async () => {
-    const files = {
+  // The contract reads no call site, so (#9203) a caller in another script cannot unsettle it.
+  it("runs a call from another script", async () => {
+    const files = (answer: boolean) => ({
       "./a.js": "function h(v) { return v === 0; }\nif (h(0.5) !== false) throw 1;",
-      "./b.js": "if (h(true) !== false) throw 2;",
-    };
-    const result = await compileMulti(files, "./b.js", options());
-    expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain('direct call to "h" has no exact AST-site plan');
+      "./b.js": `if (h(true) !== ${answer}) throw 2;`,
+    });
+    for (const [answer, ends] of [
+      [false, "returned"],
+      [true, "threw"],
+    ] as const)
+      expect(runs(await compileMulti(files(answer), "./b.js", options()))).toBe(ends);
   });
 
   // (#8050) A non-entry module's `export function` is internal linkage: its untyped parameter keeps the dynamic

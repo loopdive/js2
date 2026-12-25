@@ -453,27 +453,6 @@ export function shouldSkip(
     }
   }
 
-  // #1696: the 18-test `eval-script-code-host-resolves-module-code` family.
-  //
-  // Re-measured 2026-08-23 with the skip disabled — the ORIGINAL rationale is
-  // stale (they are no longer compile errors: the TypeScript var/function
-  // redeclaration rejection is gone and all 18 compile), but the family still
-  // cannot pass and skipping it still pays for itself:
-  //   - 16/18 fail in ~1.7s with `Cannot find module
-  //     '<repo>/src/runtime/module-code_FIXTURE.js'` — `__dynamic_import`
-  //     resolves the fixture relative to the runtime module, not to the test
-  //     file, so the fixture can never be found.
-  //   - 2/18 (nested-async-gen-{await,return-await}) escape as an UNHANDLED
-  //     rejection that kills the host process outright. In CI that costs a
-  //     CompilerPool worker; in-process it aborts the run.
-  // No pass is lost by skipping. Remove once fixture-relative resolution lands.
-  if (filePath && /eval-script-code-host-resolves-module-code/.test(filePath)) {
-    return {
-      skip: true,
-      reason: "dynamic-import fixture path unresolvable from runtime module (#1696)",
-    };
-  }
-
   // #1073: annexB/language/eval-code blanket skip removed. The __extern_eval
   // handler now prepends JS-side harness shims (assert_sameValue, assert_throws,
   // etc.) so Gap 1 (harness visibility, ~107 tests) is resolved. Gap 2 (export

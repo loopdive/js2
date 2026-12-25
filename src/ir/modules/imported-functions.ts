@@ -435,9 +435,10 @@ export function makeIrImportedFunctionResolver(
   const resolveTopLevelFunctionValue = (node: ts.Identifier): ResolvedTarget | undefined => {
     const target = targetForSymbol(symbolAt(node));
     if (!target) return undefined;
-    const sourceFile = node.getSourceFile();
-    if (target.declaration.getSourceFile() !== sourceFile) return undefined;
-    if (!sourceFile.statements.some((statement) => statement === target.declaration)) return undefined;
+    const holder = target.declaration.getSourceFile();
+    // (#9203) Every source of the program sees a function that a Script declares at its top level.
+    if (holder !== node.getSourceFile() && ts.isExternalModule(holder)) return undefined;
+    if (!holder.statements.some((statement) => statement === target.declaration)) return undefined;
     return target;
   };
 
