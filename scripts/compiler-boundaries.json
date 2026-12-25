@@ -2446,6 +2446,14 @@
       "nextBoundary": "Move the scripts the test host runs to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/first-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9279",
+      "nextBoundary": "Move the guesses at a variable's values to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/guessed-texts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -75,7 +75,9 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
     if (site && isHeld && rejectsEvalSite(call, site)) return `(0, eval)(${JSON.stringify(text)})`;
     return site && inlinedText(call, site, rewrite, kind);
   };
-  const held = constantStringValue(source, (name) => heldText(name, call));
+  const held = constantStringValue(source, (operand) =>
+    ts.isIdentifier(operand) ? heldText(operand, call) : undefined,
+  );
   if (held !== undefined) return run(held, "eval");
   const [guess] = guessedTexts([source], call) ?? [];
   const expected = guess === undefined ? undefined : run(guess, "guess");

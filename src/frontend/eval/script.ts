@@ -158,6 +158,8 @@ const SYNTAX_ERROR_CODES = {
   strict: new Set([...SLOPPY_SYNTAX_ERROR_CODES, 1121]),
 };
 
+/** (#9279) A `#!` after the start of the file, where no token starts with it: the text is invalid whatever follows. */
+const MISPLACED_HASHBANG = 18026;
 const INVALID_CHARACTER = 1127;
 const IDENTIFIER_EXPECTED = 1003;
 const TOKEN_EXPECTED = 1005;
@@ -223,7 +225,10 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
   if (diagnostics.length > 0)
-    return diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict));
+    return (
+      diagnostics[0]!.code === MISPLACED_HASHBANG ||
+      diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict))
+    );
   return staticEarlyError(sourceFile, goal) !== undefined;
 }
 

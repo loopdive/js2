@@ -59,7 +59,9 @@ export function literalEvalSite(
 ): LiteralEvalSite | undefined {
   const shape = exactGlobalEvalCall(call);
   if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
-  const text = constantStringValue(shape.source, named);
+  const text = constantStringValue(shape.source, (operand) =>
+    ts.isIdentifier(operand) ? named?.(operand) : undefined,
+  );
   const site = text === undefined ? undefined : evalTextSite(call, shape.direct, text);
   return site && { ...site, callee: shape.evalIdentifier, source: shape.source };
 }
