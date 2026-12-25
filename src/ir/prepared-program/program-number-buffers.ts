@@ -13,6 +13,7 @@ import type {
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import type { IrFunction } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type BufferElementLayout, type IrNumberBuffer } from "../core/number-buffers.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 
 interface NumberBufferReservation {
@@ -24,23 +25,26 @@ interface NumberBufferReservation {
 export function reserveNumberBuffers(
   tx: PhysicalModuleReservations,
   functions: readonly IrFunction[],
+  /** (#8635) A program may have a buffer at the same place of a file of the same name as its library. */
+  role: LibraryRole | undefined,
 ): readonly NumberBufferReservation[] {
   const buffers = new Map<string, IrNumberBuffer>();
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
       if ("buffer" in instr) buffers.set(instr.buffer.id, instr.buffer);
     });
+  const scope = `physical:${role === "library" ? "library-" : ""}number-buffer`;
   const arrays = new Map<string, TypeReservation>();
   const arrayOf = (kind: BufferElementLayout["storage"]): TypeReservation => {
     let array = arrays.get(kind);
     if (!array) {
       const name = `__number_buffer_${kind}`;
-      array = tx.reserveType(`physical:number-buffer:${kind}`, {
-        kind: "array",
-        name,
-        element: { kind },
-        mutable: true,
-      });
+      const element = { kind };
+      array = tx.reserveType(
+        `physical:number-buffer:${kind}`,
+        { kind: "array", name, element, mutable: true },
+        "program",
+      );
       arrays.set(kind, array);
     }
     return array;
@@ -49,7 +53,11 @@ export function reserveNumberBuffers(
     const array = arrayOf(BUFFER_LAYOUTS[buffer.element].storage);
     // Nullable like the other constant arrays of a module: the numeric presentation widens no other reference.
     const type = { kind: "ref_null", typeIdx: array.typeIndex } as const;
-    return { buffer, array, global: tx.reserveGlobal(`physical:number-buffer:${buffer.id}`, buffer.name, type, false) };
+    return {
+      buffer,
+      array,
+      global: tx.reserveGlobal(`${scope}:${buffer.id}`, buffer.name, type, false, "program"),
+    };
   });
 }
 

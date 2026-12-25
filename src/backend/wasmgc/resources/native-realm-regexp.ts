@@ -75,6 +75,7 @@ export function declareNativeRealmRegExpResources(
     {
       key: createKey(key, keys.createMatcher),
       role: ["realm-regexp", "create"],
+      owner: "program",
       space: "function",
       name: "__realm_regexp_create",
       signature: { params: [{ kind: "i32" }], results: [{ kind: "externref" }] },
