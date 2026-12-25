@@ -148,7 +148,8 @@ function listElementTest(
  * §7.3.19 CreateListFromArrayLike(argArray) as the dispatcher's argument list, then `then` over it: an object's or a
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
  * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). A
- * list above {@link LIST_LIMIT} is the run-time abort, as is (#8720) every list where no caller is installed to read its elements.
+ * list above {@link LIST_LIMIT} is the run-time abort, as is (#8720) every list where no caller is installed to read its
+ * elements.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,

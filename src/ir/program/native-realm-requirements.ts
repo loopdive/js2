@@ -63,7 +63,6 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
-  REGEXP_LEGACY_STATIC_IDS,
   BIGINT_ID,
   BIGINT_STATICS,
   PROTO_GETTER_ID,
@@ -117,6 +116,7 @@ import {
   intrinsicId,
   UNHELD_ACCESS,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import {
   ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
@@ -1126,9 +1126,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
   if (!description.features.includes("js.object.unheld")) return undefined;
   const values = heldValueIds(description);
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
-  const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
+  const objects = heldRows(description).flatMap((row) => {
+    const { id, identityOnly, properties } = row;
     if (identityOnly || id === MATH_ID || !values.has(id)) return [];
-    const accessors = seedsAccessors({ callable, heldWith }, description);
+    const accessors = seedsAccessors(row, description);
     const seeded = (property: NativeRealmProperty): boolean =>
       refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));

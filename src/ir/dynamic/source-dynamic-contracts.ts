@@ -63,7 +63,7 @@ import { prepareConversionResolvers } from "../../frontend/builtins/prepare-numb
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
-import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import {
   refuseReplacedGlobal,
   unboundProgramGlobal,
@@ -143,6 +143,7 @@ import { checkerOracleOf } from "../modules/module-bindings.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
 import {
   declarationsCalledByName,
+  declarationsPassedByName,
   hasUndefinedReceiver,
   isCalledWithoutReceiver,
 } from "../functions/receiverless-calls.js";
@@ -727,10 +728,12 @@ function declarationReceivers(
   const ownStartup = ownSources(startupSources);
   const ownParts = importingParts(ownStartup, imports);
   // A Script's certified dynamic sources share its bindings.
+  const naming = (part: readonly ts.SourceFile[]) =>
+    part === ownStartup && !part.every(ts.isExternalModule) ? beside : part;
   const callsByName = new Map(
     [...ownParts, ...programParts(startupSources).slice(1)].map((part) => [
       part,
-      declarationsCalledByName(checker, part === ownStartup && !part.every(ts.isExternalModule) ? beside : part),
+      declarationsCalledByName(checker, naming(part)),
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
@@ -748,12 +751,16 @@ function declarationReceivers(
       )
     : [];
   const homes = new Set<ts.Node>(declarationValues);
+  const receiverless = remembered(
+    (part: readonly ts.SourceFile[]) =>
+      new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, naming(part))]),
+  );
   return {
     declarationValues,
     undefinedReceiver: (code: ts.Node): boolean =>
       functionObjects && !homes.has(code) && hasUndefinedReceiver(code, isStrict(code)),
     receivesGlobalObject: (fn: ts.Node): boolean =>
-      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, callsByName.get(part)!, fn)),
+      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, receiverless(part), fn)),
   };
 }
 

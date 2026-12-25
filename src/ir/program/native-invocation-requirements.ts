@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import type { IrInstr, IrInstrCall, IrValueId, IrType } from "../core/nodes.js";
 import { closureSignatureEquals } from "../core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -32,6 +33,7 @@ import {
 } from "./native-getter-invocation-requirements.js";
 import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
+import { REGEXP_LEGACY_ACCESSORS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { definesAccessors } from "../runtime/ordinary-object-callables.js";
 import {
   BUILTIN_CALLER_CALLABLES,
@@ -295,17 +297,18 @@ function calculate(
     return defs;
   };
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
-  // even when the program never defines an accessor.
+  // even when the program never defines an accessor, and (#8903) `__proto__` is one the program's built-in caller runs.
   const accesses = objectAccess?.uses;
   const whole = demands.program.wholeRuntime === true;
   let realmAccessors =
     whole ||
     !!(
       source.units.length &&
-      accesses?.some((use) => use.feature === "js.object.create-array") &&
-      accesses.some(
-        (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
-      )
+      (accesses?.some((use) => use.constantKey === PROTO_KEY) ||
+        (accesses?.some((use) => use.feature === "js.object.create-array") &&
+          accesses.some(
+            (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
+          )))
     );
   for (const [occurrence, row] of demands.occurrences.entries()) {
     const buffer = demands.buffers[row.bufferIndex]!;
@@ -414,6 +417,9 @@ function calculate(
       ...uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])),
     ]);
   const builtinCaller = has("install-builtin-caller");
+  // (#9215) The realm's caller answers a legacy static of RegExp, whose accessor a [[Get]] or [[Set]] of the realm calls.
+  realmAccessors ||=
+    builtinCaller && accesses?.some((use) => use.constantKey && REGEXP_LEGACY_ACCESSORS.has(use.constantKey)) === true;
   // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
   const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
   if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });

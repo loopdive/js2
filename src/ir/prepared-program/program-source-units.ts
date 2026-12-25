@@ -211,7 +211,7 @@ function lowerUnitOnce(
         source !== node.getSourceFile() ||
         !declarations.some(Boolean) ||
         declarations.some((d) => d && !d.getSourceFile().isDeclarationFile) ||
-        isNonReferenceName(node)
+        (!shorthand && isNonReferenceName(node))
       )
         return;
       const matches = source.statements.flatMap((stmt) =>

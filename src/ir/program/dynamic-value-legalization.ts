@@ -572,6 +572,7 @@ export function legalizeDynamicValues(
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
+    ordinaryPrimitive: conversions.ordinaryPrimitive,
     numberOfNumeric: numerics.numberOfNumeric,
     program,
     definitions,

@@ -143,8 +143,6 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // (#9144) §22.1.3.10, §22.1.3.31 (`dynamic-string-well-formed.ts`).
   isWellFormed: { algorithm: isWellFormed },
   toWellFormed: { algorithm: toWellFormed, answer: "string" },
-  // (#9164) §22.1.3.15 (`dynamic-string-normalize.ts`).
-  normalize: { algorithm: normalize, answer: "string" },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
@@ -154,6 +152,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // (#9135) `dynamic-string-pad.ts`.
   padStart: { algorithm: pad(true), answer: "string" },
   padEnd: { algorithm: pad(false), answer: "string" },
+  // (#9164) `dynamic-string-normalize.ts`.
+  normalize: { algorithm: normalize, answer: "string" },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [

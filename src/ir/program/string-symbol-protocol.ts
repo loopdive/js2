@@ -9,10 +9,12 @@ import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-m
 import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import { requireCallable } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, operand as argument } from "./dynamic-realm-calls.js";
+import { callbackCall, operand as argument, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER } from "./dynamic-value-types.js";
+import { argumentString } from "./string-operands.js";
 
 /** Get(`object`, @@`name`) of an object that is no Proxy, by the built-in `method`. */
 export const getSymbolProperty =
@@ -77,3 +79,28 @@ export function bySymbolMethod(
     b.branch(absent, ordinary, present, result, CARRIER),
   ];
 }
+
+/**
+ * (#8903) String.prototype[`name`] of `receiver` past the @@`name` of its argument: ToString(`receiver`), then
+ * Invoke(RegExpCreate(`pattern`, `flags`), @@`name`), whose method a program may have replaced on %RegExp.prototype%.
+ */
+export const byCreatedRegExp =
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    name: RegExpSymbolMethod["name"],
+    receiver: IrValueId,
+    pattern: IrValueId | undefined,
+    flags: string,
+  ): Arm =>
+  (result) => {
+    const [subject, made] = [b.fresh(), b.fresh()];
+    const outside: Arm = (r) =>
+      b.abort(instr, `String.prototype.${name} with a pattern outside the run-time compiler`, r);
+    const absent: Arm = (r) => typeErrorAnswer(b, instr, `RegExp.prototype[Symbol.${name}] is not a function`, r);
+    return [
+      ...argumentString(b, instr, receiver, subject),
+      ...regExpCreate(b, instr, pattern, flags, outside)(made),
+      ...bySymbolMethod(b, instr, name, made, [subject], absent, result),
+    ];
+  };

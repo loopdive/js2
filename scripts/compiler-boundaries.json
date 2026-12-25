@@ -560,6 +560,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
+        "src/runtime/wasmgc/values/string-normalized-below-body.ts",
         "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
@@ -2907,6 +2908,14 @@
       "destination": "ir-core",
       "owner": "8591",
       "nextBoundary": "Frontend emit helper for the scope of using declarations (resources added, disposed in a try); separate the TypeScript questions about declaration lists from the pure IR calls when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/bindings/assignment-patterns.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8113",
+      "nextBoundary": "Frontend source-shape reader for destructuring (#8113): a binding pattern and an assignment pattern read as one shape for the dynamic pattern walk, and which nodes an assignment pattern types; move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
@@ -6533,6 +6542,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -7189,6 +7203,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/realm-regexp-legacy.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-own-misses.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -7823,6 +7842,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-legacy-statics.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-to-string.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -7833,17 +7857,17 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/string-regexp-protocol.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
       "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-date.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/date-to-json.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -8008,6 +8032,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/date-texts.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-comparisons.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-statics.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8141,6 +8175,11 @@
     },
     {
       "path": "src/ir/program/to-primitive-variants.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/date-to-primitive.ts",
       "state": "clean",
       "layer": "ir-program"
     },

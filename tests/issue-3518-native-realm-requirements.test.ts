@@ -301,6 +301,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setUTCMinutes%",
       "%Date.prototype.setHours%",
       "%Date.prototype.setUTCHours%",
+      "%Date.prototype.toJSON%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       // (#8402) the Math members whose intrinsic is exact, and random
@@ -374,6 +375,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
+      "%Date.prototype[@@toPrimitive]%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
       // (#8091) the statics over NewPromiseCapability

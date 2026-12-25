@@ -17,7 +17,7 @@ import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
 import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -39,6 +39,9 @@ import { argumentString } from "./string-operands.js";
  * WASI program, whose legacy Date reads `clock_time_get`, never gets the frozen time.
  */
 const FROZEN_CLOCK_TIME = 0;
+
+/** A method's call, by its receiver and arguments alone. */
+type DateCall = InPlaceCall & Pick<BuiltinCall, "argumentVector">;
 
 /** The components a time value is made of, in `js.object.date-utc`'s operand order. */
 const CALENDAR_COMPONENTS = DATE_COMPONENTS.slice(0, DATE_UTC_DEFAULTS.length);
@@ -190,7 +193,7 @@ const thisTimeValue = (
 /** ThisTimeValue of a built-in call's receiver (`thisTimeValue`). */
 const thisTimeValueOfCall = (
   b: ChainBuilders,
-  { instr, receiver, detached }: BuiltinCall,
+  { instr, receiver, detached }: InPlaceCall,
   access: Arm,
   result: IrValueId,
 ): IrInstr[] => thisTimeValue(b, instr, receiver, receiverKinds(b, receiver, detached), access, result);
@@ -269,7 +272,7 @@ function getterValue(
  */
 function setComponents(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: DateCall,
   time: IrValueId,
   name: DateComponentSetter | typeof DATE_SET_YEAR,
   result: IrValueId,
@@ -329,7 +332,7 @@ const isPartText = (name: DateFieldMethod): name is DatePartText =>
  */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: DateCall,
   name: DateFieldMethod,
   result: IrValueId,
 ): IrInstr[] {

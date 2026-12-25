@@ -130,6 +130,14 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
       ),
     180_000,
   );
+  it(
+    "A17: reads and writes __proto__ of an object through the root's accessor (#8903)",
+    () =>
+      agreesWithNode(
+        "function g(){ var o = {a:1}, held = o.__proto__ === Object.prototype; o.__proto__ = null; return [held, Object.getPrototypeOf(o), o.__proto__].join(); } var out = g();",
+      ),
+    180_000,
+  );
   // (#8600) B24
   it(
     "reads Object.prototype.valueOf off a boolean",

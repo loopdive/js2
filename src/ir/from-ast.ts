@@ -245,7 +245,7 @@ import {
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
-import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
+import { type AssignmentPattern, isAssignmentPattern } from "./bindings/assignment-patterns.js";
 import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
 import { awaitIn } from "./async/frame-steps.js";
 import * as disposal from "./dynamic/dynamic-disposal.js";

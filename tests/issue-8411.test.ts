@@ -83,6 +83,13 @@ it("throws where RegExp.prototype has lost @@matchAll", async () => {
   `);
 }, 600000);
 
+it("(#8903) carries the indices of a RegExp literal that asks for them", async () => {
+  await agrees(`
+    var out = "";
+    for (var m of "abca".matchAll(/(?<x>a)(z)?/dg)) out += m.indices.join("|") + m.indices.groups.x + ";";
+  `);
+}, 600000);
+
 it("calls next through Function.prototype.call and rejects what is no RegExp String iterator", async () => {
   await agrees(`
     var it = /a/g[Symbol.matchAll]("aa"), next = Object.getPrototypeOf(it).next, out = next.call(it).value[0];

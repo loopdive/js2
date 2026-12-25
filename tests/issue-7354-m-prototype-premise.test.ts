@@ -61,6 +61,18 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     180_000,
   );
 
+  // (#8903) The accessor `__proto__` answers the prototype the realm holds, whose identity shows.
+  it(
+    "answers __proto__ of a built-in function and of an Error prototype",
+    () =>
+      agreesWithNode(
+        `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.__proto__; }
+        var out = [f({}) === Function.prototype, f(1) === Function.prototype, TypeError.__proto__ === Error,
+          Error.prototype.__proto__ === Object.prototype].join();`,
+      ),
+    180_000,
+  );
+
   // (#8505) node's global object has a prototype of its host's between itself and Object.prototype.
   it(
     "answers the global object's prototype with an object whose chain ends at Object.prototype",

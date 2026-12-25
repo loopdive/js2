@@ -153,6 +153,18 @@ export function validatePreparedJobResponse(message, request, source, jobId, wor
     fail("job/profile/source/binary report mismatch");
 }
 
+/** The size of a module without sections. */
+const EMPTY_MODULE_BYTES = 8;
+const COMMENTS_AND_SPACE = /^#!.*|\/\*[^]*?\*\/|\/\/.*|\s+/g;
+/**
+ * (#9215) Whether an executed program has units and a module with sections, or neither. Only a source without a statement
+ * may have neither: the compiler drops an import that does not resolve without an error, and its module is empty too.
+ */
+const unitsMatchBinary = (emittedUnits, binaryBytes, source) =>
+  emittedUnits > 0
+    ? binaryBytes > EMPTY_MODULE_BYTES
+    : binaryBytes === EMPTY_MODULE_BYTES && source.replace(COMMENTS_AND_SPACE, "") === "";
+
 /** Same fixed constructor product only. Serialized DATA reports, never a portable capability. */
 export function observePreparedExecutionJobResult(compiler, result, execution, request, source, jobId, workerPid) {
   if (typeof compiler.preparedRuntimeExecutionJobObservation !== "function")
@@ -168,15 +180,15 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
   const base = observed.base;
   if (base.requestedTarget !== request.target || base.backend !== request.backend)
     fail("actual execution profile differs");
+  const { sources, original, emitted, physical, abi } = base.units;
   if (
-    !Array.isArray(base.units.sources) ||
-    !base.units.sources.length ||
-    !Array.isArray(base.units.original) ||
-    !base.units.original.length ||
-    !Array.isArray(base.units.emitted) ||
-    !base.units.emitted.length ||
-    base.units.emitted.length !== base.units.physical.length ||
-    !base.units.abi.length ||
+    !Array.isArray(sources) ||
+    !sources.length ||
+    !Array.isArray(original) ||
+    !Array.isArray(emitted) ||
+    emitted.length !== physical.length ||
+    [original, abi].some((rows) => rows.length > 0 !== emitted.length > 0) ||
+    !unitsMatchBinary(emitted.length, observed.binaryBytes, source) ||
     observed.success !== true ||
     !Array.isArray(observed.errors) ||
     compileResultHasErrors(observed)
@@ -198,7 +210,7 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     target: base.requestedTarget,
     sourceSha256: hash(source),
     binaryBytes: observed.binaryBytes,
-    emittedUnits: base.units.emitted.length,
+    emittedUnits: emitted.length,
   });
 }
 export function validatePreparedExecutionJobResponse(message, request, source, jobId, workerPid) {
@@ -218,9 +230,9 @@ export function validatePreparedExecutionJobResponse(message, request, source, j
     r.target !== request.target ||
     r.sourceSha256 !== hash(source) ||
     !Number.isSafeInteger(r.binaryBytes) ||
-    r.binaryBytes <= 8 ||
     !Number.isSafeInteger(r.emittedUnits) ||
-    r.emittedUnits <= 0
+    r.emittedUnits < 0 ||
+    !unitsMatchBinary(r.emittedUnits, r.binaryBytes, source)
   )
     fail("active execution job/profile/source reporting mismatch");
 }

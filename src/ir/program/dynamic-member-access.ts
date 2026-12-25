@@ -83,14 +83,14 @@ import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
   isStringOwnKey,
+  stringConstantDelete,
   stringIndexWrite,
-  STRING_OWN_KEYS,
   stringConstantRead,
-  onStringKey,
   stringKeyRead,
   stringKeyWrite,
   stringNumberRead,
 } from "./string-own-properties.js";
+import { byLiteral } from "./string-operands.js";
 import {
   objectRead,
   readOwnBeforeInherited,
@@ -847,8 +847,8 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
  * (#7471) `delete <recv>.<key>` (§13.5.1.2): the [[Delete]] of the key on the call's once-evaluated receiver, its
  * Boolean into the call's result. An object's or a function's is the realm's OrdinaryDelete; in strict code a `false`
  * answer is a TypeError. A number's or a Boolean's wrapper owns no property, and a string's owns only its `length` and
- * indices, so every other key answers `true`. (#7489) A sloppy function's own `caller` is the realm's, so its delete is
- * OrdinaryDelete too. Deleting a function's own `arguments` remains unsupported.
+ * indices, which no delete removes, so every other key answers `true`. (#7489) A sloppy function's own `caller` is the
+ * realm's, so its delete is OrdinaryDelete too. Deleting a function's own `arguments` remains unsupported.
  */
 export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict: boolean): IrInstr[] {
   const [recv, operand] = instr.args as [IrValueId, IrValueId];
@@ -863,16 +863,19 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
     missing: (kind) =>
-      kind === "function" && name === "arguments"
-        ? "a sloppy function's own arguments object"
-        : isStringOwnKey(kind, name)
-          ? STRING_OWN_KEYS
-          : undefined,
+      kind === "function" && name === "arguments" ? "a sloppy function's own arguments object" : undefined,
     nullish: (_kind, r, throwTypeError) => throwTypeError(TO_OBJECT, r),
     unread: (r) => booleanConst(false, r),
     object: (r, _abort, throwTypeError) => remove("object", r, throwTypeError),
     function: (r, throwTypeError) => remove("function", r, throwTypeError),
-    primitive: (_kind, r) => [booleanConst(true, r)],
+    primitive: (kind, r, throwTypeError) => {
+      const absent: Arm = (s) => [booleanConst(true, s)];
+      if (kind !== "string") return absent(r);
+      // A string's own keys are not configurable.
+      const owned: Arm = (s) =>
+        strict ? throwTypeError({ access: "delete", kind, name }, s) : [booleanConst(false, s)];
+      return stringConstantDelete(b, instr, recv, name, owned, absent, r);
+    },
   };
   return [...instrs, ...memberAccess(b, site, access, instr.result!)];
 }
@@ -972,7 +975,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
           deleting
             ? abort("member delete 'arguments' of a function needs its own arguments object", u)
             : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
-        return onStringKey(b, instr, key, "arguments", functionArguments, ordinary, t, resultType);
+        return byLiteral(b, instr, key, [["arguments", functionArguments]], ordinary, resultType)(t);
       };
       const slow: Arm = (t) =>
         unlessUnpinned(b, recv, key, mode.kind, ordinarily, (u) => abort(UNPINNED_KEY, u), t, resultType);
@@ -1200,7 +1203,7 @@ function computedPrimitiveWrite(
   // Without a prototype in the program's reach, `__proto__`'s is the one setter of the realm.
   const named: Arm = (r) =>
     prototype === undefined
-      ? onStringKey(b, instr, key, "__proto__", abort, inherited(key), r, b.carrier)
+      ? byLiteral(b, instr, key, [["__proto__", abort]], inherited(key), b.carrier)(r)
       : unlessUnpinned(b, base, key, "write", inherited(key), abort, r, b.carrier);
   const byString: Arm = (r) =>
     kind === "string" ? stringKeyWrite(b, instr, recv, key, refused("assign", key), named, r) : named(r);

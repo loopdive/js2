@@ -30,6 +30,7 @@ import {
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../../shared/contracts/ascii-word-entry.js";
+import { throwTypeError } from "../../../runtime/contracts/realm-catalog-rows.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
@@ -122,6 +123,8 @@ import {
   buildParseIntDefinition,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
+import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
+import { buildStringNormalizedBelowDefinition } from "../../../runtime/wasmgc/values/string-normalized-below-body.js";
 import {
   buildUriDecodeDefinition,
   buildUriEncodeDefinition,
@@ -578,6 +581,11 @@ const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
   body: ({ kernel, flatten }, tx) =>
     buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
+/** A row that rewrites the primitive string it is given code unit by code unit (`string-scan.ts`). */
+const rewriteRow = (build: (bindings: StringScanBindings) => StringScanDefinition): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: (dependencies, tx) => build(flatStringBindings(dependencies, tx)),
+});
 /** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
 const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
   signature,
@@ -917,13 +925,12 @@ const ROWS = {
       }),
   },
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
-  "js.object.escape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildEscapeDefinition(flatStringBindings(dependencies, tx)),
-  },
-  "js.object.unescape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
+  "js.object.escape": rewriteRow(buildEscapeDefinition),
+  "js.object.unescape": rewriteRow(buildUnescapeDefinition),
+  // (#8903) Whether every code unit of a string keeps its place in a normalization form.
+  "js.object.string-normalized-below": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) => buildStringNormalizedBelowDefinition(flatStringBindings(dependencies, tx)),
   },
   // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
   "js.object.math-random": packEntryRow({ params: [], results: [F64] }),
@@ -1131,8 +1138,7 @@ const ROWS = {
       const value = (id: string): readonly NeutralInstr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
-        // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
-        // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
+        // (#9214) The other bootstrap entry, %ThrowTypeError%, is a value of every realm.
         const held =
           id === FUNCTION_PROTOTYPE_ID
             ? intrinsics.some(
@@ -1140,7 +1146,7 @@ const ROWS = {
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : kernel.entries.some((entry) => entry.id === id);
+            : id === throwTypeError || kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return object && readBuiltinRealmGlobal(d, object.global);
