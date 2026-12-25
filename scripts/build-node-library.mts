@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Writes the files of Node's library that the compiler ships, `src/node-library/generated/node-files.ts`: Node's own at
- * the commit of `scripts/node-tests/pin.json`, cut down to what the modules of `shipped-modules.ts` reach, and js2's
- * part of Node (`scripts/node-lib/runtime/`). `--check` only says whether the file is current.
+ * the commit of `scripts/node-tests/pin.json`, without comments and cut down to what the modules of
+ * `shipped-modules.ts` reach, and js2's part of Node (`scripts/node-lib/runtime/`). `--check` only says whether the file is
+ * current.
  *
  *   node scripts/node-tests/fetch.mjs && npx tsx scripts/build-node-library.mts [--check]
  */
@@ -16,6 +17,7 @@ import { shippedFiles, wholeModules } from "../src/node-library/library-text.ts"
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
 import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
 import { checkMembers, moduleMembers, provides } from "./node-lib/program.mts";
+import { withoutComments } from "./node-lib/without-comments.mts";
 import { CHECKOUT, PIN } from "./node-tests/fetch.mjs";
 
 const OUTPUT = fileURLToPath(new URL("../src/node-library/generated/node-files.ts", import.meta.url));
@@ -41,11 +43,11 @@ function generated(): string {
       .map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},\n`)
       .join("")}};\n`;
   const texts = (standIn: boolean) =>
-    files.filter((file) => file.standIn === standIn).map(({ id, text }) => [id, text] as const);
+    files.filter((file) => file.standIn === standIn).map(({ id, text }) => [id, withoutComments(text)] as const);
   return `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // The texts of FILES are from Node.js, commit ${PIN.commit}: copyright Node.js contributors, MIT licence, see
 // THIRD_PARTY_NOTICES.md. Written by scripts/build-node-library.mts. Do not edit.
-${constant("FILES", [...texts(false), ["internal/per_context/primordials", library.primordialsSource()]])}
+${constant("FILES", [...texts(false), ["internal/per_context/primordials", withoutComments(library.primordialsSource())]])}
 ${constant("STAND_INS", texts(true))}
 ${constant(
   "RUNTIME",

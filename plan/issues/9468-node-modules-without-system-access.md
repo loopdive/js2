@@ -46,7 +46,9 @@ does in the whole one; no call of the npm corpus is lost. Quality: no new mechan
 ## Result
 
 Lines of Node's library in a program: 8,400 with `events` whole (14,900 without the change of the generator), 8,416 with
-`util.inspect` (10,164 before: every one had `path` for the word "node" in the text of a warning). The compiler's package holds 1.23 MB of Node's text, 0.90 MB before.
+`util.inspect` (10,164 before: every one had `path` for the word "node" in the text of a warning). The compiler's package holds
+0.96 MB of Node's text, 0.90 MB before: `scripts/node-lib/without-comments.mts` leaves out the comments (1.23 MB with them). All 376
+files of Node's `lib/` have the same tokens with and without.
 
 Each of the 358 members of the new modules, alone in its cut library, answers 23 argument lists as in the whole library,
 in Node. This found `string_decoder` without `internal/url` and `events.listenerCount` without `internal/event_target`.
