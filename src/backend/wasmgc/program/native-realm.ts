@@ -1128,6 +1128,7 @@ export function fillNativeRealmResources(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
   lowerLibrary: LowerLibraryFunction,
+  numberToString?: FunctionReservation,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = current(tx, pack),
     k = owner.kernel;
@@ -1194,7 +1195,7 @@ export function fillNativeRealmResources(
     k.iteratorAccessors?.fill(k.kernel);
     k.sumPrecise?.fill();
     k.joinStack?.fill();
-    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary);
+    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary, numberToString);
     owner.phase = "complete";
     return realmValues;
   } catch (error) {

@@ -193,6 +193,7 @@ import type { NativeStringFlattenReservations } from "./native-string-flatten.js
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { decimalScale } from "./native-decimal-binary64.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
+import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import {
   adoptRegExpMatcher,
   type reserveNativeRealmRegExpMatch,
@@ -250,6 +251,8 @@ export interface NativeSourceObjectDependencies
   readonly falseBoolean?: GlobalReservation;
   readonly boxBoolean?: FunctionReservation;
 }
+/** The method that makes a value's JSON text the program's business. */
+const TO_JSON = "toJSON";
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
@@ -883,6 +886,10 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
+  "js.object.json-plain-text": {
+    ...packEntryRow({ params: [EXTERNREF], results: [EXTERNREF] }),
+    literals: [TO_JSON],
+  },
   "js.object.create-raw-json": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     literals: ["rawJSON"],
@@ -1287,6 +1294,8 @@ interface Owner {
   readonly toPropertyDescriptor?: FunctionReservation;
   /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
   readonly json?: ReturnType<typeof reserveJsonParser>;
+  /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
+  readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
   /** (#8402) The Math.random generator and its state, when the program calls `js.object.math-random`. */
   readonly random?: MathRandomReservations;
@@ -1359,6 +1368,10 @@ export function reserveNativeSourceObjectResources(
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
   if (json) own.set("js.object.json-parse", [json.f.text]).set("js.object.json-record", [json.f.field]);
+  const jsonPlain = features.includes("js.object.json-plain-text")
+    ? reserveJsonPlainWriter(tx, realmKey, dependencies)
+    : undefined;
+  if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
   const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
@@ -1370,6 +1383,7 @@ export function reserveNativeSourceObjectResources(
     own,
     helpers,
     json,
+    jsonPlain,
     casing,
     random,
     dependencies,
@@ -1386,20 +1400,22 @@ export function reserveNativeSourceObjectResources(
 const ownedHelpers = ({
   helpers,
   json,
+  jsonPlain,
   casing,
   random,
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
   ...(json ? Object.values(json.f) : []),
+  ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { json, casing } = requireOwner(tx, pack);
-  return [...(json ? [json.cursor, json.record] : []), ...(casing ? [casing.array] : [])];
+  const { json, jsonPlain, casing } = requireOwner(tx, pack);
+  return [...(json?.types ?? []), ...(jsonPlain?.types ?? []), ...(casing ? [casing.array] : [])];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
@@ -1419,6 +1435,7 @@ export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
   lowerLibrary: LowerLibraryFunction,
+  numberToString: FunctionReservation | undefined,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1435,6 +1452,11 @@ export function fillNativeSourceObjectResources(
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
+  if (owner.jsonPlain) {
+    if (!numberToString) fail("the JSON writer requires the number formatter");
+    const key = literalKey(tx, owner.dependencies)(TO_JSON);
+    fillJsonPlainWriter(tx, owner.jsonPlain, owner.dependencies, key, numberToString);
+  }
   if (owner.random) fillMathRandom(tx, owner.random);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);

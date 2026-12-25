@@ -607,6 +607,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.json-record": declaration("js.object.json-record", [EXTERNAL, I32], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#9239) The JSON text of plain data, or null where the general algorithm has to run.
+  "js.object.json-plain-text": declaration("js.object.json-plain-text", [EXTERNAL], [EXTERNAL]),
   // (#8360) JSON.rawJSON's frozen object of a checked text.
   "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
