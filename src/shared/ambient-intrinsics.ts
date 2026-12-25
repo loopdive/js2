@@ -172,7 +172,7 @@ const STRICT_EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
-const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
+export const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   ...STRICT_EQUALITY_OPERATORS,
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken,

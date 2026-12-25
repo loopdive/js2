@@ -20,6 +20,7 @@ import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
 } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
+import { reserveNativeRegExpLinearSearch } from "./native-regexp-linear-search.js";
 import {
   executeNativeResourceRecipe,
   freezeNativeResourceRecipe,
@@ -96,12 +97,16 @@ export function declareNativeRegExpVmResources(
   });
 }
 
-/** Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception. */
+/**
+ * Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception.
+ * (#9140) With `linearSearch`, a search that exhausts its step budget goes on with the linear search.
+ */
 export function reserveNativeStaticRegExpVm(
   tx: PhysicalModuleReservations,
   key: string,
   stringData: TypeReservation,
   borrowedWords?: TypeReservation,
+  linearSearch = false,
 ) {
   tx.assertTypeReservation(stringData);
   const { object: data } = stringData;
@@ -120,6 +125,9 @@ export function reserveNativeStaticRegExpVm(
   const classMatch = requireNativeDeclaredReservation(records, key + ":class-match", "function");
   const run = requireNativeDeclaredReservation(records, key + ":run", "function");
   const search = requireNativeDeclaredReservation(records, key + ":search", "function");
+  const linear = linearSearch
+    ? reserveNativeRegExpLinearSearch(tx, key + ":linear", { words, stringData, frames })
+    : undefined;
 
   function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false, indexedTest?: FuncHandle): void {
     const i32ArrayTypeIdx = words.typeIndex;
@@ -132,20 +140,24 @@ export function reserveNativeStaticRegExpVm(
       { op: "sequence.new_default", type: i32ArrayTypeIdx },
     ]);
     tx.fillFunction(classMatch, buildRegExpClassMatchBody({ i32ArrayTypeIdx }));
+    const shared = {
+      i32ArrayTypeIdx,
+      strDataTypeIdx,
+      frameTypeIdx: frame.typeIndex,
+      frameArrayTypeIdx: frames.typeIndex,
+      classMatchFuncIdx: classMatch.handle,
+    };
+    linear?.fill(shared);
     tx.fillFunction(
       run,
       buildRegExpRunBody({
-        i32ArrayTypeIdx,
-        strDataTypeIdx,
-        frameTypeIdx: frame.typeIndex,
-        frameArrayTypeIdx: frames.typeIndex,
-        classMatchFuncIdx: classMatch.handle,
+        ...shared,
         runFuncIdx: run.handle,
         stackPoolGlobalIdx,
         capsDummyGlobalIdx,
         reuseFrames: true,
         typedLocalJoins: true,
-        linearSafeFuncIdx: undefined,
+        linearSafeFuncIdx: linear?.safe.handle,
         stepCapThrow,
       }),
     );
@@ -155,7 +167,7 @@ export function reserveNativeStaticRegExpVm(
         i32ArrayTypeIdx,
         strDataTypeIdx,
         runFuncIdx: run.handle,
-        linearSearchFuncIdx: undefined,
+        linearSearchFuncIdx: linear?.search.handle,
         // Poison and indexed alternatives belong to the dynamic pattern compiler.
         poisonThrow: [{ op: "unreachable" }],
         indexedLiteralAlt: indexedWords
@@ -172,6 +184,6 @@ export function reserveNativeStaticRegExpVm(
     fill,
     types: Object.freeze([...(borrowedWords ? [] : [words]), frame, frames]),
     globals: Object.freeze([stack, emptyCaptures]),
-    functions: Object.freeze([classMatch, run, search]),
+    functions: Object.freeze([classMatch, run, search, ...(linear?.functions ?? [])]),
   });
 }

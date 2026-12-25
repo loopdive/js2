@@ -124,6 +124,5 @@ crypto keeps its bytes. splay is too noisy to compare (284,060 → 268,499 bytes
 other two get smaller. PR 8393 keeps its new record passes to modules with receiver layouts, this change concerns those
 without, so nothing of it became redundant.
 
-Value numbering now saves a value that is read again with `local.tee` (#9051, on main since 2026-12-24). The search for
-the constructors expected the value right before `global.set`, so it found none and small objects got no records. It
-now looks through the `local.tee`s; the test "compact records: a constructor of two fields" shows it.
+PR 8393 and #9025 are on main since then. #9025 finds the constructor behind a shared construct function, which this
+change keeps; its rule for unknown constructors (`mostlyKnown`) goes, as planned here.

@@ -2,7 +2,7 @@
 
 import type { IrClosureSignature, IrType } from "../../../ir/core/types.js";
 import type { IrClosureLowering } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import { preparedIrTypeKey } from "../../../ir/program/abi-signatures.js";
+import { signatureKey } from "../../../ir/program/abi-signatures.js";
 import type { NativeSourceClosureRequirements } from "../../../ir/program/native-source-closure-requirements.js";
 import type { NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -90,6 +90,15 @@ function expectedData(input: unknown, roles: readonly string[]): Record<string, 
       fail("hidden or accessor shared carrier role");
   return Object.fromEntries(roles.map((role) => [role, fields[role]!.value]));
 }
+type SignatureBinding = NativeClosureReservations["signatures"][number]["binding"];
+/** What a pack issued for one signature: its wrapper, and the shapes of the closures that extend it. */
+interface IssuedSignature {
+  readonly binding: SignatureBinding | undefined;
+  readonly shapes: {
+    readonly captures: readonly IrType[];
+    readonly shape: NativeSourceClosureTypes["shapes"][number];
+  }[];
+}
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly carriers: NativeSourceClosureCarriers;
@@ -106,6 +115,7 @@ interface Owner {
     readonly key: string;
     readonly name: string;
   }[];
+  readonly signatures: ReadonlyMap<string, IssuedSignature>;
 }
 const owners = new WeakMap<NativeSourceClosureTypes, Owner>();
 function fail(detail: string): never {
@@ -113,6 +123,16 @@ function fail(detail: string): never {
 }
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) fail(detail);
+}
+/** By signature: every closure of a program, and every value of a closure type, asks for its own. */
+function issuedSignatures({ requirements, closures, shapes }: NativeSourceClosureTypes): Owner["signatures"] {
+  const bindings = new Map(closures?.signatures.map(({ id, binding }) => [id, binding]));
+  const byId = new Map(
+    requirements.signatures.map(({ id }): [string, IssuedSignature] => [id, { binding: bindings.get(id), shapes: [] }]),
+  );
+  for (const [index, { signatureId, captures }] of requirements.shapes.entries())
+    byId.get(signatureId)!.shapes.push({ captures, shape: shapes[index]! });
+  return new Map(requirements.signatures.map(({ id, signature }) => [signatureKey(signature), byId.get(id)!]));
 }
 /**
  * The owner of a pack this transaction reserved. Per-use lookups stop here: the pack and its requirements are frozen,
@@ -338,6 +358,7 @@ export function reserveNativeSourceClosureTypes(
     builtins,
     realmState,
     shapeTypes: structuredClone(shapeTypes),
+    signatures: issuedSignatures(pack),
   });
   return pack;
 }
@@ -410,17 +431,21 @@ export function requireNativeSourceClosureTypes(
   return pack;
 }
 
+/** The issued wrapper of `signature`. */
+export function nativeSourceClosureSignature(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceClosureTypes,
+  signature: IrClosureSignature,
+): SignatureBinding | undefined {
+  return reservedOwner(tx, pack).signatures.get(signatureKey(signature))?.binding;
+}
+
 export function resolveNativeSourceClosure(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureTypes,
   signature: IrClosureSignature,
 ): IrClosureLowering | null {
-  reservedOwner(tx, pack);
-  const key = preparedIrTypeKey({ kind: "closure", signature });
-  const row = pack.requirements.signatures.find(
-    (row) => preparedIrTypeKey({ kind: "closure", signature: row.signature }) === key,
-  );
-  const binding = row && pack.closures?.signatures.find((entry) => entry.id === row.id)?.binding;
+  const binding = nativeSourceClosureSignature(tx, pack, signature);
   if (!binding) return null;
   return {
     structTypeIdx: binding.type.typeIndex,
@@ -453,17 +478,9 @@ export function resolveNativeSourceClosureShape(
   signature: IrClosureSignature,
   captures: readonly IrType[],
 ): NativeSourceClosureTypes["shapes"][number] | undefined {
-  reservedOwner(tx, pack);
-  const key = preparedIrTypeKey({ kind: "closure", signature });
-  const row = pack.requirements.shapes.find((shape) => {
-    const logical = pack.requirements.signatures.find((entry) => entry.id === shape.signatureId);
-    return (
-      logical &&
-      preparedIrTypeKey({ kind: "closure", signature: logical.signature }) === key &&
-      preparedIrDataMismatch(shape.captures, captures) === undefined
-    );
-  });
-  return row && pack.shapes.find((shape) => shape.id === row.id);
+  return reservedOwner(tx, pack)
+    .signatures.get(signatureKey(signature))
+    ?.shapes.find((row) => preparedIrDataMismatch(row.captures, captures) === undefined)?.shape;
 }
 
 /** (#7354 L0c) The issued cell types of the mutable captures, re-checked as `resolveNativeRefCell` does. */
