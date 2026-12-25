@@ -19,13 +19,16 @@ import type { IrProgramSourceInput } from "../prepared-program/program-source.js
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
+import type { IrFunction } from "../nodes.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
-import { type SealedBody, sealedBodies } from "./sealed-calls.js";
+import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { type SealedHomes, sealedSites, type SealedSites } from "./sealed-instances.js";
@@ -35,6 +38,11 @@ export interface SealedProgram {
   readonly sites: SealedSites;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
+  /**
+   * `lowered` with the bodies apart that `unitId` holds and that are not in it, each as one that aborts: the code that
+   * would make their functions was refused, so no call ever gets to them, but the program can still name them.
+   */
+  withUnreached<T extends LoweredBodies>(unitId: IrUnitId, lowered: T, allocations: AllocSiteRegistry): T;
   /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
   changesType(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`, which binds as it is in sloppy code too. */
@@ -52,6 +60,12 @@ export interface SealedTextBodies {
   readonly shared: SealedBody | undefined;
   /** Those that only direct calls reach. */
   readonly apart: readonly SealedBodyApart[];
+}
+
+/** The functions that the lowering of one unit made besides its own. */
+interface LoweredBodies {
+  readonly lifted: readonly IrFunction[];
+  readonly liftedUnitProvenance: readonly IrDerivedUnitProvenance[];
 }
 
 /** The program's storage, to which the prototypes' globals are added. */
@@ -135,10 +149,22 @@ export function prepareSealedProgram(
     const own = isApart ? [{ ...body, sites: sitesOf(facts.bodies.get(callable)!) } as SealedBodyApart] : [];
     byText.set(callable.fn, { shared: isApart ? shared : body, apart: [...apart, ...own] });
   }
-  const everySites = [sites, ...[...byText.values()].flatMap(({ apart }) => apart.map((body) => body.sites))];
+  const allApart = [...byText.values()].flatMap(({ apart }) => apart);
+  const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
     bodiesOf: (fn) => byText.get(fn),
+    withUnreached(unitId, lowered, allocations) {
+      const made = new Set(lowered.lifted.map((fn) => fn.unitId));
+      const missing = allApart.filter(
+        ({ identity: { unitId: own, parentId } }) =>
+          !made.has(own) && identity.unitByUnitId.get(parentId)!.terminalOwnerId === unitId,
+      );
+      const liftedUnitProvenance = [...lowered.liftedUnitProvenance];
+      for (const body of missing) recordLiftedUnitProvenance(body.identity, { liftedUnitProvenance });
+      const lifted = [...lowered.lifted, ...missing.map((body) => unreachedBody(body, allocations))];
+      return { ...lowered, lifted, liftedUnitProvenance };
+    },
     changesType: (local) => everySites.some((each) => each.changesType(local)),
     receivesObject: (unitId) => {
       const declaration = identity.declarationByUnitId.get(unitId);
