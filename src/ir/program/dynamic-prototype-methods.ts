@@ -3,6 +3,7 @@ import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contrac
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_PARSE_ID, DATE_PARSE_METHOD, DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { throwTypeError } from "../../runtime/contracts/realm-catalog-rows.js";
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
@@ -312,10 +313,11 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 
 /**
  * (#8157) One rung for every native getter of the program's families, (#8571) one held by name where the source spells
- * it: one membership test, one call.
+ * it: one membership test, one call. (#9214) %ThrowTypeError%, the getter of strict `arguments.callee`, is every realm's.
  */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
+    throwTypeError,
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
     ...NAMED_BUFFER_GETTERS.filter((row) => holdsFamily(program, row.family) && heldAsValue(program, row)).map(
       ({ id }) => id,
@@ -330,7 +332,7 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
     }
   }
-  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
+  return [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
 
 const OBJECT_PROTOTYPE_ALGORITHMS: Readonly<Record<NativeObjectPrototypeMethod, Algorithm>> = {

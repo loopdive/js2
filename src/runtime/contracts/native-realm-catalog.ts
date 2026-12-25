@@ -2299,6 +2299,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   DATE_TO_PRIMITIVE_ID,
   PROTO_GETTER_ID,
   PROTO_SETTER_ID,
+  // (#9214) Appended alike.
+  throwTypeError,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

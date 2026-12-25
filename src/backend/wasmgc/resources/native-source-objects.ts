@@ -30,6 +30,7 @@ import {
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../../shared/contracts/ascii-word-entry.js";
+import { throwTypeError } from "../../../runtime/contracts/realm-catalog-rows.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
@@ -1144,8 +1145,7 @@ const ROWS = {
       const value = (id: string): readonly NeutralInstr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
-        // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
-        // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
+        // (#9214) The other bootstrap entry, %ThrowTypeError%, is a value of every realm.
         const held =
           id === FUNCTION_PROTOTYPE_ID
             ? intrinsics.some(
@@ -1153,7 +1153,7 @@ const ROWS = {
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : kernel.entries.some((entry) => entry.id === id);
+            : id === throwTypeError || kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return object && readBuiltinRealmGlobal(d, object.global);
