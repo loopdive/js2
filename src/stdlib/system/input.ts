@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) `process.stdin`: the part of node's readable streams that programs use for their input. */
 import { Utf8Decoder } from "../encoding/utf8.js";
+import { BYTES_SIZE } from "./memory.js";
 import { READ, readBytes, waitFor } from "./streams.js";
 import { Buffer, type Encoding, decode, encodingOf, joined } from "./text-coding.js";
 
 type Chunk = string | Buffer;
 type Listener = (chunk?: Chunk) => void;
 
-/** As much as a pipe holds, which is what node reads at once. */
-const CHUNK = 0x10000;
 /** For how many milliseconds the program waits for input before it looks after its timers again. */
 const PATIENCE = 10;
 
@@ -141,7 +140,8 @@ export class Input {
       this.emit("end");
       this.emit("close");
       return;
-    } else if ((this.flows || this.held.length === 0) && waitFor(0, READ, PATIENCE)) this.take(readBytes(0, CHUNK));
+    } else if ((this.flows || this.held.length === 0) && waitFor(0, READ, PATIENCE))
+      this.take(readBytes(0, BYTES_SIZE));
     if (this.flows || (this.listensTo("readable") && this.held.length === 0) || this.isAtEnd) this.run();
   }
 

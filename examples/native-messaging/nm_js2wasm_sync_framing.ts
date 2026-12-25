@@ -75,8 +75,8 @@ function decodeLength(header: Uint8Array): number {
 }
 
 // Read EXACTLY `n` bytes into `buf[start..start+n)`, looping over short reads.
-// Over-read-safe: each syscall reads into an exact-size temp of `n - got`, so a
-// single read can never pull bytes past `start+n` (and thus never into the next
+// Over-read-safe: the temp a syscall reads into is never larger than `n - got`, so
+// a single read can never pull bytes past `start+n` (and thus never into the next
 // message). Returns false on EOF / error mid-fill.
 function readFillExact(read: NmRead, buf: Uint8Array, start: number, n: number): boolean {
   let got = 0;
@@ -169,9 +169,8 @@ function streamLargeString(
 // larger than the window is echoed in window-sized runs (the receiver
 // concatenates raw bytes, so prefix + body are byte-identical to the input).
 //
-// Reads fill exact-size fresh buffers via `readFillExact` (the same boolean-EOF
-// helper the re-chunk path uses) rather than a `Uint8Array | null`-returning
-// reader — a shared helper that returns a nullable reference type currently mis-
+// Reads go through `readFillExact` (the same boolean-EOF helper the re-chunk
+// path uses) rather than a `Uint8Array | null`-returning reader — a shared helper that returns a nullable reference type currently mis-
 // lowers when this module is bundled into a `node:fs` entry under `--target wasi`
 // (a cross-file function-index shift from the node:fs shim insertion; #2778),
 // even though the verbatim path itself never runs in the node:fs variant. Keeping

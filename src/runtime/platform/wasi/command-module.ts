@@ -47,9 +47,9 @@ const CLOSED_EXPORTS: readonly string[] = [START_UP, PREPARE, CHAR, ...Object.va
 /** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
 const TEXT = ["__stdout_acc", "__stdout_flat"];
 /** What a WASI host looks for. */
-const PAGE_BYTES = 0x10000;
 const START = "_start";
 const MEMORY = "memory";
+const PAGE_BYTES = 0x10000;
 /** The status of a command that ends by an exception. */
 const FAILED = 1;
 const I32: ValType = { kind: "i32" };

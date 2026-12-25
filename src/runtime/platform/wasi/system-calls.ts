@@ -8,7 +8,14 @@ import {
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
-import { counterLoopInstrs, i32Const, i32Local, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
+import {
+  counterLoopInstrs,
+  i32Const,
+  i32Local,
+  i64Const,
+  localGet,
+  localSet,
+} from "../../wasmgc/values/emit-idioms.js";
 
 /** The calls that a reader of the output sees the effect of, or that may wait for one: the text so far goes first. */
 const AFTER_OUTPUT: ReadonlySet<SystemHostCall> = new Set(["fd_read", "fd_write", "poll_oneoff"]);
@@ -50,7 +57,7 @@ export function sharedMemoryCopies(
     ...(byte === 0 ? [] : [i32Const(byte), { op: "i32.add" } as const]),
   ];
   /** The place of a byte in a word, as the operand of a shift. */
-  const bits = (byte: number): Instr => ({ op: "i64.const", value: BigInt(8 * byte) });
+  const bits = (byte: number): Instr => i64Const(BigInt(8 * byte));
   const copied = (word: Instr[], byte: Instr[]) => ({
     locals: [i32Local("index"), { name: "word", type: { kind: "i64" } } as const],
     body: [
