@@ -77,5 +77,11 @@ module.exports = function createLoader(library, builtinIds) {
     },
     loaded: true,
   };
+  /** Node's C++ does this when the program's script is done. */
+  library.require.endScript = () => {
+    const { async_wrap, task_queue } = library.loadedBindings;
+    async_wrap?.exports.clearAsyncIdStack();
+    task_queue?.exports.endEntry();
+  };
   return library.require;
 };
