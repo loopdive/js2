@@ -72,7 +72,7 @@ import {
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
-import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
+import { iteratesByProtocol, type LegalizationProgram, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
@@ -495,6 +495,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#8004) The program creates a function value (`ProgramObjects.functions`): a call through a value has a dispatcher. */
     readonly createsFunctionValues?: () => boolean;
+    /** (#9189) The program may change the [[Prototype]] of an object (`ProgramObjects.setsPrototypeOf`). */
+    readonly changesPrototypes?: () => boolean;
     /** (#8109) A for-of and an array pattern iterate by the protocol (`iteratesByProtocol`). */
     readonly iteratesByProtocol?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
@@ -964,8 +966,7 @@ export function programDynamicContracts(
           closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          createsFunctionValues: () => objects.functions,
-          iteratesByProtocol: () => iteratesByProtocol(objects),
+          ...objectFacts(objects),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           unchangedGlobalMember: unchangedGlobalMember(
             checker,
@@ -974,12 +975,6 @@ export function programDynamicContracts(
             (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
           ),
           isolatedSymbolBinding,
-          heldRealmObject: (name) => {
-            const object = realmObjectOf(name);
-            if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
-            return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
-          },
-          holdsBigInts: () => objects.realmFamilies.has("bigint"),
           mayBeBigInt: provenance.mayBeBigInt,
           mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
@@ -989,7 +984,6 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }
       : {},
@@ -1036,6 +1030,21 @@ export function programDynamicContracts(
     },
   };
 }
+
+/** The resolver facts that the program's objects alone decide. */
+const objectFacts = (objects: ProgramObjects) =>
+  ({
+    createsFunctionValues: () => objects.functions,
+    changesPrototypes: () => objects.setsPrototypeOf,
+    iteratesByProtocol: () => iteratesByProtocol(objects),
+    heldRealmObject: (name) => {
+      const object = realmObjectOf(name);
+      if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
+      return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
+    },
+    holdsBigInts: () => objects.realmFamilies.has("bigint"),
+    dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
+  }) satisfies ProgramDynamicContracts["resolver"];
 
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
 function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
