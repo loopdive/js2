@@ -23,11 +23,11 @@ import {
   F_PENDLEN,
   F_PROG,
   F_REV,
-  F_RLEN,
   F_SBASE,
   F_T0,
   F_T1,
   F_UMODE,
+  F_WIDE,
   K_ALT,
   K_ANY,
   K_BACKREF,
@@ -89,7 +89,7 @@ import {
   whileLoop,
   type X,
 } from "./dsl.js";
-import { isAsciiLetter, unsafeForFold } from "./core.js";
+import { isAsciiLetter } from "./core.js";
 
 const emit = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => call(E.fn.emit, ST, c(op), a, b);
 const emitV = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => drop(emit(E, op, a, b));
@@ -158,9 +158,9 @@ function defineEmitNode(E: RxEnv): void {
       ...on(K_BOL, emitV(E, ReOp.BOL, sg(E, F_MULTI))),
       ...on(K_EOL, emitV(E, ReOp.EOL, sg(E, F_MULTI))),
       ...on(K_WB, if_(lt(CHILD, c(0)), emitV(E, ReOp.WBOUND, get(A)), call(fn.emitNode, ST, CHILD))),
-      // Backreference folding under u+i needs Canonicalize.
+      // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [
-        ...if_(allOf(sg(E, F_UMODE), sg(E, F_CI)), bail(E, ERR_UNSUPPORTED)),
+        ...if_(allOf(sg(E, F_CI), or(sg(E, F_UMODE), sg(E, F_WIDE))), bail(E, ERR_UNSUPPORTED)),
         ...emitV(E, ReOp.BACKREF, get(A), sg(E, F_CI)),
       ]),
       ...on(K_LOOK, [
@@ -467,12 +467,8 @@ function defineEmitChar(E: RxEnv): void {
     const CP = 1;
     const LEAD = L.add("lead");
     const TRAIL = L.add("trail");
-    const S = L.add("s");
-    const LOWER = L.add("lower");
-    const r = (lo: X, hi: X): X => call(fn.range, ST, lo, hi);
     return [
       ...if_(gt(get(CP), c(0xffff)), [
-        ...if_(sg(E, F_CI), bail(E, ERR_UNSUPPORTED)),
         ...set(LEAD, add(c(0xd800), shrU(sub(get(CP), c(0x10000)), c(10)))),
         ...set(TRAIL, add(c(0xdc00), and(sub(get(CP), c(0x10000)), c(0x3ff)))),
         ...if_(
@@ -482,33 +478,14 @@ function defineEmitChar(E: RxEnv): void {
         ),
         ...ret(),
       ]),
-      ...if_(eqz(sg(E, F_CI)), [...emitV(E, ReOp.CHAR, get(CP)), ...ret()]),
-      ...if_(ge(get(CP), c(0x80)), [
-        ...if_(unsafeForFold(get(CP), get(CP)), bail(E, ERR_UNSUPPORTED)),
-        ...emitV(E, ReOp.CHAR, get(CP)),
-        ...ret(),
-      ]),
-      // Non-u `i`: ASCII-only Canonicalize (a non-ASCII unit never folds to
-      // ASCII), exactly CHARI.
-      ...if_(eqz(sg(E, F_UMODE)), [...emitV(E, ReOp.CHARI, lowerAscii(get(CP))), ...ret()]),
-      ...if_(eqz(isAsciiLetter(get(CP))), [...emitV(E, ReOp.CHAR, get(CP)), ...ret()]),
-      // u+i ASCII letter: its simple-case-folding class ({K,k,U+212A},
-      // {S,s,U+017F}, otherwise the ASCII pair) as a code-point class.
-      ...set(LOWER, lowerAscii(get(CP))),
-      ...set(S, sg(E, F_RLEN)),
-      ...r(get(LOWER), get(LOWER)),
-      ...r(sub(get(LOWER), c(0x20)), sub(get(LOWER), c(0x20))),
-      ...if_(eq(get(LOWER), c(0x6b)), r(c(0x212a), c(0x212a))),
-      ...if_(eq(get(LOWER), c(0x73)), r(c(0x17f), c(0x17f))),
-      ...set(LEAD, call(fn.sortMerge, ST, get(S), sg(E, F_RLEN))),
-      ...set(TRAIL, call(fn.classOffset, ST, get(S), shrU(sub(get(LEAD), get(S)), c(1)))),
-      ...ss(E, F_RLEN, get(S)),
-      ...emitV(E, ReOp.CPCLASS, get(TRAIL), c(0)),
+      ...if_(
+        allOf(sg(E, F_CI), isAsciiLetter(get(CP))),
+        emitV(E, ReOp.CHARI, or(get(CP), c(0x20))),
+        emitV(E, ReOp.CHAR, get(CP)),
+      ),
     ];
   });
 }
-
-const lowerAscii = (v: X): X => sel(I32, and(ge(v, c(0x41)), ge(c(0x5a), v)), add(v, c(0x20)), v);
 
 /** drain(st): emit queued lookaround bodies (each + MATCH), FIFO; bodies may
  *  queue further lookarounds. */

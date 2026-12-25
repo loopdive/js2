@@ -1,0 +1,41 @@
+name: Queue check
+
+# (#9498) The label `queue-check` runs the merge queue's own checks on a PR before it is queued: scripts/queue-check.mjs
+# merges the PR into main on a branch of its own and starts CI and Test262 there. The result comes back as two statuses.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  actions: write # start the two workflows, cancel the ones of an earlier check
+  contents: write # the branch queue-check/<PR>
+  issues: write # take the label off again
+  pull-requests: write
+  statuses: write
+
+concurrency:
+  group: queue-check-${{ github.event.pull_request.number }}
+
+jobs:
+  start:
+    # A fork's PR gets a read-only token here, and its code must not run on a branch of this repository.
+    if: >-
+      github.event.label.name == 'queue-check' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The helper from the PR's base, never from its head.
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/queue-check.mjs
+            scripts/lib/open-pr-issue-files.mjs
+          sparse-checkout-cone-mode: false
+      - name: Start the queue's checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node scripts/queue-check.mjs start "$PR"
