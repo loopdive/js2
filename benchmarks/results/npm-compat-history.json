@@ -67658,6 +67658,24 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-25T17:35:14.829Z",
+      "sourceRevision": "20aa2758eb13c79b6ca103c8f7659a7d326b7dd0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-25T18:54:03.854Z",
+      "sourceRevision": "ae769a7e0c6b74fb15341ecc274bf15320799ed6",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
     }
   ]
 }

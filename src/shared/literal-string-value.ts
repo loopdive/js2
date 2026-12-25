@@ -38,3 +38,9 @@ export function primitiveToStringValue(expr: ts.Expression): string | undefined 
   if (isUnshadowedGlobalConstant(node)) return (node as ts.Identifier).text;
   return constantStringValue(node);
 }
+
+/** The {@link primitiveToStringValue} of each expression, where every one has it. */
+export function constantTexts(expressions: readonly ts.Expression[]): readonly string[] | undefined {
+  const texts = expressions.map(primitiveToStringValue);
+  return texts.every((text) => text !== undefined) ? texts : undefined;
+}

@@ -132,12 +132,12 @@ export function sourceFunctions(program: AnnotatedProgram, texts: SourceTexts): 
   const runs = estimatedRuns(callPlaces(functions, units));
   const own = new Set(functions.filter(({ sites }) => sites).map(({ fn }) => fn.unitId));
   const isOwn = ({ target: { binding } }: IrInstrCall): boolean => binding.kind === "unit" && own.has(binding.unitId);
-  const found = new Map<IrUnitRecord, { parts: IrFunction[]; spots: Map<string, SlowSpot> }>();
+  const found = new Map<IrUnitRecord, { parts: Pick<IrFunction, "unitId" | "name">[]; spots: Map<string, SlowSpot> }>();
   for (const { fn, unit, texts, sites } of functions) {
     if (!unit || !sites) continue;
     const row = found.get(unit) ?? { parts: [], spots: new Map<string, SlowSpot>() };
     found.set(unit, row);
-    row.parts.push(fn);
+    row.parts.push({ unitId: fn.unitId, name: fn.name });
     const names = new ValueNames(fn, texts, isOwn, fn.unitId === unit.id);
     for (const { instr, work, at, depth } of sites) {
       const cause = names.cause(instr, work, depth > 0);

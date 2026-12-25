@@ -11,21 +11,27 @@ import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 
+/** (#9476) What the report needs of the final IR, without the bodies, which the compile then can release. */
+export function reportedFunctions(
+  program: AnnotatedProgram,
+  sources: Iterable<readonly [file: string, text: string]>,
+): readonly SourceFunction[] {
+  return sourceFunctions(
+    program,
+    new Map([...sources].filter(([name]) => !isNodeLibraryFile(normalizeMultiFileName(name)))),
+  );
+}
+
 /** (#9476) The report for the files the caller supplied, at the places that `located` gives. */
 export function programPerformanceReport(
-  program: AnnotatedProgram,
+  reported: readonly SourceFunction[],
   files: Readonly<Record<string, string>>,
   located: LocatePlace | undefined,
   { emission, binary }: { readonly emission: EmittedPreparedIrProgram; readonly binary: Uint8Array },
 ): PerformanceReport {
-  const supplied = new Map(Object.entries(files).map(([name, text]) => [normalizeMultiFileName(name), text]));
-  const texts = new Map(
-    program.inventory.sources.flatMap(({ originalFileName: name }) => {
-      const text = supplied.get(normalizeMultiFileName(name));
-      return text === undefined || isNodeLibraryFile(normalizeMultiFileName(name)) ? [] : [[name, text] as const];
-    }),
-  );
-  const functions = sourceFunctions(program, texts).flatMap((fn) => {
+  const supplied = new Set(Object.keys(files).map(normalizeMultiFileName));
+  const functions = reported.flatMap((fn) => {
+    if (!supplied.has(normalizeMultiFileName(fn.file))) return [];
     const placeOf = (place: Pick<SourceFunction, "line" | "column">) => {
       const at = { file: fn.file, line: place.line, column: place.column };
       return located ? located(at) : at;
