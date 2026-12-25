@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8394, #9566) Which pass of a loop a slot has its value from. */
+import type { IrInstr } from "../core/nodes.js";
+import { type IrLoop, type SlotDef, unguarded } from "./slot-ssa.js";
+
+/** Every way to `def` writes the slot in the same pass of `loop`. */
+export function isWrittenFirst(def: SlotDef, loop: IrLoop, seen = new Set<SlotDef>()): boolean {
+  const value = unguarded(def);
+  if (value.kind !== "merge") return value.kind === "write";
+  if (seen.has(value)) return true;
+  seen.add(value);
+  return value.loop !== loop && value.inputs.every((input) => isWrittenFirst(input, loop, seen));
+}
+
+/** Some way to `def` has the value from `loop`, whose instructions are `inside`. */
+export function seesLoop(def: SlotDef, loop: IrLoop, inside: ReadonlySet<IrInstr>, seen = new Set<SlotDef>()): boolean {
+  const value = unguarded(def);
+  if (value.kind !== "merge") return value.kind === "unknown" || (value.kind === "write" && inside.has(value.write));
+  if (seen.has(value)) return false;
+  seen.add(value);
+  return value.loop === loop || value.inputs.some((input) => seesLoop(input, loop, inside, seen));
+}

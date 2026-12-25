@@ -62,6 +62,8 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
+  if (options.threads && (target !== "linear" || isWasiCommand(options)))
+    reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);

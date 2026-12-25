@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { BuildPreference, LaneWidth } from "../../shared/contracts/build-preference.js";
+import type { BuildChoices } from "../../shared/contracts/build-preference.js";
 import type { IrGvnMode } from "../passes/contracts/gvn.js";
 
-export interface IrPreparationControls {
+export interface IrPreparationControls extends BuildChoices {
   readonly gvnMode: IrGvnMode;
   readonly ownership: boolean;
   readonly escape: boolean;
   readonly verifyIntermediateAllocations: boolean;
   readonly verifyDominanceNaive: boolean;
-  /** (#9027) What the passes may spend on second versions of code. */
-  readonly prefer?: BuildPreference;
-  /** (#8495) How wide a vector is. Absent: 128. */
-  readonly laneWidth?: LaneWidth;
   /** (#9356) The program checks at run time what the compiler has proven. For tests. */
   readonly checkProofs?: boolean;
 }

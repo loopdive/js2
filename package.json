@@ -51,6 +51,10 @@
       "types": "./dist/runtime-node-eval-worker.d.ts",
       "import": "./dist/runtime-node-eval-worker.js"
     },
+    "./threads": {
+      "types": "./dist/threads.d.ts",
+      "import": "./dist/threads.js"
+    },
     "./optimize": {
       "types": "./dist/optimize.d.ts",
       "import": "./dist/optimize.js"

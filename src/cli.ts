@@ -104,6 +104,10 @@ Options:
                     and macOS.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
+  --threads         With --target linear: let several threads run the iterations
+                    of long loops that are independent (#9566). They help once
+                    startHelpers from @loopdive/js2/threads has started them.
+                    The module then has a shared memory.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -256,6 +260,7 @@ let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
 let jsStringBuiltins = false;
+let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeCpu: string | undefined;
@@ -363,6 +368,8 @@ for (let i = 0; i < args.length; i++) {
     ir = arg === "--ir";
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
+  } else if (arg === "--threads") {
+    threads = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -561,6 +568,7 @@ const compileOptions = {
   ...(utf8Storage ? { utf8Storage: true } : {}),
   ...(ir === undefined ? {} : { ir }),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
+  ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),

@@ -72,6 +72,19 @@ export function withCustomSection(module: Uint8Array, name: string, payload: Uin
   return enc.finish();
 }
 
+/** `module` with `payload` in the place of what `section` holds. Behind the code, so that no address in a source map moves. */
+export function withReplacedSection(
+  module: Uint8Array,
+  { name, start, payload: old }: WasmCustomSection,
+  payload: Uint8Array,
+): Uint8Array {
+  const end = old.byteOffset - module.byteOffset + old.length;
+  const others = new Uint8Array(module.length - (end - start));
+  others.set(module.subarray(0, start));
+  others.set(module.subarray(end), start);
+  return withCustomSection(others, name, payload);
+}
+
 /** Writes one vector with the entries of both. */
 export function joinVectors(first: Uint8Array, second: Uint8Array, enc: WasmEncoder): void {
   const [a, b] = [readU32(first, 0, "vector"), readU32(second, 0, "vector")];

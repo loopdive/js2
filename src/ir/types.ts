@@ -3,6 +3,7 @@
 import type {
   InvocationContextSlots,
   LiteralStringEqualitySlots,
+  MemoryDef,
   RealmCopySlots,
 } from "../wasm/model/module-records.js";
 import type { FuncHandle, ValType } from "../wasm/model/instructions.js";
@@ -90,7 +91,9 @@ export interface WasmModule {
    */
   funcOrdinalToPosition: number[];
   /** Linear memory definitions */
-  memories: { min: number; max?: number }[];
+  memories: MemoryDef[];
+  /** (#9566) The module that a thread helping this one runs (`shared/contracts/loop-helpers-abi.ts`). */
+  loopHelpers?: Partial<WasmModule>;
   /**
    * Data segments for linear memory (string literals, etc.).
    *

@@ -82,7 +82,7 @@ export function accessesOf({ outer, inner, counter, innerCounter, written, facts
   return accesses;
 }
 
-const allocatesArray = (instr: IrInstr): boolean =>
+export const allocatesArray = (instr: IrInstr): boolean =>
   instr.kind === "vec.new_fixed" || calledIntrinsic(instr)?.startsWith(IR_TYPED_ARRAY_NEW_PREFIX) === true;
 
 /** No iteration of a group reads or stores an element another one stores, unless the copies keep the old order. */

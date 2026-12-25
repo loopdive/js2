@@ -9,6 +9,7 @@ import type {
   WasmFunction,
   WasmModule,
 } from "../ir/types.js";
+import type { MemoryDef } from "../wasm/model/module-records.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { WasmEncoder } from "./encoder.js";
 import { withoutSymbolIds } from "./debug-names.js";
@@ -227,32 +228,23 @@ function emitTableSection(mod: WasmModule, enc: WasmEncoder): void {
   enc.section(SECTION.table, (s) => {
     s.vector(mod.tables, (t, e) => {
       e.byte(t.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-      if (t.max !== undefined) {
-        e.byte(0x01); // has max
-        e.u32(t.min);
-        e.u32(t.max);
-      } else {
-        e.byte(0x00);
-        e.u32(t.min);
-      }
+      emitLimits(e, t);
     });
   });
+}
+
+/** The limits of a table or a memory. */
+function emitLimits(enc: WasmEncoder, { min, max, shared }: MemoryDef): void {
+  enc.byte((max === undefined ? 0 : 1) | (shared ? 2 : 0));
+  enc.u32(min);
+  if (max !== undefined) enc.u32(max);
 }
 
 function emitMemorySection(mod: WasmModule, enc: WasmEncoder): void {
   if (!mod.memories?.length) return;
   enc.section(SECTION.memory, (s) => {
     s.u32(mod.memories.length);
-    for (const mem of mod.memories) {
-      if (mem.max !== undefined) {
-        s.byte(0x01);
-        s.u32(mem.min);
-        s.u32(mem.max);
-      } else {
-        s.byte(0x00);
-        s.u32(mem.min);
-      }
-    }
+    for (const memory of mod.memories) emitLimits(s, memory);
   });
 }
 
@@ -625,26 +617,11 @@ function encodeImport(imp: Import, enc: WasmEncoder): void {
     case "table":
       enc.byte(0x01);
       enc.byte(imp.desc.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-      if (imp.desc.max !== undefined) {
-        enc.byte(0x01);
-        enc.u32(imp.desc.min);
-        enc.u32(imp.desc.max);
-      } else {
-        enc.byte(0x00);
-        enc.u32(imp.desc.min);
-      }
+      emitLimits(enc, imp.desc);
       break;
     case "memory":
       enc.byte(0x02); // import kind: memory
-      // limits: flags byte (0x01 = has max) then min[, max]
-      if (imp.desc.max !== undefined) {
-        enc.byte(0x01);
-        enc.u32(imp.desc.min);
-        enc.u32(imp.desc.max);
-      } else {
-        enc.byte(0x00);
-        enc.u32(imp.desc.min);
-      }
+      emitLimits(enc, imp.desc);
       break;
     case "global":
       enc.byte(0x03);

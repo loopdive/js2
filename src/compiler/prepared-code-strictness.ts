@@ -6,6 +6,7 @@
  */
 import { ts } from "../ts-api.js";
 import type { CompileOptions } from "../index.js";
+import { type BuildChoices, buildChoices } from "../shared/contracts/build-preference.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
@@ -57,28 +58,18 @@ export function preparedEntrySourceGoal({
  * carrier-export projection of the options on `lane` (`exportCarrierProjection`), which the presentation checks.
  */
 export function preparedSourceOptions(
-  {
-    scriptGoal,
-    inferModuleStrictArguments,
-    wit,
-    omitFunctionSource,
-    prefer,
-    laneWidth,
-  }: Pick<
-    CompileOptions,
-    "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource" | "prefer" | "laneWidth"
-  >,
+  options: BuildChoices &
+    Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource">,
   lane: Parameters<typeof exportCarrierProjection>[0],
   entry?: ts.SourceFile,
 ) {
-  const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
-  const exportCarriers = exportCarrierProjection(lane, wit);
+  const entrySourceGoal = preparedEntrySourceGoal(options);
+  const exportCarriers = exportCarrierProjection(lane, options.wit);
   return {
     entrySourceGoal,
-    codeStrictness: preparedCodeStrictness(inferModuleStrictArguments, entry),
-    omitsFunctionSource: omitFunctionSource === true,
-    prefer,
-    laneWidth,
+    codeStrictness: preparedCodeStrictness(options.inferModuleStrictArguments, entry),
+    omitsFunctionSource: options.omitFunctionSource === true,
+    ...buildChoices(options),
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
 }

@@ -14,6 +14,7 @@ import {
 import { addScaled, type SlotFacts } from "./affine-index.js";
 import { type CountedLoop, countedLoopOf, hasFullGroup, onlyCounts, slotsWrittenIn } from "./counted-loop.js";
 import { accessesOf, elementsAreApart, type LoopScope, partsOf, type VecAccess } from "./element-dependence.js";
+import { isWrittenFirst } from "./loop-slots.js";
 import type { SlotDef } from "./slot-ssa.js";
 
 export interface JammableNest {
@@ -94,17 +95,9 @@ function slotsStartAfresh({ outer, counter, written, facts }: Nest): boolean {
   let fresh = true;
   forEachInstrDeep(outer, (instr) => {
     if (instr.kind === "slot.read" && instr.slotIndex !== counter.slot && written.has(instr.slotIndex))
-      fresh &&= isFresh(facts.ssa.reaching.get(instr.result!)!, outer);
+      fresh &&= isWrittenFirst(facts.ssa.reaching.get(instr.result!)!, outer);
   });
   return fresh;
-}
-
-/** Every way to `def` writes the slot in the same iteration of `outer`. */
-function isFresh(def: SlotDef, outer: IrInstrForLoop, seen = new Set<SlotDef>()): boolean {
-  if (def.kind !== "merge") return def.kind === "write";
-  if (seen.has(def)) return true;
-  seen.add(def);
-  return def.loop !== outer && def.inputs.every((input) => isFresh(input, outer, seen));
 }
 
 /**
@@ -113,7 +106,7 @@ function isFresh(def: SlotDef, outer: IrInstrForLoop, seen = new Set<SlotDef>())
  */
 function lastCopyDecides(ownSlots: ReadonlySet<number>, { outer, inner, facts }: Nest): boolean {
   const isDecided = (def: SlotDef): boolean =>
-    isFresh(def, outer) ||
+    isWrittenFirst(def, outer) ||
     (def.kind === "merge" && (def.loop === outer || (def.loop === inner && def.inputs.every(isDecided))));
   // From what the reads see back to the nest. The set grows while it is walked, because a function may be long.
   const seen = new Set<SlotDef>();

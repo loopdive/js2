@@ -172,6 +172,31 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 
 Shorthand for `--target standalone`.
 
+### `--threads`
+
+With `--target linear`, on the IR path: several threads run the iterations of a long loop where none of them needs
+what another one stores. The host has to lend them, or the program runs alone and gets no faster:
+
+```js
+import { startHelpers } from "@loopdive/js2/threads";
+
+const program = await WebAssembly.instantiate(await readFile("render.wasm"));
+const helpers = await startHelpers(program); // one for each processor but the program's own
+program.instance.exports.render(); // the same result, sooner
+helpers.stop();
+```
+
+- No result changes. A loop that adds up decimal numbers stays on one thread, because their order counts.
+- Loops that take less than about 0.01 ms stay on one thread too.
+- A program with such a loop has a shared memory. On a web page that needs
+  [isolation from other origins](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated): without
+  it, some browsers do not load the program, and in the others nobody helps.
+- `helpers.count` says how many threads help. It is 0 for a program without such a loop.
+
+```bash
+js2wasm render.js --target linear --threads
+```
+
 ### `--allocator <bump|arena-reset>`
 
 Linear-backend allocator (#1856); requires `--target linear`. `bump` (default)

@@ -16,6 +16,7 @@ import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
+import { divideLoops } from "../passes/divide-loops.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
@@ -24,14 +25,9 @@ import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
-import {
-  preparedIrProgramOwners,
-  PreparedIrProgramInvariantError,
-  type PreparedIrProgramOwner,
-  type PreparedIrProgramProducerInput,
-} from "./program.js";
+import { DerivedUnits } from "./derived-units.js";
+import { PreparedIrProgramInvariantError, type PreparedIrProgramProducerInput } from "./program.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
-import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
 export type { IrPreparationControls } from "../program/controls.js";
 
@@ -112,36 +108,37 @@ export function optimizePreparedIrProgramIr(
     },
     allocations,
   );
-  const derivedUnits = [...input.derivedUnits];
-  const ownerOf = preparedIrProgramOwners(input);
-  const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
+  const derived = new DerivedUnits(input);
   for (const [unitId, record] of mono.cloneUnitProvenance) {
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
-    if (!owner)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `monomorphization clone ${unitId} has no original owner`,
-      );
-    cloneOwners.set(unitId, owner);
-    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
+    derived.add(record);
   }
   const tagged = withCheckedUnions({ ...inlined, ...mono.module });
   const planned = standalone
     ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.functions;
   const reentryOf = reentryIn(planned);
-  const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
-  const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
+  const narrow = controls.checkProofs ? checkProofs : narrowIntegers;
+  const narrowed = narrow(planned.map(foldIntoArms));
+  const divided =
+    controls.threads && backend === "linear" && standalone
+      ? divideLoops(narrowed, (unit) => derived.add(unit))
+      : narrowed;
+  const functions = divided.map((fn) => {
     const leadsBack = reentryOf(fn);
     const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
     return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
   });
-  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions }, allocations, controls);
+  return finishOptimization(
+    { ...input, derivedUnits: derived.records },
+    { ...tagged, functions },
+    allocations,
+    controls,
+  );
 }
 
 /** `ir`, unless it unites types that no backend can hold in one value. */

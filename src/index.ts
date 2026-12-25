@@ -952,6 +952,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   laneWidth?: LaneWidth;
   /**
+   * (#9566) On the IR path with target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
+  /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
    * `experimentalIR !== false`); pass `false` to force the legacy

@@ -43,7 +43,7 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(
   return withoutUnreachableCode({
     ...withoutFinishedSetups(module, globalValue),
     startFuncIdx: undefined,
-    memories: [{ min: pagesOf(state.image.length) }],
+    memories: module.memories.map((memory) => ({ ...memory, min: pagesOf(state.image.length) })),
     dataSegments: nonZeroSegments(state.image, FIRST_ADDRESS),
     globals: module.globals.map((global, index) => {
       const value = state.globals.get(index);

@@ -39,7 +39,7 @@ import {
 } from "./compiler/ir-cutover-invocation.js";
 import { assertCodegenRegistrationsComplete } from "./codegen/shared.js";
 import { isFatalCodegenDiagnostic } from "./codegen/context/errors.js";
-import type { WasmModule } from "./ir/types.js";
+import { createEmptyModule, type WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
@@ -107,8 +107,10 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
+import { withCustomSection } from "./emit/wasm-sections.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
@@ -1418,6 +1420,10 @@ function finalizePipelineModule(
       binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
+    }
+    const { loopHelpers } = encodingModule;
+    if (loopHelpers) {
+      binary = withCustomSection(binary, HELPERS_SECTION, emitBinary({ ...createEmptyModule(), ...loopHelpers }));
     }
   } catch (e) {
     return emitFailed(e);

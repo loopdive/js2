@@ -401,6 +401,15 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "f64.store":
     case "f32.load":
     case "f32.store":
+    case "i32.atomic.load":
+    case "i64.atomic.load":
+    case "i32.atomic.store":
+    case "i64.atomic.store":
+    case "i32.atomic.rmw.add":
+    case "i32.atomic.rmw.cmpxchg":
+    case "i64.atomic.rmw.cmpxchg":
+    case "memory.atomic.notify":
+    case "memory.atomic.wait32":
     case "v128.load":
     case "v128.store":
     case "v128.load8_splat":

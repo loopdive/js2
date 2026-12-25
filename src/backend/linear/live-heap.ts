@@ -3,7 +3,6 @@
 // (#9024) The objects a running program can still reach, copied out of its memory. Static data stays where it is, since
 // code holds its addresses. Behind it the other objects lie without gaps, in the order in which they are found.
 
-import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
@@ -21,6 +20,7 @@ export class LiveHeap {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #source: DataView;
+  readonly #staticStart: number;
   readonly #staticEnd: number;
   /** The new address of every copied object. */
   readonly #moved = new Map<number, number>();
@@ -29,10 +29,12 @@ export class LiveHeap {
   #copy: DataView<ArrayBuffer>;
   #end: number;
 
-  constructor(types: DeclaredTypes, layouts: Layouts, memory: ArrayBuffer, staticEnd: number) {
+  /** Static data lies from `staticStart` to `staticEnd`. */
+  constructor(types: DeclaredTypes, layouts: Layouts, memory: ArrayBuffer, staticStart: number, staticEnd: number) {
     this.#types = types;
     this.#layouts = layouts;
     this.#source = new DataView(memory);
+    this.#staticStart = staticStart;
     this.#staticEnd = staticEnd;
     this.#typeOfNumber = new Map(types.objects().map((type) => [types.range(type).first, type]));
     this.#copy = new DataView(memory.slice(0, staticEnd));
@@ -50,7 +52,7 @@ export class LiveHeap {
    * more than `room` bytes behind the static data.
    */
   image(room: number): Uint8Array | undefined {
-    for (let at = FIRST_ADDRESS; at < this.#end; ) {
+    for (let at = this.#staticStart; at < this.#end; ) {
       if (this.#end - this.#staticEnd > room) return undefined;
       const address = at + BLOCK_HEADER.size;
       const type = this.#type(this.#copy, address);

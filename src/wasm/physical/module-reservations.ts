@@ -22,6 +22,7 @@ import type {
   Import,
   ImportDesc,
   GlobalDef,
+  MemoryDef,
   TagDef,
   Table,
   Element,
@@ -65,7 +66,9 @@ export interface PhysicalModuleStorage<I = Instr> {
   elements: Element<I>[];
   exports: WasmExport[];
   stringPool: string[];
-  memories: { min: number; max?: number }[];
+  memories: MemoryDef[];
+  /** (#9566) The module that a thread helping this one runs (`shared/contracts/loop-helpers-abi.ts`). */
+  loopHelpers?: Partial<PhysicalModuleStorage>;
   dataSegments: { offset: number; bytes: Uint8Array; passive?: boolean }[];
   declaredFuncRefs: FuncHandle[];
   funcOrdinalToPosition: number[];
@@ -81,6 +84,7 @@ export interface PhysicalFunctionSignature {
 export interface PhysicalFunctionDefinition {
   readonly locals: LocalDef[];
   readonly body: LoweredInstr[];
+  readonly runsLoopPasses?: true;
 }
 export type PhysicalModuleState = "reserving" | "filling" | "sealed" | "failed";
 
@@ -1024,6 +1028,7 @@ export class PhysicalModuleReservations {
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
+    if (definition.runsLoopPasses) token.object.runsLoopPasses = true;
     this.#filledFunctions.set(token, { locals, body, snapshot: this.#captureFunction(token.object) });
   }
 

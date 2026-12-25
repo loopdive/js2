@@ -50,23 +50,18 @@ export function groupIterations(
   return blocks === fn.blocks ? fn : { ...fn, valueCount, blocks };
 }
 
-/** One iteration of a group, whose first one reads the counter as it is. */
-export class IterationCopy {
-  /** What each value of the old loop is in this iteration. */
+/** Copies instructions, whose results get new names. */
+export class RenamedCopy {
+  /** What each value of the old instructions is in the copy. What has one before it is copied needs no copy. */
   readonly values = new Map<IrValueId, IrValueId>();
-  readonly #offset: number;
 
   constructor(
-    private readonly counter: CountedLoop,
-    iteration: number,
-    private readonly fresh: () => IrValueId,
+    protected readonly fresh: () => IrValueId,
     private readonly ownSlot: ReadonlyMap<number, number> = new Map(),
-  ) {
-    this.#offset = iteration * counter.step;
-  }
+  ) {}
 
-  /** `instr` as this iteration runs it. */
   of(instr: IrInstr): IrInstr[] {
+    if (instr.result !== null && this.values.has(instr.result)) return [];
     const nested = mapNestedBuffers(instr, (buffer) => buffer.flatMap((part) => this.of(part)));
     let next = renameDirectOperands(nested, this.values);
     if (next.kind === "slot.read" || next.kind === "slot.write")
@@ -74,13 +69,36 @@ export class IterationCopy {
     if (instr.result === null) return [next];
     const result = this.fresh();
     this.values.set(instr.result, result);
-    if (next.kind !== "slot.read" || next.slotIndex !== this.counter.slot || this.#offset === 0)
-      return [{ ...next, result }];
+    return this.defined({ ...next, result }, result);
+  }
+
+  /** What computes `result` in the copy. */
+  protected defined(instr: IrInstr, _result: IrValueId): IrInstr[] {
+    return [instr];
+  }
+}
+
+/** One iteration of a group, whose first one reads the counter as it is. */
+export class IterationCopy extends RenamedCopy {
+  readonly #offset: number;
+
+  constructor(
+    private readonly counter: CountedLoop,
+    iteration: number,
+    fresh: () => IrValueId,
+    ownSlot?: ReadonlyMap<number, number>,
+  ) {
+    super(fresh, ownSlot);
+    this.#offset = iteration * counter.step;
+  }
+
+  protected override defined(instr: IrInstr, result: IrValueId): IrInstr[] {
+    if (instr.kind !== "slot.read" || instr.slotIndex !== this.counter.slot || this.#offset === 0) return [instr];
     const lhs = this.fresh();
     const rhs = this.fresh();
     const { site } = instr;
     return [
-      { ...next, result: lhs },
+      { ...instr, result: lhs },
       { kind: "const", value: { kind: "i32", value: this.#offset }, result: rhs, resultType: I32, site },
       { kind: "binary", op: "i32.add", lhs, rhs, result, resultType: I32, site },
     ];

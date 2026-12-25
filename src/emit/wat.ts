@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { walkInstructions } from "../wasm/model/instruction-walk.js";
+import type { MemoryDef } from "../wasm/model/module-records.js";
 import type {
   BlockType,
   FieldDef,
@@ -12,6 +13,9 @@ import type {
   WasmModule,
 } from "../ir/types.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
+
+const memoryLimits = ({ min, max, shared }: MemoryDef): string =>
+  [min, ...(max === undefined ? [] : [max]), ...(shared ? ["shared"] : [])].join(" ");
 
 // (#1916 S3) Debug-WAT func-handle resolution. Instruction immediates may hold
 // stable func handles (STABLE_FUNC_BASE + ordinal) whose raw magnitude is not
@@ -159,7 +163,7 @@ export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> })
           : imp.desc.kind === "table"
             ? `(table ${imp.desc.min} ${imp.desc.max ?? ""} ${imp.desc.elementType})`
             : imp.desc.kind === "memory"
-              ? `(memory ${imp.desc.min}${imp.desc.max !== undefined ? ` ${imp.desc.max}` : ""})`
+              ? `(memory ${memoryLimits(imp.desc)})`
               : `(tag (type ${imp.desc.typeIdx}))`;
     lines.push(`${indent(1)}(import "${escapeWatString(imp.module)}" "${escapeWatString(imp.name)}" ${desc})`);
   }
@@ -178,13 +182,7 @@ export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> })
 
   // Memories
   if (mod.memories) {
-    for (const mem of mod.memories) {
-      if (mem.max !== undefined) {
-        lines.push(`${indent(1)}(memory ${mem.min} ${mem.max})`);
-      } else {
-        lines.push(`${indent(1)}(memory ${mem.min})`);
-      }
-    }
+    for (const memory of mod.memories) lines.push(`${indent(1)}(memory ${memoryLimits(memory)})`);
   }
 
   // Elements
@@ -545,6 +543,15 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "f32.store":
     case "f64.load":
     case "f64.store":
+    case "i32.atomic.load":
+    case "i64.atomic.load":
+    case "i32.atomic.store":
+    case "i64.atomic.store":
+    case "i32.atomic.rmw.add":
+    case "i32.atomic.rmw.cmpxchg":
+    case "i64.atomic.rmw.cmpxchg":
+    case "memory.atomic.notify":
+    case "memory.atomic.wait32":
       return `${instr.op} offset=${instr.offset} align=${1 << instr.align}`;
     // SIMD v128 instructions
     case "v128.const": {

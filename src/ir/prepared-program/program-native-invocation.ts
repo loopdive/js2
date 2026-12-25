@@ -43,6 +43,7 @@ import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
+import { LOOP_PASSES_ROLE } from "../passes/loop-passes-function.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -243,6 +244,7 @@ export function fillPreparedPrimaryUnit(
       })),
     ),
     body: lowered.body,
+    ...(fn.role === LOOP_PASSES_ROLE && { runsLoopPasses: true }),
   });
   if (association) owner!.completed.add(fn.unitId);
 }

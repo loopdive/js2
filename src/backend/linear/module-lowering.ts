@@ -5,7 +5,9 @@
 // the ones the backend adds follow behind them.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import type { FuncTypeDef, MemoryDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
+import { HELPERS_MEMORY } from "../../shared/contracts/loop-helpers-abi.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
@@ -18,6 +20,7 @@ import { AllocatingCode } from "./allocating-code.js";
 import { BumpAllocator } from "./bump-allocator.js";
 import { CallGraph } from "./call-graph.js";
 import { DeclaredTypes } from "./declared-types.js";
+import { divideLoops, helperModule } from "./divided-loops.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
@@ -31,8 +34,12 @@ import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
+import { jobEnd } from "./shared-job.js";
 import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
+
+/** All that 32 bits address. A shared memory has to say how far it may grow. */
+const MAX_PAGES = 1 << 16;
 
 /** What the module begins with. */
 interface LinearStart {
@@ -50,9 +57,19 @@ export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program, reserved);
+  const lowering = new ModuleLowering(program, Math.max(reserved ?? FIRST_ADDRESS, sharedAreaEnd(program)));
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
+}
+
+/** (#9566) The first address behind what the program shares with threads that help it. */
+function sharedAreaEnd({ types, functions }: PhysicalModuleStorage<NeutralInstr>): number {
+  const { entries } = indexPhysicalTypes(types);
+  const parameters = functions.flatMap(({ runsLoopPasses, typeIdx }) => {
+    const { definition } = entries[typeIdx]!;
+    return runsLoopPasses && definition.kind === "func" ? [definition.params.length] : [];
+  });
+  return parameters.length ? jobEnd(Math.max(...parameters)) : 0;
 }
 
 function usesObjects({ types, functions, globals }: PhysicalModuleStorage<NeutralInstr>): boolean {
@@ -104,7 +121,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, reserved?: number) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, reserved: number) {
     this.#program = program;
     this.types = new DeclaredTypes(program.types, hasNumericInterface(program));
     this.layouts = new Layouts(this.types);
@@ -143,16 +160,22 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
         body: fn.body,
         exported: exported.has(index),
       });
-      return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
+      const { exported: isExported, runsLoopPasses } = fn;
+      return { ...this.#function(fn.name, signature, locals, body), exported: isExported, runsLoopPasses };
     });
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
+    const all = () => ({ types: this.#output.types, functions: [...lowered, ...this.#added] });
+    const shares = divideLoops(lowered, all, this);
+    const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
+    if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,
       ...this.functions.resources(),
       functions: [...lowered, ...this.#added],
+      ...(shares.length && { loopHelpers: helperModule(all(), shares, this, memory) }),
       tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
       exports,
-      memories: [{ min: pagesOf(this.#image.end) }],
+      memories: [memory],
       dataSegments: this.#image.segments(),
       funcOrdinalToPosition: [],
     };
@@ -160,7 +183,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
 
   /** The regions of the started program have ended: their globals are not among these and begin anew. */
   state(memory: ArrayBuffer, global: (index: number) => number | bigint, room: number): ProgramState | undefined {
-    const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.end);
+    const heap = new LiveHeap(this.types, this.layouts, memory, this.#image.start, this.#image.end);
     const globals = new Map<number, number | bigint>();
     for (const { mutable, index, type } of this.#globals)
       if (mutable) globals.set(index, heap.value(type, global(index)));

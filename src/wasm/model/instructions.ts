@@ -288,6 +288,8 @@ type InstrBase =
   | { op: "i64.store"; align: number; offset: number }
   | { op: "i32.store8"; align: number; offset: number }
   | { op: "i32.store16"; align: number; offset: number }
+  // (#9566) Atomic access to linear memory. The alignment is the size of what is accessed.
+  | { op: AtomicOp; align: number; offset: number }
   // Integer division and remainder
   | { op: "i32.div_u" }
   | { op: "i32.div_s" }
@@ -397,6 +399,18 @@ type InstrBase =
   | { op: "v128.load64_splat"; align: number; offset: number }
   | { op: "v128.load32_zero"; align: number; offset: number }
   | { op: "v128.load64_zero"; align: number; offset: number };
+
+/** Of several threads, one after the other touches what these name, in one order that all of them see. */
+export type AtomicOp =
+  | "i32.atomic.load"
+  | "i64.atomic.load"
+  | "i32.atomic.store"
+  | "i64.atomic.store"
+  | "i32.atomic.rmw.add"
+  | "i32.atomic.rmw.cmpxchg"
+  | "i64.atomic.rmw.cmpxchg"
+  | "memory.atomic.notify"
+  | "memory.atomic.wait32";
 
 export type Instr = InstrBase & Positioned;
 

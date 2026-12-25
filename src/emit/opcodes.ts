@@ -156,6 +156,7 @@ export const OP = {
   i64_trunc_sat_f64_u: 0x07,
   /** SIMD prefix byte — all SIMD instructions start with 0xFD */
   simd_prefix: 0xfd,
+  atomic_prefix: 0xfe,
 } as const;
 
 /**

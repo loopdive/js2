@@ -12,6 +12,7 @@ import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
 import { prepareNumberFormatRuntimeSupport } from "../../frontend/builtins/prepare-number-format.js";
 import { locatedFailure } from "../program/owner.js";
+import { buildChoices } from "../../shared/contracts/build-preference.js";
 import { readCallProfile, type CallTargetProfile } from "../../shared/contracts/prepared-call-profile.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
@@ -89,7 +90,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "formatter runtime support cannot request a runtime projection outside the standalone target",
     );
   const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
-  const controls = { ...resolveIrPreparationControlsFromEnv(), prefer: input.prefer, laneWidth: input.laneWidth };
+  const controls = { ...resolveIrPreparationControlsFromEnv(), ...buildChoices(input) };
   const counters = createGvnCounters();
   let inlineHeat: PreparedCallHeat | undefined;
   if (

@@ -7,6 +7,7 @@ import {
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrSelect,
+  type IrInstrSlotRead,
   type IrInstrUnary,
   type IrInstrVecLen,
   type IrValueId,
@@ -24,6 +25,7 @@ export type Computation =
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
+  | Pick<IrInstrSlotRead, "kind" | "slotIndex">
   | Pick<IrInstrUnary, "kind" | "op" | "rand">
   | Pick<IrInstrVecLen, "kind" | "vec" | "integer">;
 
@@ -63,7 +65,7 @@ export class NewValues {
     return this.number({ kind: "const", value: { kind: "f64", value } }, user, out);
   }
 
-  private define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {
+  define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {
     const result = this.next();
     out.push({ ...computation, result, resultType, site } as IrInstr);
     return result;
