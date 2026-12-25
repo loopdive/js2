@@ -57,6 +57,7 @@ import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.
 import type { IrVecLowering } from "./backend/handles.js";
 import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
 import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
+import { emittedCount, placeEmitted } from "./lowering/instruction-positions.js";
 import {
   type AllocSiteId,
   type IrBlock,
@@ -1018,6 +1019,12 @@ export function lowerIrFunctionBody<S, Slot>(
   };
 
   const emitInstrTree = (instr: IrInstr, out: S): void => {
+    const from = emittedCount(out);
+    emitInstrCode(instr, out);
+    placeEmitted(out, from, instr.site);
+  };
+
+  const emitInstrCode = (instr: IrInstr, out: S): void => {
     switch (instr.kind) {
       case "const": {
         // (#5166) `const null` carries a SEMANTIC result type, but every
@@ -1364,10 +1371,12 @@ export function lowerIrFunctionBody<S, Slot>(
     }
 
     const t = block.terminator;
+    const from = emittedCount(out);
     switch (t.kind) {
       case "return":
         for (const v of t.values) emitValue(v, out);
         emitter.emitReturn(out, func.properTail);
+        placeEmitted(out, from, t.site);
         return;
       case "br_if": {
         if (t.ifTrue.args.length !== 0 || t.ifFalse.args.length !== 0) {
@@ -1409,6 +1418,7 @@ export function lowerIrFunctionBody<S, Slot>(
         restoreMaterialized();
         const blockType: BlockType = { kind: "empty" };
         emitter.emitIf(blockType, thenOps, elseOps, out);
+        placeEmitted(out, from, t.site);
         return;
       }
       case "br": {
@@ -1430,6 +1440,7 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       case "unreachable":
         emitter.emitUnreachable(out);
+        placeEmitted(out, from, t.site);
         return;
     }
   };

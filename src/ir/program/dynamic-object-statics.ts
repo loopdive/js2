@@ -21,7 +21,6 @@ import {
   definePropertyOrThrow,
   falsish,
   orThrow,
-  unlessUnheldKey,
 } from "./dynamic-define-property.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
@@ -682,8 +681,12 @@ function ordinaryObjectStatic(
           definePropertyOrThrow(b, instr, first, key, third!, (s) => [carried(first, s)], second)(r),
         ),
       );
-    case "defineProperties":
-      return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+    case "defineProperties": {
+      // The realm defines the whole map: it stores entries alone.
+      const define: Arm = (r) => defineAll(first, second, r, "TypeError");
+      const supported = unlessStringObject(b, instr, b.program, first, undefined, define);
+      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, undefined, supported));
+    }
     case "fromEntries":
       return objectFromEntries(b, instr, first)(result);
     case "getOwnPropertyDescriptor":

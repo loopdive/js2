@@ -105,6 +105,7 @@ describe("source map generation (unit)", () => {
 describe("source map integration", () => {
   it("generates source map when option is enabled", async () => {
     const result = await compile(`export function add(a: number, b: number): number { return a + b; }`, {
+      ir: true,
       sourceMap: true,
     });
 
@@ -126,8 +127,9 @@ describe("source map integration", () => {
 
   it("source map contains correct source file name", async () => {
     const result = await compile(`export function add(a: number, b: number): number { return a + b; }`, {
+      ir: true,
       sourceMap: true,
-      moduleName: "mymodule.ts",
+      fileName: "mymodule.ts",
     });
 
     expect(result.success).toBe(true);
@@ -137,6 +139,7 @@ describe("source map integration", () => {
 
   it("source map has valid mappings that decode", async () => {
     const result = await compile(`export function add(a: number, b: number): number { return a + b; }`, {
+      ir: true,
       sourceMap: true,
     });
 
@@ -151,8 +154,8 @@ describe("source map integration", () => {
     const allSegments = decoded.flat();
     expect(allSegments.length).toBeGreaterThan(0);
 
-    // Each segment should have 4 values: [genCol, srcIdx, srcLine, srcCol]
-    for (const segment of allSegments) {
+    // Each segment should have 4 values: [genCol, srcIdx, srcLine, srcCol], or 1 where code has no source
+    for (const segment of allSegments.filter(({ length }) => length !== 1)) {
       expect(segment.length).toBe(4);
       // Source index should be valid
       const srcIdx = segment[1]!;
@@ -164,7 +167,7 @@ describe("source map integration", () => {
 
   it("source map contains sourcesContent when sourceMap is enabled", async () => {
     const source = `export function greet(): number { return 42; }`;
-    const result = await compile(source, { sourceMap: true });
+    const result = await compile(source, { ir: true, sourceMap: true });
 
     expect(result.success).toBe(true);
     const sourceMap = JSON.parse(result.sourceMap!) as SourceMapV3;
@@ -175,6 +178,7 @@ describe("source map integration", () => {
 
   it("binary contains sourceMappingURL custom section when sourceMap enabled", async () => {
     const result = await compile(`export function foo(): number { return 1; }`, {
+      ir: true,
       sourceMap: true,
       sourceMapUrl: "test.wasm.map",
     });
@@ -191,6 +195,7 @@ describe("source map integration", () => {
 
   it("binary is still valid wasm when sourceMap is enabled", async () => {
     const result = await compile(`export function add(a: number, b: number): number { return a + b; }`, {
+      ir: true,
       sourceMap: true,
     });
 
@@ -211,7 +216,7 @@ describe("source map integration", () => {
       "\n",
     );
 
-    const result = await compile(source, { sourceMap: true });
+    const result = await compile(source, { ir: true, sourceMap: true });
     expect(result.success).toBe(true);
 
     const sourceMap = JSON.parse(result.sourceMap!) as SourceMapV3;
@@ -223,7 +228,7 @@ describe("source map integration", () => {
     let absSrcIdx = 0;
     const sourceLines = source.split("\n");
 
-    for (const segment of allSegments) {
+    for (const segment of allSegments.filter(({ length }) => length !== 1)) {
       absSrcIdx += segment[1]!;
       absLine += segment[2]!;
 

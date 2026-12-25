@@ -107,7 +107,7 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
-import { appendSourceMapUrl, generateSourceMap } from "./emit/sourcemap.js";
+import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
@@ -118,7 +118,7 @@ import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/sour
 import { profileCount, profilePhase } from "./compile-profile.js";
 import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
 import { needsConsolePrelude } from "./compiler/console-prelude.js";
-import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
+import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
@@ -804,6 +804,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -817,6 +818,7 @@ export async function applyOptimize(
       );
     } else {
       result.binary = optResult.binary;
+      result.sourceMap = optResult.sourceMap;
     }
   }
   if (optResult.warning) warn(optResult.warning);
@@ -1388,7 +1390,7 @@ function finalizePipelineModule(
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
       sourceMapJson = JSON.stringify(sourceMap);
-      binary = appendSourceMapUrl(emitResult.binary, options.sourceMapUrl ?? "module.wasm.map");
+      binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
     }
@@ -1621,11 +1623,6 @@ export async function compileSource(
   return applyOptimize(result, options);
 }
 
-/** Make Annex B HTML-like comments lexable before an explicit Script-goal compile. */
-function lexScriptSource(source: string, options: CompileOptions): string {
-  return options.inferModuleStrictArguments === false ? normalizeScriptHtmlLikeComments(source) : source;
-}
-
 /**
  * Synchronous compilation core (no Binaryen optimization).
  *
@@ -1686,9 +1683,8 @@ function compileSingleSource(
   // #1928 — each pre-parse rewrite returns a PositionMap (output → its input);
   // we compose them so diagnostics computed against `processedSource` can be
   // reported at the user's ORIGINAL line/column instead of the rewritten one.
-  const defineResult = options.define
-    ? applyDefineSubstitutionsWithMap(lexScriptSource(source, options), options.define)
-    : { source: lexScriptSource(source, options), positionMap: PositionMap.identity() };
+  const lexed = lexScriptSource(source, options);
+  const defineResult = applyDefineSubstitutionsWithMap(lexed.source, options.define ?? {});
   // #6836 — `for (let; ;)` / `for ([x = 'x' in o] of …)` heads TypeScript misparses.
   const forHeadResult = normalizeForHeadParserCompat(defineResult.source, {
     scriptGoal: options.inferModuleStrictArguments === false,
@@ -1725,13 +1721,14 @@ function compileSingleSource(
   const { rawWasi: wasiRawImports, memAccessors: wasiMemAccessors } = detectRawWasiImports(cjsRewritten);
   const preprocessed = preprocessImports(cjsRewritten2, { wasi: targetProfile.target === "wasi" });
   let processedSource = preprocessed.source;
-  // Compose imports → eval/super → CJS → preludes → for-head → define back to the original source.
+  // Compose imports → eval/super → CJS → preludes → for-head → define → script lexing back to the original source.
   const positionMap = preprocessed.positionMap
     .compose(evalResult.positionMap)
     .compose(cjsResult.positionMap)
     .compose(preludes.positionMap)
     .compose(forHeadResult.positionMap)
-    .compose(defineResult.positionMap);
+    .compose(defineResult.positionMap)
+    .compose(lexed.positionMap);
 
   // Step 1: Parse and type-check
   let isJsMode = options.allowJs === true || (options.fileName?.endsWith(".js") ?? false);

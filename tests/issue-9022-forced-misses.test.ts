@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { forcesMiss, withForcedMisses } from "../src/shared/contracts/forced-misses.js";
-import { answers, MISSES, objectProgram, typedProgram } from "./helpers/forced-miss-programs.js";
+import { answers, MISSES, objectProgram, prototypeProgram, typedProgram } from "./helpers/forced-miss-programs.js";
 
 const FUNCTIONS_PER_PROGRAM = 4;
 /** A compile takes seconds, and much longer on a machine that is busy. */
@@ -59,3 +59,14 @@ describe.each(["standalone", "linear"] as const)("#9022 forced misses on %s", (t
     SLOW,
   );
 });
+
+it(
+  "#9252: keep the answers of methods on a large prototype, whose receivers have a layout of their own",
+  async () => {
+    const program = prototypeProgram(100, FUNCTIONS_PER_PROGRAM);
+    const { engine, forms } = await answers(program, "standalone", [NONE, EVERY_SECOND]);
+    expect(forms.map(({ values }) => values)).toEqual([engine, engine]);
+    expect(forms[0]!.binary.equals(forms[1]!.binary)).toBe(false);
+  },
+  SLOW,
+);

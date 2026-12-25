@@ -540,7 +540,7 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
-   * the IR path lacks, such as source maps or the page's `document`, is an error that names it. With `true` only an
+   * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
    * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
    * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */

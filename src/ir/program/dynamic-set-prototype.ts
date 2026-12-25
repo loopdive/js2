@@ -4,7 +4,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import { orThrow } from "./dynamic-define-property.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { tagSourceIds } from "./dynamic-object-tag.js";
-import { namedKey, objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
+import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -37,23 +37,6 @@ function unlessTagSource(b: ObjectStaticBuilders, instr: IrInstr, target: IrValu
     b.abortAs(instr, "a prototype change of a built-in object whose @@toStringTag is taken to be its own", r, BOOLEAN),
   );
   return (r) => [...source.instrs, b.branch(source.cond, source.answer, change, r, BOOLEAN)];
-}
-
-/**
- * (#9020) `change` of the link of the source function `target`, but the abort for a class, which its read-only
- * `prototype` tells: the trampoline of a derived one holds the heritage that `super(…)` constructs
- * (`classes/derived-constructors.ts`).
- */
-function unlessClass(b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, change: Arm): Arm {
-  return (r) => {
-    const [prototype, isClass] = [namedKey(b, "prototype"), b.fresh()];
-    const unsupported: Arm = (s) => b.abortAs(instr, "a prototype change of a class", s, BOOLEAN);
-    return [
-      ...prototype.instrs,
-      realmCall("js.object.owns-read-only", [target, prototype.key], isClass),
-      b.branch(isClass, unsupported, change, r, BOOLEAN),
-    ];
-  };
 }
 
 /** The abort of a change the realm cannot store. */
@@ -153,7 +136,7 @@ export function ordinarySetPrototype(
   const ofFunction = whereSourceClosure(
     b,
     target,
-    unlessCurrent(whereExtensible(unlessClass(b, instr, target, link(FUNCTION_LINK)))),
+    unlessCurrent(whereExtensible(link(FUNCTION_LINK))),
     unsupported,
     BOOLEAN,
   );
