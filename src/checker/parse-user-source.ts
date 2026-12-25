@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
-import { parseNewerLetters } from "./newer-identifier-letters.js";
+import { parseMisreadSyntax } from "./misread-syntax.js";
 
 /** What a parse keeps on a source file and `ts` does not declare. */
 interface ParsedModule {
@@ -30,7 +30,7 @@ function allowTopLevelAwait(node: ts.Node): void {
  * the second parse has already covered. (#9062) It may keep errors of the first parse too, which then mark no node.
  */
 export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>): ts.SourceFile {
-  const source = parseNewerLetters(...args);
+  const source = parseMisreadSyntax(...args);
   let end = 0;
   const statements = source.statements.filter((statement) => {
     if (statement.pos < end) return false;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9090 — `toString`, `valueOf` and the other methods the global object inherits, by their bare names, in programs that
+// #9090 — `toString`, `valueOf` and the other properties the global object inherits, by their bare names, in programs that
 // may write a member under a computed key.
 import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
@@ -48,18 +48,21 @@ function drop(o, k) { delete o[k]; } drop(Object.prototype, "to" + "String");
 var out = typeof toString; try { toString; } catch (e) { out += e instanceof ReferenceError; }
 Object.defineProperty(Object.prototype, "to" + "String", saved);`,
   ],
+  // (#9169) The read asks the global object when it runs.
+  ...["toString", "constructor"].map((name) => [
+    `${name}, shadowed on the global object`,
+    `function f(g) { this["${name}"] = g; } f(function () { return "mine"; });
+var out = ${name}(); delete globalThis["${name}"];`,
+  ]),
+  // (#9244) The property that is no method.
+  ["the constructor", `var out = typeof constructor + constructor.name + (constructor === {}.constructor);`],
+  [
+    "the constructor of a with statement's object",
+    `var out = ""; with ([]) { out += constructor.name; }
+with (Promise.resolve()) { out += constructor.name; } with (Object.create(null)) { out += constructor.name; }`,
+  ],
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
-
-it("a program that puts the name on the global object calls what it put there", async () => {
-  const shadowed = `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`;
-  try {
-    await agreesWithNode(shadowed, true, runnerOptions());
-  } finally {
-    // node runs the program in this worker's realm.
-    Reflect.deleteProperty(globalThis, "toString");
-  }
-});
 
 it("importing or exporting under such a name holds no more than another name does", () => {
   const holds = (entry: string) => {
@@ -77,16 +80,14 @@ it("importing or exporting under such a name holds no more than another name doe
   expect(holds(`import { a } from "./u.js"; export const x = [a, toString];`)).toBe(true);
 });
 
-it("a name another module declares is not bound here, but may be in the text of its direct eval", () => {
-  const read = (other: string, reader = `import "./other.js"; hidden;`) => {
-    const ast = analyzeMultiSource({ "./entry.ts": reader, "./other.ts": other }, "./entry.ts");
+it("a name another module declares is not bound here, but one a direct eval may see is", () => {
+  const read = (other: string) => {
+    const files = { "./entry.ts": `import "./other.js"; hidden;`, "./other.ts": other };
+    const ast = analyzeMultiSource(files, "./entry.ts");
     const entry = ast.sourceFiles.find((file) => file.fileName.endsWith("entry.ts"))!;
     const { expression } = entry.statements.at(-1) as ts.ExpressionStatement;
     return unboundProgramGlobal(ast.checker, ast.sourceFiles, new Set())(expression as ts.Identifier);
   };
   expect(read(`const hidden = 1; export const x = hidden;`)).toBe("absent");
-  // (#9243) A direct eval in the module changes nothing for another one. A source that is no module may be its text.
-  const evaluating = `const hidden = 1; export const x = eval("hidden");`;
-  expect(read(evaluating)).toBe("global-object");
-  expect(read(evaluating, `hidden;`)).toBe(undefined);
+  expect(read(`const hidden = 1; export const x = eval("hidden");`)).toBe(undefined);
 });

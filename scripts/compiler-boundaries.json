@@ -4770,6 +4770,14 @@
       "nextBoundary": "Declares proven types of parameters and results in a checked program (#8886, #9065); moves with src/checker/index.ts."
     },
     {
+      "path": "src/checker/misread-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9200 leaf of src/checker/parse-user-source.ts (valid syntax that TypeScript's parser misreads); it depends only on the TS wrapper and the strictness of a node and moves with its parent."
+    },
+    {
       "path": "src/checker/parse-user-source.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8956,6 +8964,11 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/shared/contracts/forced-misses.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/shared/numeric-loop-index.ts",
@@ -20946,6 +20959,30 @@
       "nextBoundary": "Moves to the TypeScript frontend together with the analysis whose sources it strips."
     },
     {
+      "path": "src/ir-option/default-path.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with the package entry it chooses for; it reads the environment only."
+    },
+    {
+      "path": "src/ir-option/program-needs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the analysis it reads."
+    },
+    {
+      "path": "src/ir-option/options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with the package option's compile entry; it depends on the public option type only."
+    },
+    {
       "path": "src/ir-option/compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22469,6 +22506,38 @@
       "nextBoundary": "Checker-and-source proof of what parameters and results hold (#9065); moves under frontend/ts with number-parameters.ts."
     },
     {
+      "path": "src/ir/arrays/number-memory-access.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "The elements of a number buffer or of a typed array that is a vector (#9091); moves with number-buffer-lowering.ts."
+    },
+    {
+      "path": "src/ir/arrays/typed-array-allocation-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "from-ast's allocation of a typed array that is a vector (#9091); moves with from-ast.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/number-memory-allocations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "The syntax that allocates memory of numbers (#8886, #9091); moves with source-number-buffers.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/typed-array-flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "Syntactic flow of typed arrays through variables, parameters and results (#9091); moves under frontend/ts."
+    },
+    {
       "path": "src/ir/arrays/number-buffer-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22800,6 +22869,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-typed-array-access.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-typed-array-chain.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -23259,6 +23333,11 @@
     },
     {
       "path": "src/shared/contracts/dom-capability-ops.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/date-parse.ts",
       "state": "clean",
       "layer": "foundation"
     },
