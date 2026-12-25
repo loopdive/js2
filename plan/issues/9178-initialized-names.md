@@ -74,3 +74,8 @@ An agent with fresh context found three wrong answers in the first version, all 
 
 The last two also concerned a `var` that such code reads early. Its three remarks on structure are applied: no logic in
 a destructuring default, no mixed meaning of `#readBefore`, one lookup of the symbol.
+
+## With the row of issue 9117
+
+The pull request also lands the row of issue 9117, with one fix that the row got later (`c7322767d4`): a method that direct
+calls run gives the type that the facts prove, also where a JSDoc comment names another one. The program trapped.

@@ -169,7 +169,9 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
-    out.push({ op: "sequence.get", type: layout.arrayTypeIdx, inBounds });
+    const { kind } = layout.elementValType;
+    const isPacked = kind === "i8" || kind === "i16";
+    out.push({ op: isPacked ? "sequence.get_unsigned" : "sequence.get", type: layout.arrayTypeIdx, inBounds });
   }
 
   emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[], inBounds?: true): void {

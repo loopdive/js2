@@ -6,7 +6,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isImportCall } from "../../modules/dynamic-imports.js";
 import { type ImportBinding, isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
-import { moduleRequests, namesValue } from "../../modules/module-requests.js";
+import { moduleRequests, namesValue } from "../../../shared/module-requests.js";
 
 export interface ProgramModules {
   /** In the order in which they run. */

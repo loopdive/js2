@@ -94,9 +94,7 @@ export class Statements {
     for (const { propertyName, name } of exportClause.elements) {
       const local = propertyName ?? name;
       const target = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
-      const symbol = this.evaluation.imported(target);
-      this.evaluation.names.export(symbol, local);
-      this.evaluation.flow.outside.handOut(this.evaluation.names.read(symbol, local as ts.Identifier));
+      this.evaluation.names.export(this.evaluation.imported(target), local as ts.Identifier);
     }
   }
 

@@ -1035,20 +1035,13 @@ const ROWS = {
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
   "js.object.error-to-string": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     literals: [": "],
-    body: (dependencies, tx) => {
-      const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const strings = stringLayout(tx, dependencies.kernel);
-      return buildErrorToStringDefinition({
-        get: dependencies.kernel.functions.get.handle,
-        undefinedGlobal: d.undefinedGlobal,
-        anyValueTypeIdx: dependencies.values.types.anyValue.typeIndex,
-        anyStrTypeIdx: strings.anyStrTypeIdx,
-        consStrTypeIdx: strings.consStrTypeIdx,
-        text: literalKey(tx, dependencies),
-      });
-    },
+    body: (dependencies, tx) =>
+      buildErrorToStringDefinition({
+        ...stringLayout(tx, dependencies.kernel),
+        separator: literalKey(tx, dependencies)(": "),
+      }),
   },
   ...sourceFunctionRows(sourceFunctionInit, fail),
   "js.object.same-value": {
@@ -1440,7 +1433,10 @@ export function fillNativeSourceObjectResources(
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
     const { servedAs } = helper;
-    tx.fillFunction(token, servedAs ? withTypedArrayAccessOf(owner.dependencies, servedAs, definition) : definition);
+    tx.fillFunction(
+      token,
+      servedAs ? withTypedArrayAccessOf(tx, owner.dependencies, servedAs, definition) : definition,
+    );
   }
   const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {
@@ -1448,7 +1444,7 @@ export function fillNativeSourceObjectResources(
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body }));
+    tx.fillFunction(token, withTypedArrayAccessOf(tx, owner.dependencies, feature, { ...rest, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

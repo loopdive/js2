@@ -62,8 +62,8 @@ export class Names {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
         this.#start(symbol, open(hidden, declaration));
       } else if (index.isExported(declaration)) {
-        this.#hidden.set(symbol, index.isOnlyExported(declaration) ? AFTER_THE_FILE : BEFORE_THE_FILE);
-        this.export(symbol, declaration);
+        this.#hidden.set(symbol, index.exportedSince(declaration));
+        this.#startExported(symbol, declaration);
       }
       const variable = api.isBindingElement(declaration)
         ? api.walkUpBindingElementsAndPatterns(declaration)
@@ -85,8 +85,17 @@ export class Names {
     if (!symbol) return;
     this.#cell(symbol).add(value);
     const since = this.#hidden.get(symbol);
+    if (since !== undefined) this.#give(value, since);
+  }
+
+  /** `export { local }`: other code gets what the name holds. */
+  export(symbol: ts.Symbol | undefined, local: ts.Identifier): void {
+    this.#startExported(symbol, local);
+    this.#give(this.read(symbol, local), this.index.exportedSince(local));
+  }
+
+  #give(value: Known, since: number): void {
     const { clock, outside } = this.flow;
-    if (since === undefined) return;
     const isExport = this.isCompiled && since === AFTER_THE_FILE;
     clock.at(since, () => (isExport ? outside.export(value) : outside.handOut(value)));
   }
@@ -164,7 +173,7 @@ export class Names {
   }
 
   /** (#9045) A compiled program exports a variable as a global, in which the host can store. */
-  export(symbol: ts.Symbol | undefined, at: ts.Node): void {
+  #startExported(symbol: ts.Symbol | undefined, at: ts.Node): void {
     const declaration = symbol?.valueDeclaration;
     if (this.isCompiled && declaration && isBinding(declaration)) this.#start(symbol, open("exported variable", at));
   }

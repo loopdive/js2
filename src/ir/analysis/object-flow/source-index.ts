@@ -17,7 +17,7 @@ import { sourceRunsDynamicCode } from "../../../shared/intrinsic-prototype-write
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { topStatementOf } from "./clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -85,10 +85,11 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
     if (api.isIdentifier(node)) push(mentions, node.text, node);
     const scope = varScopeOf(node, isScript);
-    const name = scope && (node as ts.FunctionDeclaration | Binding).name?.getText();
-    if (scope && name) {
+    const name = scope && (node as ts.FunctionDeclaration | Binding).name;
+    // Not its source text: a function that the compiler adds stands at the place of another (#9018).
+    if (scope && name && api.isIdentifier(name)) {
       if (!shared.has(scope)) shared.set(scope, new Map());
-      push(shared.get(scope)!, name, node as ts.Declaration);
+      push(shared.get(scope)!, name.text, node as ts.Declaration);
     }
     if (
       api.isIdentifier(node) &&
@@ -188,7 +189,7 @@ export function indexSources(
   const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript, isAudit)]));
   const all = [...bySource.values()];
   const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
-  const isOfEntry = (declaration: ts.Declaration): boolean => declaration.getSourceFile() === entry;
+  const isOfEntry = (node: ts.Node): boolean => node.getSourceFile() === entry;
   return {
     nodes: all.flatMap(({ nodes }) => nodes),
     declarations: all.flatMap(({ declarations }) => declarations),
@@ -203,8 +204,7 @@ export function indexSources(
     /** Code gets it that does not import it by its name. */
     isExported: (declaration: ts.Declaration): boolean =>
       isOfEntry(declaration) ? isExported(declaration) : modules.isHandedOut(declaration),
-    /** Other code gets it once the program has run. */
-    isOnlyExported: (declaration: ts.Declaration): boolean =>
-      isOfEntry(declaration) && isExported(declaration) && isEntryLast,
+    /** Other code gets an export of the entry once the program has run; one of another module before that. */
+    exportedSince: (at: ts.Node): number => (isOfEntry(at) && isEntryLast ? AFTER_THE_FILE : BEFORE_THE_FILE),
   };
 }

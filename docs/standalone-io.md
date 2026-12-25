@@ -10,7 +10,7 @@ All examples assume a WASI-capable runtime (Wasmtime 44+; from 47 on the `-W` fl
 For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). Compile with:
 
 ```bash
-js2wasm program.ts --target wasi -O2
+js2wasm program.ts --no-ir --target wasi -O2
 ```
 
 and run with the proposal flags WasmGC output needs:

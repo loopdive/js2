@@ -63,7 +63,7 @@ import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
-import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -1351,9 +1351,9 @@ function verifyBlock(
   // iff its label is in scope here; this walk mirrors the lowering-time
   // ctrlStack, so verifier acceptance implies the depth resolver finds a
   // frame. Loop BODY buffers extend the environment with the loop's label;
-  // cond/update buffers do NOT (no statement can occur there), and try/if
-  // buffers inherit unchanged (break out of a try is legal — the lowerer
-  // inlines crossed finallys).
+  // cond/update and try/if buffers inherit the environment unchanged: a jump
+  // out of a block around the loop may start in its cond (#9325), and a break
+  // out of a try is legal (the lowerer inlines crossed finallys).
   // (#2952 slice 4) `breakOnlyInScope` — labels bound by enclosing
   // `labeled.block` / `switch` frames: valid targets for mode "break"
   // ONLY (JS grammar — `continue` must target a loop; the from-ast layer
@@ -1361,7 +1361,7 @@ function verifyBlock(
   const walkBuffer = (
     instrs: readonly IrInstr[],
     labelsInScope: ReadonlySet<IrLabelId>,
-    breakOnlyInScope: ReadonlySet<IrLabelId> = new Set(),
+    breakOnlyInScope: ReadonlySet<IrLabelId>,
   ): void => {
     const withLabel = (l: IrLabelId | undefined): ReadonlySet<IrLabelId> => {
       if (l === undefined) return labelsInScope;
@@ -1448,13 +1448,13 @@ function verifyBlock(
     const isPostTest = loop.kind === "while.loop" && loop.postCond;
     loop.params?.forEach(define);
     if (isPostTest) walkBuffer(loop.body, bodyLabels, breakOnly);
-    walkBuffer(loop.cond, labels);
+    walkBuffer(loop.cond, labels, breakOnly);
     checkUse(loop.condValue);
     if (!isPostTest) walkBuffer(loop.body, bodyLabels, breakOnly);
     if (loop.kind === "for.loop") walkBuffer(loop.update, labels, breakOnly);
     loop.nexts?.forEach(checkUse);
   };
-  walkBuffer(block.instrs, new Set());
+  walkBuffer(block.instrs, new Set(), new Set());
 
   // Terminator uses must resolve to params/blockargs/local defs, or to a value
   // defined in a block that dominates this one (#1850).
@@ -2659,7 +2659,7 @@ function elementAccessMismatches(
         : undefined;
   const [role, accessed] =
     "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType))
+  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
     mismatches.push(
       `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
     );

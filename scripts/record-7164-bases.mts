@@ -34,6 +34,7 @@
 // the committed file, so a stale entry (one base no longer has) cannot silently
 // widen what the test allows; it warns when only the recorded "$base" is older.
 // It takes about half an hour on a 4-core box.
+import "./lib/direct-path.mjs";
 import { execSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
