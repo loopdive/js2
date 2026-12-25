@@ -3,7 +3,29 @@
 // The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
 // lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
 let nextTick;
-const process = {
+// Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`). This one becomes one
+// when its first listener or event comes, so that a program without any does not load `events`.
+const firstCalls = {};
+let isEmitter = false;
+function becomeEmitter() {
+  if (isEmitter) return;
+  isEmitter = true;
+  // A program can have put its own function in the place of one, which calls that one.
+  for (const name of Object.keys(firstCalls)) if (process[name] === firstCalls[name]) delete process[name];
+  const EventEmitter = requireBuiltin("events");
+  Object.setPrototypeOf(process, EventEmitter.prototype);
+  EventEmitter.call(process);
+  process.on("warning", requireBuiltin("internal/process/warning").onWarning);
+}
+function firstCall(name) {
+  return (firstCalls[name] = (...args) => {
+    becomeEmitter();
+    return Reflect.apply(requireBuiltin("events").prototype[name], process, args);
+  });
+}
+
+// Each member for itself: a program holds of Node's files what the members ask for that it reads (`outline.ts`).
+module.exports = {
   platform: "linux",
   arch: "x64",
   version: "v24.24.0",
@@ -69,34 +91,24 @@ const process = {
   emitWarning(...args) {
     requireBuiltin("internal/process/warning").emitWarning(...args);
   },
+  addListener: firstCall("addListener"),
+  emit: firstCall("emit"),
+  eventNames: firstCall("eventNames"),
+  getMaxListeners: firstCall("getMaxListeners"),
+  listenerCount: firstCall("listenerCount"),
+  listeners: firstCall("listeners"),
+  off: firstCall("off"),
+  on: firstCall("on"),
+  once: firstCall("once"),
+  prependListener: firstCall("prependListener"),
+  prependOnceListener: firstCall("prependOnceListener"),
+  rawListeners: firstCall("rawListeners"),
+  removeAllListeners: firstCall("removeAllListeners"),
+  removeListener: firstCall("removeListener"),
+  setMaxListeners: firstCall("setMaxListeners"),
 };
-module.exports = process;
+const process = module.exports;
 
-// Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`). This one becomes one
-// when its first listener or event comes, so that a program without any does not load `events`.
-// prettier-ignore
-const LISTENER_METHODS = [
-  "addListener", "emit", "eventNames", "getMaxListeners", "listenerCount", "listeners", "off", "on", "once",
-  "prependListener", "prependOnceListener", "rawListeners", "removeAllListeners", "removeListener", "setMaxListeners",
-];
-const firstCalls = {};
-let isEmitter = false;
-function becomeEmitter() {
-  if (isEmitter) return;
-  isEmitter = true;
-  // A program can have put its own function in the place of one, which calls that one.
-  for (const name of LISTENER_METHODS) if (process[name] === firstCalls[name]) delete process[name];
-  const EventEmitter = requireBuiltin("events");
-  Object.setPrototypeOf(process, EventEmitter.prototype);
-  EventEmitter.call(process);
-  process.on("warning", requireBuiltin("internal/process/warning").onWarning);
-}
-for (const name of LISTENER_METHODS)
-  firstCalls[name] = (...args) => {
-    becomeEmitter();
-    return Reflect.apply(requireBuiltin("events").prototype[name], process, args);
-  };
-Object.assign(process, firstCalls);
 Object.defineProperty(process, Symbol.toStringTag, { value: "process", configurable: true });
 
 // prettier-ignore

@@ -12,6 +12,7 @@ import { standInsHash } from "../scripts/node-lib/lib-source.mts";
 import { cutFiles } from "../src/node-library/cut-files.js";
 import { RUNTIME, STAND_INS_HASH } from "../src/node-library/generated/node-files.js";
 import { libraryFacts } from "../src/node-library/library-file.js";
+import { wholeModules } from "../src/node-library/library-text.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
 import { mayImportNodeModule } from "../src/node-library/shipped-modules.js";
 
@@ -21,9 +22,14 @@ describe("#9227 what is left of a file of lib/", () => {
     Object.fromEntries(
       cutFiles(
         Object.entries(files).map(([id, text]) => libraryFacts(id, text)),
-        ["main"],
-        Object.entries(own).map(([name, text]) => ({ name, text })),
-      ).map(({ id, text }) => [id, text.replace(/\s+/g, " ").trim()]),
+        wholeModules(["main"]),
+        {
+          texts: Object.entries(own).map(([name, text]) => ({ name, text })),
+          process: "",
+          bindingNames: [],
+          binding: () => undefined,
+        },
+      ).files.map(({ id, text }) => [id, text.replace(/\s+/g, " ").trim()]),
     );
 
   it("keeps the exports a module takes and what those need", () => {
