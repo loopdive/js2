@@ -132,6 +132,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import {
   copiesDataProperties,
   destructuring,
@@ -177,6 +178,8 @@ const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolea
     (ts.isBindingElement(node.parent) && node.parent.propertyName === node) ||
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
+
+const CONSTRUCTOR_NAMES: ReadonlySet<string> = new Set(VALUE_CONSTRUCTORS.map(({ name }) => name));
 
 /** A direct member call or definition does not take the method as a value; an assignment pattern's element does. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
@@ -233,6 +236,9 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   };
 }
 
+/** The methods GetIterator and IteratorStep call for an array. */
+const ARRAY_ITERATION = ["values", "next"] as const;
+
 /**
  * A function name takes no method value. Keep the existing spelling-based
  * reservation when a computed or reflective read can recover the same method.
@@ -242,12 +248,18 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const reads = new Set<string>();
   const bindings = new Set<string>();
   let reflective = false;
+  // (#8781) Where the program makes realms, a member call, a `new` or an `instanceof` can reach another realm's built-in,
+  // which only the realm's built-in caller and `new` of a value answer, and those only for a built-in they hold as a
+  // value: a member call takes the method, a constructor's name holds it, and @@hasInstance counts as read.
+  const crossRealm = makesRealms(sourceFiles);
   return {
+    crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {
       if (spellsErrorFunction(node)) reads.add(node.text);
       const { text, parent } = node;
       reflective ||= text === "Reflect" || isDescriptorRead(text);
-      if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
+      const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
+      if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
       if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
         bindings.add(text);
       else reads.add(text);
@@ -265,6 +277,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
         families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
+      // (#8781) Another realm's built-in that iterates an array of this one (`new other.Map([[1, 2]])`) calls this
+      // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller.
+      if (crossRealm) for (const name of ARRAY_ITERATION) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
@@ -735,13 +750,13 @@ export function programObjects(
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
   let namesSymbol = readsGlobal("Symbol");
-  let iteratorKey = false;
-  const symbolKeys = new Set<WellKnownSymbolName>();
+  const methods = methodValueSurvey(sourceFiles);
+  let iteratorKey = methods.crossRealm;
+  const symbolKeys = new Set<WellKnownSymbolName>(methods.crossRealm ? ["hasInstance", "iterator"] : []);
   let delegatesYield = false;
   let derivedClasses = false;
   const functionPrototypes = functionPrototypeSurvey();
   const methodValues = new Set<string>();
-  const methods = methodValueSurvey(sourceFiles);
   const borrowsForString = () => borrowsArrayMethodForString(sourceFiles, lane.iteratesAsString);
   let computedRead = false;
   let resizableBuffers = false;

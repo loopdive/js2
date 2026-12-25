@@ -31,6 +31,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
+  /** A flat string, which the hashed one extends. */
+  readonly flatStringType: number;
   /** The 31 bits of a key's hash. */
   readonly hashKey: FuncHandle;
   readonly stringWrapperType?: number;

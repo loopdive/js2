@@ -72,8 +72,18 @@ function buildSplit(): bigint[] {
 
 // ---------------------------------------------------------------------------
 
-export function buildRyuPowerTables(): { readonly inverse: readonly bigint[]; readonly powers: readonly bigint[] } {
-  return { inverse: buildRyuInverseSplit(), powers: buildRyuSplit() };
+interface RyuPowerTables {
+  readonly inverse: readonly bigint[];
+  readonly powers: readonly bigint[];
+}
+let tables: RyuPowerTables | undefined;
+
+/** The tables are constants: computed on first use, then kept. */
+export function buildRyuPowerTables(): RyuPowerTables {
+  return (tables ??= Object.freeze({
+    inverse: Object.freeze(buildRyuInverseSplit()),
+    powers: Object.freeze(buildRyuSplit()),
+  }));
 }
 
 export function buildRyuInverseSplit(): bigint[] {

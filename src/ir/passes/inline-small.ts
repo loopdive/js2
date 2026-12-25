@@ -437,6 +437,8 @@ function finishInlineClone(
 
 /** What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay. */
 export function inlineBody(callee: IrFunction, limit: number, cfg = false): InlineBody | undefined {
+  // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
+  if (callee.realmOfParameter !== undefined) return;
   if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
   if (!body) return;
