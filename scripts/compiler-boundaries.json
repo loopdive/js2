@@ -396,6 +396,9 @@
         "src/backend/wasmgc/program/compact-record-reads.ts",
         "src/backend/wasmgc/program/compact-record-shapes.ts",
         "src/backend/wasmgc/program/compact-record-sites.ts",
+        "src/backend/wasmgc/program/call-operands.ts",
+        "src/backend/wasmgc/program/local-origins.ts",
+        "src/backend/wasmgc/program/shared-constructions.ts",
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
         "src/backend/wasmgc/program/record-site-access.ts",
@@ -2841,6 +2844,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/isolate/bridge.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/isolate/channel.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2866,6 +2877,22 @@
     },
     {
       "path": "src/isolate/module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/parse-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -3277,6 +3304,21 @@
     },
     {
       "path": "src/backend/wasmgc/program/compact-record-sites.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/call-operands.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/local-origins.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/shared-constructions.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -13609,6 +13651,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/static-branch-hints.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/type-encoding.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
@@ -14789,6 +14836,14 @@
       "destination": "frontend-ts",
       "owner": "7838-prepared-classes",
       "nextBoundary": "AST-only tests for the nodes that open a function's scope or a scope for `var` (#8760), shared by the codegen front end, the Annex B rules and the IR's scope analyses; moves with the AST inventory to frontend/ts."
+    },
+    {
+      "path": "src/shared/inert-statement.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only test for the statements that run nothing (#9160), shared by the IR's statement lowering and its evaluation-order analysis; moves with identifier-positions.ts."
     },
     {
       "path": "src/shared/identifier-positions.ts",
@@ -19168,6 +19223,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/join-stack-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-equality-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19303,12 +19363,22 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-join-stack.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-regexp-literals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/resources/native-regexp-vm.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-regexp-linear-search.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -20568,6 +20638,22 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate the TypeScript analysis and type stripping from the Prepared compile it calls."
+    },
+    {
+      "path": "src/ir-option/result-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the description of the exports it completes."
+    },
+    {
+      "path": "src/ir-option/member-sites.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with result-types.ts, its only user."
     },
     {
       "path": "src/value-bridge-prelude.ts",
@@ -23761,6 +23847,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/regexp-step-bound.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -23772,6 +23863,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-linear-search-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -24760,6 +24856,30 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/compiler/timer-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "The timer library of a program (#8917); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/stdlib/generated/timers-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "Generated text of src/stdlib/timers (#8917), written by scripts/build-realm-libraries.mjs; a source join of compiler/timer-library.ts."
+    },
+    {
+      "path": "src/stdlib/timers/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "The timer library's source (#8917), compiled into a program as its text; no compiler module imports it."
     },
     {
       "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",

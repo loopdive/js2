@@ -4,7 +4,7 @@
  * the SAME `[op, a, b]` bytecode the backtracking VM runs (`vm.ts`).
  *
  * This is the executable specification for the Wasm twin
- * (`__regex_search_linear`, `src/codegen/regex-runtime/linear-search.ts`), which
+ * (`__regex_search_linear`, `regexp-linear-search-bodies.ts`), which
  * mirrors it step for step.
  *
  * Algorithm (Thompson simulation with Pike's priority-ordered thread lists,
@@ -42,31 +42,12 @@
  * one consumer that spans two code units.
  */
 import { INSTR_WIDTH, ReOp } from "../../runtime/contracts/regexp-bytecode.js";
+import { isLinearSafeProgram } from "../../runtime/contracts/regexp-step-bound.js";
 import { assertionHolds, classMatch, forwardCodePoint, unitMatches } from "./match-units.js";
-
-/** Opcodes the linear simulation executes. Anything else declines. */
-const LINEAR_OPS: ReadonlySet<number> = new Set([
-  ReOp.CHAR,
-  ReOp.CHARI,
-  ReOp.ANY,
-  ReOp.CLASS,
-  ReOp.CPCLASS,
-  ReOp.SPLIT,
-  ReOp.JMP,
-  ReOp.SAVE,
-  ReOp.CLEAR,
-  ReOp.BOL,
-  ReOp.EOL,
-  ReOp.WBOUND,
-  ReOp.MATCH,
-]);
 
 /** Can `prog` run on the linear PikeVM? (See the module header for the exclusions.) */
 export function isLinearSafe(prog: number[]): boolean {
-  for (let i = 0; i < prog.length; i += INSTR_WIDTH) {
-    if (!LINEAR_OPS.has(prog[i]!)) return false;
-  }
-  return true;
+  return isLinearSafeProgram(prog);
 }
 
 interface Thread {

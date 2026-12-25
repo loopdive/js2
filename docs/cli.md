@@ -218,6 +218,9 @@ What it does not do yet:
 - It checks types with fixed settings: of a `tsconfig.json` next to the files only
   `paths` and `baseUrl` are read, to find imported files.
 - Exported values that are no functions are left out, with a warning.
+- A function whose result you declare as `number` or `boolean`, or that is called
+  without `wrapCompiledExports`, answers a number even where it returns something
+  else: `NaN` for a string.
 - The module is larger and takes longer to compile: about 3 times the size and 2.4
   times the time on nine playground examples.
 - TypeScript types do not speed it up: a loop over a `Float64Array` took 18 times as

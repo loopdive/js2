@@ -20,6 +20,7 @@ import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./j
 import { failResult, generateDts } from "../compiler/output.js";
 import { hostNeeds } from "./host-needs.js";
 import { forwardedOptions, type Lack, refusedOptions, unsupported } from "./options.js";
+import { otherResults } from "./result-types.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -64,10 +65,14 @@ function typeErrors(ast: MultiTypedAST): CompileError[] {
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  return callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName))
-    .map((target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }))
-    .filter((target) => options.hostBridge !== "off" || takesOnlyNumbers(target));
+function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
+    ...target,
+    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
+  }));
+  if (options.hostBridge === "off") return targets.filter(takesOnlyNumbers);
+  const mayAnswerOther = otherResults(checker, sourceFiles);
+  return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
 function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): ts.Symbol[] {

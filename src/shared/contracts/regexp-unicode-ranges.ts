@@ -2,6 +2,19 @@
 /** Inclusive code-point ranges, sorted and coalesced. */
 export type CpRanges = Array<[number, number]>;
 
+/** The ranges of `0..max` outside `ranges`. */
+export function complementRanges(ranges: readonly (readonly [lo: number, hi: number])[], max: number): CpRanges {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: CpRanges = [];
+  let next = 0;
+  for (const [lo, hi] of sorted) {
+    if (lo > next) out.push([next, lo - 1]);
+    next = Math.max(next, hi + 1);
+  }
+  if (next <= max) out.push([next, max]);
+  return out;
+}
+
 /** One string containing every non-surrogate code point (U+0000…U+10FFFF),
  *  concatenated in order. Adjacent entries can never combine into surrogate
  *  pairs (no lone surrogates present), so a `g`-mode scan visits each code
