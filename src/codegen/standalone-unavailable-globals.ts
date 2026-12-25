@@ -130,7 +130,7 @@ function isUnavailableName(ctx: CodegenContext, name: string): boolean {
  * standalone module: every member of an extern class lowers to an `env::`
  * import. `Performance` is here although the `performance` global is not
  * unavailable — its one supported member, `performance.now()`, is lowered
- * natively by {@link tryEmitStandalonePerformanceNow}.
+ * natively by {@link tryEmitPerformanceNow}.
  */
 const STANDALONE_UNPROVIDED_EXTERN_CLASSES: ReadonlySet<string> = new Set([
   ...STANDALONE_UNAVAILABLE_CONSTRUCTOR_GLOBALS,
@@ -245,16 +245,18 @@ export function emitStandaloneUnavailableGlobalThrow(
 }
 
 /**
- * `performance.now()` in a standalone module.
+ * `performance.now()` without a JS host.
  *
- * There is no clock to read — the same position `Date.now()` is in, which
+ * A WASI program reads CLOCK_MONOTONIC through `__wasi_performance_now` (#1483).
+ *
+ * A standalone module has no clock to read — the same position `Date.now()` is in, which
  * standalone lowers to the Unix epoch `0` (#2164). `performance.now()` returns
  * the matching constant: the time origin, which never advances. That keeps the
  * value monotonic non-decreasing (the only ordering guarantee a
  * `DOMHighResTimeStamp` makes) and deterministic, and — unlike a throw — lets
  * code that only records timings (react's lazy `_ioInfo.start/end`) run.
  */
-export function tryEmitStandalonePerformanceNow(
+export function tryEmitPerformanceNow(
   ctx: CodegenContext,
   fctx: FunctionContext,
   propAccess: ts.PropertyAccessExpression,
@@ -265,7 +267,8 @@ export function tryEmitStandalonePerformanceNow(
   if (!ts.isIdentifier(receiver) || receiver.text !== "performance") return undefined;
   if (fctx.localMap.has("performance") || runtimeEvalStateMayShadowBinding(ctx, fctx, "performance")) return undefined;
   if (!resolvesToAmbientGlobal(ctx, receiver)) return undefined;
-  fctx.body.push({ op: "f64.const", value: 0 });
+  const wasiNow = ctx.wasi ? ctx.funcMap.get("__wasi_performance_now") : undefined;
+  fctx.body.push(wasiNow === undefined ? { op: "f64.const", value: 0 } : { op: "call", funcIdx: wasiNow });
   return { kind: "f64" };
 }
 
