@@ -3,6 +3,7 @@
  * (#7172) What a program's own text does with `console`. A guarded warning (`if (console.warn) console.warn("old")`)
  * keeps the realm's console methods in the program, and with them their abort sites, yet prints no object.
  */
+import { EQUALITY_OPERATORS } from "../shared/ambient-intrinsics.js";
 import { CONSOLE_METHOD_NAMES } from "../shared/contracts/console-output.js";
 import { ts } from "../ts-api.js";
 
@@ -37,14 +38,15 @@ function printsPrimitives(name: ts.Expression, checker: ts.TypeChecker): boolean
 const isFormat = (type: ts.Type): boolean =>
   type.isUnion() ? type.types.some(isFormat) : type.isStringLiteral() && type.value.includes("%");
 
-/** `typeof v`, `!v`, `v && …`, `if (v)`, `v;`: the value itself goes nowhere. */
-function isTested(value: ts.Expression): boolean {
+/** `typeof v`, `!v`, `v && …`, `v === w`, `if (v)`, `v;`: the value itself goes nowhere. */
+export function isTested(value: ts.Expression): boolean {
   const { parent } = value;
   if (ts.isTypeOfExpression(parent) || ts.isPrefixUnaryExpression(parent)) return true;
   if (ts.isIfStatement(parent) || ts.isExpressionStatement(parent)) return parent.expression === value;
-  if (!ts.isBinaryExpression(parent) || parent.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
-    return false;
-  return parent.left === value || isTested(parent);
+  if (!ts.isBinaryExpression(parent)) return false;
+  const operator = parent.operatorToken.kind;
+  if (EQUALITY_OPERATORS.has(operator)) return true;
+  return operator === ts.SyntaxKind.AmpersandAmpersandToken && (parent.left === value || isTested(parent));
 }
 
 const PRIMITIVE =

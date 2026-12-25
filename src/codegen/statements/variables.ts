@@ -89,7 +89,7 @@ import { tryCompileDerivedAsciiCaseBinding as tryAsciiCase } from "../derived-as
 import { detectNullGuardAlias } from "./null-guard-alias.js"; // (#4555) extraction
 import { reusedVarSlotIndex } from "./var-slot-reuse.js"; // (#4555) §10.5 step 8
 import { emitRealmGlobalPrimitiveMethodWriteback } from "../global-environment.js";
-import { chunkDeclarationIsFunctionLocal, isModuleInitChunkFunctionContext } from "../module-init-chunks.js";
+import { chunkDeclarationIsLocal, isModuleInitChunkFunctionContext } from "../module-init-chunks.js";
 import { tryCompileClassExpressionBindingValue } from "../expressions/promise-subclass.js";
 import { stripInferenceWrapper } from "../regexp-host-match.js";
 import { taStaticFromOfReflectiveCallNeedsExternref } from "../ta-static-from-of-spec.js";
@@ -1189,7 +1189,7 @@ export function compileVariableStatement(ctx: CodegenContext, fctx: FunctionCont
     // completed top-level block may have used the same local name before the
     // following source-level `let` must initialize its module global.
     // (#6877) …unless the declaration is inside an inlined function (IIFE).
-    const hasLocalShadow = fctx.localMap.has(name) && (!chunkedModuleInit || chunkDeclarationIsFunctionLocal(stmt));
+    const hasLocalShadow = fctx.localMap.has(name) && (!chunkedModuleInit || chunkDeclarationIsLocal(stmt, name));
     // A lexical declaration nested in a top-level block is still local to that
     // block. `moduleGlobals` is keyed only by name, so an outer Script-level
     // binding with the same name must not make this declaration take the
