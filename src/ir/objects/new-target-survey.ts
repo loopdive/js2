@@ -47,16 +47,31 @@ function constructsParameter(node: ts.Node): boolean {
 }
 
 /**
+ * The variable that `node` declares as an element of a list: `var C = list[i]`, `for (const C of list)`. A key written
+ * out (`list["Map"]`) is a member's name.
+ */
+function listElementName(node: ts.Node): string | undefined {
+  if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return undefined;
+  const { initializer, parent } = node;
+  const isElement = initializer
+    ? ts.isElementAccessExpression(initializer) && memberKeyOf(initializer) === undefined
+    : ts.isForOfStatement(parent.parent);
+  return isElement ? node.name.text : undefined;
+}
+
+/**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
  * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. (#9040) Where a parameter
- * is the callee, each built-in that the program reads as a value may be it. Under another name still, the construction
- * is the run-time abort.
+ * or (#9202) a variable of a list's elements is the callee, each built-in that the program reads as a value may be it.
+ * Under another name still, the construction is the run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<HeritageConstructor>();
   const read = new Set(byName);
   const values = new Set(byName.filter(isHeritageConstructor));
+  const elements = new Set<string>();
+  const callees = new Set<string>();
   let anyValue = false;
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
@@ -64,13 +79,19 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
       const target = newTargetConstructor(node);
       if (target !== undefined) targets.add(target);
       anyValue ||= constructsParameter(node);
+      const callee = newTargetCallee(node);
+      if (callee && ts.isIdentifier(callee)) callees.add(callee.text);
+      const element = listElementName(node);
+      if (element !== undefined) elements.add(element);
       if (global === undefined) return;
       read.add(global);
       if (asValue && isHeritageConstructor(global)) values.add(global);
     },
+    /** The constructors that {@link held} counts because their callee is not written by a name of theirs. */
+    unnamed: (): ReadonlySet<HeritageConstructor> =>
+      anyValue || [...callees].some((name) => elements.has(name)) ? values : new Set(),
     held(): Pick<ProgramObjects, "newTargetConstructors"> {
-      const named = [...targets].filter((ctor) => read.has(ctor));
-      const newTargetConstructors = new Set(anyValue ? [...named, ...values] : named);
+      const newTargetConstructors = new Set([...[...targets].filter((ctor) => read.has(ctor)), ...this.unnamed()]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },
   };

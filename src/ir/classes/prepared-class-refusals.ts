@@ -37,7 +37,7 @@ import {
 } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
-import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { declaredClassReads, exportsClass, innerNameReads } from "./class-binding-reads.js";
 import { type DynamicImports, importingParts } from "../modules/dynamic-imports.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -241,19 +241,18 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 
 /**
  * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
- * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
+ * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no
+ * `prototype`.
  */
 function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
-  if (!heritage) return undefined;
-  if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
-  const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
-  if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
-    const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
-    if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
-      return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
-  }
-  return undefined;
+  if (!heritage || !ts.isIdentifier(heritage)) return undefined;
+  const ctor = realmConstructorId(heritage.text);
+  if (ctor && ctor.family !== "function") return undefined;
+  const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile)
+    ? `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`
+    : undefined;
 }
 
 /** Whether `root` or any node under it, nested functions and classes included, is one `test` accepts. */
