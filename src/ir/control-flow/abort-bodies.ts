@@ -119,6 +119,15 @@ export class AbortBodies {
   /** (#7732) The ids of the program's shared sites, by reason. */
   readonly #shared = new Map<string, number>();
 
+  /** The sites that end the program under every policy. */
+  protected readonly provisional = new Set<AbortSiteRow>();
+
+  /**
+   * `meet` hears of each site's reason and answers whether the site is provisional: a compile with one is only kept when
+   * the program does not reach it. It may throw to end the compile.
+   */
+  constructor(private readonly meet: (reason: string) => boolean = () => false) {}
+
   /** `node` was refused: it gets the abort body. */
   has(node: ts.Node): boolean {
     return this.refusals.size > 0 && this.refusals.has(ts.getOriginalNode(node));
@@ -192,7 +201,10 @@ export class AbortBodies {
     const known = shared ? this.#shared.get(reason) : undefined;
     const id = known ?? this.#sites.push(this.siteRow(fn, reason, shared ? undefined : source)) - 1;
     if (shared) this.#shared.set(reason, id);
-    return this.answerAt(id, this.#sites[id]!);
+    const row = this.#sites[id]!;
+    if (!this.meet(reason)) return this.answerAt(id, row);
+    this.provisional.add(row);
+    return id;
   }
 
   /** The row of a new site in `fn`, whose body is written in `source`. */

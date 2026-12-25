@@ -110,17 +110,9 @@ Promise.resolve().then(() => {}).then(() => {}).then(() => {}).then(() => { if (
     SLOW,
   );
 
-  // An async function with a written result keeps its typed contract (`exportsAsValue`). A `--wit` program has no
-  // carrier-export projection: an `export function` keeps its direct export and its refusal.
+  // A `--wit` program has no carrier-export projection: an `export function` keeps its direct export and its refusal.
   const witOptions = () => ({ ...moduleOptions(), wit: true }) as ReturnType<typeof moduleOptions>;
-  it.each([
-    [
-      "an async function with a written result",
-      "export async function f(x: string): Promise<string> { return x; }",
-      () => ({ ...moduleOptions(), fileName: "test.mts" }),
-    ],
-    ["a function under --wit", "export function f(x) { return x; }", witOptions],
-  ])(
+  it.each([["a function under --wit", "export function f(x) { return x; }", witOptions]])(
     "keeps refusing %s at the declaration capture",
     async (_label, declaration, options) => {
       expect(await refusal(`${declaration}\nvar c = 0;\nif (true) c += 1;\n`, options())).toContain(

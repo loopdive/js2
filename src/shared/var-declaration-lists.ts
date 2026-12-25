@@ -104,15 +104,26 @@ export function withBodyReferenceSymbol(name: ts.Identifier, checker: ts.TypeChe
     : undefined;
 }
 
-/** Whether `node` runs in a `with` body of its own function (or script), under the statement's object environment. */
-export function isInWithBody(node: ts.Node): boolean {
+/**
+ * Whether `node` runs in a `with` body of its own function (or script), or of one around it where `anyFunction`, under
+ * the statement's object environment.
+ */
+export function isInWithBody(node: ts.Node, anyFunction = false): boolean {
   for (
     let child = node, parent = node.parent;
-    parent && !ts.isFunctionLike(parent);
+    parent && (anyFunction || !ts.isFunctionLike(parent));
     child = parent, parent = child.parent
   )
     if (ts.isWithStatement(parent) && parent.statement === child) return true;
   return false;
+}
+
+/** The `with` statements whose bodies hold `node`, its functions crossed, outermost first. */
+export function enclosingWithStatements(node: ts.Node): ts.WithStatement[] {
+  const statements: ts.WithStatement[] = [];
+  for (let child = node, parent = node.parent; parent; child = parent, parent = child.parent)
+    if (ts.isWithStatement(parent) && parent.statement === child) statements.unshift(parent);
+  return statements;
 }
 
 /**

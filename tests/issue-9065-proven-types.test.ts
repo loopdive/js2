@@ -194,7 +194,7 @@ const MODULES: Readonly<Record<string, Module>> = {
     main: `import { cfg, set, doubled } from "./lib.js";
       export function run(n: number): number { set(cfg, n); return Number(doubled()); }`,
     lib: "export function set(o, n) { o.n = '1' + n; }",
-    types: ["set(o, n number)"],
+    types: ["half() number", "set(o, n number)"],
     answer: 1717,
   },
   "a module that exports an object of another one": {
@@ -202,7 +202,7 @@ const MODULES: Readonly<Record<string, Module>> = {
       export function run(n: number): number { t(c, n); return Number(doubled()); }`,
     lib: "export function set(o, n) { o.n = '1' + n; }",
     mid: `import { cfg, set, doubled } from "./lib.js"; export { cfg as c, set as t, doubled };`,
-    types: [],
+    types: ["half() number", "set(o, n number)"],
     answer: 1717,
   },
   "a module that exports a namespace": {
@@ -216,13 +216,13 @@ const MODULES: Readonly<Record<string, Module>> = {
   "a function another module calls": {
     main: `import { mul, text as t } from "./lib.js";
       export function run(n: number): number { return mul(n, 2) + t(n).length; }`,
-    types: ["mul(a number, b number)", "text(n number)"],
+    types: ["mul(a number, b number) number", "text(n number)", "half() number"],
     answer: 16,
   },
   "a function another module calls with a string": {
     main: `import { mul, text } from "./lib.js";
       export function run(n: number): number { return mul("3", n) + text("abc").length + text(n).length; }`,
-    types: ["mul(a, b number)"],
+    types: ["mul(a, b number) number", "half() number"],
     answer: 27,
   },
   "a module read as an object": {
@@ -234,13 +234,13 @@ const MODULES: Readonly<Record<string, Module>> = {
   "a module that changes another one's number": {
     main: `import { cfg, doubled } from "./lib.js";
       export function run(n: number): number { cfg.n = "4"; return Number(doubled()) + n; }`,
-    types: [],
+    types: ["half() number"],
     answer: 51,
   },
   "a module that changes another one's string": {
     main: `import { cfg, sep } from "./lib.js";
       export function run(n: number): number { cfg.sep = 5; return sep() + n; }`,
-    types: [],
+    types: ["half() number"],
     answer: 12,
   },
   "a module that changes a built-in": {
@@ -265,6 +265,47 @@ describe("across modules", () => {
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
     (exports.__module_init as (() => void) | undefined)?.();
     expect((exports.run as (n: number) => number)(7)).toBe(answer);
+  });
+
+  it("a default export, and names that come through a star", () => {
+    const lib = "export default function twice(x) { return x * 2; } export function half(x) { return x / 2; }";
+    const main = (call: string) =>
+      `import d from './a.js'; import { half } from './lib.js'; export function run() { return d(${call}) + half(4); }`;
+    const files = { "a.js": lib, "lib.js": "export * from './a.js';" };
+    expect(proven({ ...files, "main.js": main("2") })).toEqual(["twice(x number) number", "half(x number) number"]);
+    expect(proven({ ...files, "main.js": main("'2'") })).toEqual(["twice(x) number", "half(x number) number"]);
+    const both = "export * from './a.js'; export { default as double } from './a.js';";
+    expect(proven({ ...files, "lib.js": both, "main.js": main("2") })).toEqual([
+      "twice(x number) number",
+      "half(x number) number",
+    ]);
+  });
+
+  it("a function that is taken with its module", () => {
+    const files = {
+      "a.js": "function f(x) { return x; } export { f as g };",
+      "b.js": "export * as ns from './a.js';",
+      "main.js": "import { ns } from './b.js'; import { g } from './a.js'; ns.g('a'); g(2); export function run() {}",
+    };
+    expect(proven(files)).toEqual([]);
+    expect(proven({ ...files, "b.js": "export const ns = 1;" })).toEqual(["f(x number) number"]);
+  });
+
+  it("a function beside a module that is an object", () => {
+    const files = {
+      "a.js": "export function f(x) { return x < 2 ? x : f(x - 1) + 1; }",
+      "b.js": "export const k = 1; export function g(x) { return x; }",
+      "main.js": "import * as b from './b.js'; import { f } from './a.js'; f(b.k ? 2 : 3); export function run() {}",
+    };
+    expect(proven(files)).toEqual(["f(x number) number"]);
+  });
+
+  it("a function the host calls through a star", () => {
+    const files = {
+      "a.js": "export function f(x) { return x * 2; }",
+      "main.js": "import { f } from './a.js'; export * from './a.js'; f(2);",
+    };
+    expect(proven(files)).toEqual([]);
   });
 
   it("the entry's own exports stay as the host calls them", () => {

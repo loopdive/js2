@@ -93,6 +93,7 @@ import {
   nativeNumberFormatReservationInventory,
   fillNativeNumberFormatResources,
   requireCompletedNativeNumberFormat,
+  numberToStringFunction,
   type NativeNumberFormatResourceRow,
 } from "../../backend/wasmgc/resources/native-number-format.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
@@ -1391,8 +1392,9 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers, classes });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction);
-  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
+  const toText = numberToStringFunction(reservations, formatterPack);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction, toText);
+  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
@@ -1414,11 +1416,8 @@ function materializePhysicalProgram(
   const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
     callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
   );
-  const copies =
-    realmInventory && record.nativeRealm
-      ? realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed)
-      : undefined;
-  if (copies) module.realmCopies = copies;
+  if (realmInventory && record.nativeRealm)
+    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);
