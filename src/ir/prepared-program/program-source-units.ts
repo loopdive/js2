@@ -193,9 +193,12 @@ function lowerUnitOnce(
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
+    // (#9215) The property a shorthand (`{ eval } = …`) declares is no binding.
     const declarations = imported
       ? [symbol?.valueDeclaration]
-      : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
+      : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads").filter(
+          (declaration) => !(shorthand && declaration === node.parent),
+        );
     // A lib declaration can hide a script lexical even when its own declaration has a source symbol.
     const scriptLexical = () => {
       if (
@@ -206,7 +209,7 @@ function lowerUnitOnce(
         source !== node.getSourceFile() ||
         !declarations.some(Boolean) ||
         declarations.some((d) => d && !d.getSourceFile().isDeclarationFile) ||
-        isNonReferenceName(node)
+        (!shorthand && isNonReferenceName(node))
       )
         return;
       const matches = source.statements.flatMap((stmt) =>
@@ -218,7 +221,6 @@ function lowerUnitOnce(
     };
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
-      (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       scriptLexical();
     if (!global) return undefined;

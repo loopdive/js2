@@ -13,7 +13,7 @@ import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import type { OwnPropertyQuery } from "./own-property-guards.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { isStringObject, realmCall } from "./dynamic-realm-calls.js";
+import { isStringObject, namedKey, realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, stringLength, type Positions } from "./string-positions.js";
 
@@ -23,9 +23,6 @@ import { PAST_THE_END, positions, stringLength, type Positions } from "./string-
  */
 export const isStringOwnKey = (kind: CarrierKind, name: string): boolean =>
   kind === "string" && (name === "length" || isArrayIndexKey(name));
-
-/** What an access the member access cannot answer for such a key (its delete) needs, which the realm lacks. */
-export const STRING_OWN_KEYS = "its own length and index properties";
 
 /** The read of the constant key `name` off the string `recv`; `absent` reads a key it does not own. */
 export function stringConstantRead(
@@ -120,6 +117,23 @@ export function stringIndexWrite(
 ): IrInstr[] {
   const { missing, instrs } = indexOfKey(b, instr, recv, key);
   return [...instrs, b.branch(missing, absent, readOnly, result, b.carrier)];
+}
+
+/** (#9215) `owned` where the string `recv` owns the constant key `name`, else `absent`: Booleans, as a delete answers. */
+export function stringConstantDelete(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  name: string,
+  owned: Arm,
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  if (name === "length") return owned(result);
+  if (!isArrayIndexKey(name)) return absent(result);
+  const { key, instrs } = namedKey(b, name);
+  const { missing, instrs: read } = indexOfKey(b, instr, recv, key);
+  return [...instrs, ...read, b.branch(missing, absent, owned, result, BOOLEAN)];
 }
 
 /** Whether `object` is a String object that owns the index the property key `key` names, into the Boolean `result`. */

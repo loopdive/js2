@@ -146,6 +146,7 @@ import {
   errorParameters,
   type NativeErrorConstructor,
 } from "./realm-error-family.js";
+import { REGEXP_LEGACY_PROPERTIES, REGEXP_LEGACY_ROWS, REGEXP_LEGACY_STATIC_IDS } from "./realm-regexp-legacy.js";
 import { ERROR_STACK_ROWS } from "./realm-error-stack.js";
 
 /** (#8547) The row types and builders live beside the catalog, which re-exports what its readers use. */
@@ -385,18 +386,6 @@ export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpG
  * match, each getter-only but `input` and `$_`. The realm does not model them: each function is unavailable, so a
  * read of one aborts instead of missing.
  */
-const REGEXP_LEGACY_STATICS = [
-  ...["input", "$_"].map((name) => [name, true] as const),
-  ...["lastMatch", "$&", "lastParen", "$+", "leftContext", "$`", "rightContext", "$'"].map(
-    (name) => [name, false] as const,
-  ),
-  ...Array.from({ length: 9 }, (_, index) => [`$${index + 1}`, false] as const),
-];
-const regexpLegacyId = (kind: "get" | "set", name: string) => `%${kind} RegExp.${name}%`;
-export const REGEXP_LEGACY_STATIC_IDS: readonly string[] = REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
-  regexpLegacyId("get", name),
-  ...(settable ? [regexpLegacyId("set", name)] : []),
-]);
 export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)
@@ -1534,23 +1523,11 @@ function regexpRows(): NativeRealmIntrinsic[] {
     ["RegExpAlloc", "RegExpInitialize"],
     regexpStatics,
   );
-  const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
-    accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
-  );
   const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, REGEXP_COMPILE_METHOD];
   const methods = [...regexpMethods, regexpCompileMethod];
   return [
-    { ...ctor, properties: [...ctor.properties, ...legacy] },
-    ...REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
-      accessorFunction("get", regexpLegacyId("get", name), name, `RegExp.${name}`, ["GetLegacyRegExpStaticProperty"]),
-      ...(settable
-        ? [
-            accessorFunction("set", regexpLegacyId("set", name), name, `RegExp.${name}`, [
-              "SetLegacyRegExpStaticProperty",
-            ]),
-          ]
-        : []),
-    ]),
+    { ...ctor, properties: [...ctor.properties, ...REGEXP_LEGACY_PROPERTIES] },
+    ...REGEXP_LEGACY_ROWS,
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),

@@ -74,8 +74,8 @@ import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
   isStringOwnKey,
+  stringConstantDelete,
   stringIndexWrite,
-  STRING_OWN_KEYS,
   stringConstantRead,
   onStringKey,
   stringKeyRead,
@@ -846,7 +846,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
  * (#7471) `delete <recv>.<key>` (§13.5.1.2): the [[Delete]] of the key on the call's once-evaluated receiver, its
  * Boolean into the call's result. An object's or a function's is the realm's OrdinaryDelete; in strict code a `false`
  * answer is a TypeError. A number's or a Boolean's wrapper owns no property, and a string's owns only its `length` and
- * indices, so every other key answers `true`. (#7489) A sloppy function's own `caller` is the realm's, so its delete is
+ * indices, which no delete removes, so every other key answers `true`. (#7489) A sloppy function's own `caller` is the realm's, so its delete is
  * OrdinaryDelete too. Deleting a function's own `arguments` remains unsupported.
  */
 export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict: boolean): IrInstr[] {
@@ -862,16 +862,19 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
     missing: (kind) =>
-      kind === "function" && name === "arguments"
-        ? "a sloppy function's own arguments object"
-        : isStringOwnKey(kind, name)
-          ? STRING_OWN_KEYS
-          : undefined,
+      kind === "function" && name === "arguments" ? "a sloppy function's own arguments object" : undefined,
     nullish: (_kind, r, throwTypeError) => throwTypeError(TO_OBJECT, r),
     unread: (r) => booleanConst(false, r),
     object: (r, _abort, throwTypeError) => remove("object", r, throwTypeError),
     function: (r, throwTypeError) => remove("function", r, throwTypeError),
-    primitive: (_kind, r) => [booleanConst(true, r)],
+    primitive: (kind, r, throwTypeError) => {
+      const absent: Arm = (s) => [booleanConst(true, s)];
+      if (kind !== "string") return absent(r);
+      // A string's own keys are not configurable.
+      const owned: Arm = (s) =>
+        strict ? throwTypeError({ access: "delete", kind, name }, s) : [booleanConst(false, s)];
+      return stringConstantDelete(b, instr, recv, name, owned, absent, r);
+    },
   };
   return [...instrs, ...memberAccess(b, site, access, instr.result!)];
 }

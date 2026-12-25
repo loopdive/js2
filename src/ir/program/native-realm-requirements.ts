@@ -58,7 +58,6 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
-  REGEXP_LEGACY_STATIC_IDS,
   BIGINT_ID,
   BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
@@ -109,6 +108,7 @@ import {
   type UnheldKeys,
   intrinsicId,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import {
   ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,

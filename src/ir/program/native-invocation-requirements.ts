@@ -30,6 +30,7 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
+import { REGEXP_LEGACY_ACCESSORS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { definesAccessors } from "../runtime/ordinary-object-callables.js";
 import {
   BUILTIN_CALLER_CALLABLES,
@@ -389,6 +390,9 @@ function calculate(
     });
   }
   const builtinCaller = uses.some((use) => use.kind === "install-builtin-caller");
+  // (#9215) The realm's caller answers a legacy static of RegExp, whose accessor a [[Get]] or [[Set]] of the realm calls.
+  realmAccessors ||=
+    builtinCaller && accesses?.some((use) => use.constantKey && REGEXP_LEGACY_ACCESSORS.has(use.constantKey)) === true;
   // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
   const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
   if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });
