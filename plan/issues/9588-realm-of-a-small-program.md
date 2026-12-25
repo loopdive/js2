@@ -33,8 +33,8 @@ them fail on main 42e7ee0bfd too:
 
 1. `native-realm-requirements.ts`: a program that calls the entry of another realm holds its own global object, which the
    entry answers a copy of. Test262's prelude names `globalThis`, so no test262 file showed it.
-2. The refusal of a `var` that binds a global of the realm also counts the names stored for another realm's sake
-   (`GlobalNamesByKey.stored`). It moves out of `source-dynamic-contracts.ts` into `src/ir/realm/var-of-realm-global.ts`,
+2. The refusal of a `var` that binds a global of the realm also counts the names that the source reads both off another
+   realm's global object and off its own (`GlobalNamesByKey.contested`). It moves out of `source-dynamic-contracts.ts` into `src/ir/realm/var-of-realm-global.ts`,
    next to the early reads it asks, and takes the scripts instead of the rule that finds them.
 3. `dynamic-value-chains.ts`: the hint is "string" for `Date.prototype` itself too.
 
@@ -42,4 +42,6 @@ Acceptance: `tests/issue-9588-realm-of-a-small-program.test.ts` agrees with Node
 
 ## Left
 
-A Script's `function Set() {}` with `other.Set` in the same program: `this.Set` answers the built-in.
+- `new other.Date(0) + 1` where both realms' `Date.prototype` have methods of their own: the hint asks this realm's only.
+- `var Map = 5` with `other.Map` and a key composed at run time (`this["Ma" + "p"]`): the built-in.
+- A Script's `function Set() {}` with `other.Set` in the same program: `this.Set` answers the built-in.

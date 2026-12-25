@@ -8,22 +8,23 @@ import { type GlobalNamesByKey, scriptVarOfRealmGlobal } from "./builtin-global-
 import { earlyGlobalVarReads } from "./early-global-var-read.js";
 
 /**
- * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
- * the top level owns, or (#8718) the early read of any, which its function owns. (#8373) And a `var` of a name in
- * `unbacked`, the libraries' globals where no script variable is a property, (#8679) or of a built-in the global
- * object stores: one without a value where code may write the key, and (#8781) any other where the object holds it for
- * another realm's sake. The `var`'s home and the property are one binding.
+ * Refuses by the name of a script `var` that binds a global of the realm, whose home and whose property are one binding:
+ * - (#7354 G1) a bare one the realm serves, which the top level owns;
+ * - (#8718) one a function reads early, which that function owns;
+ * - (#8373) one of a name in `unbacked`, the libraries' globals where no script variable is a property;
+ * - (#8679) one without a value of a built-in the global object stores for a key code may write;
+ * - (#9588) one with a value of a `contested` name, which the object stores for another realm's sake.
  */
 export function varOfRealmGlobalRefusal(
   scripts: readonly ts.SourceFile[],
   sources: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
   unbacked: readonly string[],
-  { stored, live }: GlobalNamesByKey,
+  { live, contested }: GlobalNamesByKey,
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
   const bindsStored = ({ text, parent }: ts.Identifier): boolean =>
-    live.has(text) || (stored.has(text) && !repeated.has(parent));
+    live.has(text) || (contested.has(text) && !repeated.has(parent));
   const propertyVar = scripts
     .flatMap(scriptVarEntries)
     .find(({ name }) => unbacked.includes(name.text) || bindsStored(name));

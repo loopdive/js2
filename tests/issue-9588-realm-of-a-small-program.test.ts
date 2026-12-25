@@ -32,6 +32,15 @@ describe("#9588 realms and Date.prototype in small programs", { timeout: 300_000
     },
   );
 
+  it("keeps a var of a built-in's name beside the same name of another realm", () =>
+    agreesWithNode(
+      `${OTHER}var Map = other.Map, Set = 5, ns = { Set: 1 };
+var out = [new Map() instanceof other.Map, typeof other.Set, ns.Set + Set].join();`,
+      true,
+      runnerOptions(),
+      inTwoRealms,
+    ));
+
   it.each(["Date.prototype", "new Date(0)", "Object.create(Date.prototype)"])("adds %s as its string", (value) =>
     agreesWithNode(
       `Date.prototype.toString = function () { return "text"; };
