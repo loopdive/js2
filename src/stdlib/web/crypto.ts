@@ -31,7 +31,7 @@ const kindOf = Object.getOwnPropertyDescriptor(
 const isIntegerArray = (value: unknown): value is Uint8Array =>
   /^(Uint|Int|BigInt|BigUint)\d+(Clamped)?Array$/.test(`${kindOf.call(value)}`);
 
-const hex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const hexText = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 type Algorithm = string | { readonly name: string; readonly hash?: Algorithm };
 
@@ -191,7 +191,7 @@ class Crypto {
     this.#fill(bytes);
     bytes[6] = (bytes[6]! & 0x0f) | 0x40;
     bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-    return hex(bytes).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+    return hexText(bytes).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
   }
 }
 
