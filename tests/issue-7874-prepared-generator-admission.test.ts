@@ -61,8 +61,8 @@ numbers();`,
   it(
     "a body the producer cannot represent is refused by name, or as the generator's abort body at its call",
     async () => {
-      const sent = `export function* g() { yield arguments; eval("1"); }`;
-      const name = "ir/from-ast: arguments object beyond arguments.length (g)";
+      const sent = `export function* g() { yield arguments; Function(...arguments); }`;
+      const name = "a dynamic value flows into string without a conversion (CallExpression)";
       expect(await refusal(`${sent} g();`)).toContain(name);
       // A lowering refusal the generator owns leaves it without a frame, as before #7874: the program compiles, a
       // program that never calls the generator runs to its end, and the call is the abort.

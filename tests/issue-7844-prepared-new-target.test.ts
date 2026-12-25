@@ -129,19 +129,14 @@ try { first.callee; } catch (e) { out += "|" + e.name; }`,
     SLOW,
   );
 
-  // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
-  it.each([
-    ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
-    [
-      "a parenthesised direct eval",
-      "var s = 'x';\nclass C { f() { (eval)(s); return 1; } }\nnew C().f();",
-      "a direct `eval` call",
-    ],
-  ])(
-    "refuses %s in a member at select",
-    async (_label, source, detail) => {
-      expect(await refusal(source, options())).toContain(detail);
-    },
+  it(
+    "runs a direct eval in a member",
+    () =>
+      agreesWithNode(
+        "var s = '1 + 1';\nclass C { f() { return eval(s); } g() { return (eval)(s); } }\nvar out = new C().f() + '|' + new C().g();",
+        true,
+        options(),
+      ),
     SLOW,
   );
 });
