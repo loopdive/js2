@@ -226,6 +226,9 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
 export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
+/** The kinds of a property key, of the `admitted` ones. */
+export const propertyKeyKinds = (admitted: readonly CarrierKind[]): readonly CarrierKind[] =>
+  admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
 
 /**
  * What the dynamic-value legalization asks of a program's source (`src/ir/objects/source-plain-objects.ts` answers it in one
@@ -351,6 +354,8 @@ export interface ProgramObjects {
   readonly resizableBuffers?: true;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
+  /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
+  readonly schedulesAgents?: true;
 }
 
 /**
@@ -479,10 +484,12 @@ const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;
 /**
  * (#8368) Whether the program can hold a function whose [[Prototype]] is not %Function.prototype%: one of
  * {@link FUNCTION_KINDS}, whose constructors' is %Function%; a derived class's constructor; an Error constructor
- * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6).
+ * (%Error%, §20.5.6.2), which a caught error or a promise's rejection reaches too; a TypedArray's (%TypedArray%, §23.2.6);
+ * (#9020) one that it gave another.
  */
 export const holdsOtherFunctionPrototypes = (program: LegalizationProgram): boolean =>
   program.objects.derivedClasses === true ||
+  program.objects.setsPrototypeOf ||
   [...FUNCTION_KINDS.map(({ family }) => family), ...CONSTRUCTOR_PARENT_FAMILIES].some((family) =>
     holdsFamily(program, family),
   );

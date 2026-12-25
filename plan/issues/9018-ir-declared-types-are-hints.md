@@ -16,7 +16,7 @@ area: ir
 language_feature: type-annotations
 es_edition: multi
 goal: ir-full-coverage
-related: [8930, 8953, 8886, 8968, 9019]
+related: [8930, 8953, 8886, 8968, 9065]
 assignee: "ttraenkler/claude-number-types"
 origin: "Project lead, 2026-12-24, on a TypeScript type that is wrong at run time: behave like JavaScript"
 ---
@@ -68,8 +68,12 @@ Best of 40 runs on a noisy cloud VM, 2026-12-24, wasm-opt O3, standalone / linea
 | `isEven` and `isOdd` that call each other | 0.083 / 0.083 ms, 146 B | 0.065 / 0.067 ms, 325 / 3,157 B |
 | hash of a `string` parameter | 0.45 / 0.62 ms, 522 / 12,571 B | 0.56 / 0.79 ms, 13,549 / 37,551 B |
 
-The typed B-tree of #8953 was refused and now runs. The last two rows show what is left: strings and booleans have no
-proof as numbers have, so such a program is larger. #9019 lets a program opt in to its types where they are sound.
+The typed B-tree of #8953 was refused and now runs. The last two rows were measured before #9065, which proves strings
+inside one file: the string hash is 522 bytes again on standalone.
+
+An option that believes declared types of fields, methods and strings (id 9019, PR 8982) was built, reviewed and dropped
+on 2026-12-25 by the project lead: with #9065 it made no program faster, and legal TypeScript could silently give wrong
+results. It saved 17 kB in some class modules. The branch `claude/ir-trust-types` has the code and the measurements.
 
 45 test cases expected the compile error of a wrong type, or of a type the path did not know. They now expect what
 JavaScript answers.
