@@ -37,9 +37,9 @@ function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }
 
-/** (#9040) Whether `node` runs a parameter of a function around it: `(Base) => class extends Base {}`. */
-function constructsParameter(node: ts.Node): boolean {
-  const callee = newTargetCallee(node);
+/** (#9040) Whether `node` is a class whose heritage is a parameter of a function around it: `(Base) => class extends Base {}`. */
+function extendsParameter(node: ts.Node): boolean {
+  const callee = ts.isClassLike(node) ? classHeritage(node) : undefined;
   if (!callee || !ts.isIdentifier(callee)) return false;
   const declares = (scope: ts.Node) =>
     ts.isFunctionLike(scope) && scope.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === callee.text);
@@ -49,28 +49,30 @@ function constructsParameter(node: ts.Node): boolean {
 /**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
- * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. (#9040) Where a parameter
- * is the callee, each built-in that the program reads as a value may be it. Under another name still, the construction
- * is the run-time abort.
+ * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. Each built-in that the
+ * program reads as a value may be (#9040) a parameter that a class extends, and (#9280) the target of a proxy or of a
+ * `Reflect.construct` under another name. A class heritage under another name still is the run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<NamedConstructor>();
   const read = new Set(byName);
   const values = new Set(byName.filter(isNamedConstructor));
-  let anyValue = false;
+  let [anyHeritage, anyTarget] = [false, false];
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
     note(node: ts.Node, global: RealmConstructor | undefined, asValue: boolean) {
       const target = newTargetConstructor(node);
       if (target !== undefined) targets.add(target);
-      anyValue ||= constructsParameter(node);
+      anyHeritage ||= extendsParameter(node);
+      anyTarget ||= global?.family === "proxy" || (target === undefined && reflectConstructTarget(node) !== undefined);
       if (global === undefined) return;
       read.add(global);
       if (asValue && isNamedConstructor(global)) values.add(global);
     },
     held(): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));
-      const newTargetConstructors = new Set(anyValue ? [...named, ...values] : named);
+      const held = [...values].filter(({ family }) => anyHeritage || (anyTarget && family !== "regexp"));
+      const newTargetConstructors = new Set([...named, ...held]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },
   };

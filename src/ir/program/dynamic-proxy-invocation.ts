@@ -6,19 +6,22 @@ import {
   whereConstructor,
   constructList,
   getPrototype,
+  type ListConstruct,
 } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { RealmConstructor } from "./builtin-prototype-keys.js";
+import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall } from "./shared-function-family.js";
-import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
-import { namedKey, callWithList, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { CONSTRUCT_HELPER, CONSTRUCT_LIST_HELPER } from "./to-primitive-variants.js";
+import { namedKey, callWithList, realmConstructorOf, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
-import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";
+import { mayBeProxy, proxyBase, targetOf, throughProxies } from "./proxy-target-checks.js";
 
 /** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
 export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
@@ -78,11 +81,40 @@ const prototypeReader =
     return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
   };
 
-/** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
+/** The body of {@link constructOverList}: `known` is the built-in the call spells as its target, if any. */
+const constructTarget =
+  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
+  (target, list, newTarget) => {
+    const readPrototype = prototypeReader(b, instr);
+    const builtin = constructBuiltin(b, instr, known, readPrototype);
+    return constructList(b.functionOperations, instr, target, list, newTarget, builtin, { readPrototype });
+  };
+
+/**
+ * Construct(target, list, newTarget) at `instr`, after the checks: `Reflect.construct`'s, and (#9280) a proxy's without
+ * a trap, whose new.target may be a proxy. It holds a construction per built-in the program names, so the program
+ * writes it once, as a shared function, unless the call spells the one built-in it constructs.
+ */
+export const constructOverList =
+  (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
+  (target, list, newTarget) => {
+    const known = realmConstructorOf(target, b.definitions);
+    return known === undefined && sharesConverting(b.program)
+      ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
+      : constructTarget(b, instr, known)(target, list, newTarget);
+  };
+
+/** The body of the shared function a call of `CONSTRUCT_LIST_HELPER` stands for. */
+export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
+  return constructTarget(b, call, undefined)(target, list, newTarget)(call.result!);
+}
+
+/** IsConstructor of `value`, a function or a proxy: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
 export const whereBaseConstructs =
   (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
-    const { base, instrs } = proxyBase(b, instr, value);
+    const { base, instrs } = throughProxies(b, instr, value);
     return [...instrs, ...whereConstructor(b.functionOperations, instr, base, then, otherwise)(r)];
   };
 
@@ -117,16 +149,7 @@ export function proxyConstruct(
           CARRIER,
         ),
       // (§10.5.13 step 7) new.target is passed on, not reset to the target.
-      forward: (target) =>
-        constructList(
-          b.functionOperations,
-          instr,
-          target,
-          vector,
-          newTarget,
-          () => (s) => b.abort(instr, "a forwarded proxy with a built-in constructor", s),
-          { readPrototype: prototypeReader(b, instr) },
-        ),
+      forward: (target) => constructOverList(b, instr)(target, vector, newTarget),
     });
   };
   const collected = withList(construct);

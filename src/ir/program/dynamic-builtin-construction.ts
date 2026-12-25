@@ -26,7 +26,7 @@ import {
 import { argumentArray } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dateOfArguments } from "./dynamic-date.js";
-import { getPrototype, type ListConstruct } from "./dynamic-function-operations.js";
+import type { ListConstruct } from "./dynamic-function-operations.js";
 import { abstractIterator } from "./dynamic-iterator-constructor.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -127,8 +127,13 @@ function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, prototy
 }
 
 /** (#8397) %Iterator%'s object for `newTarget`, by default an heir of %IteratorPrototype%; for itself the TypeError. */
-function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId): Arm {
-  const heir = beforeAll(() => prototypeOf(b, instr, newTarget))((r) => {
+function iteratorConstruct(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  newTarget: IrValueId,
+  prototype: () => PrototypeRead,
+): Arm {
+  const heir = beforeAll(prototype)((r) => {
     const root = b.fresh();
     return [...b.realmIntrinsic(ITERATOR_PROTOTYPE_ID, root), realmCall("js.object.create-with-prototype", [root], r)];
   });
@@ -142,9 +147,14 @@ function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: I
  * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
  */
 export const constructBuiltin =
-  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    known: RealmConstructor | undefined,
+    readPrototype: (newTarget: IrValueId) => Arm,
+  ): ListConstruct =>
   (callee, list, newTarget) => {
-    const prototype = (): PrototypeRead => prototypeOf(b, instr, newTarget);
+    const prototype = (): PrototypeRead => prototypeOf(b, instr, readPrototype(newTarget));
     const object = (intrinsic: Arm): Arm => {
       const plain = beforeAll(prototype)((r) => [realmCall("js.object.create-default", [], r)]);
       return builtinMethodChain(b, [() => identityTest(b, instr, OBJECT.id, newTarget, intrinsic)], plain, CARRIER);
@@ -157,7 +167,7 @@ export const constructBuiltin =
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
-        ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget))]
+        ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget, prototype))]
         : [];
     return builtinMethodChain(
       b,
@@ -167,11 +177,11 @@ export const constructBuiltin =
     );
   };
 
-/** newTarget's `prototype`; an object made before it keeps the built-in's own where that is no object. */
-function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId): PrototypeRead {
+/** newTarget's `prototype`, which `read` finds; an object made before it keeps the built-in's own where that is no object. */
+function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, read: Arm): PrototypeRead {
   const prototype = b.fresh();
   return {
-    instrs: getPrototype(b.functionOperations, newTarget, prototype),
+    instrs: read(prototype),
     link: (object) =>
       b.kindChain(
         instr,
