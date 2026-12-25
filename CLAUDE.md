@@ -303,6 +303,8 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   after the merge (`test262-protected.yml`, #8864): a loss labels the PR
   `post-merge-regression`. To move a test out of the edition on purpose, list
   it with a reason in `scripts/test262-edition-reclassified.json` in the same PR.
+- The queue also times Octane and Acorn against the base commit (`quality-lane (speed)`, #9322): 1.25 times as long
+  parks the PR. Check with `pnpm run check:speed`; accept a loss with `speed-regression-allow:` (docs/ci-policy.md §7).
 - Do not run the full test262 or the full vitest suite locally as a dev agent:
   run scoped checks.
 - Required-check list, cadence, park handling, queue recovery:
