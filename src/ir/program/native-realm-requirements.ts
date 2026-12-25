@@ -23,6 +23,7 @@ import {
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
   isObjectPrototypeName,
+  OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -938,6 +939,9 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   for (const { feature, constantKey } of uses) {
     const method = feature === "js.object.unheld" ? objectPrototypeConversion(constantKey ?? "") : undefined;
     if (method !== undefined) named.add(OBJECT_PROTOTYPE_ID).add(objectPrototypeMethodId(method));
+    // (#9372, #9422) A `__proto__` access looks for the root's accessor on the chain.
+    if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
+      named.add(OBJECT_PROTOTYPE_ID);
   }
   const used = HELD_FAMILIES.filter(
     (family) =>

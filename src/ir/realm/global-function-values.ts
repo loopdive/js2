@@ -54,19 +54,21 @@ export function detachedGlobalFunctions(
 }
 
 /**
- * Whether a bare name is a global function's property wherever the program has it: the realm seeds the property and no
- * scope of the program hides it. A direct `eval` checks the property at its own site, or is refused or aborts there.
+ * Whether a bare name is a global function's property wherever the program has it: the realm seeds the property, no call
+ * keeps the built-in's own plan beside a write of it, and no scope of the program hides it. A direct `eval` checks the
+ * property at its own site, or is refused or aborts there.
  */
 export function liveGlobalFunctionNames(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
 ): (name: ts.Identifier) => boolean {
-  const unseeded = new Set(detachedGlobalFunctions(checker, sourceFiles, new Set()).unseeded);
+  const { unseeded, pinned } = detachedGlobalFunctions(checker, sourceFiles, new Set());
+  const detached = new Set([...unseeded, ...pinned]);
   // The checker resolves a script's own `let parseInt` to the library's function.
   const hidden = new Set(sourceFiles.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
   return (name) =>
     GLOBAL_FUNCTION_IDS.has(name.text) &&
-    !unseeded.has(name.text) &&
+    !detached.has(name.text) &&
     !hidden.has(name.text) &&
     identifierValueSymbol(checker, name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile) === true;
 }

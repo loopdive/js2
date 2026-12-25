@@ -786,13 +786,17 @@ type HeldGlobal = Pick<RealmConstructor | RealmObject, "name" | "id"> & { readon
 
 /**
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
- * realm holds only where the source names one (`console`).
+ * realm holds only where the source names one (`console`), nor a function of the object's own row (`GLOBAL_FUNCTION_IDS`).
  */
 export const HELD_GLOBALS: ReadonlyMap<string, HeldGlobal> = new Map(
   [
     ...REALM_CONSTRUCTORS.values(),
     ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
-    ...REALM_STRING_FUNCTION_NAMES.map((name) => ({ name, id: intrinsicId(name), family: "globalFunction" as const })),
+    ...REALM_STRING_FUNCTION_NAMES.filter((name) => !GLOBAL_FUNCTION_IDS.has(name)).map((name) => ({
+      name,
+      id: intrinsicId(name),
+      family: "globalFunction" as const,
+    })),
   ].map((row) => [row.name, row]),
 );
 
