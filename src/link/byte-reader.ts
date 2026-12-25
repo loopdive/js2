@@ -93,7 +93,8 @@ export class ByteReader {
   name(): string {
     const len = this.u32();
     const bytes = this.bytes(len);
-    return new TextDecoder().decode(bytes);
+    // Two names that differ must stay different: by default a leading byte order mark is dropped.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   }
 
   valueType(): number {

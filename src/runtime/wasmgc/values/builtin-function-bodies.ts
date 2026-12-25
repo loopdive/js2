@@ -108,8 +108,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    */
   readonly generatorFunctionPrototype?: number;
   /**
-   * (#8167) Where the program defines derived classes: the type of a derived constructor's bag, which holds its
-   * [[Prototype]] ({@link sourceClosurePrototype}).
+   * (#8167) Where the program defines derived classes or (#9020) changes the [[Prototype]] of a function: the type of
+   * the bag that holds a derived constructor's, or the changed one ({@link sourceClosurePrototype}).
    */
   readonly derivedConstructorBag?: number;
 }
@@ -192,9 +192,9 @@ export function isGeneratorFunction(
   return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
- * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
- * Function.prototype, or (#8130) %GeneratorFunction.prototype% for a generator function, or (#8167) for a derived
- * class's constructor, its heritage, which its bag holds.
+ * (#7354 C) The [[Prototype]] of the source closure `closure` leaves: the realm's Function.prototype, or (#8130)
+ * %GeneratorFunction.prototype% for a generator function, or the one its bag holds: (#8167) the heritage of a derived
+ * class's constructor, (#9020) what `Object.setPrototypeOf` gave a function.
  */
 export function sourceClosurePrototype(
   d: Pick<
