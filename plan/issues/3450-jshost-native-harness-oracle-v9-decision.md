@@ -1,10 +1,11 @@
 ---
 id: 3450
 title: "decision(test262): JS-host lane native-JS harness — oracle v9 policy proposal [DECISION — needs sign-off]"
-status: blocked
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-07-19
-updated: 2026-07-19
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -85,3 +86,7 @@ conclusion plus the user design input of 2026-07-18.
 - Review: `plan/ci-acceleration-review.md` §3-L3, §5-E, §2.1, §2.3.
 - #3433 (prelude compile cache — profiling + Roadmap section, lane-asymmetric
   end-state), oracle contract in `tests/test262-oracle-version.ts:34,180-193`.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

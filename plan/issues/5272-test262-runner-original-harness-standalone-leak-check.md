@@ -1,10 +1,11 @@
 ---
 id: 5272
 title: "test262 runner: the in-process original-harness path (runTest262File) never applies the standalone host-import leak check — local probes disagree with the sharded lane"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-01
-updated: 2026-09-02
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -191,3 +192,7 @@ fails identically there:
 
 The last three are all host-lane or non-runner paths, so a
 `target === "standalone"`-gated check cannot reach them.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5461 (`1d0380840a`, 2026-09-02); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

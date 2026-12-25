@@ -1,7 +1,8 @@
 ---
 id: 4406
 title: "return-type unboxing ABI: i32/f64-returning callee twins so booleans and numbers cross calls unboxed"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 created: 2026-08-14
 priority: high
@@ -1425,3 +1426,7 @@ zero newly-fixed, so the failing NAME set is unchanged.
   The property-write form of the same shape is already correct via #2847's
   boolean brand. (The unrelated constructor→own-prototype-method trap found by
   the same probe set is filed as #5162.)
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-28. The open points above are unchanged.

@@ -1,9 +1,9 @@
 ---
 id: 1772
 title: "Node API imports from @types/node, satisfied by one ABI across pure-WASI shim / edge.js→node / JS+WASI hosts (anchor: node:fs readSync/writeSync)"
-status: in-progress
+status: ready
 created: 2026-06-01
-updated: 2026-06-24
+updated: 2026-12-25
 assignee: ttraenkler/dev-1772-p2
 priority: medium
 feasibility: medium
@@ -476,3 +476,7 @@ verdict), and P2-c (compose with #2528, gated). This PR lands **P2-a + P2-b**.
 ## Residual (as of #2199, PO reconcile 2026-06-28)
 
 NOT done — research/multi-phase. Phases 0 (ABI pin) + 1 (edge.js byte-identical dual-provider proof) done. The referencing PR is Phase 2 scope (no-provider gate + capability-map extension, #2634); the one-ABI provider-swap surface across pure-WASI / edge.js→node / JS+WASI hosts is not fully realized. Stays in-progress.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-06-28. The open points above are unchanged.

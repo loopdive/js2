@@ -1,10 +1,11 @@
 ---
 id: 7110
 title: "IR: void-result function-object member closures in `<module-init>` (assert.js's `assert.sameValue = function …`)"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -135,3 +136,7 @@ their own arm earlier and are not affected. `assert.compareArray`'s
 `message.toString()` (its Symbol branch) is such a call, so that closure, and
 with it the harness `<module-init>`, stays legacy until the dynamic method
 call gains legacy's brand dispatch.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a315b99c7b` (2026-10-22); the test262 file it names passes in the standalone baseline of 2026-12-25.
