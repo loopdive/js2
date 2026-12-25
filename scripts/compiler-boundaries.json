@@ -456,6 +456,7 @@
         "src/backend/wasmgc/resources/native-object-layouts.ts",
         "src/backend/wasmgc/resources/native-string-equality.ts",
         "src/backend/wasmgc/resources/native-regexp-vm.ts",
+        "src/backend/wasmgc/resources/native-regexp-direct.ts",
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
@@ -658,6 +659,12 @@
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
+        "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
+        "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
+        "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
+        "src/runtime/wasmgc/values/regexp-direct/matcher-frame.ts",
+        "src/runtime/wasmgc/values/regexp-direct/matcher-steps.ts",
+        "src/runtime/wasmgc/values/regexp-direct/dispatch-body.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
@@ -19545,6 +19552,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-regexp-direct.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-regexp-linear-search.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -24091,6 +24103,36 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-search-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/matcher-frame.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/matcher-steps.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/dispatch-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
