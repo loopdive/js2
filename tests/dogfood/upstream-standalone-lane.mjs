@@ -27,6 +27,7 @@
 //   declares any import is recorded as a `host-import` compile failure with the
 //   import names, never instantiated with stubs.
 
+import "../../scripts/lib/direct-path.mjs";
 import { realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { dirname, relative } from "node:path";

@@ -181,7 +181,7 @@ const subjectText =
   };
 
 /** The native string `text` as an arm's own value. */
-const nativeText =
+export const nativeText =
   (b: ObjectStaticBuilders, instr: IrInstr, text: IrValueId): Arm =>
   (result) => {
     const value = b.fresh();

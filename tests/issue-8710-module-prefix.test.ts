@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { PhysicalModulePrefix } from "../src/wasm/physical/module-prefix.js";
+import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
 const F64 = { kind: "f64" } as const satisfies ValType;
@@ -53,7 +54,30 @@ function program(prefix = library()) {
   return { module, tx: new PhysicalModuleReservations(module, "gc", prefix) };
 }
 
-describe("a module on top of a library", () => {
+/** (#9234) Without the self-checks a program keeps no copy of what the library carries. The rest holds in both modes. */
+const MODES = [
+  ["with", true],
+  ["without", false],
+] as const;
+const useSelfChecks = (enabled: boolean) => {
+  beforeEach(() => setPreparedValidation(enabled));
+  afterEach(() => setPreparedValidation(true));
+};
+
+describe.each(MODES)("a module on top of a library, %s self-checks", (_, selfChecks) => {
+  useSelfChecks(selfChecks);
+
+  it("counts and keeps what fills of both kinds stored", () => {
+    const { module, tx } = program();
+    const shared = reserveShared(tx, "");
+    tx.freezeReservations();
+    tx.fillOwnedFunction(shared.one, { locals: [{ name: "a", type: F64 }], body: constant(1) });
+    tx.fillGlobal(shared.count, constant(0));
+    tx.assertCompletedReservation(shared.one);
+    expect(module.functions[0]!.body).toHaveLength(1);
+    expect(tx.seal()).toMatchObject({ completedFunctions: 1, completedGlobals: 1 });
+  });
+
   it("keeps the library's places and appends its own", () => {
     const { module, tx } = program();
     const shared = reserveShared(tx, "2");
@@ -117,7 +141,9 @@ describe("a module on top of a library", () => {
   });
 });
 
-describe("what a library lacks or holds differently", () => {
+describe.each(MODES)("what a library lacks or holds differently, %s self-checks", (_, selfChecks) => {
+  useSelfChecks(selfChecks);
+
   it("refuses a missing resource of the runtime by its key", () => {
     expect(() => program().tx.reserveFunction("two", "two", toNumber)).toThrow("image lacks two");
     expect(() => program().tx.reserveType("two", pair("two"))).toThrow("image lacks two");

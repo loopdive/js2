@@ -100,6 +100,7 @@ import {
   dynamicPropertyKey,
   dynamicReferenceKey,
   objectStaticOfHelper,
+  sharedCreateIndex,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
@@ -117,6 +118,7 @@ import {
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
+  CREATE_INDEX_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -395,6 +397,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
@@ -467,17 +470,17 @@ const carrierEntry =
     }
   };
 
-/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
-const needsDynamicLegalization = (fn: IrFunction): boolean =>
-  mentionsDynamicDialect(fn) ||
-  fn.blocks.some(({ instrs }) =>
-    instrs.some(
-      (instr) =>
-        instr.kind === "call" &&
-        instr.target.binding.kind === "runtime" &&
-        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
-    ),
-  );
+/** (#8635, #9181) A function may drain the job queue without a dynamic value of its own, also inside a `try`. */
+function callsHelper(fn: IrFunction): boolean {
+  let calls = false;
+  for (const { instrs } of fn.blocks)
+    for (const root of instrs)
+      forEachInstrDeep(root, (instr) => {
+        const callee = instr.kind === "call" ? instr.target.binding : undefined;
+        calls ||= callee?.kind === "runtime" && HELPER_ALGORITHMS.has(callee.symbol);
+      });
+  return calls;
+}
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
@@ -490,7 +493,7 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!needsDynamicLegalization(fn)) return fn;
+  if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);

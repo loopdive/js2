@@ -22,6 +22,7 @@
 // Output: a per-message-class histogram (count + example file/func) to stdout,
 // and the full JSONL of raw records to `outJson` (default
 // .tmp/ir-postclaim-meter.jsonl) for follow-up slicing. NON-GATING — a census.
+import "./lib/direct-path.mjs";
 import { readFileSync, readdirSync, lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

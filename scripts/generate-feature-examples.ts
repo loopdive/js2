@@ -9,6 +9,7 @@
  * Output: public/feature-examples.json
  */
 
+import "./lib/direct-path.mjs";
 import { compile } from "../src/index.js";
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
