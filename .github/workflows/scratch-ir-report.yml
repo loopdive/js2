@@ -102,3 +102,9 @@ jobs:
       - run: |
           node -e "const r=require('./ir-measurement/test262-standalone-ir-report.json');console.log('SUMMARY',JSON.stringify(r.official_summary),JSON.stringify(r.scope_summaries))"
           node -e "for(const e of [].concat(require('./ir-editions-raw/test262-editions.json')))console.log('EDITION',JSON.stringify(e).slice(0,200))"
+      - run: |
+          node -e "
+          const seen=new Set();
+          for(const l of require('fs').readFileSync('ir-measurement/results.jsonl','utf8').split('\n')){if(!l)continue;const r=JSON.parse(l);
+          if(r.status==='pass'||r.status==='skip'||seen.has(r.file))continue;seen.add(r.file);
+          console.log('ROW\t'+r.file+'\t'+r.status+'\t'+String(r.error??'').replace(/\s+/g,' ').slice(0,600))}"
