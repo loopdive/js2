@@ -78,6 +78,7 @@ import { nativeStringTypeKeys } from "../../backend/wasmgc/resources/native-stri
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { numberFormatRadixSupportDeclarations, numberFormatSetupAssociations } from "../program/formatter-support.js";
 import type { IrBindingId, IrClassId, IrUnitId } from "../identity.js";
+import { namedFunction } from "../core/nodes.js";
 import type { IrFunction, IrType, IrInstrIntrinsic } from "../nodes.js";
 import type { IrPreparationFailure } from "../outcomes.js";
 import {
@@ -1384,8 +1385,8 @@ export function planPhysicalSetup(
         ? formatter.requirements.calls.find((row) => row.view === "projection")!.ownerUnitId
         : fn.unitId;
     forEachPreparedIrInstruction(fn, (instruction) => {
-      if (instruction.kind === "call" || instruction.kind === "closure.new") {
-        const ref = instruction.kind === "call" ? instruction.target : instruction.liftedFunc;
+      const ref = namedFunction(instruction);
+      if (ref) {
         if (!reserved.has(irCallableBindingKey(ref.binding))) {
           gaps.add(
             `body ${fn.name} references ${ref.binding.kind} callable ${ref.name} that the plan cannot reserve`,

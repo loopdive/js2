@@ -85,16 +85,15 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
         }
       };
 
-      // Push root __self, then user args, then the callee value AGAIN to
-      // extract field 0. The double-emit is the reason
-      // `collectIrUses` returns `callee` twice — it forces the SSA value
-      // into a Wasm local instead of re-emitting its producing tree.
       emitRootSelf();
       for (const a of instr.args) emitValue(a, out);
       if (instr.target) {
         emitter.emitCall(resolver.resolveFunc(instr.target), out);
         return;
       }
+      // The callee value AGAIN, to extract field 0. The double-emit is the reason
+      // `collectIrUses` returns `callee` twice — it forces the SSA value
+      // into a Wasm local instead of re-emitting its producing tree.
       emitRootSelf();
       emitter.emitClosureFuncGet({ ...cl, structTypeIdx: rootTypeIdx }, out);
       // The struct's `func` field is typed as the abstract `funcref`
