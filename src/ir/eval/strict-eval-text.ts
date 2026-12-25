@@ -18,13 +18,14 @@ export function meansTheSameStrict(call: ts.CallExpression, site: EvalTextSite, 
   const bound = new Set([...site.names.varNames, ...scriptGlobalDeclarations(file).names]);
   // Only a sloppy function has a `caller` of its own.
   const asksForCaller = textMayName(file.text, "caller");
+  // All of a class is strict code anywhere (§11.2.2).
   const differs = (node: ts.Node): boolean =>
-    (ts.isFunctionLike(node) && (asksForCaller || tellsItsMode(node))) ||
-    ts.isClassLike(node) ||
-    ts.isDeleteExpression(node) ||
-    ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isStoreTarget(node)) ||
-    identifierWritesOf(node).some(({ target }) => facts.observesGlobalObject || !bound.has(target.text)) ||
-    ts.forEachChild(node, differs) === true;
+    !ts.isClassLike(node) &&
+    ((ts.isFunctionLike(node) && (asksForCaller || tellsItsMode(node))) ||
+      ts.isDeleteExpression(node) ||
+      ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isStoreTarget(node)) ||
+      identifierWritesOf(node).some(({ target }) => facts.observesGlobalObject || !bound.has(target.text)) ||
+      ts.forEachChild(node, differs) === true);
   return !differs(strict.sourceFile);
 }
 

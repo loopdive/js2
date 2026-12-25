@@ -7,8 +7,8 @@ import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { ownDescriptor } from "./eval-declaration-edits.js";
-import { codeMayName, namedOnlyAfter } from "./eval-name-places.js";
-import { type EvalRewrite, heldBuiltin } from "./eval-rewrite.js";
+import { codeMayName, namedOnlyAfter, makesPropertyOnly, statementRunningOnce } from "./eval-name-places.js";
+import { type EvalRewrite, type InlineEvalFacts, heldBuiltin } from "./eval-rewrite.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { inlinedText, meansTheSameInCaller } from "./inlined-text.js";
 import { type EvalTextSite, evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
@@ -22,8 +22,7 @@ const HELD_GLOBALS = ["Object", "SyntaxError", "TypeError"];
  * script is a SyntaxError (§16.1.7 steps 3 and 4).
  */
 export function furtherScript(call: ts.CallExpression, rewrite: EvalRewrite): string | undefined {
-  const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
-  const site = text === undefined ? undefined : evalTextSite(call, false, text);
+  const site = scriptSite(call);
   if (!site) return undefined;
   const program = call.getSourceFile();
   const lexical = lexicalNames(site.script.sourceFile);
@@ -42,6 +41,23 @@ export function furtherScript(call: ts.CallExpression, rewrite: EvalRewrite): st
   for (const name of names) byScripts.set(name, "var");
   for (const name of lexical) byScripts.set(name, "lexical");
   return lexical.length > 0 ? lexicalScript(call, site, lexical, rewrite) : inlinedText(call, site, rewrite, "script");
+}
+
+function scriptSite(call: ts.CallExpression): EvalTextSite | undefined {
+  const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
+  return text === undefined ? undefined : evalTextSite(call, false, text);
+}
+
+/** The lexical names that the further Scripts of `file` declare. */
+export function letsOfScripts(file: ts.SourceFile, { isOnlyScript, runsScript }: InlineEvalFacts): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    const site = ts.isCallExpression(node) && runsScript(node) ? scriptSite(node) : undefined;
+    if (site) for (const name of lexicalNames(site.script.sourceFile)) names.add(name);
+    ts.forEachChild(node, visit);
+  };
+  if (isOnlyScript) visit(file);
+  return names;
 }
 
 const lexicalNames = (script: ts.SourceFile): readonly string[] =>
@@ -79,10 +95,17 @@ function mayStandInProgram(
 ): boolean {
   const program = call.getSourceFile();
   const { runsScript, isHostsEval } = rewrite.facts;
+  // An `eval` before the Script that only declares the name makes a property, which the binding then hides.
+  const passesOver = (node: ts.Node, name: string): boolean =>
+    isHostsEval(node) ||
+    (ts.isCallExpression(node) &&
+      node.end <= call.pos &&
+      statementRunningOnce(program, node) !== undefined &&
+      makesPropertyOnly(node, name));
   // Whether a text other than a further Script's names `name`: an `eval` may declare it, too.
   const evalNames = (node: ts.Node, name: string): boolean =>
     !(ts.isCallExpression(node) && runsScript(node)) &&
-    !isHostsEval(node) &&
+    !passesOver(node, name) &&
     (codeMayName(node, name) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
   return (
     meansTheSameInCaller(call, site, rewrite) &&
@@ -92,7 +115,9 @@ function mayStandInProgram(
     scriptGlobalDeclarations(site.script.sourceFile).names.length === 0 &&
     lexical.every(
       (name) =>
-        !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name, isHostsEval) && !evalNames(program, name),
+        !realmGlobalMayHold(name) &&
+        namedOnlyAfter(program, call, name, (node) => passesOver(node, name)) &&
+        !evalNames(program, name),
     )
   );
 }

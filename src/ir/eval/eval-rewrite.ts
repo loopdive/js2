@@ -40,9 +40,16 @@ export interface EvalRewrite {
   readonly atScript: string[];
   /** What each name is that a further Script declares: a script may repeat a `var` alone. */
   readonly byScripts: Map<string, "var" | "lexical">;
+  /** The lexical names of every further Script in the file. */
+  readonly scriptLets: ReadonlySet<string>;
 }
 
-export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts, holders: ReadonlySet<string>): EvalRewrite => ({
+export const newRewrite = (
+  file: ts.SourceFile,
+  facts: InlineEvalFacts,
+  holders: ReadonlySet<string>,
+  scriptLets: ReadonlySet<string>,
+): EvalRewrite => ({
   file,
   facts,
   holders,
@@ -52,6 +59,7 @@ export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts, holders:
   declaring: new Set(),
   atScript: [],
   byScripts: new Map(),
+  scriptLets,
 });
 
 /** A call of a function at the script's start with the arrow function body `body`. */

@@ -77,7 +77,8 @@ export function declarationEdits(
     if (!written) return undefined;
     edits.push(...written);
     const { text } = row.declaration.name;
-    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${text} = ${WRITTEN_VALUE}; };`);
+    const target = places.get(text) === "hidden" ? `${receiver}.${text}` : text;
+    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${target} = ${WRITTEN_VALUE}; };`);
   }
   const globals = [...places].flatMap(([name, place]) => (place === "global" || place === "hidden" ? [name] : []));
   const checked = observesGlobalObject ? [...places.keys()] : globals;
