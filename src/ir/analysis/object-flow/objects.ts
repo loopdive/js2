@@ -56,6 +56,9 @@ export const SYMBOL = "@@symbol";
 const STARTS_AS_NUMBER = /^[-0-9IN]/;
 /** The name of a property that a number spells. */
 export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
+
+/** Whether a struct can keep a property of that name in a slot. */
+export const canNameSlot = (name: string): boolean => name !== "__proto__" && !isIndexName(name);
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>

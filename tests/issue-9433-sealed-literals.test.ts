@@ -38,6 +38,13 @@ describe("#9433 object literals as structs", { timeout: 120_000 }, () => {
     ["a field that comes later", "var o = { a: 1 }; var b = o.c; o.c = 5;", "b + o.c", ["{ a: 1 }"]],
     ["an empty literal", "var o = {}; var b = o.c; o.c = 5;", "b + o.c", ["{}"]],
     ["a missing property", "var o = { a: 1 };", "o.zzz", ["{ a: 1 }"]],
+    [
+      "a number, a Boolean and a function of a local",
+      "function f() { var o = { a: 1, b: true, f: function () { return 5; } }; return o.a + ' ' + o.b + o.f(); } function g() { const q = { n: 2 }; return q.n; }",
+      "f() + g()",
+      ["{ a: 1, b: true, f: function () { return 5; } }", "{ n: 2 }"],
+    ],
+    ["a member of the literal itself", "function f() { return { a: 1 }.a; }", "f()", ["{ a: 1 }"]],
     ["what Object.prototype has", "Object.prototype.up = 4; var o = { a: 1 }; o.b = o.up;", "o.up + o.b", ["{ a: 1 }"]],
     [
       "a field over one of Object.prototype",
@@ -179,6 +186,7 @@ describe("#9433 object literals as structs", { timeout: 120_000 }, () => {
       "var s = 0; Object.defineProperty(Object.prototype, 'z', { set: function (v) { s = v; } }); var o = { a: 1 }; o.z = 3;",
       "s + ' ' + o.z",
     ],
+    ["the names of `with`", "var s; with ({ a: 1, f: function () { return 3; } }) { s = a + f(); }", "s"],
     ["a set prototype", "var o = { a: 1 }; Object.setPrototypeOf(o, { b: 2 });", "o.b"],
     ["one that is thrown", "var s; try { throw { a: 4 }; } catch (e) { s = e.a; }", "s"],
     [

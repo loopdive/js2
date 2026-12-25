@@ -80,4 +80,7 @@ by about 90 bytes and were timed once only.
 - A literal in a helper that start-up code calls several times makes several objects of the analysis, and stays ordinary.
 - `tests/helpers/sealed-claims.ts` compares each object of such a literal with the facts while the program runs in node, for the
   programs of the fixtures and Octane.
+- The read of a member of a local literal had a second way, planned from the source (`prepare-ordinary-object-access.ts`), which read a
+  number or a Boolean out of an ordinary object. It now leaves out the literals that are structs. `with` counts as a general use. The
+  independent review found both, as aborts; its other 300 programs, 172 of them random, agree with node or fail on main too.
 - Not built: the array in each leaf still takes three objects with 176 bytes, since every element is a double and a header holds the vector.

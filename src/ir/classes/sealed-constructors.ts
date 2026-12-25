@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8948) The constructors whose instances can be structs. (#9117) A constructor is a function object of the analysis
- * and not its text: a helper such as `function () { return function () { … }; }` makes one with each call.
+ * and not its text: a helper such as `function () { return function () { … }; }` makes one with each call. (#9433) An
+ * object literal stands beside them as the maker of its object.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -14,6 +15,7 @@ import { isPlainClass } from "./sealed-classes.js";
 
 /** A constructor function or (#9425) a class whose instances are structs, or (#9433) an object literal whose objects are. */
 export interface SealedConstructor {
+  readonly isLiteral: boolean;
   readonly layout: SealedLayout;
   /** The call of a helper that made the function, where it is told apart from the others with its text. */
   readonly context: Context | undefined;
@@ -39,17 +41,17 @@ export class SealedConstructors {
     canBeStruct: (instance: AbstractObject) => boolean,
   ) {
     const { flow } = known;
-    const ordinals = new Map<unknown, number>();
+    const ordinals = new Map<ts.Node | undefined, number>();
     for (const [instance, layout] of layouts.ofInstance) {
       if (!("fields" in layout) || !canBeStruct(instance)) continue;
-      const isOfLiteral = api.isObjectLiteralExpression(layout.declaration);
-      if (isOfLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known)) continue;
-      const text = isOfLiteral ? "literal" : layout.declaration;
+      const isLiteral = api.isObjectLiteralExpression(layout.declaration);
+      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known)) continue;
+      const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
       const ordinal = ordinals.get(text) ?? 0;
       ordinals.set(text, ordinal + 1);
       const { context } = (flow.madeWith(instance, "function") ?? instance).origin;
       const hasOne = hasOnePrototype(instance, known);
-      const maker = { layout, context, ordinal, hasOnePrototype: hasOne, keptKeys: new Set<string>() };
+      const maker = { isLiteral, layout, context, ordinal, hasOnePrototype: hasOne, keptKeys: new Set<string>() };
       this.#byInstance.set(instance, maker);
       this.#instances.set(maker, instance);
     }

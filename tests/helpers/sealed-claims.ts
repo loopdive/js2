@@ -342,9 +342,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const direct = [
     ...new Set(views.flatMap(({ calls }) => [...calls.keys()]).map(({ expression }) => expression.getText())),
   ].sort();
-  const structs = facts.constructors.flatMap(({ layout: { declaration, name } }) =>
-    ts.isObjectLiteralExpression(declaration) ? [] : [name],
-  );
+  const structs = facts.constructors.flatMap(({ isLiteral, layout: { name } }) => (isLiteral ? [] : [name]));
   structs.sort();
   return { structs, objects: made.size, accesses: met, keptKeys, direct, calls: called, wrong: [...wrong], thrown };
 }

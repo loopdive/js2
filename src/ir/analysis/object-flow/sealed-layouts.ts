@@ -8,7 +8,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, isIndexName } from "./objects.js";
+import { type AbstractObject, canNameSlot } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
 
@@ -45,7 +45,7 @@ export interface Refusal {
 }
 
 export interface SealedLayouts {
-  /** One for each kind of object; a function that a helper makes once per call can have several. */
+  /** One for each kind of instance, without literals; a function that a helper makes once per call can have several. */
   readonly all: readonly (SealedLayout | Refusal)[];
   /** The same, by what stands for the instances of a constructor, and that of each plain object literal. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
@@ -182,16 +182,15 @@ const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
 const literalsOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter(({ origin: { at } }) => typeof at !== "string" && isPlainLiteral(at));
 
-function isPlainLiteral(node: ts.Node): node is ts.ObjectLiteralExpression {
+/** Whether the literal only gives values to properties that it names, each once. */
+function isPlainLiteral(node: ts.Node): boolean {
   if (!api.isObjectLiteralExpression(node)) return false;
   const names = node.properties.map((property) => {
     const isValue = api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property);
     const { name } = property;
     return isValue && name && (api.isIdentifier(name) || api.isStringLiteral(name)) ? name.text : undefined;
   });
-  const isPlainName = (name: string | undefined): boolean =>
-    name !== undefined && name !== "__proto__" && !isIndexName(name);
-  return names.every(isPlainName) && new Set(names).size === names.length;
+  return names.every((name) => name !== undefined && canNameSlot(name)) && new Set(names).size === names.length;
 }
 
 function nullableOf({ types, open }: Known): Nullable {

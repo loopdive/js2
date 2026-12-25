@@ -24,8 +24,8 @@ const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   const real = sealedFacts(source, known);
   if (structs.claims === "none") return { ...real, constructors: [] };
-  const [literals, functions] = [true, false].map((isLiteral) =>
-    real.constructors.filter(({ layout }) => ts.isObjectLiteralExpression(layout.declaration) === isLiteral),
+  const [literals, functions] = [true, false].map((ofLiterals) =>
+    real.constructors.filter(({ isLiteral }) => isLiteral === ofLiterals),
   );
   structs.names = functions!.map(({ layout }) => layout.name).sort();
   structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();

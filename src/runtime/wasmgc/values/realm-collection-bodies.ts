@@ -5,11 +5,12 @@
  * live entries and (#8482) of the removed ones before the first live, and the hash index of its entries
  * (`collection-index-bodies.ts`). A removed entry stays in place with a tombstone as its key (the keys vector itself,
  * which is no program value), so an entry's index never changes and an iteration in progress passes over it; the
- * vectors only grow. Keys are compared by SameValue: the caller canonicalizes -0.
+ * vectors only grow. (#9273) A collection without values of its own (a Set) has the one vector as both. Keys are
+ * compared by SameValue: the caller canonicalizes -0.
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildIndexAddDefinition,
   findIndexed,
@@ -123,10 +124,10 @@ const indexed = (d: CollectionLayout): IndexedCollection => ({
   keyAt: (index) => keyAt(d, index),
   isLive: (index) => isLive(d, index),
 });
-/** Turn the entry at the i32 local `index` into a tombstone that holds no value. */
+/** Turn the entry at the i32 local `index` into a tombstone that holds no value; the key last, which may be both. */
 const bury = (d: CollectionOperands, index: number): NeutralInstr[] => [
-  ...store(d, COLLECTION_SLOT.keys, index, tombstone(d)),
   ...store(d, COLLECTION_SLOT.values, index, [{ op: "value.null" }]),
+  ...store(d, COLLECTION_SLOT.keys, index, tombstone(d)),
 ];
 /** `for (; index < used; index++) body`, where `body` may leave the function. */
 const scan = (d: CollectionOperands, index: number, body: NeutralInstr[]): NeutralInstr[] =>
@@ -146,19 +147,25 @@ const newVector = (d: CollectionOperands): NeutralInstr[] => [
   { op: "object.as", type: d.vectorTypeIdx },
 ];
 
-/**
- * A new, empty collection whose [[Prototype]] `prototype` pushes (an ordinary object's externref) and whose brand is
- * `brand`, as an externref.
- */
-export function createRealmCollection(
+/** One kind of collection: what pushes its [[Prototype]], an ordinary object's externref, and its brand. */
+export interface CreatedCollection {
+  readonly selector: number;
+  readonly prototype: readonly NeutralInstr[];
+  readonly brand: RealmBrand;
+  /** Its entries have values of their own. */
+  readonly keyed: boolean;
+}
+
+/** `(kind) -> collection`: a new, empty one of the one of `kinds` whose selector `kind` is, else the last. */
+export function buildCollectionCreate(
   d: CollectionOperands,
-  prototype: readonly NeutralInstr[],
-  brand: RealmBrand,
-): NeutralInstr[] {
-  return [
+  kinds: readonly CreatedCollection[],
+): SourceObjectDefinition {
+  const SHARED_VECTOR = 1;
+  const create = ({ prototype, brand, keyed }: CreatedCollection): NeutralInstr[] => [
     ...nativeObjectHeader(d, prototype, brand),
     ...newVector(d),
-    ...newVector(d),
+    ...(keyed ? newVector(d) : [localTee(SHARED_VECTOR), localGet(SHARED_VECTOR)]),
     i32Const(0),
     i32Const(0),
     { op: "object.null", type: d.indexTypeIdx },
@@ -167,24 +174,18 @@ export function createRealmCollection(
     { op: "record.new", type: d.collectionTypeIdx },
     { op: "value.from_object" },
   ];
-}
-
-/** `(kind) -> collection`: {@link createRealmCollection} of the one of `kinds` whose selector `kind` is, else the last. */
-export function buildCollectionCreate(
-  kinds: readonly { readonly selector: number; readonly create: NeutralInstr[] }[],
-): SourceObjectDefinition {
   const [last, ...earlier] = [...kinds].reverse();
   const externref: ValType = { kind: "externref" };
   return {
-    locals: [],
+    locals: [{ name: "vector", type: { kind: "ref_null", typeIdx: d.vectorTypeIdx } }],
     body: earlier.reduce(
-      (otherwise, { selector, create }): NeutralInstr[] => [
+      (otherwise, kind): NeutralInstr[] => [
         localGet(0),
-        i32Const(selector),
+        i32Const(kind.selector),
         { op: "i32.eq" },
-        { op: "if", blockType: { kind: "val", type: externref }, then: create, else: otherwise },
+        { op: "if", blockType: { kind: "val", type: externref }, then: create(kind), else: otherwise },
       ],
-      last!.create,
+      create(last!),
     ),
   };
 }
@@ -194,9 +195,26 @@ export function buildCollectionCreate(
  * {@link buildCollectionPut}'s operand for a new entry: -1 less the key's unsigned hash, which is 0 without an index.
  */
 export function buildCollectionFind(d: CollectionOperands): SourceObjectDefinition {
-  const [KEY, INDEX, TABLE, HASH, AT] = [1, 2, 3, 4, 5] as const;
-  // A tombstone equals no key.
-  const equals: NeutralInstr[] = [...keyAt(d, [localGet(INDEX)]), localGet(KEY), { op: "call", funcIdx: d.sameValue }];
+  const [KEY, INDEX, TABLE, HASH, AT, COMPARABLE, ENTRY] = [1, 2, 3, 4, 5, 6, 7] as const;
+  // A tombstone equals no key. The same reference is the same key, which spares most keys the comparison.
+  const equals: NeutralInstr[] = [
+    ...keyAt(d, [localGet(INDEX)]),
+    { op: "value.to_object" },
+    localTee(ENTRY),
+    { op: "object.is", type: COMPARABLE_OBJECT },
+    localGet(COMPARABLE),
+    { op: "object.is_null" },
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    i32If(
+      [localGet(ENTRY), { op: "object.as", type: COMPARABLE_OBJECT }, localGet(COMPARABLE), { op: "object.same" }],
+      [i32Const(0)],
+    ),
+    i32If(
+      [i32Const(1)],
+      [localGet(ENTRY), { op: "value.from_object" }, localGet(KEY), { op: "call", funcIdx: d.sameValue }],
+    ),
+  ];
   const found = answerIndex(INDEX);
   return {
     locals: [
@@ -204,8 +222,15 @@ export function buildCollectionFind(d: CollectionOperands): SourceObjectDefiniti
       { name: "table", type: { kind: "ref_null", typeIdx: d.indexTypeIdx } },
       i32Local("hash"),
       i32Local("at"),
+      { name: "comparable", type: { kind: "eqref" } },
+      { name: "entry", type: { kind: "anyref" } },
     ],
     body: [
+      localGet(KEY),
+      { op: "value.to_object" },
+      localTee(ENTRY),
+      { op: "object.is", type: COMPARABLE_OBJECT },
+      ifEmpty([localGet(ENTRY), { op: "object.as", type: COMPARABLE_OBJECT }, localSet(COMPARABLE)]),
       ...readSlot(d, COLLECTION_SLOT.index),
       localTee(TABLE),
       { op: "object.is_null" },
@@ -270,7 +295,8 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
 
 /**
  * `(collection, index, key, value)`: `value` into the entry `index`, or a new entry of `key` for a negative one, which
- * is what {@link buildCollectionFind} answered for `key` with the collection unchanged since.
+ * is what {@link buildCollectionFind} answered for `key` with the collection unchanged since. A collection without
+ * values takes its key as `value`, too.
  */
 export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinition {
   const [INDEX, HASH] = [4, 5] as const;
@@ -294,7 +320,10 @@ export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinitio
       { op: "i32.trunc_sat_f64_u" },
       localSet(HASH),
       ...append(COLLECTION_SLOT.keys, 2),
-      ...append(COLLECTION_SLOT.values, 3),
+      ...readSlot(d, COLLECTION_SLOT.keys),
+      ...readSlot(d, COLLECTION_SLOT.values),
+      { op: "object.same" },
+      ifEmpty([], append(COLLECTION_SLOT.values, 3)),
       ...resize(d, 1),
       ...indexLastEntry(d, indexed(d), HASH, HASH + 1),
     ],
