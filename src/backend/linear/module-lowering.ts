@@ -16,12 +16,14 @@ import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex, physicalFunctionType } from "../../wasm/physical/validate-module.js";
 import { AllocatingCode } from "./allocating-code.js";
 import { BumpAllocator } from "./bump-allocator.js";
+import { CallGraph } from "./call-graph.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { LiveHeap } from "./live-heap.js";
+import { LoopFields } from "./loop-fields.js";
 import { pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
@@ -77,6 +79,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly tests: TypeTests;
   readonly regions: MemoryRegions;
   readonly allocating: AllocatingCode;
+  readonly loopFields: LoopFields;
   readonly heap: Heap;
   readonly scans: SequenceScans;
   readonly #output: Pick<PhysicalModuleStorage, "types" | "functions" | "globals"> = {
@@ -102,7 +105,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
-    this.allocating = new AllocatingCode(program, this.types);
+    const calls = new CallGraph(program);
+    this.allocating = new AllocatingCode(program, this.types, calls);
+    this.loopFields = new LoopFields(program, this.types, calls);
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
     this.scans = new SequenceScans(this, this.layouts);
   }

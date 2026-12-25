@@ -4799,6 +4799,14 @@
       "nextBoundary": "New #8525 leaf of src/checker/js-retyped-variables.ts (splits the retyped variables of a parsed JavaScript file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
+      "path": "src/checker/element-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9237",
+      "nextBoundary": "Syntax-only declaration of locals that hold array elements (#9237), before the program is checked; moves with `src/checker/js-variable-split.ts`."
+    },
+    {
       "path": "src/checker/language-service.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17043,6 +17051,14 @@
       "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
     },
     {
+      "path": "src/ir/passes/joins-in-slots.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9114",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
+    },
+    {
       "path": "src/ir/passes/number-parts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22494,6 +22510,86 @@
       "nextBoundary": "Checker-and-source answer what the NaN in a number may be (#8993); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/vector-index-proof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "What the index proof of `src/ir/analysis/index-bounds/` knows about number vectors (#9238); moves with `src/ir/dynamic/source-number-vectors.ts`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "What an expression's value is claimed to be, for the index proof (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/update-step.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "What an update expression adds (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/control-flow/jumps.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "Where code leaves the order it is written in (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/control-flow/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/proof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "The proof that an index names an element (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/conditions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "What a condition says to the index proof (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/control-flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "In what order code runs, for the index proof (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/operands.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "The operands of an expression, for the index proof (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/claims.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "The claims of the index proof (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/changes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9238",
+      "nextBoundary": "What changes a variable or a length, for the index proof (#9238); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
       "path": "src/ir/dynamic/undefined-property.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -24997,6 +25093,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/call-graph.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/declared-types.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -25038,6 +25139,11 @@
     },
     {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/loop-fields.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
