@@ -9,8 +9,8 @@
 // comparison of the compiled Wasm export against the SAME pinned package
 // running natively under Node.
 //
-// Same fetch-at-runtime convention as t262-charts.js / trend-chart.js /
-// perf-benchmark-chart.js — no build-time templating. Styling matches
+// Same fetch-at-runtime convention as t262-charts.js / trend-chart.js —
+// no build-time templating. Styling matches
 // website/dashboard/index.html (dense, sharp-cornered, minimal chrome).
 
 const ES_EDITIONS = [3, 5, ...Array.from({ length: 12 }, (_, index) => 2015 + index), "ESNext"];
