@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The calls that the compiler's own JavaScript makes by a reserved name (`value-bridge-abi.ts`), each lowered as an
- * operation of the realm or of the host. `ir-option/compile.ts` refuses a program that uses their prefix.
+ * operation of the realm or of the host. In a source of the program the names mean nothing, but for the first two.
  *
  * - (#8980) `RUN_REALM_JOBS()` runs the realm's queued promise jobs: a caller outside the module has no other way to run
  *   what a call queued.
@@ -10,8 +10,7 @@
  * - (#9287) `host-io.ts` and `system-calls.ts` name those that ask the host of a command.
  * - (#9300) `TEXT_CALLS` fill and read a string one code unit at a time, without a string per unit.
  * - (#9314) `MAILBOX_CALLS` and `ADDRESS_CALL` let a whole string cross at once.
- * - (#9315) The rest is what the library behind `lockdown` and `harden` cannot say in JavaScript. Those names mean
- *   nothing outside a library.
+ * - (#9315) The rest is what the library behind `lockdown` and `harden` cannot say in JavaScript.
  */
 import { ts } from "../../ts-api.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
@@ -29,6 +28,7 @@ import {
   BUILT_IN_LINK,
   BUILT_INS,
   FREEZE_BUILT_INS,
+  isValueBridgeFile,
   MARK_HARDENED,
   RESUME_REALM,
   RUN_REALM_JOBS,
@@ -111,9 +111,15 @@ const jobsCall = (helper: string): CompilerCall => ({
 /** What the program's host answers: numbers for numbers. */
 const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, ...ENDING_FUNCTIONS, ...SYSTEM_FUNCTIONS };
 
-const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, CompilerCall>([
+/** `ir-option/compile.ts` may add these to a source of the program. */
+const JOB_CALLS: ReadonlyMap<string, CompilerCall> = new Map([
   [RUN_REALM_JOBS, jobsCall(REALM_DRAIN_JOBS_HELPER)],
   [RESUME_REALM, jobsCall(REALM_RESUME_HELPER)],
+]);
+
+const ARRAY = irDynamic(JS_TAG_IDS.Object);
+
+const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, CompilerCall>([
   ...Object.entries(HOST_CALLS).map(([name, contract]) => [name, directCall(contract, undefined, F64)] as const),
   [TEXT_CALLS.create, directCall("js.object.string-buffer", [F64], TEXT)],
   [TEXT_CALLS.put, directCall("js.object.string-buffer-put", [TEXT, F64, F64], null)],
@@ -121,11 +127,6 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
   [ADDRESS_CALL, directCall(TEXT_ADDRESS, [TEXT], F64)],
   [MAILBOX_CALLS.receive, directCall(TEXT_FROM_MAILBOX, [TEXT], null)],
   [MAILBOX_CALLS.send, directCall(TEXT_TO_MAILBOX, [TEXT], null)],
-]);
-
-const ARRAY = irDynamic(JS_TAG_IDS.Object);
-
-const LIBRARY_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, CompilerCall>([
   [BUILT_INS, answerOf("js.object.built-ins", [], ARRAY)],
   [BUILT_IN_KEYS, answerOf("js.object.built-in-keys", [irDynamic()], ARRAY)],
   [BUILT_IN_LINK, answerOf("js.object.built-in-link", [irDynamic()], irDynamic())],
@@ -143,6 +144,9 @@ const LIBRARY_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compile
   [UNMARK_HARDENED, hardenMark(false)],
 ]);
 
+const isCompilerSource = (source: ts.SourceFile): boolean =>
+  isLibrarySource(source) || isValueBridgeFile(source.fileName);
+
 /** The call's result, null when it has none, or `undefined` for a call that is no {@link CompilerCall}. */
 export function lowerCompilerCall<Host extends CompilerCallHost>(
   call: ts.CallExpression,
@@ -151,9 +155,8 @@ export function lowerCompilerCall<Host extends CompilerCallHost>(
 ): IrValueId | null | undefined {
   const { expression, arguments: args } = call;
   if (!ts.isIdentifier(expression)) return undefined;
-  const libraryCall = LIBRARY_CALLS.get(expression.text);
-  const operation =
-    libraryCall && isLibrarySource(call.getSourceFile()) ? libraryCall : COMPILER_CALLS.get(expression.text);
+  const jobs = JOB_CALLS.get(expression.text);
+  const operation = jobs ?? (isCompilerSource(call.getSourceFile()) ? COMPILER_CALLS.get(expression.text) : undefined);
   if (!operation) return undefined;
   const { builder } = host;
   const numberOf = (argument: ts.Expression): IrValueId => {

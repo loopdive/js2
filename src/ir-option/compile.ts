@@ -357,7 +357,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...placeOf(declarationOf(symbol, ast)),
       })),
       ...libraryWarnings.map(undefine),
-      ...result.errors.map(locate),
+      // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
+      ...result.errors.filter(({ code }) => !result.success || code === undefined).map(locate),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],

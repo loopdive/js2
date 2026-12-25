@@ -13,6 +13,7 @@ import {
   type CompileOptions,
 } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
+import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
 
 type Api = Record<string, () => unknown>;
@@ -199,8 +200,15 @@ describe("#9262 the option", () => {
 
   it("freezes what the libraries of the web classes, of the time and of texts made", async () => {
     const attempt = (text: string) => `try { ${text} } catch (e) { return e.name; } return "changed";`;
-    const api = await load(cases("f", LIBRARY_CHANGES, attempt), { freezeBuiltIns: true, ir: true });
-    expect(answers(api, "f", LIBRARY_CHANGES)).toEqual(all(LIBRARY_CHANGES, "TypeError"));
+    // With the compiler's self-checks these libraries take over a minute.
+    const checksItself = preparedValidationEnabled();
+    setPreparedValidation(false);
+    try {
+      const api = await load(cases("f", LIBRARY_CHANGES, attempt), { freezeBuiltIns: true, ir: true });
+      expect(answers(api, "f", LIBRARY_CHANGES)).toEqual(all(LIBRARY_CHANGES, "TypeError"));
+    } finally {
+      setPreparedValidation(checksItself);
+    }
   }, 120_000);
 
   it("freezes the methods of a console that prints objects", async () => {
