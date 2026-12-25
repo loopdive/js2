@@ -1,14 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions as IR. */
+import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
-import { construct, forTypeScript, isInstanceValue, isSame, methodOf, none, readField } from "./instances.js";
-import type { PythonFunction } from "./module.js";
+import { callGeneric, decided } from "./generic.js";
+import { construct, forTypeScript, isInstanceValue, isSame, methodOf, none, ordered, readField } from "./instances.js";
+import type { PythonFunction, PythonModule } from "./module.js";
 import {
   calculated,
   compared,
@@ -18,6 +21,7 @@ import {
   MAX_INT,
   negated,
   numberOf,
+  textsOrdered,
 } from "./numbers.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
@@ -47,6 +51,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   slice: unsupported("slices are"),
   comprehension: unsupported("comprehensions are"),
   lambda: unsupported("lambda is"),
+  yield: unsupported("'yield' is"),
   formatted: unsupported("a format in an f-string is"),
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
@@ -93,10 +98,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
     return negated(body, numberOf(body, value));
   },
-  not: (body, { operand }) => ({
-    type: "bool",
-    id: body.builder.emitUnary("i32.eqz", truth(body, lowerExpression(body, operand)), irBool()),
-  }),
+  not: (body, at) => ({ type: "bool", id: lowerCondition(body, at) }),
   arithmetic: (body, at) =>
     operated(body, at.operator, lowerExpression(body, at.left), lowerExpression(body, at.right), at),
   and: (body, at) => shortCircuit(body, at),
@@ -115,14 +117,17 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     };
     return next(lowerExpression(body, at.operands[0]!), 0);
   },
-  conditional: (body, at, expected) =>
-    chosen(
+  conditional: (body, at, expected) => {
+    const known = decided(body, at.condition);
+    if (known !== undefined) return lowerExpression(body, known ? at.whenTrue : at.whenFalse, expected);
+    return chosen(
       body,
       at,
-      truth(body, lowerExpression(body, at.condition)),
+      lowerCondition(body, at.condition),
       () => lowerExpression(body, at.whenTrue, expected),
       (type) => lowerExpression(body, at.whenFalse, type),
-    ),
+    );
+  },
   attribute: (body, at) => {
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
@@ -135,6 +140,19 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
 /** `expected`: the type the context asks for, which only an empty list and None need. */
 export function lowerExpression(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
   return (LOWER[expression.kind] as Lower<Expression["kind"]>)(body, expression, expected);
+}
+
+/** Whether `expression` is true, whose parts can be of different types. */
+export function lowerCondition(body: PythonBody, expression: Expression): IrValueId {
+  const { builder } = body;
+  if (expression.kind === "not")
+    return builder.emitUnary("i32.eqz", lowerCondition(body, expression.operand), irBool());
+  if (expression.kind !== "and" && expression.kind !== "or") return truth(body, lowerExpression(body, expression));
+  const left = lowerCondition(body, expression.left);
+  const right = (): IrValueId => lowerCondition(body, expression.right);
+  return expression.kind === "and"
+    ? body.choose("bool", left, right, () => left).id
+    : body.choose("bool", left, () => left, right).id;
 }
 
 /**
@@ -185,8 +203,14 @@ function comparison(
   if (isNumberComparison(operator) && isNumeric(left.type) && isNumeric(right.type))
     return compared(body, operator, left, right);
   if (operator === "in" || operator === "not in") refuse(`the operator '${operator}' is not supported`, at);
+  if ((operator === "<" || operator === ">") && isInstanceValue(left) && left.type === right.type) {
+    const result = ordered(body, operator, left, { ...right, type: left.type }, at);
+    if (result) return result;
+  }
   const isEquality = operator === "==" || operator === "!=";
   const isNegated = operator === "!=" || operator === "is not";
+  if (!isEquality && isNumberComparison(operator) && left.type === "str" && right.type === "str")
+    return textsOrdered(body, operator, left, right);
   if (isEquality && left.type === "str" && right.type === "str")
     return { type: "bool", id: builder.emitStringEq(left.id, right.id, isNegated) };
   if ((isEquality || !isNumberComparison(operator)) && isInstanceValue(left) && left.type === right.type) {
@@ -245,26 +269,43 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
 /** Undefined: the call returns None. */
 export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonValue | undefined {
   const { callee } = at;
-  const keywords = new Map(
-    at.keywords.map(({ name, value }) => [name ?? refuse("'**' in a call is not supported", value), value]),
-  );
-  const isPrint = callee.kind === "name" && callee.name === "print" && !isOwnName(body, "print");
-  if (keywords.size && !isPrint) refuse("keyword arguments are only supported for print", at);
   if (callee.kind === "attribute") return lowerAttributeCall(body, at, callee);
   if (callee.kind !== "name") return refuse("only a function can be called by its name", at);
-  const { name } = callee;
-  if (body.isVariable(name)) return refuse(`'${name}' is a variable, no function`, at);
-  const own = body.module.function(name);
+  const constant = body.constants.get(callee.name);
+  if (constant?.kind === "function") return callNamed(body, constant.module, constant.name, at);
+  if (body.isVariable(callee.name)) return refuse(`'${callee.name}' is a variable, no function`, at);
+  return callNamed(body, body.module, callee.name, at);
+}
+
+/** Call what `name` means in `module`. */
+function callNamed(
+  body: PythonBody,
+  module: PythonModule,
+  name: string,
+  at: ExpressionOf<"call">,
+): PythonValue | undefined {
+  const generic = module.generic(name);
+  if (generic) {
+    body.useOfCallee({ module, name }, at);
+    return callGeneric(body, generic, at, (arg) => lowerExpression(body, arg));
+  }
+  const own = module.function(name);
   if (own) return body.call(own, argumentsOf(body, at, name, own), at);
-  const type = body.module.class(name);
+  const type = module.class(name);
   if (type) {
     const initializer = type.method("__init__");
-    if (!initializer && !type.isForeign && at.args.length) refuse(`${name}() takes no arguments`, at);
+    if (!initializer && !type.isForeign && at.args.length + at.keywords.length)
+      refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
+  if (name !== "print") refuseKeywords(at);
   const args = at.args.map((arg) => lowerExpression(body, arg));
-  if (isPrint) {
-    print(body, args, new Map([...keywords].map(([key, value]) => [key, lowerExpression(body, value)])), at);
+  if (name === "print") {
+    const keywords = at.keywords.map(
+      ({ name, value }) =>
+        [name ?? refuse("'**' in a call is not supported", value), lowerExpression(body, value)] as const,
+    );
+    print(body, args, new Map(keywords), at);
     return undefined;
   }
   const call = builtin(name);
@@ -272,6 +313,11 @@ export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonVal
   const exception = newException(body, name, args, at.args[0], at);
   if (exception) return objectOf(body, exception, at);
   return runtimeCall(body, name, args) ?? refuse(`the function '${name}' is not defined or not supported`, at);
+}
+
+function refuseKeywords({ keywords: [keyword] }: ExpressionOf<"call">): void {
+  if (keyword)
+    refuse("keyword arguments are only supported for print and for functions with their own code", keyword.value);
 }
 
 /** The arguments of the call `at` of `callee`, whose first `given` parameters get their values elsewhere. */
@@ -283,22 +329,15 @@ function argumentsOf(
   given = 0,
 ): readonly PythonValue[] {
   const wanted = definition.parameters.slice(given);
-  if (at.args.length > wanted.length) refuse(`${name}() takes ${wanted.length} arguments, not ${at.args.length}`, at);
-  return wanted.map(({ name: parameter, standard }, index) => {
-    const arg = at.args[index] ?? standard ?? refuse(`${name}() needs a value for '${parameter}'`, at);
-    return lowerAs(
-      body,
-      arg,
-      parameters[given + index]!,
-      `the argument '${parameter}' of ${name}()`,
-      !!definition.foreign,
-    );
+  return boundArguments(name, wanted, at, (value, index) => {
+    const what = `the argument '${wanted[index]!.name}' of ${name}()`;
+    return lowerAs(body, value, parameters[given + index]!, what, !!definition.foreign);
   });
 }
 
 /** Whether the program gives `name` a meaning of its own. */
 export const isOwnName = (body: PythonBody, name: string): boolean =>
-  body.isVariable(name) || body.module.function(name) !== undefined || body.module.class(name) !== undefined;
+  body.isVariable(name) || body.module.isOwnFunction(name);
 
 function lowerAttributeCall(
   body: PythonBody,
@@ -308,13 +347,18 @@ function lowerAttributeCall(
   const args = (expected?: ValueType): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg, expected));
   if (object.kind === "name" && body.module.imports.has(object.name) && !isOwnName(body, object.name)) {
     body.useOfModule(object.name, object);
-    const library = LIBRARY[object.name]!;
+    const generic = body.module.library(object.name)?.generic(name);
+    if (generic) return callGeneric(body, generic, at, (arg) => lowerExpression(body, arg));
+    refuseKeywords(at);
+    const library = LIBRARY[object.name] ?? {};
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
     return library[name]!(body, args(), at);
   }
   const receiver = lowerExpression(body, object);
-  if (!isInstanceValue(receiver))
+  if (!isInstanceValue(receiver)) {
+    refuseKeywords(at);
     return callListMethod(body, receiver, name, args(isList(receiver.type) ? receiver.type.element : undefined), at);
+  }
   const { instance, method } = methodOf(body, receiver, name, at);
   return body.call(method, [instance, ...argumentsOf(body, at, name, method, 1)], at);
 }

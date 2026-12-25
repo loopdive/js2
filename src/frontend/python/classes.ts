@@ -16,6 +16,7 @@ import { EXTERNREF, ReferenceType, type ResultType, ownStorage, type ValueType }
 /** The special methods whose meaning this frontend knows, and what they return. */
 const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__init__", "None"],
+  ["__lt__", "bool"],
   ["__str__", "str"],
   ["__repr__", "str"],
 ]);
@@ -106,6 +107,8 @@ export class InstanceType extends ReferenceType {
     const result = SPECIAL_METHODS.get(name) ?? refuse(`the method '${name}' is not supported`, definition);
     const { parameters, returns } = this.method(name)!;
     if (returns !== result) refuse(`${name} has to return ${result}`, definition);
+    if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
+      refuse(`${name} takes the instance and another ${this}`, definition);
     if (result === "str" && parameters.length > 1) refuse(`${name} takes the instance alone`, definition);
   }
 

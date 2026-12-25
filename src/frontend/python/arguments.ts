@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Which value of a call belongs to which parameter. */
+import { refuse } from "./diagnostics.js";
+import type { Expression, ExpressionOf, Parameter } from "./syntax.js";
+
+/**
+ * What `lower` makes of the value of each parameter, in the order of the parameters. As in Python, the values of the call
+ * come first, in the order of its text.
+ */
+export function boundArguments<V>(
+  name: string,
+  parameters: readonly Parameter[],
+  at: ExpressionOf<"call">,
+  lower: (value: Expression, index: number) => V,
+): readonly V[] {
+  const given = new Map<number, V>();
+  const positional = parameters.flatMap(({ isKeywordOnly }, index) => (isKeywordOnly ? [] : [index]));
+  if (at.args.length > positional.length)
+    refuse(`${name}() takes ${positional.length} arguments, not ${at.args.length}`, at);
+  at.args.forEach((arg, index) => given.set(positional[index]!, lower(arg, positional[index]!)));
+  for (const { name: keyword, value } of at.keywords) {
+    if (keyword === undefined) refuse("'**' in a call is not supported", value);
+    const index = parameters.findIndex((parameter) => parameter.name === keyword);
+    if (index < 0) refuse(`${name}() has no parameter '${keyword}'`, value);
+    if (given.has(index)) refuse(`${name}() gets two values for '${keyword}'`, value);
+    given.set(index, lower(value, index));
+  }
+  return parameters.map(({ name: parameter, standard }, index) =>
+    given.has(index)
+      ? given.get(index)!
+      : lower(standard ?? refuse(`${name}() needs a value for '${parameter}'`, at), index),
+  );
+}

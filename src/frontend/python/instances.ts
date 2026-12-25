@@ -99,6 +99,33 @@ export function construct(body: PythonBody, type: InstanceType, args: readonly P
   return present(body, { type, id: made });
 }
 
+/** `left < right` or `left > right`; undefined for a class that does not say it. */
+export function ordered(
+  body: PythonBody,
+  operator: "<" | ">",
+  left: InstanceValue,
+  right: InstanceValue,
+  at: Node,
+): PythonValue | undefined {
+  const { type } = left;
+  const method = type.method("__lt__");
+  if (!method) return undefined;
+  const { builder } = body;
+  // Without `__gt__`, Python asks the right one whether it is less.
+  const [asked, other] = operator === "<" ? [left, right] : [right, left];
+  if (!isPresent(body, asked)) {
+    const isNone = builder.emitRefIsNull(asked.id);
+    const fail = (condition: IrValueId, otherType: string): void => {
+      const types = operator === "<" ? ["NoneType", otherType] : [otherType, "NoneType"];
+      body.failIf(condition, "_no_order", operator, ...types);
+    };
+    if (!isPresent(body, other))
+      fail(builder.emitBinary("i32.and", isNone, builder.emitRefIsNull(other.id), irBool()), "NoneType");
+    fail(isNone, `${type}`);
+  }
+  return body.call(method, [present(body, asked), other], at);
+}
+
 /** Whether two values of one class are the same instance, or both None. */
 export function isSame(body: PythonBody, left: InstanceValue, right: InstanceValue): IrValueId {
   const { type } = left;

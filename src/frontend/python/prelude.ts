@@ -24,6 +24,9 @@ class Exception:
 def _overflow() -> None:
     raise _IntLimit("an int beyond 2**53 - 1 is not supported")
 
+def _no_order(operator: str, left: str, right: str) -> None:
+    raise TypeError(f"'{operator}' not supported between instances of '{left}' and '{right}'")
+
 def _division_by_zero() -> None:
     raise ZeroDivisionError("division by zero")
 
@@ -154,6 +157,16 @@ def _count(items: list[T]) -> int:
 
 def _item(items: list[T], place: int) -> T:
     return items[place]
+
+def _insert(items: list[T], place: int, item: T) -> None:
+    length = len(items)
+    if place < 0:
+        place = max(0, place + length)
+    items.append(item)
+    while length > place:
+        items[length] = items[length - 1]
+        length -= 1
+    items[length] = item
 
 def _repeated(items: list[T], count: int) -> list[T]:
     result: list[T] = []

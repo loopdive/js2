@@ -10,6 +10,7 @@ import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
+import { isLibrary } from "../library.js";
 import { parsePython } from "../parser.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
@@ -39,7 +40,8 @@ interface Module {
 export function importedPython(source: string, fileOf: (statement: ImportedNames) => ImportedFile): ImportedPython {
   const statements = parsePython(source);
   const imports = new Map<ImportedNames, ImportedFile>();
-  for (const statement of statements) if (statement.kind === "from") imports.set(statement, fileOf(statement));
+  for (const statement of statements)
+    if (statement.kind === "from" && !isLibrary(statement)) imports.set(statement, fileOf(statement));
   const module = { statements, imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.

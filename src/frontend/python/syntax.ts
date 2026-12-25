@@ -5,7 +5,7 @@
  */
 import type { PythonPosition } from "./diagnostics.js";
 
-export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@";
+export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@" | "<<" | ">>" | "&" | "^" | "|";
 export type NumberComparison = "==" | "!=" | "<" | "<=" | ">" | ">=";
 export type ComparisonOperator = NumberComparison | "is" | "is not" | "in" | "not in";
 
@@ -43,6 +43,8 @@ export type Expression = Node &
         readonly element: Expression;
         readonly clauses: readonly ComprehensionClause[];
       }
+    /** Without a value it gives None; `isFrom`: all that `value` gives. */
+    | { readonly kind: "yield"; readonly value: Expression | undefined; readonly isFrom: boolean }
     | { readonly kind: "lambda"; readonly parameters: readonly Parameter[]; readonly body: Expression }
     /** `{value!r:spec}` in an f-string, with a conversion or a format. */
     | {
@@ -138,6 +140,8 @@ export interface Parameter extends Node {
   readonly standard: Expression | undefined;
   /** `*name` or `**name`. */
   readonly rest?: "*" | "**";
+  /** Behind a `*` alone or `*name`: only a keyword gives it a value. */
+  readonly isKeywordOnly?: boolean;
 }
 
 /** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */
@@ -174,7 +178,7 @@ export interface ClassDefinition extends Node {
 
 export type Definition = FunctionDefinition | ClassDefinition;
 
-/** `from module import name as local` */
+/** `from module import name as local`; all names are the one name `*`. */
 export interface ImportedNames extends Node {
   readonly kind: "from";
   /** With the dots in front. */

@@ -115,6 +115,12 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
     );
     return undefined;
   },
+  insert: (body, list, args, at) => {
+    const [place, value] = args;
+    if (args.length !== 2 || place!.type !== "int" || value!.type !== list.type.element)
+      refuse(`insert into a ${list.type} takes a place and one ${list.type.element}`, at);
+    return body.call(body.prelude.function("_insert", list.type.element)!, [list, ...args], at);
+  },
   pop: (body, list, args, at) => {
     if (args.length) refuse("pop with an index is not supported", at);
     const { builder } = body;

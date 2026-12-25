@@ -12,7 +12,7 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const FIXTURES = ["algorithms", "classes", "exceptions", "numbers"];
+const FIXTURES = ["algorithms", "classes", "exceptions", "library", "numbers"];
 const NODE = `class Node:
     def __init__(self, value: int, next: "Node | None" = None) -> None:
         self.value = value
@@ -111,7 +111,6 @@ it("refuses what it would not run as Python does", () => {
     [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
     "x = {1: 2}": /dictionaries are not supported/,
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
-    "print('a' < 'b')": /'<' between str and str is not supported/,
     "print('😀')": /characters beyond U\+FFFF/,
     "class A(B):\n    pass": /extends another one is not supported/,
     "class A:\n    count = 0": /a value of the class itself is not supported/,

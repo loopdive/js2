@@ -6,10 +6,11 @@ import { requireBound, requireMembers, requireSignature } from "./annotations.js
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
-import { elementAt, truth, withinLength } from "./containers.js";
+import { elementAt, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
+import { decided } from "./generic.js";
 import { guarded } from "./handlers.js";
-import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
+import { isOwnName, lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { raise } from "./raising.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
@@ -45,14 +46,15 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   from: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
     for (const { local } of at.names) {
-      const definition = body.module.definition(local)!;
-      if (definition.kind === "class") bindClass(body, definition);
+      const definition = body.module.definition(local);
+      if (definition?.kind === "class") bindClass(body, definition);
       else body.bind(local);
     }
   },
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
-    if (!Object.hasOwn(LIBRARY, at.module)) refuse(`the module '${at.module}' is not supported`, at);
+    if (!Object.hasOwn(LIBRARY, at.module) && !body.module.library(at.module))
+      refuse(`the module '${at.module}' is not supported`, at);
     if (at.local) refuse("'as' behind the name of a module is not supported", at);
     body.bind(at.module);
   },
@@ -67,6 +69,10 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   assign: (body, { target, annotation, value, also }, nested) => {
     if (also) refuse("an assignment to several targets is not supported", target);
+    if (target.kind === "tuple") {
+      assignEach(body, target, value, !nested);
+      return;
+    }
     const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
     const lowered = known
       ? lowerAs(body, value, known, "the value", isForeignField(body, target))
@@ -81,8 +87,13 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
     written.write(operated(body, operator, old, lowerExpression(body, value), target));
   },
-  if: (body, { condition, then, otherwise }) => {
-    const cond = truth(body, lowerExpression(body, condition));
+  if: (body, { condition, then, otherwise }, nested) => {
+    const known = decided(body, condition);
+    if (known !== undefined) {
+      lowerStatements(body, known ? then : otherwise, nested);
+      return;
+    }
+    const cond = lowerCondition(body, condition);
     const before = body.bound;
     const thenCode = lowerBlock(body, then);
     const afterThen = body.bound;
@@ -95,7 +106,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     const { builder } = body;
     let condValue!: IrValueId;
     const cond = builder.collectBodyInstrs(() => {
-      condValue = truth(body, lowerExpression(body, condition));
+      condValue = lowerCondition(body, condition);
     });
     const endless = condition.kind === "bool" && condition.value;
     loop(body, endless ? undefined : body.bound, (loopLabel) => {
@@ -109,9 +120,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   for: (body, statement) => {
     const { iterable } = statement;
-    const callee = iterable.kind === "call" && iterable.callee.kind === "name" ? iterable.callee.name : undefined;
-    if (iterable.kind === "call" && callee === "range" && !isOwnName(body, callee))
-      return forRange(body, statement, iterable);
+    const range = callOf(body, iterable, "range");
+    if (range) return forRange(body, statement, range, false);
+    const [turned] = callOf(body, iterable, "reversed")?.args ?? [];
+    const falling = turned && callOf(body, turned, "range");
+    if (falling) return forRange(body, statement, falling, true);
     const values = lowerExpression(body, iterable);
     if (values.type !== "str" && !isList(values.type)) refuse(`a loop over ${values.type} is not supported`, iterable);
     const { builder } = body;
@@ -124,9 +137,12 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     });
   },
   return: (body, at) => {
-    const { returns, owner, builder } = body;
+    const { returns, owner, builder, inferred } = body;
     if (!owner) return refuse("'return' outside of a function", at);
-    if (returns !== "None") {
+    if (inferred) {
+      inferred.add(at.value && at.value.kind !== "none" ? lowerExpression(body, at.value).type : "None", at);
+      builder.emitEarlyReturn(null);
+    } else if (returns !== "None") {
       const value = at.value ?? { kind: "none", position: at.position };
       builder.emitEarlyReturn(lowerAs(body, value, returns, "the returned value").id);
     } else if (at.value && at.value.kind !== "none")
@@ -151,6 +167,20 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     body.bound = undefined;
   },
 };
+
+/** `a, b = x, y`: all values first, then the targets from left to right. */
+function assignEach(body: PythonBody, target: ExpressionOf<"tuple">, value: Expression, once: boolean): void {
+  const { elements } = target;
+  if (value.kind !== "tuple" || value.elements.length !== elements.length)
+    refuse("only as many values as targets can be assigned: a, b = 1, 2", value);
+  const values = value.elements.map((each, index) => {
+    const known = targetType(body, elements[index]!);
+    return known
+      ? lowerAs(body, each, known, "the value", isForeignField(body, elements[index]!))
+      : lowerExpression(body, each);
+  });
+  elements.forEach((each, index) => targetOf(body, each, once).write(values[index]!));
+}
 
 function bindClass(body: PythonBody, { name, methods }: ClassDefinition): void {
   for (const method of methods) body.bind(methodName(name, method.name));
@@ -216,13 +246,32 @@ function counted(
   });
 }
 
-function forRange(body: PythonBody, statement: StatementOf<"for">, call: ExpressionOf<"call">): void {
+/** `expression`, if it calls Python's own function `name`. */
+const callOf = (body: PythonBody, expression: Expression, name: string): ExpressionOf<"call"> | undefined =>
+  expression.kind === "call" &&
+  expression.callee.kind === "name" &&
+  expression.callee.name === name &&
+  !isOwnName(body, name)
+    ? expression
+    : undefined;
+
+function forRange(
+  body: PythonBody,
+  statement: StatementOf<"for">,
+  call: ExpressionOf<"call">,
+  isReversed: boolean,
+): void {
   const { builder } = body;
   if (call.args.length < 1 || call.args.length > 3 || call.keywords.length)
     refuse("range takes one to three arguments", call);
   const args = call.args.map((arg) => lowerAs(body, arg, "int", "an argument of range()"));
-  const [start, stop] = args.length === 1 ? [intConstant(body, 0), args[0]!] : [args[0]!, args[1]!];
-  const step = args[2] ?? intConstant(body, 1);
+  let [start, stop] = args.length === 1 ? [intConstant(body, 0), args[0]!] : [args[0]!, args[1]!];
+  let step = args[2] ?? intConstant(body, 1);
+  if (isReversed) {
+    if (args[2]) refuse("reversed() of a range with a step is not supported", call);
+    const before = (value: PythonValue): PythonValue => operated(body, "-", value, step, call);
+    [start, stop, step] = [before(stop), before(start), intConstant(body, -1)];
+  }
   const [first, last, by] = [rangeOf(start), rangeOf(stop), rangeOf(step)];
   const [mayRise, mayFall] = [by.max > 0, by.min < 0];
   const zero = floatConstant(body, 0);

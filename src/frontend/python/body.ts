@@ -3,9 +3,12 @@
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
+import { isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
+import type { Inference } from "./inference.js";
 import { Initialization } from "./initialization.js";
-import type { ModuleVariable, PythonFunction, PythonModule } from "./module.js";
+import type { Constant } from "./generic.js";
+import type { BodyOwner, ModuleVariable, PythonFunction, PythonModule } from "./module.js";
 import { assignedNames } from "./names.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
 import { irTypeOf, type ListType, type ResultType, sharedStorage, ownStorage, type ValueType } from "./types.js";
@@ -54,6 +57,10 @@ export class PythonBody {
   readonly handled: (number | undefined)[] = [];
   /** In `__init__`. */
   readonly initialization: Initialization | undefined;
+  /** The parameters that are always the same here, up to an assignment. */
+  readonly constants: Map<string, Constant>;
+  /** The type of what the code returns, while it is only being found out. */
+  inferred: Inference | undefined;
   private readonly places = new Map<string, Place>();
   /** How often the text assigns each local variable; the module's own code has none. */
   private readonly assignments: ReadonlyMap<string, number>;
@@ -64,7 +71,7 @@ export class PythonBody {
     readonly module: PythonModule,
     readonly prelude: PythonModule,
     /** Absent: the module's own code. */
-    readonly owner?: PythonFunction,
+    readonly owner?: BodyOwner,
   ) {
     const names = assignedNames(owner?.definition.body ?? []);
     this.globals = new Set(names.globals);
@@ -75,11 +82,20 @@ export class PythonBody {
     this.assignments = counts;
     if (owner?.receiver && owner.definition.name === "__init__")
       this.initialization = new Initialization(owner.receiver, parameters[0]!.name);
+    this.constants = new Map(owner?.constants);
     this.bound = new Set();
   }
 
   get returns(): ResultType {
     return this.owner?.returns ?? "None";
+  }
+
+  /** Whether the variable `name`, which has a value, is None; undefined if only the run knows. */
+  isNone(name: string): boolean | undefined {
+    const constant = this.constants.get(name);
+    if (constant) return constant.kind === "none";
+    const type = this.typeOf(name);
+    return type === undefined || isInstance(type) ? undefined : false;
   }
 
   /** Whether a name is a variable here, whatever else it could mean. */
@@ -99,6 +115,7 @@ export class PythonBody {
 
   private valueOf(name: string, at: Node): PythonValue {
     const place = this.placeOf(name);
+    if (this.constants.has(name)) refuse(`'${name}' is None or a function here, which is no value`, at);
     if (!place) return refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);
@@ -152,6 +169,8 @@ export class PythonBody {
   /** `once`: this assignment reaches every use of the name if it is the only one. */
   assign(name: string, value: PythonValue, at: Node, once: boolean): void {
     if (name === this.initialization?.self && this.places.has(name)) refuse(`'${name}' cannot change here`, at);
+    if (this.constants.has(name) && !once) refuse(`'${name}' may have a value of another type behind this`, at);
+    this.constants.delete(name);
     const place = this.placeOf(name) ?? this.define(name, value, at, once);
     if (place.type !== value.type)
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);

@@ -16,8 +16,9 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
     if (statement.kind === "global") globals.push(...statement.names);
     else if (statement.kind === "for") locals.push(nameOf(statement.target));
     else if (statement.kind === "try") locals.push(...handledNames(statement));
-    else if ((statement.kind === "assign" || statement.kind === "augmented") && statement.target.kind === "name")
-      locals.push(statement.target.name);
+    else if (statement.kind === "assign")
+      locals.push(...[statement.target, ...(statement.also ?? [])].flatMap(namesIn));
+    else if (statement.kind === "augmented") locals.push(...namesIn(statement.target));
   });
   return { globals, locals };
 }
@@ -49,14 +50,19 @@ export function hasTry(statements: readonly Statement[]): boolean {
   return found;
 }
 
+/** The names that an assignment to `target` binds. */
+function namesIn(target: Expression): readonly string[] {
+  if (target.kind === "name") return [target.name];
+  if (target.kind === "starred") return namesIn(target.value);
+  return target.kind === "tuple" || target.kind === "list" ? target.elements.flatMap(namesIn) : [];
+}
+
 /** All names that `statements` make local to the function they are the body of. */
 export function localNames(statements: readonly Statement[]): ReadonlySet<string> {
   const globals: string[] = [];
   const locals: string[] = [];
   const bind = (target: Expression | undefined): void => {
-    if (target?.kind === "name") locals.push(target.name);
-    else if (target?.kind === "starred") bind(target.value);
-    else if (target?.kind === "tuple" || target?.kind === "list") target.elements.forEach(bind);
+    if (target) locals.push(...namesIn(target));
   };
   eachStatement(statements, (statement) => {
     if ("target" in statement) bind(statement.target);

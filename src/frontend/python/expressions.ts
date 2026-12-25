@@ -14,7 +14,14 @@ import type {
 import { type Token, tokenize, unescaped } from "./tokens.js";
 
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
-const ARITHMETIC: readonly ReadonlySet<string>[] = [new Set(["+", "-"]), new Set(["*", "/", "//", "%", "@"])];
+const ARITHMETIC: readonly ReadonlySet<string>[] = [
+  ["|"],
+  ["^"],
+  ["&"],
+  ["<<", ">>"],
+  ["+", "-"],
+  ["*", "/", "//", "%", "@"],
+].map((operators) => new Set(operators));
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is", "in", "not"]);
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
@@ -50,6 +57,11 @@ export class ExpressionParser {
     return (token.kind === "name" || token.kind === "operator") && token.text === text;
   }
 
+  /** Whether the token behind the next one is the operator `text`. */
+  private follows(text: string): boolean {
+    return this.tokens[this.index + 1]?.text === text;
+  }
+
   protected accept(text: string): boolean {
     const found = this.at(text);
     if (found) this.index++;
@@ -81,8 +93,12 @@ export class ExpressionParser {
   expression(): Expression {
     const { position } = this.token;
     if (this.accept("lambda")) {
-      const parameters = this.listUntil(":", () => this.parameter(false));
+      const parameters = this.parameters(":", () => this.parameter(false));
       return { kind: "lambda", parameters, body: this.expression(), position };
+    }
+    if (this.accept("yield")) {
+      const isFrom = this.accept("from");
+      return { kind: "yield", value: this.endsValues() ? undefined : this.values(), isFrom, position };
     }
     const whenTrue = this.disjunction();
     if (!this.accept("if")) return whenTrue;
@@ -120,6 +136,22 @@ export class ExpressionParser {
   /** What a loop or a comprehension assigns, up to its `in`. */
   protected targets(): Expression {
     return this.values(() => this.arithmetic(0));
+  }
+
+  /** Up to and with `close`; `read` reads the next one. */
+  protected parameters(close: string, read: () => Parameter): readonly Parameter[] {
+    let isKeywordOnly = false;
+    return this.listUntil(close, () => {
+      if (this.at("*") && this.follows(",")) {
+        this.take();
+        isKeywordOnly = true;
+        return [];
+      }
+      const parameter = read();
+      const own = isKeywordOnly && !parameter.rest ? { ...parameter, isKeywordOnly } : parameter;
+      isKeywordOnly ||= parameter.rest === "*";
+      return [own];
+    }).flat();
   }
 
   /** `annotated`: the parameter can have a type, as those of a lambda cannot. */

@@ -14,7 +14,7 @@ export function bindArguments(
   const keywords = new Map(args.keywords);
   let next = 0;
   const missing: string[] = [];
-  for (const { name: parameter, rest } of parameters) {
+  for (const { name: parameter, rest, isKeywordOnly } of parameters) {
     if (rest === "*") {
       cells.set(parameter, tuple(args.values.slice(next)));
       next = args.values.length;
@@ -22,7 +22,7 @@ export function bindArguments(
       cells.set(parameter, dictOf(keywords));
       keywords.clear();
     } else {
-      const given = next < args.values.length ? args.values[next++] : keywords.get(parameter);
+      const given = !isKeywordOnly && next < args.values.length ? args.values[next++] : keywords.get(parameter);
       if (given && given !== keywords.get(parameter) && keywords.has(parameter))
         raise("TypeError", `${name}() got multiple values for argument '${parameter}'`, at);
       keywords.delete(parameter);

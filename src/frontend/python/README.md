@@ -45,6 +45,10 @@ line and the reason. Known differences:
 - An `AttributeError` comes without Python's hint "Did you mean".
 - On linear memory nothing is freed yet, so a program that makes instances
   without end runs out of memory.
+- `<` between texts compares UTF-16 units. A text from TypeScript with characters
+  beyond U+FFFF can come out before one with characters above U+E000.
+- `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
+  which for an empty heap says "index out of range" instead of "pop from empty list".
 - The code has to be valid Python; not every syntax error is reported.
 
 Types come from the annotations of parameters and results and from the first
@@ -63,8 +67,8 @@ A value of the type `C` can always be None, whether the annotation says
 to an attribute checks it and raises Python's `AttributeError`.
 
 Supported: `int`, `float`, `bool`, `str`, lists of numbers,
-strings, lists and instances; functions with constant defaults, module variables;
-classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
+strings, lists and instances; functions with constant defaults, arguments by name, module variables;
+classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, b = x, y`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
 Not supported: inheritance, other special methods, class variables, properties,
@@ -163,13 +167,29 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
 
+## Python's library
+
+`import heapq`, `from bisect import insort`: a module of `third_party/cpython/Lib/`, CPython's own file without a change
+([#9621](../../../plan/issues/9621-python-library-from-its-source.md)). Its functions have no types, so `generic.ts` makes one function of the
+program for each combination of argument types that is called, as a C++ template does. What it returns comes from a first translation of its
+code that is thrown away (`inference.ts`). An argument that is None or the name of a function belongs to the combination:
+`key is None` is decided by the compiler, and `key(x)` is a direct call.
+
+A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
+refusal inside of a function stands at the call. These names win over a file of the program with the same name.
+
+| Module | Supported | Refused |
+| --- | --- | --- |
+| `bisect` | all | |
+| `heapq` | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop` | `merge`, `nlargest`, `nsmallest`: they need tuples and generators |
+
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
 `lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
 `containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
 `builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
-`module.ts`; types: `types.ts`,
+`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

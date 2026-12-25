@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9621) Modules of Python's library from CPython's own files. `library.py`, which `issue-9491-python-frontend.test.ts`
+ * runs, compares what they do with CPython.
+ */
+import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+import { compilePython, runPython } from "../src/compiler/python-program.js";
+import { pythonProgram } from "../src/frontend/python/program.js";
+import { compileMulti } from "../src/index.js";
+import { printedText } from "../src/shared/contracts/native-output.js";
+
+it("ships the files of third_party/cpython", () => {
+  const { status, stderr } = spawnSync("node", ["scripts/build-python-library.mjs", "--check"], { encoding: "utf8" });
+  expect(status, stderr).toBe(0);
+});
+
+it("makes one function for each combination of types, and none for a module that is not used", () => {
+  const functionsOf = (source: string) =>
+    pythonProgram(source, "m.py").ir.functions.flatMap(({ name }) => (name.startsWith("heapq.") ? [name] : []));
+  const twice = "from heapq import heappush\na = [1]\nb = [1.5]\nheappush(a, 2)\nheappush(a, 3)\nheappush(b, 2.5)";
+  expect(functionsOf(twice).sort()).toEqual([
+    "heapq._siftdown(list[float],int,int)",
+    "heapq._siftdown(list[int],int,int)",
+    "heapq.heappush(list[float],float)",
+    "heapq.heappush(list[int],int)",
+  ]);
+  expect(functionsOf("import heapq\nprint(1)")).toEqual([]);
+});
+
+it.each(["wasmgc", "linear"] as const)("raises what the Python code raises on %s", async (backend) => {
+  const source = "import heapq\nheap: list[int] = []\nheapq.heappop(heap)";
+  expect(await runPython(compilePython(source, { backend }))).toMatchObject({
+    error: "IndexError: pop from empty list",
+  });
+});
+
+it("refuses a call at its own place", () => {
+  const list = "import bisect\nimport heapq\nh: list[int] = []\n";
+  const refused: Record<string, RegExp> = {
+    [`${list}heapq.heappush(h, 1.5)`]:
+      /line 4, .*heappush\(list\[int\], float\) of the module heapq: append to a list\[int\] takes one int/,
+    [`${list}heapq.heappush(h)`]: /line 4, .*needs a value for 'item'/,
+    [`${list}bisect.insort(h, 1, 0, 0, None)`]: /takes 4 arguments, not 5/,
+    [`${list}bisect.insort(h, 1, x=2)`]: /gets two values for 'x'/,
+    [`${list}bisect.insort(h, 1, y=2)`]: /has no parameter 'y'/,
+    [`${list}bisect.bisect(h, None)`]: /'x' is None or a function here/,
+    [`${list}print(heapq.merge(h, h))`]: /heapq\.merge\(\) is not supported/,
+    [`${list}print(heapq.nsmallest(1, h))`]: /line 4, .*the module heapq: the function 'iter'/,
+    "from heapq import nope": /heapq\.nope is not supported/,
+    "from heapq import *": /'import \*' is not supported/,
+    "def f() -> None:\n    heappop([1])\nf()\nfrom heapq import heappop": /f\(\) may run before 'heappop' has a value/,
+    "from heapq import heappop\ndef heappop(x: int) -> None:\n    pass": /'heappop' is defined twice/,
+    "a, b = [1, 2]": /only as many values as targets/,
+    "def g() -> int:\n    yield 1": /'yield' is not supported/,
+    "print(3 & 1)": /'&' of numbers is not supported/,
+    "n = 2\nprint(1 << n)": /has to be a constant from 0 to 64/,
+  };
+  for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);
+});
+
+it.each(["standalone", "linear"] as const)("is there in a file that TypeScript imports on %s", async (target) => {
+  const python = `from heapq import heapify, heappop
+def smallest(values: list[float], count: int) -> list[float]:
+    heapify(values)
+    found: list[float] = []
+    for _ in range(count):
+        found.append(heappop(values))
+    return found
+`;
+  const main = `import { smallest } from "./m.py";
+console.log(smallest([5, 1.5, 4], 2).join());
+try { smallest([], 1); } catch (error) { console.log(String(error)); }`;
+  const { errors, binary } = await compileMulti({ "main.ts": main, "m.py": python }, "main.ts", { target, ir: true });
+  expect(errors).toEqual([]);
+  const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
+  expect(printedText(instance.exports)).toBe("1.5,4\nIndexError: pop from empty list\n");
+});

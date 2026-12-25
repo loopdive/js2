@@ -7,6 +7,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { assignedNames } from "./names.js";
+import { type ArgumentType, type Constant, type GenericFunction, isConstant, keyOf } from "./generic.js";
 import type {
   Annotation,
   ClassDefinition,
@@ -14,6 +15,7 @@ import type {
   FunctionDefinition,
   ImportedNames,
   Node,
+  Parameter,
   Statement,
 } from "./syntax.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
@@ -31,12 +33,18 @@ export interface FunctionSignature {
   readonly receiver: InstanceType | undefined;
   /** What `T` stands for in a function of the prelude that is written for lists of any type. */
   readonly element: ValueType | undefined;
+  /** The parameters of a function without types that are always the same for it, and stand in no other list. */
+  readonly constants?: ReadonlyMap<string, Constant>;
 }
 
-export interface PythonFunction extends FunctionSignature {
-  readonly ref: IrFuncRef;
+/** The function that a body belongs to. */
+export interface BodyOwner extends FunctionSignature {
   /** The names of the module that the body needs: they have to be bound whenever the function is called. */
   readonly needs: Set<string>;
+}
+
+export interface PythonFunction extends BodyOwner {
+  readonly ref: IrFuncRef;
 }
 
 export interface ModuleVariable {
@@ -55,7 +63,11 @@ export interface ModuleStorage {
   readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
   definitionsOf(statement: ImportedNames): readonly Definition[];
-  functionRef(signature: FunctionSignature): IrFuncRef;
+  /** A module of Python's library. */
+  library(name: string): PythonModule | undefined;
+  /** What the code of a function without types returns; `owner.returns` does not say it. */
+  resultOf(owner: BodyOwner): ResultType;
+  functionRef(owner: BodyOwner): IrFuncRef;
   /** The function that makes an instance and runs `__init__` on it. */
   constructorRef(type: InstanceType): IrFuncRef;
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef;
@@ -75,23 +87,114 @@ export class PythonModule {
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
   private readonly variables = new Map<string, ModuleVariable>();
+  /** The functions without types: its own in Python's library, else those it imports from there. */
+  private readonly generics = new Map<string, GenericFunction>();
+  /** The functions without types whose results are being found out. */
+  private readonly unfinished = new Set<string>();
 
   constructor(
     statements: readonly Statement[],
     private readonly storage: ModuleStorage,
-    /** The support code of the frontend itself, which may use the operations of the runtime (`runtime-calls.ts`). */
-    readonly isPrelude: boolean,
+    /**
+     * `prelude`: the support code of the frontend itself, which may use the operations of the runtime
+     * (`runtime-calls.ts`). `library`: a module of Python's library.
+     */
+    readonly origin: "program" | "prelude" | "library",
+    readonly name: string,
   ) {
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
+    if (origin === "library") this.defineGenerics(statements);
+    else
+      for (const statement of statements)
+        if (statement.kind === "function" || statement.kind === "class") this.define(statement);
+        else if (statement.kind === "from") this.importNames(statement);
+  }
+
+  get isPrelude(): boolean {
+    return this.origin === "prelude";
+  }
+
+  private importNames(statement: ImportedNames): void {
+    if (statement.names.some(({ name }) => name === "*")) refuse("'import *' is not supported", statement);
+    const library = this.storage.library(statement.module);
+    if (!library) this.storage.definitionsOf(statement).forEach((each) => this.define(each));
+    else
+      for (const { name, local, position } of statement.names) {
+        const found = library.generic(name) ?? refuse(`${library.name}.${name} is not supported`, { position });
+        if (this.givesMeaning(local)) refuse(`'${local}' is defined twice`, { position });
+        this.generics.set(local, found);
+      }
+  }
+
+  /** The functions of a module of the library, and their other names: `bisect = bisect_right`. It does nothing else. */
+  private defineGenerics(statements: readonly Statement[]): void {
     for (const statement of statements)
-      if (statement.kind === "function" || statement.kind === "class") this.define(statement);
-      else if (statement.kind === "from") storage.definitionsOf(statement).forEach((each) => this.define(each));
+      if (statement.kind === "function") this.generics.set(statement.name, { module: this, definition: statement });
+      else if (statement.kind === "assign" && statement.target.kind === "name" && statement.value.kind === "name") {
+        const found = this.generics.get(statement.value.name);
+        if (found) this.generics.set(statement.target.name, found);
+      }
+  }
+
+  /** The function without types that `name` is here. */
+  generic(name: string): GenericFunction | undefined {
+    return this.generics.get(name);
+  }
+
+  library(name: string): PythonModule | undefined {
+    return this.storage.library(name);
+  }
+
+  /** Whether the program or the library defines the function or the class `name`. */
+  isOwnFunction(name: string): boolean {
+    return this.definitions.has(name) || this.generics.has(name);
+  }
+
+  /** The function for a call of `definition`, one of its functions without types, with arguments of these types. */
+  instance(definition: FunctionDefinition, args: readonly ArgumentType[]): PythonFunction {
+    const name = `${definition.name}(${args.map(keyOf).join()})`;
+    const found = this.functions.get(name);
+    if (found) return found;
+    if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
+    const constants = new Map<string, Constant>();
+    const types: ValueType[] = [];
+    const parameters: Parameter[] = [];
+    definition.parameters.forEach(({ name, position }, index) => {
+      const type = args[index]!;
+      if (isConstant(type)) constants.set(name, type);
+      else {
+        types.push(type);
+        // Every call gives it a value, so its default has no use.
+        parameters.push({ name, annotation: undefined, standard: undefined, position });
+      }
+    });
+    const signature = {
+      module: this,
+      name,
+      definition: { ...definition, parameters },
+      parameters: types,
+      receiver: undefined,
+      element: undefined,
+      constants,
+    };
+    this.unfinished.add(name);
+    const returns = this.storage.resultOf({ ...signature, returns: "None", needs: new Set() });
+    this.unfinished.delete(name);
+    return this.add({ ...signature, returns });
+  }
+
+  private add(signature: FunctionSignature, key = signature.name): PythonFunction {
+    const needs = new Set<string>();
+    const ref = this.storage.functionRef({ ...signature, needs });
+    const made = { ...signature, needs, ref };
+    this.functions.set(key, made);
+    return made;
   }
 
   private define(definition: Definition, name = definition.name): void {
-    if (this.definitions.has(name)) refuse(`'${name}' is defined twice`, definition);
+    if (this.isOwnFunction(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
     if (definition.kind === "function") requireTypedFunction(definition);
     else requireTypedClass(definition);
@@ -121,9 +224,7 @@ export class PythonModule {
       const returns = definition.returns ? this.resultOf(definition.returns, element) : "None";
       const [first] = parameters;
       const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;
-      const signature = { module: this, name, definition, parameters, returns, receiver, element };
-      found = { ...signature, ref: this.storage.functionRef(signature), needs: new Set() };
-      this.functions.set(key, found);
+      found = this.add({ module: this, name, definition, parameters, returns, receiver, element }, key);
     }
     return found;
   }
@@ -190,7 +291,7 @@ export class PythonModule {
 
   /** Whether the program itself says what `name` is. */
   private givesMeaning(name: string): boolean {
-    return this.definitions.has(name) || this.assigned.has(name);
+    return this.definitions.has(name) || this.assigned.has(name) || this.generics.has(name);
   }
 
   private resultOf(annotation: Annotation, element?: ValueType): ResultType {

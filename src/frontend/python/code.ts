@@ -14,11 +14,19 @@ import { createIrClassId } from "../../shared/contracts/identity-values.js";
 import { PythonBody } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { type PythonPosition, refuse } from "./diagnostics.js";
+import { Inference } from "./inference.js";
 import { none, present } from "./instances.js";
+import { libraryCode } from "./library.js";
 import { lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
 import { hasTry } from "./names.js";
-import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
+import {
+  type BodyOwner,
+  type FunctionSignature,
+  type ModuleStorage,
+  type PythonFunction,
+  PythonModule,
+} from "./module.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
@@ -77,6 +85,7 @@ export class PythonCode implements ModuleStorage {
   readonly canHandle: boolean;
   private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
+  private readonly libraries = new Map<string, PythonModule>();
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */
   private bound: ReadonlySet<string> = new Set();
@@ -88,8 +97,8 @@ export class PythonCode implements ModuleStorage {
     private readonly home: CodeHome,
   ) {
     this.canHandle = !home.raise && hasTry(statements);
-    this.prelude = new PythonModule(parsePython(PRELUDE), this, true);
-    this.module = new PythonModule(statements, this, false);
+    this.prelude = new PythonModule(parsePython(PRELUDE), this, "prelude", "python");
+    this.module = new PythonModule(statements, this, "program", "__main__");
   }
 
   get raise(): ModuleStorage["raise"] {
@@ -119,26 +128,46 @@ export class PythonCode implements ModuleStorage {
     return foreign?.definitionsOf(statement) ?? refuse(`the module '${statement.module}' is not supported`, statement);
   }
 
-  functionRef(signature: FunctionSignature): IrFuncRef {
-    const { module, name, definition, parameters, returns, element } = signature;
+  library(name: string): PythonModule | undefined {
+    const known = this.libraries.get(name);
+    if (known) return known;
+    const statements = libraryCode(name);
+    if (!statements) return undefined;
+    const module = new PythonModule(statements, this, "library", name);
+    this.libraries.set(name, module);
+    return module;
+  }
+
+  resultOf(owner: BodyOwner): ResultType {
+    // Only the types of what this code returns matter, so it is no part of the program.
+    const builder = new IrFunctionBuilder(this.home.start, []);
+    const body = this.openBody(builder, owner);
+    body.inferred = new Inference();
+    lowerStatements(body, owner.definition.body, false);
+    if (body.bound) body.inferred.add("None", owner.definition);
+    return body.inferred.type;
+  }
+
+  functionRef(owner: BodyOwner): IrFuncRef {
+    const { module, name, definition, parameters, returns, element } = owner;
     const { foreign } = this.home;
     if (definition.foreign)
-      return this.place(name, definition, { exported: false, needsLayout: false }, (id) =>
-        foreign!.lower(signature, id),
-      ).ref;
+      return this.place(name, definition, { exported: false, needsLayout: false }, (id) => foreign!.lower(owner, id))
+        .ref;
     // A name of the prelude cannot be one of the program's.
-    const display = module.isPrelude ? `python.${name}${element ? `[${element}]` : ""}` : name;
-    const isPublic = !module.isPrelude && name === definition.name && !name.startsWith("_");
+    const isProgram = module.origin === "program";
+    const display = isProgram ? name : `${module.name}.${name}${element ? `[${element}]` : ""}`;
+    const isPublic = isProgram && name === definition.name && !name.startsWith("_");
     const exported =
       this.home.exportsFunctions &&
       isPublic &&
       [...parameters, returns].every((type) => type === "None" || isNumeric(type));
-    const body = (id: UnitName): IrFunction => this.lowerFunction(signature, id, exported);
+    const body = (id: UnitName): IrFunction => this.lowerFunction(owner, id, exported);
     if (!exported || !this.canHandle)
       return this.place(display, definition, { exported, needsLayout: false }, body).ref;
     const traits = { exported: false, needsLayout: false };
-    const { ref } = this.place(`python.${name}`, definition, traits, (id) => this.lowerFunction(signature, id, false));
-    this.place(name, definition, { ...traits, exported }, (id) => this.lowerExport(signature, ref, id));
+    const { ref } = this.place(`python.${name}`, definition, traits, (id) => this.lowerFunction(owner, id, false));
+    this.place(name, definition, { ...traits, exported }, (id) => this.lowerExport(owner, ref, id));
     return ref;
   }
 
@@ -225,10 +254,9 @@ export class PythonCode implements ModuleStorage {
     return builder.finish();
   }
 
-  private lowerFunction({ module, name, element }: FunctionSignature, id: UnitName, exported: boolean): IrFunction {
-    const owner = module.function(name, element)!;
-    const { definition, parameters, returns } = owner;
-    const builder = this.functionBuilder(id, returns, exported);
+  /** The body of `owner` with its parameters. */
+  private openBody(builder: IrFunctionBuilder, owner: BodyOwner): PythonBody {
+    const { module, definition, parameters } = owner;
     const ids = definition.parameters.map((parameter, index) =>
       builder.addParam(parameter.name, irTypeOf(parameters[index]!)),
     );
@@ -240,6 +268,13 @@ export class PythonCode implements ModuleStorage {
       const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
       body.assign(parameter.name, self || { type: parameters[index]!, id }, parameter, true);
     });
+    return body;
+  }
+
+  private lowerFunction(owner: BodyOwner, id: UnitName, exported: boolean): IrFunction {
+    const { name, definition, returns } = owner;
+    const builder = this.functionBuilder(id, returns, exported);
+    const body = this.openBody(builder, owner);
     checkDefaults(body, owner);
     lowerStatements(body, definition.body, false);
     body.initialization?.share(body.bound, definition);

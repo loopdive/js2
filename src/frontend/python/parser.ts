@@ -16,7 +16,7 @@ import type {
 } from "./syntax.js";
 import { tokenize } from "./tokens.js";
 
-const AUGMENTED = /^(?:[-+*/%@]|\*\*|\/\/)=$/;
+const AUGMENTED = /^(?:[-+*/%@&|^]|\*\*|\/\/|<<|>>)=$/;
 
 class StatementParser extends ExpressionParser {
   /** What a statement that starts with this keyword goes on with. The other statements start with an expression. */
@@ -131,7 +131,7 @@ class StatementParser extends ExpressionParser {
   private importedNames(at: Node): Statement {
     const module = this.moduleName();
     this.expect("import");
-    if (this.at("*")) refuse("'import *' is not supported", at);
+    if (this.accept("*")) return { kind: "from", module, names: [{ name: "*", local: "*", ...at }], ...at };
     const imported = () => {
       const { position } = this.token;
       const name = this.name();
@@ -254,14 +254,17 @@ class StatementParser extends ExpressionParser {
     if (className !== undefined && !this.atA("name"))
       refuse(`the method '${name}' needs a parameter for the instance`, at);
     let instance = className;
-    const parameters = this.listUntil(")", () => {
+    const parameters = this.parameters(")", () => {
       const parameter = instance === undefined ? this.parameter(true) : this.instance(instance);
       instance = undefined;
       return parameter;
     });
     const repeated = parameters.find((one, index) => parameters.findIndex((other) => other.name === one.name) < index);
     if (repeated) refuse(`duplicate argument '${repeated.name}' in function definition`, repeated);
-    const required = parameters.find(({ standard }, index) => !standard && parameters[index - 1]?.standard);
+    const required = parameters.find(
+      ({ standard, rest, isKeywordOnly }, index) =>
+        !standard && !rest && !isKeywordOnly && parameters[index - 1]?.standard,
+    );
     if (required) refuse("a parameter without a default follows one with a default", required);
     const returns = this.accept("->") ? this.annotation() : undefined;
     return {
