@@ -86,6 +86,10 @@ export const writeDenseArrayField = (
   field: d.firstSlot + DENSE_ARRAY_SLOT[field],
 });
 
+/** The array's field of the entry of its `length`, which no array ever changes. */
+export const lengthEntryField = (d: Pick<DenseArrayTypes, "firstSlot">): number =>
+  d.firstSlot + DENSE_ARRAY_SLOT.lengthEntry;
+
 /** `[array] -> [i32]`: the length of a dense array. */
 export const denseLength = (d: DenseArrayTypes): NeutralInstr[] => [
   denseArrayField(d, "lengthEntry"),

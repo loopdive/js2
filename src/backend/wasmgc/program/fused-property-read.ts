@@ -34,7 +34,7 @@ import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
-import { specializeArrayMethodReads } from "./array-method-reads.js";
+import { specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -506,7 +506,10 @@ export function fusePropertyReads<
     const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const complete = specializeArrayMethodReads(outlineBuiltinArms(inlined, builtinIdentity), layout, helper);
+    const complete = specializeArrayReads(outlineBuiltinArms(inlined, builtinIdentity), layout, {
+      get: slots.get,
+      fused: helper,
+    });
     // Last, because the passes above find their sites by the calls of the general operations.
     return recorded.placeKeys?.(complete) ?? complete;
   };

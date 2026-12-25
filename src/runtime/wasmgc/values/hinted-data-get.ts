@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
-  branchOnBuiltinMetadata,
+  branchOnBuiltinWhere,
   branchOnForgedBuiltin,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
@@ -11,7 +12,7 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
-import { f64Const, i32Const as n, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
+import { f64Const, i32Const as n, ifEmpty, isHeldObject, localGet as get, localSet as set } from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -19,6 +20,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, testBrand } from "./ordin
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
 const empty = { kind: "empty" } as const;
+const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 
 /** Read a live own data descriptor, or a parent data descriptor after proving the receiver lacks the key. */
 export function buildHintedDataGet(
@@ -211,11 +213,27 @@ export function buildHintedDataGet(
         ...(d.derivedConstructorBag !== undefined
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
-        // An authentic builtin's own data counts like a source closure's; its parent is the full lookup's.
+        // An authentic builtin's own data counts like a source closure's. (#9593) So does its parent, where that is
+        // %Function.prototype% and the realm knows all the builtin's keys (`hasOwnProperty.call`).
         get(0),
         { op: "value.to_object" },
         set(base),
-        ...branchOnBuiltinMetadata(d, base),
+        ...branchOnBuiltinWhere(d, base, [
+          ...isHeldObject([get(0), call(d.getPrototypeOf)], [{ op: "global.get", index: parent.singleton }]),
+          { op: "i32.eqz" },
+          ...(d.entries.some(({ identityOnly }) => identityOnly)
+            ? ([
+                get(0),
+                call(d.bag),
+                { op: "value.to_object" },
+                { op: "object.as", type: d.objectTypeIdx },
+                { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+                n(BUILTIN_IDENTITY_ONLY_FLAG),
+                { op: "i32.and" },
+                { op: "i32.or" },
+              ] as const)
+            : []),
+        ]),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx, true),
