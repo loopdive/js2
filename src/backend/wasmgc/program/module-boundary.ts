@@ -76,18 +76,24 @@ interface GuardRefs {
 export function reserveModuleBoundary(tx: PhysicalModuleReservations, request: ModuleBoundaryRequest): ModuleBoundary {
   let guard: ModuleBoundary["guard"];
   if (request.exported) {
-    const state = tx.reserveGlobal("physical:module-boundary:state", "__module_state", { kind: "i32" }, true);
-    const closed = tx.reserveFunction("physical:module-boundary:closed", "__module_closed", NO_VALUES);
+    const state = tx.reserveGlobal(
+      "physical:module-boundary:state",
+      "__module_state",
+      { kind: "i32" },
+      true,
+      "program",
+    );
+    const closed = tx.reserveFunction("physical:module-boundary:closed", "__module_closed", NO_VALUES, "program");
     const entries = new Map<FunctionReservation, { token: FunctionReservation; arity: number }>();
     for (const { unit, signature } of request.exported) {
       if (entries.has(unit)) continue;
       const key = `physical:module-boundary:entry:${unit.key}`;
-      const token = tx.reserveFunction(key, `${unit.object.name}:entry`, signature);
+      const token = tx.reserveFunction(key, `${unit.object.name}:entry`, signature, "program");
       entries.set(unit, { token, arity: signature.params.length });
     }
     guard = { state, closed, entries };
   }
-  const startup = tx.reserveFunction("physical:startup-adapter", "__module_init", NO_VALUES);
+  const startup = tx.reserveFunction("physical:startup-adapter", "__module_init", NO_VALUES, "program");
   const added = guard ? [guard.closed, ...[...guard.entries.values()].map((entry) => entry.token)] : [];
   return { request, startup, ...(guard ? { guard } : {}), functions: [...added, startup] };
 }

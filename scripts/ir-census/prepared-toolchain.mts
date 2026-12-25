@@ -48,12 +48,11 @@ export const options = (meta: Meta) =>
 /** Loads the toolchain of the checkout at `tree`. */
 export async function loadToolchain(tree: string): Promise<Toolchain> {
   const load = (path: string) => import(pathToFileURL(join(tree, path)).href);
-  const [entry, runtime, runner, harness] = await Promise.all([
-    load("src/test262/test262-prepared-entry.ts"),
-    load("src/test262/test262-prepared-runtime.ts"),
-    load("tests/test262-runner.ts"),
-    load("tests/test262-original-harness.ts"),
-  ]);
+  // One after another: loaded at once, two of them can wait for each other in a cycle of imports under Vitest.
+  const entry = await load("src/test262/test262-prepared-entry.ts");
+  const runtime = await load("src/test262/test262-prepared-runtime.ts");
+  const runner = await load("tests/test262-runner.ts");
+  const harness = await load("tests/test262-original-harness.ts");
   return { tree, entry, runtime, runner, harness };
 }
 

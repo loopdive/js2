@@ -7,9 +7,9 @@
  * take is lowered here once: GetValue, PutValue, a call (whose `this` is the record's binding object,
  * WithBaseObject), `typeof` and `delete`.
  *
- * Body code is sloppy (a `with` is an early error in strict code). A function expression or arrow the body creates
- * captures each record's binding object and runs in the same records ({@link closureRecords}); any other function or
- * class refuses (`objectEnvironmentBodyRefusal`).
+ * Body code is sloppy (a `with` is an early error in strict code). A function expression, an arrow, or a method or
+ * accessor of an object literal the body creates captures each record's binding object and runs in the same records
+ * ({@link closureRecords}); any other function or class refuses (`objectEnvironmentBodyRefusal`).
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindsBelow } from "../analysis/ast-scope.js";
@@ -55,18 +55,18 @@ export interface ObjectEnvironmentReference<Scope> {
  * resolves there: its property, else a ReferenceError, and a sloppy write creates it.
  *
  * The rest is ordinary lowering in the body's own scope: beside the shared forms' ({@link ReferenceFormHost}),
- * `construct` a `new` whose callee the records resolve as a read, and `deleteHelper` names the runtime [[Delete]]
- * (refusing where there is none).
+ * `construct` a `new` whose callee the records resolve as a read, `bindPattern` assigns the names of a `var` pattern,
+ * and `deleteHelper` names the runtime [[Delete]] (refusing where there is none).
  */
 export interface ObjectEnvironmentHost<Scope> extends ReferenceFormHost {
   readonly strict: boolean;
   readonly builder: IrFunctionBuilder;
   lower(expr: ts.Expression, past: Scope): IrValueId;
   put(name: ts.Identifier, value: IrValueId, past: Scope): void;
+  bindPattern(pattern: ts.BindingPattern, value: IrValueId): void;
   globalFallback(name: ts.Identifier, past: Scope): boolean;
   construct(expr: ts.NewExpression): IrValueId;
   deleteHelper(expr: ts.DeleteExpression): string;
-  refuse(reason: string): never;
 }
 
 /** ToObject of the evaluated target (§14.11.2 step 3), the new record's binding object. */
@@ -76,15 +76,15 @@ export function bindingObjectOf(builder: IrFunctionBuilder, target: IrValueId): 
 
 /**
  * Why the body of `statement` cannot run under a record: a function a closure cannot carry the records into (a
- * declaration, which is hoisted out of the body, a generator, an async function, a method or accessor) or a class,
- * and a name Array.prototype[@@unscopables] lists, which needs the record's unscopables check.
+ * declaration, which is hoisted out of the body, a generator, an async function) or a class, and a name
+ * Array.prototype[@@unscopables] lists, which needs the record's unscopables check.
  */
 export function objectEnvironmentBodyRefusal(statement: ts.WithStatement): string | undefined {
   let refusal: string | undefined;
   const visit = (node: ts.Node): void => {
     if (refusal !== undefined) return;
     if (isFunctionScopeBoundary(node) || ts.isClassLike(node)) {
-      if (!ts.isFunctionExpression(node) && !ts.isArrowFunction(node)) refusal = "a declaration, method or class";
+      if (!carriesRecords(node)) refusal = "a declaration or class";
       else if (node.asteriskToken || node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
         refusal = "a generator or async function";
     } else if (ts.isIdentifier(node) && !isNonReferenceName(node) && !preparedWithBindingName(node.text))
@@ -93,6 +93,11 @@ export function objectEnvironmentBodyRefusal(statement: ts.WithStatement): strin
   };
   visit(statement.statement);
   return refusal;
+}
+
+/** Whether `fn` is a closure the body creates where it stands: a function expression or a member of an object literal. */
+function carriesRecords(fn: ts.Node): fn is ts.FunctionLikeDeclaration {
+  return ts.isFunctionExpression(fn) || ts.isArrowFunction(fn) || ts.isObjectLiteralExpression(fn.parent);
 }
 
 /**
@@ -256,24 +261,25 @@ export function putObjectEnvironmentValue<Scope>(
   value: IrValueId,
   host: ObjectEnvironmentHost<Scope>,
 ): void {
-  const { builder } = host;
+  const { builder, strict } = host;
+  /** Strict code throws a ReferenceError where `object` lost the property, or the global object has none (§6.2.5.6). */
+  const set = (object: IrValueId, present: IrValueId | undefined): void => {
+    if (strict && present !== undefined)
+      builder.emitIfStmt({
+        cond: builder.emitUnary("i32.eqz", present, irBool()),
+        then: builder.collectBodyInstrs(() => lowerUnresolvableRead(ref.name.text, builder)),
+        else: [],
+      });
+    builder.emitDynMemberSet(object, ref.key, value, !strict);
+  };
   builder.emitIfStmt({
     cond: ref.inRecord,
-    then: builder.collectBodyInstrs(() => {
-      // SetMutableBinding performs the second HasProperty even in sloppy code (observable on a Proxy).
-      const present = emitPreparedHasProperty(builder, ref.base, ref.key);
-      if (host.strict)
-        builder.emitIfStmt({
-          cond: builder.emitUnary("i32.eqz", present, irBool()),
-          then: builder.collectBodyInstrs(() => lowerUnresolvableRead(ref.name.text, builder)),
-          else: [],
-        });
-      builder.emitDynMemberSet(ref.base, ref.key, value, !host.strict);
-    }),
+    // SetMutableBinding performs the second HasProperty even in sloppy code (observable on a Proxy).
+    then: builder.collectBodyInstrs(() => set(ref.base, emitPreparedHasProperty(builder, ref.base, ref.key))),
     else: builder.collectBodyInstrs(() => {
       const global = globalObjectOf(ref, host);
       if (global === undefined) host.put(ref.name, value, ref.past);
-      else builder.emitDynMemberSet(global, ref.key, value, true);
+      else set(global, strict ? emitPreparedHasProperty(builder, global, ref.key) : undefined);
     }),
   });
 }
@@ -373,8 +379,11 @@ export function lowerObjectEnvironmentVarList<Scope>(
 ): boolean {
   if (!isVarDeclarationList(list) || !isInWithBody(list)) return false;
   for (const { name, initializer } of list.declarations) {
-    if (!ts.isIdentifier(name)) host.refuse("with body declares a var pattern");
     if (!initializer) continue;
+    if (!ts.isIdentifier(name)) {
+      host.bindPattern(name, host.operand(initializer));
+      continue;
+    }
     const ref = resolveReferenceOperand(name, environment, host.builder)!;
     putObjectEnvironmentValue(ref, host.operand(initializer), host);
   }
