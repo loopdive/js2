@@ -1379,7 +1379,11 @@ export function requireCompletedNativeRuntimeSlots(
         ),
         ...(sourceTypes?.closures &&
           initFunctions.length > 0 && {
-            functionObjects: { closureRoot: sourceTypes.closures.root.typeIndex, initializers: initFunctions },
+            functionObjects: {
+              closureRoot: sourceTypes.closures.root.typeIndex,
+              initializers: initFunctions,
+              builtinTypes: new Set(k.kernel.entries.map(({ type }) => type.typeIndex)),
+            },
           }),
       },
     }),

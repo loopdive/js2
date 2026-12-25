@@ -46,3 +46,20 @@ Acceptance: a function that is only called gets no object; every way to reach th
 speed guard do not get slower.
 
 ## Result
+
+Base is main `89807192de`, 2026-12-25, x64 cloud box, Node 25.9.
+
+| | main | this change |
+|---|--:|--:|
+| make and call a function 100,000 times | 10.3 ms | 1.5 ms |
+| make a class 100,000 times | 23.4 ms | 19.9 ms |
+| TypeScript 5.9.3 scan, parse, bind, one round (V8: 190 ms) | 1.29 to 1.41 s | 1.24 to 1.30 s |
+
+- Two hot reads got slower in loops that do nothing else: a static property's write by 12 %, its read by 5 %; `new` of a
+  constructor takes 4 to 7 % longer there. The speed guard shows Acorn and five of six Octane
+  programs within 2 %. Splay took 1 to 9 % longer in four runs, on a box whose base runs differ by 4 %.
+- A read tests for the arguments where it stands and calls only to make the object. With a call at each read, Acorn lost 2
+  to 6 %. Reads through the closure types of built-in functions stay as they are: they meet no arguments, and testing them
+  let V8 take 1.4 GB instead of 0.8 GB to optimize the function that holds hundreds of them.
+- The 777 programs of `scripts/prepared-byte-identity.mts` kept their bytes with the pass switched off, so the shared type
+  helpers changed nothing.

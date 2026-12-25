@@ -3,13 +3,13 @@
  * (#9471) The object of a source function, made when something first reads it. Each evaluation of a function creates an
  * ordinary object with `length`, `name` and `prototype`, whose value is a second object that points back at the
  * function. Most functions are only ever called, and a call reads none of it. So an initializer
- * (`js.object.init-function`) leaves its arguments in the closure's bag field, and every read of the field goes through
- * one function that first makes the object where those arguments still stand there. The initializers only create fresh
+ * (`js.object.init-function`) leaves its arguments in the closure's bag field, and every read of the field first
+ * makes the object where those arguments still stand there. The initializers only create fresh
  * objects, and the field gets the new one when it is complete, so a stack overflow on the way leaves the arguments for
  * the next read. The pass comes after every pass that knows an initializer by its body or a bag by its read.
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { isLocalAccess, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -19,6 +19,7 @@ import {
   ifEmpty,
   localGet,
   localSet,
+  localSlotTable,
   localTee,
   nullableRef,
   objectAs,
@@ -26,9 +27,9 @@ import {
   recordGet,
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { freeName } from "./function-names.js";
-import { retypeCode } from "./retype-module.js";
 
 type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
 
@@ -36,6 +37,8 @@ type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
 export interface FunctionObjectSlots {
   readonly closureRoot: number;
   readonly initializers: readonly number[];
+  /** The closure types of the built-in functions, which no initializer gets: a read through one meets no arguments. */
+  readonly builtinTypes: ReadonlySet<number>;
 }
 
 /** An initializer's arguments behind the closure, as the struct `type`, and `make`, which takes `(closure, arguments)`. */
@@ -46,7 +49,7 @@ interface Pending {
 
 export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
-  { closureRoot, initializers }: FunctionObjectSlots,
+  { closureRoot, initializers, builtinTypes }: FunctionObjectSlots,
 ): M {
   const table = indexPhysicalTypes(mod.types).entries;
   const bag = (table[closureRoot]!.definition as StructTypeDef).fields[CLOSURE_BAG_FIELD_IDX]!.type;
@@ -91,30 +94,52 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
     return { type, make: addFunction(`${fn.name}:make`, [closure!, bag], [], code) };
   });
 
-  const read = addFunction("__function_object", [nullableRef(closureRoot)], [bag], {
-    locals: [{ name: "bag", type: bag }],
+  const read = addFunction("__function_object", [nullableRef(closureRoot), bag], [bag], {
+    locals: [],
     body: functionObject(closureRoot, pending),
   });
   // Not only the root's reads: `record-construction.ts` reads a constructor's bag through the type of its captures.
   const closures = subtypesOf(table, canonicalTypes(mod.types, new Map(), { id: 0 }), closureRoot);
-  const code = retypeCode(
-    mod,
-    (type) => type,
-    (op, out) =>
-      out.push(
-        op.op === "record.get" && op.field === CLOSURE_BAG_FIELD_IDX && closures.has(op.type)
-          ? { op: "call", funcIdx: read }
-          : op,
-      ),
-  );
+  const isBagRead = (op: NeutralInstr) =>
+    op.op === "record.get" && op.field === CLOSURE_BAG_FIELD_IDX && closures.has(op.type) && !builtinTypes.has(op.type);
   const replaced = new Set(initializers);
-  return {
-    ...mod,
-    ...code,
-    types,
-    functions: functions.map((fn, i) => (replaced.has(i) ? fn : (code.functions[i] ?? fn))),
-  };
+  for (const [index, fn] of mod.functions.entries()) {
+    if (replaced.has(index)) continue;
+    let reads = false;
+    walkInstructionDag(fn.body, (op) => {
+      reads ||= isBagRead(op);
+    });
+    if (!reads) continue;
+    const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
+    const { at, locals } = localSlotTable(params.length + fn.locals.length, {
+      closure: { name: "bagOwner", type: nullableRef(closureRoot) },
+      bag: { name: "bag", type: bag },
+    });
+    const readBag: NeutralInstr[] = [
+      localTee(at.closure),
+      recordGet(closureRoot, CLOSURE_BAG_FIELD_IDX),
+      localTee(at.bag),
+      ...isPending(pending, at.bag),
+      {
+        op: "if",
+        blockType: { kind: "val", type: bag },
+        then: [localGet(at.closure), localGet(at.bag), { op: "call", funcIdx: read }],
+        else: [localGet(at.bag)],
+      },
+    ];
+    const rewrite = projectionRewriter((ops, child) =>
+      ops.flatMap((op) => (isBagRead(op) ? readBag : [rewriteChildren(op, child)])),
+    );
+    functions[index] = { ...fn, locals: [...fn.locals, ...locals], body: rewrite(fn.body) };
+  }
+  return { ...mod, types, functions };
 }
+
+/** Whether the bag on the stack, which local `bag` holds too, is a pending object. */
+const isPending = ([first, ...others]: readonly Pending[], bag: number): NeutralInstr[] => [
+  objectIs(first!.type),
+  ...others.flatMap(({ type }): NeutralInstr[] => [localGet(bag), objectIs(type), { op: "i32.or" }]),
+];
 
 /** `op` of an initializer, whose locals behind the closure move up by one, for the struct with its arguments. */
 const behindArguments = (op: NeutralInstr): NeutralInstr =>
@@ -139,16 +164,13 @@ function publishedLast({ name, body }: WasmFunction<NeutralInstr>, closureRoot: 
   ];
 }
 
-/** The bag of the closure in local 0, its function object made where one of `pending` still stands for it. */
-function functionObject(closureRoot: number, pending: readonly Pending[]): NeutralInstr[] {
-  const bag = [localGet(0), recordGet(closureRoot, CLOSURE_BAG_FIELD_IDX)];
-  return [
-    ...bag,
-    localTee(1),
-    ...pending.flatMap(({ type, make }): NeutralInstr[] => [
-      objectIs(type),
-      ifEmpty<NeutralInstr>([localGet(0), localGet(1), { op: "call", funcIdx: make }, ...bag, { op: "return" }]),
-      localGet(1),
-    ]),
-  ];
-}
+/** The function object of the closure in local 0, made from the arguments in local 1, which are one of `pending`. */
+const functionObject = (closureRoot: number, pending: readonly Pending[]): NeutralInstr[] => [
+  ...pending.flatMap(({ type, make }): NeutralInstr[] => [
+    localGet(1),
+    objectIs(type),
+    ifEmpty<NeutralInstr>([localGet(0), localGet(1), { op: "call", funcIdx: make }]),
+  ]),
+  localGet(0),
+  recordGet(closureRoot, CLOSURE_BAG_FIELD_IDX),
+];
