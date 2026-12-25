@@ -45,24 +45,21 @@ describe("Prepared Script var declarations in with", () => {
     ],
   ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180_000);
 
-  it("keeps a function-scoped dynamic with outside the Script var plan", async () => {
-    const source = "function f(){ var o = {}; with(o){var x = 1;} return x; } f();";
-    expect(await refusal(source, runnerOptions())).toContain("with target/body outside the closed-object IR slice");
-  });
-
-  it.each(["var inner = {}; with({x:1}){with(inner){var x = 2;}}", "with({x:1}){with({}){var x = 2;}}"])(
-    "refuses an initializer requiring resolution through two with environments",
-    async (source) => {
-      expect(await refusal(source, runnerOptions())).toContain("nested var declaration");
-    },
-  );
-
-  it.each(["var o = {x: 1}; with(o){var y = x;}", "var a = []; with(a){var values = 1;}"])(
-    "refuses a with var requiring further environment lookup",
-    async (source) => {
-      expect(await refusal(source, runnerOptions())).toContain("nested var declaration");
-    },
-  );
+  it.each([
+    [
+      "stores into the hoisted binding of a function",
+      "function f(){ var o = {}; with(o){var x = 1;} return x; } var out = String(f());",
+    ],
+    [
+      "finds the name in the outer of two objects, the inner one held by a variable",
+      "var inner = {}, outer = {x:1}; with(outer){with(inner){var x = 2;}} var out = outer.x + ',' + inner.x + ',' + x;",
+    ],
+    [
+      "finds the name in the outer of two objects",
+      "var outer = {x:1}; with(outer){with({}){var x = 2;}} var out = outer.x + ',' + x;",
+    ],
+    ["reads the initializer from the object", "var o = {x: 1}; with(o){var y = x;} var out = y + ',' + String(o.y);"],
+  ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180_000);
 });
 
 describe("Prepared with update references", () => {
@@ -121,7 +118,7 @@ describe("Prepared with update references", () => {
   ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180_000);
 
   it("keeps masked array names outside HasProperty-only resolution", async () => {
-    expect(await refusal("var values=1; with([]){values++;}", runnerOptions())).toContain("with target/body outside");
+    expect(await refusal("var values=1; with([]){values++;}", runnerOptions())).toContain("with statement in");
   });
 });
 
@@ -176,10 +173,13 @@ describe("Prepared with literal assignments and abrupt completions", () => {
     ],
   ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), 180_000);
 
-  it("keeps the existing outer lookup refusal when only a nested function has a with environment", async () => {
-    const source = "this.x=17;function f(x,o){with(o){x=5;}return x;}var out=f(1,{})+':'+x;";
-    expect(await refusal(source, runnerOptions())).toContain('identifier "x" is not in scope in <module-init>');
-  });
+  it("stores into the parameter, not the global property of its name", () =>
+    agreesWithNode(
+      "this.x=17;function f(x,o){with(o){x=5;}return x;}var out=f(1,{})+':'+x;",
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ));
 
   it("runs beside a var of a direct eval in the Script environment", async () => {
     const source = "this.x=7;eval('var x=6;');with({x:4}){x=8;}if(x!==6)throw 1;";
@@ -187,11 +187,20 @@ describe("Prepared with literal assignments and abrupt completions", () => {
   });
 
   it.each([
-    "var o={x:1};with(o){x=o.x;}",
-    "var o={};with(o){throw 1;let x=2;}",
+    ["reads a member of the object it runs in", "var o={x:1};with(o){x=o.x;}var out=String(o.x);"],
+    [
+      "throws in front of a lexical of the block",
+      "var o={},caught;try{with(o){throw 1;let x=2;}}catch(e){caught=e;}var out=String(caught);",
+    ],
+  ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180_000);
+
+  it.each([
     "var values=1;with([]){values=3;}",
     "var values=1;with([]){throw values;}",
-  ])("retains refusal outside the proven reference shapes", async (source) =>
-    expect(await refusal(source, runnerOptions())).toContain("with target/body outside"),
+    "with([]){var values=1;}",
+    "with([]){for(var values of [1]);}",
+    "with([]){var {values}={values:1};}",
+  ])("refuses an array as the target of %s", async (source) =>
+    expect(await refusal(source, runnerOptions())).toContain("with statement in"),
   );
 });
