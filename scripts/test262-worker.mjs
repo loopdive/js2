@@ -968,6 +968,8 @@ process.on("message", async (msg) => {
   let preparedCompilationAttempted = false, preparedCompilationSucceeded = false;
   // A program without host imports cannot reach this process's built-ins, so the worker goes on without
   // repairing anything. One that calls the host may have changed them: its worker is replaced.
+  // oracle-version-exempt: #9453 removes repairs that changed nothing; no scoring rule moves, and 166 files gave the
+  // same status and error text before and after on both compiler paths.
   let hostRealmReason;
   const sendOwnedResult = (payload, recycle = hostRealmReason) => {
     if (!preparedRequest) return sendResult(payload, recycle);
