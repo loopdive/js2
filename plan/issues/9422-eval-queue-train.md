@@ -52,6 +52,6 @@ Also wrong since #9265: a Module parsed by a bare language version lost its expo
 `src/checker/parse-user-source.ts`), so a TypeScript file's `export default` of an expression read null or threw
 (`tests/issue-8974-export-default-expression.test.ts`).
 
-Three rows of older tests pinned a refusal or an abort of what now runs; they compare with Node.
+Four rows of older tests pinned a refusal or an abort of what now runs; they compare with Node.
 
 Tests: `tests/issue-9422-eval-train.test.ts`.

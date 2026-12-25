@@ -61,3 +61,5 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
   `ordinaryCreate` keeps the one test for an ordinary prototype (#9328), and its other arm links a proxy as #9419 does. The held
   globals count a member of a script's `this` (#9422) and a member that `globalThis` itself is asked for (#9345).
 - **Texts and JSON (#9434)**, which holds the web, eval and small PRs: its own answers to the same conflicts are taken.
+  The Acorn lines of `benchmark-refresh.yml` and their row in `benchmark-lifecycle.test.ts` (#9235) go into a pull request of
+  their own, because the queue's app may not enqueue a pull request that changes a workflow.

@@ -18,11 +18,15 @@ const ROWS = new Map((PACKAGES as unknown as readonly CorpusRow[]).map((row) => 
 
 export const packageNames = (): string[] => [...ROWS.keys()];
 
+/** The pinned version of `name`. */
+export const corpusVersion = (name: string): string =>
+  JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).dependencies[name];
+
 /** The pinned version of `name` and how many calls its row has. */
-export function corpusFacts(name: string): { version: string; total: number } {
-  const { dependencies } = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8"));
-  return { version: dependencies[name], total: ROWS.get(name)![2].length };
-}
+export const corpusFacts = (name: string): { version: string; total: number } => ({
+  version: corpusVersion(name),
+  total: ROWS.get(name)![2].length,
+});
 
 /** What is wrong with the installed packages, if anything. */
 export function installProblem(): string | undefined {
