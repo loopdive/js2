@@ -11,6 +11,7 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
@@ -19,6 +20,7 @@ import {
   sourceComputedGlobalReads,
   sourceDirectEvalCallees,
   sourceMayWriteBindingUnseen,
+  runsAfterUnseenCode,
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
   sourceNamesGlobalObject,
@@ -302,7 +304,7 @@ function builtinGlobalFacts(
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
   const hasBinding = (id: ts.Identifier): boolean => {
-    const symbol = checker.getSymbolAtLocation(id);
+    const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
     return (
       !symbol.declarations?.length ||
@@ -348,6 +350,7 @@ function builtinGlobalFacts(
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
+          !runsAfterUnseenCode(file) &&
           !live.has(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
@@ -371,6 +374,7 @@ function builtinGlobalFacts(
       return (
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
+        !runsAfterUnseenCode(identifier.getSourceFile()) &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
         (!(written.has(identifier.text) || writesArraysByKey) || isDirectMathCallee(member)) &&
@@ -514,6 +518,18 @@ export function foldsBuiltinMember(
   repeated?: RepeatedGlobals,
 ): (identifier: ts.Identifier) => boolean {
   return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).foldsBuiltinMember);
+}
+
+/** (#8635) A program on a library reads the realm's globals by their names, so a library cannot bind one of them. */
+export function refuseReplacedGlobal(sourceFiles: readonly ts.SourceFile[]): void {
+  const { stores, declarations } = bindingFacts(sourceFiles, NO_REPEATED, NO_CALLS);
+  const name = [stores, ...declarations.values()].flatMap((names) => [...names]).find(realmGlobalMayHold);
+  if (name !== undefined)
+    throw new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      `a library binds the realm's global '${name}'`,
+    );
 }
 
 /**

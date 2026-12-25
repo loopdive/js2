@@ -85,7 +85,9 @@ export function selectNativeBooleans(
         detail: "selected Boolean getter result requires explicit native Boolean boxing policy",
       },
     };
+  const whole = demands.program.wholeRuntime === true;
   const box =
+    whole ||
     getterBox ||
     (demands.projection.prepared.manifest.policy.booleanBoundary.box === "native" &&
       intrinsicDemands(demands, "js.boolean.box").length > 0);
@@ -93,6 +95,7 @@ export function selectNativeBooleans(
   // reader a proven extraction does; (#7354 Ty) the Boolean `typeof` test is
   // that predicate.
   const readers =
+    whole ||
     unboxes.length > 0 ||
     intrinsicDemands(demands, "js.value.strict_eq").length > 0 ||
     intrinsicDemands(demands, "js.value.is_boolean").length > 0;
