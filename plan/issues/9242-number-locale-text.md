@@ -40,4 +40,4 @@ zero: `1.0005` prints `1.001`, though the double lies below it. So the text the 
 A BigInt still ends by name where the program does not hold its prototype, and is not grouped where it does.
 
 Acceptance: `tests/issue-9242-number-locale-text.test.ts` agrees with Node, 20,000 pseudo-random numbers among them.
-Code quality: one new body from the shared idioms, no second formatter, one special case less in `wrappersReadFrom`.
+Code quality: one new body from the shared idioms, no second formatter, one special case less in `wrappersRead`.

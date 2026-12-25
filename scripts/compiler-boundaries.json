@@ -7097,6 +7097,14 @@
       "nextBoundary": "Resolver-time source fold (#6725); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
+      "path": "src/cjs-created-require.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Resolver-time module graph (#9551); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
       "path": "src/cjs-export-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

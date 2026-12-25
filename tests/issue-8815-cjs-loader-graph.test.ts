@@ -183,6 +183,24 @@ const PROGRAMS: Record<string, Files> = {
     "nested.json": `{ "list": [{ "b": 1, "__proto__": null }] }`,
     "value.json": `{ "a": "__proto__" }`,
   },
+  "an ES module that creates its require (#9551)": {
+    ...main(`import { version } from "./version.mjs";\nimport log from "./log.js";`, `version + "," + log.join("")`),
+    ...LOG,
+    "version.mjs":
+      "import { createRequire } from 'module';\nconst require = createRequire(import.meta.url);\nrequire('./log').push('v');\nexport const { version } = require('./data.json');\nif (version === '0') require('./other');\nrequire('./log').push('w');",
+    "data.json": `{ "version": "1.2.3" }`,
+    "other.js": "require('./log').push('o');",
+  },
+  "a created require by another name, of modules and of missing ones (#9551)": {
+    ...main(
+      `import { createRequire as make } from "node:module";\nimport * as own from "./b.mjs";\nconst load = make(import.meta.url);
+const code = (id) => { try { return typeof load("./missing"); } catch (error) { return error.code; } };
+function shadowed(load) { return load("./b.mjs"); }`,
+      `[code(), load("./b.mjs").b === own.b, load("./a").a, shadowed((id) => id.length), load("./a") === load("./a.js")].join()`,
+    ),
+    "a.js": "exports.a = 'a';",
+    "b.mjs": "export const b = {};",
+  },
   "JSON that is not valid throws where it is required": {
     ...main(`import a from "./a.js";`, `a`),
     "a.js": "try { module.exports = require('./bad.json').a; } catch (error) { module.exports = error.name; }",

@@ -26,8 +26,7 @@ did not compile at all (2026-12-25, IR path).
 
 - `src/ir/modules/import-meta.ts`: `lowerImportMeta` refuses the member itself, so the policies of #9021 and #7354 U
   apply: with `"throw"` the statement throws, by default the function ends the program and top-level code stays refused.
-- `prepared-import-refusals.ts` loses the check. The refusal of a module on an import cycle stays there, because it is
-  about the module and not about the place.
+- `prepared-import-refusals.ts` loses the check, the last one about `import.meta` there.
 - No second wording, no new policy; `hostImportMetaMember` is private to its module now.
 
 ### Acceptance
@@ -35,6 +34,11 @@ did not compile at all (2026-12-25, IR path).
 1. A program that holds `import.meta.url` in a function it does not call compiles and answers as Node does.
 2. At the top level the default refuses it with the same text as before.
 3. Quality: one check in one place.
+
+## Left out
+
+With `"throw"` the whole statement throws, as for every refusal of #9021, also where Node would not evaluate the member:
+`typeof require !== "undefined" && import.meta.url`. A top-level `const u = import.meta.url` ends the module.
 
 ## Result
 

@@ -73,7 +73,7 @@ export function isWrapperName(node: ts.Node, name: WrapperName, source: ts.Sourc
   return name === "arguments" ? argumentsObjectOwner(node) === undefined : !bindsBelow(node, source);
 }
 
-const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
+export const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
   const first = call.arguments?.[0];
   return first && ts.isStringLiteralLike(first) ? first.text : undefined;
 };

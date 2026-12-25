@@ -830,7 +830,7 @@ export function programObjects(
     }
     readsString ||= ctor?.name === "String";
     parsesJson ||= mayParseJson(node, read);
-    // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
+    // (#8337) A spread uses the caller's list reader on a private array, (#8316) and the iterator protocol, noted below.
     const spreadCall = spreadsArguments(node);
     argumentLists ||= spreadCall || mayReadReflect(read, takesArgumentList);
     // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.

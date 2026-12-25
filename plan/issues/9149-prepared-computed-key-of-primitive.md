@@ -31,9 +31,9 @@ spells `Number`, `String` or one of their members.
 
 ## Implementation Plan
 
-- `src/ir/objects/inherited-member-reads.ts`: `wrappersReadFrom` answers for an access without a spelled name too: it may
-  read any member. It asks `ownersOf` with the access, where it passed a name whose parent was cast back to the access.
-- `src/ir/dynamic/source-member-owners.ts`: `primitiveOwnersOf` answers none where the checker types the key as a number,
+- `src/ir/objects/inherited-member-reads.ts`: `wrappersRead` answers for an access without a spelled name too: it may
+  read any member. It asks `wrappersOf` with the access, where it passed a name whose parent was cast back to the access.
+- `src/ir/dynamic/source-member-owners.ts`: `wrappersOf` answers none where the checker types the key as a number,
   so a loop over an array holds nothing more.
 - `src/ir/objects/source-plain-objects.ts`: `programObjects` asks for every member read, not only for spelled ones.
 

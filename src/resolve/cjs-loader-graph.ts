@@ -9,6 +9,7 @@
 // with its importers, before the `require` runs: ES modules have no lazy evaluation.
 
 import { cjsExportNames } from "../cjs-export-names.js";
+import { CreatedRequire } from "../cjs-created-require.js";
 import {
   commonJsFacade,
   cycleLoader,
@@ -36,9 +37,14 @@ const SELF = "cjs:self";
 /** The specifier under which a file of a `require` cycle imports the module that stands for it there. */
 const CYCLE = "cjs:cycle";
 
+/** The specifier under which an ES module with a `require` of its own imports the loader for `specifier` of it. */
+const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
+
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
 
 interface LoadedFile extends LoadedModule {
+  /** The `require` an ES module creates. */
+  readonly createdRequire: CreatedRequire | undefined;
   /** Whether imports of an ES module stand for `require` calls, which resolve without the `import` condition. */
   readonly importsStandForRequires: boolean;
   readonly loads: { target: string; leading: boolean }[];
@@ -133,7 +139,8 @@ class CjsLoaderGraph {
     else this.linkImports(filePath, file);
     this.open.delete(filePath);
     this.imports.set(filePath, file.imports);
-    this.files.set(filePath, file.source.text);
+    const { createdRequire } = file;
+    this.files.set(filePath, createdRequire ? this.linkCreated(createdRequire, filePath, file) : file.source.text);
     return file;
   }
 
@@ -147,6 +154,20 @@ class CjsLoaderGraph {
       imports.set(specifier!, module);
       loads.push({ target: target!, leading: true });
     }
+  }
+
+  /** The text of an ES module whose own `require` calls loaders. */
+  private linkCreated(created: CreatedRequire, filePath: string, { imports, loads }: LoadedFile): string {
+    const linked = new Map<string, string>();
+    for (const specifier of created.specifiers) {
+      const target = this.resolver.resolveRequire(specifier, filePath);
+      if (target !== null && this.load(target)) {
+        linked.set(specifier, createdRequireOf(specifier));
+        imports.set(createdRequireOf(specifier), this.requireTarget(target)!);
+        loads.push({ target, leading: false });
+      } else if (shippedModule(specifier) !== undefined) linked.set(specifier, specifier);
+    }
+    return created.link(linked);
   }
 
   private linkRequires(filePath: string, file: LoadedFile): void {
@@ -179,12 +200,14 @@ class CjsLoaderGraph {
     const source = this.read(filePath);
     if (source === undefined) return undefined;
     const isCommonJs = this.isCommonJs(filePath, source);
-    // Node has no `require` in an ES module, but TypeScript and bundlers do.
-    const text = isCommonJs ? source.text : rewriteCjsRequire(source.text);
+    const createdRequire = isCommonJs ? undefined : CreatedRequire.of(source);
+    // Node has no other `require` in an ES module, but TypeScript and bundlers do.
+    const text = isCommonJs || createdRequire ? source.text : rewriteCjsRequire(source.text);
     const importsStandForRequires = text !== source.text;
     return {
       source: importsStandForRequires ? parseModule(filePath, text) : source,
       isCommonJs,
+      createdRequire,
       importsStandForRequires,
       loads: [],
       isTimeless: false,
