@@ -73,11 +73,22 @@ log("end");`),
 );
 
 it(
-  "is put back after a job that sets another, and is undefined without promises",
+  "is put back after a job that sets another or throws, and is undefined without promises",
   async () => {
     await printsAsNode(`
 Promise.resolve().then(function () { enter("left"); log("sets"); });
 Promise.resolve().then(function () { log("next"); });`);
+    // A capability whose function throws ends the run of the jobs, but not what comes after it.
+    const lines = await printedWithoutAborts(
+      `${OURS}${LOG}
+function Bad(executor) { executor(function () { throw 1; }, function () { throw 1; }); }
+var promise = Promise.resolve();
+promise.constructor = { [Symbol.species]: Bad };
+run("job", function () { promise.then(function () { log("job"); }); });
+try { __js2wasm_run_jobs(); } catch (e) { log("caught"); }`,
+      runnerOptions(),
+    );
+    expect(lines).toEqual(["job job", "caught undefined"]);
     await agreesWithNode("var out = String(__js2wasm_async_context(1));", true, runnerOptions(), () => "undefined");
   },
   SLOW,

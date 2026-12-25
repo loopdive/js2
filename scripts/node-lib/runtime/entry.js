@@ -98,13 +98,17 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
   const taskQueues = "internal/process/task_queues";
   if (taskQueues in library.builtins) requireBuiltin(taskQueues).setupTaskQueue();
 
-  library.enter = (part) => {
+  /** Runs `part`, in the frame of the `AsyncLocalStorage`s that `frame` is, and what it leaves in the queues. */
+  library.enter = (part, frame) => {
     if (hasEnded) return;
+    const { async_context_frame, async_wrap } = library.loadedBindings;
     run(() => {
       try {
+        async_context_frame?.exports.setContinuationPreservedEmbedderData(frame);
         part();
       } finally {
-        library.loadedBindings.async_wrap?.exports.clearAsyncIdStack();
+        async_context_frame?.exports.setContinuationPreservedEmbedderData(undefined);
+        async_wrap?.exports.clearAsyncIdStack();
       }
       // The callbacks of `nextTick` come before the reactions of promises.
       library.loadedBindings.task_queue?.exports.endEntry();

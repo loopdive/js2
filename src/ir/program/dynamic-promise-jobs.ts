@@ -39,8 +39,6 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 
 /** A thenable job's kind: no settled state, so no reaction job's. */
 const THENABLE = PROMISE_STATE.pending;
-/** The element of a reaction and of a thenable job that is their async context, after four others. */
-const CONTEXT = 4;
 /** A reaction's handler for the settled state `s` is its element `s + 1`, after the two resolving functions. */
 const HANDLER_OFFSET = 1;
 /** The name the Calls of the jobs report where the program has no function dispatcher. */
@@ -101,29 +99,24 @@ export function createResolvingFunctions(
   };
 }
 
-/** Enqueue the job of kind `kind` (an f64), a vector that `jobOf` makes (§9.5 HostEnqueuePromiseJob). */
-function enqueue(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  kind: IrValueId,
-  jobOf: (kind: IrValueId, job: IrValueId) => IrInstr[],
-): IrInstr[] {
-  const [boxed, job] = [b.fresh(), b.fresh()];
-  return [
-    b.intrinsic(instr, "js.number.box", [kind], boxed),
-    ...jobOf(boxed, job),
-    realmCall("js.object.enqueue-job", [job]),
-  ];
-}
-
-/** Enqueue NewPromiseReactionJob(`reaction`, `argument`) of a promise settled in the f64 `state`. */
-export const enqueueReactionJob = (
+/**
+ * Enqueue NewPromiseReactionJob(`reaction`, `argument`) of a promise settled in the f64 `state` (§9.5
+ * HostEnqueuePromiseJob).
+ */
+export function enqueueReactionJob(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   state: IrValueId,
   reaction: IrValueId,
   argument: IrValueId,
-): IrInstr[] => enqueue(b, instr, state, (kind, job) => vectorOf(b, [kind, reaction, argument], job));
+): IrInstr[] {
+  const [kind, job] = [b.fresh(), b.fresh()];
+  return [
+    b.intrinsic(instr, "js.number.box", [state], kind),
+    ...vectorOf(b, [kind, reaction, argument], job),
+    realmCall("js.object.enqueue-job", [job]),
+  ];
+}
 
 /** Enqueue NewPromiseResolveThenableJob(`promise`, `thenable`, `then`). */
 export function enqueueThenableJob(
@@ -133,10 +126,12 @@ export function enqueueThenableJob(
   thenable: IrValueId,
   then: IrValueId,
 ): IrInstr[] {
-  const pending = b.fresh();
+  const [pending, kind, job] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     numberConst(THENABLE, pending),
-    ...enqueue(b, instr, pending, (kind, job) => withContext(b, instr, [kind, promise, thenable, then], job)),
+    b.intrinsic(instr, "js.number.box", [pending], kind),
+    ...withContext(b, instr, [kind, promise, thenable, then], job),
+    realmCall("js.object.enqueue-job", [job]),
   ];
 }
 
@@ -237,7 +232,7 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
       ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle.call)]
       : settle.call),
   ];
-  return [...reaction.instrs, ...inContextOf(b, instr, reaction.value, CONTEXT, body)];
+  return [...reaction.instrs, ...inContextOf(b, instr, reaction.value, body)];
 }
 
 /** NewPromiseResolveThenableJob's job (§27.2.2.2): `then` called on the thenable with fresh resolving functions. */
@@ -256,7 +251,7 @@ function thenableJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): I
       (error) => callWith(b, instr, resolving.reject, error),
     ),
   ];
-  return inContextOf(b, instr, job, CONTEXT, body);
+  return inContextOf(b, instr, job, body);
 }
 
 /** The job `job`, by its kind. */

@@ -384,8 +384,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.promise-record-set": declaration("js.object.promise-record-set", [EXTERNAL, FLAGS, EXTERNAL], []),
   "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
   "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
-  // Two records of the realm, each the one that its first call passed: (#8846) the head of the agent's waiters and
-  // (#9327) the watcher of rejections.
+  // Three records of the realm, each the one that its first call passed: (#8846) the head of the agent's waiters, (#9327)
+  // the watcher of rejections and (#9540) the async context.
   "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   "js.object.rejection-watcher": declaration("js.object.rejection-watcher", [EXTERNAL], [EXTERNAL]),
   "js.object.async-context": declaration("js.object.async-context", [EXTERNAL], [EXTERNAL]),
