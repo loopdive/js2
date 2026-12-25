@@ -1,16 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The pieces of one file of Node's `lib/` that can be left out by themselves, and what each of them uses. */
-import { isAssignmentOperator } from "../shared/binding-writes.js";
+/** The pieces of a file that can be left out by themselves, and what each of them uses: of Node's `lib/`, or a program's. */
 import { ts } from "../ts-api.js";
+import {
+  hasFallback,
+  isAssignment,
+  isMemberName,
+  isModuleExports,
+  ModuleNames,
+  takenMember,
+  takenMembers,
+} from "./module-names.js";
+import { isModuleStatement, specifierOf } from "./module-statements.js";
 
 /** By a module's id: the members read of it, or `"all"` where it is used as a value. */
-export type ModuleUses = Map<string, Set<string> | "all">;
+export type ModuleUses = Map<string, ReadonlySet<string> | "all">;
+
+/** Stands for the binding of `internalBinding(name)`. */
+export const ANY_BINDING = "(any binding)";
 
 export interface Uses {
   readonly names: Set<string>;
   /** Identifiers and strings in capitals: an error is known by its code. */
   readonly words: Set<string>;
   readonly modules: ModuleUses;
+  /** The bindings it asks for, {@link ANY_BINDING} for a computed name. */
+  readonly bindings: Set<string>;
 }
 
 export interface Unit {
@@ -18,6 +32,12 @@ export interface Unit {
   readonly uses: Uses;
   /** The unit it is a part of: the declaration around a name, the object around an export. */
   readonly within?: Unit;
+}
+
+/** Adds `members` of the module `id` to `uses`. */
+export function addUse(uses: ModuleUses, id: string, members: ReadonlySet<string> | "all"): void {
+  const known = uses.get(id);
+  uses.set(id, members === "all" || known === "all" ? "all" : new Set([...(known ?? []), ...members]));
 }
 
 export interface FileOutline {
@@ -32,42 +52,8 @@ export interface FileOutline {
   readonly exports: ReadonlyMap<string, readonly Unit[]>;
 }
 
-/** Calls that only change their first argument. */
+/** Calls that only change their first argument, and do nothing where that is not used. */
 const FILLS_IN = /^Object(Assign|DefineProperties|DefineProperty|Freeze|SetPrototypeOf)$/;
-
-const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
-  ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind);
-
-const isModuleExports = (node: ts.Node): boolean =>
-  (ts.isPropertyAccessExpression(node) && node.expression.getText() === "module" && node.name.text === "exports") ||
-  (ts.isIdentifier(node) && node.text === "exports");
-
-/** Whether `node` is the name of a member and not a variable. */
-function isMemberName(node: ts.Identifier): boolean {
-  const { parent } = node;
-  if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
-  if (ts.isBindingElement(parent)) return parent.propertyName === node;
-  return (
-    (ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isObjectLiteralElementLike(parent)) &&
-    !ts.isShorthandPropertyAssignment(parent) &&
-    parent.name === node
-  );
-}
-
-/** The member an element of an object pattern takes, or undefined where it takes more than one or a computed one. */
-function takenMember(element: ts.BindingElement | ts.ObjectLiteralElementLike): string | undefined {
-  if (ts.isSpreadAssignment(element) || (ts.isBindingElement(element) && element.dotDotDotToken)) return undefined;
-  const name = (ts.isBindingElement(element) && element.propertyName) || element.name;
-  return name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
-}
-
-/** The members of an object that `pattern` takes, or `"all"`. */
-function takenMembers(pattern: ts.Expression | ts.BindingName): Set<string> | "all" {
-  if (!ts.isObjectBindingPattern(pattern) && !ts.isObjectLiteralExpression(pattern)) return "all";
-  const elements = ts.isObjectBindingPattern(pattern) ? pattern.elements : pattern.properties;
-  const members = [...elements].map(takenMember);
-  return members.includes(undefined) ? "all" : new Set(members as string[]);
-}
 
 /** The variables that `name` declares. */
 function boundNames(name: ts.BindingName): string[] {
@@ -83,59 +69,14 @@ const isNewObject = (value: ts.Expression): boolean =>
   ts.isArrayLiteralExpression(value) ||
   ts.isNewExpression(value);
 
-/** Which of a file's variables hold a module, and which of its functions answer one: `util ??= require('util')`. */
-class ModuleNames {
-  readonly variables = new Map<string, string>();
-  readonly loaders = new Map<string, string>();
-
-  constructor(
-    source: ts.SourceFile,
-    private readonly requireName: string,
-  ) {
-    const loaded = new Map<string, Set<string>>();
-    const hold = (name: ts.Node, value: ts.Expression): void => {
-      const id = this.moduleOf(value);
-      if (id !== undefined && ts.isIdentifier(name))
-        loaded.set(name.text, (loaded.get(name.text) ?? new Set()).add(id));
-    };
-    const functions: [string, ts.FunctionLikeDeclaration][] = [];
-    const visit = (node: ts.Node): void => {
-      if (isAssignment(node)) hold(node.left, node.right);
-      if (ts.isVariableDeclaration(node) && node.initializer) hold(node.name, node.initializer);
-      if (ts.isFunctionDeclaration(node) && node.name) functions.push([node.name.text, node]);
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-    for (const [name, ids] of loaded) if (ids.size === 1) this.variables.set(name, [...ids][0]!);
-    for (const [name, declaration] of functions) {
-      const answered = new Set(returned(declaration).map((value) => value && this.moduleOf(value)));
-      const [id] = answered;
-      if (answered.size === 1 && id !== undefined) this.loaders.set(name, id);
-    }
-  }
-
-  /** The id of the module that `node` is. */
-  moduleOf(node: ts.Expression): string | undefined {
-    if (ts.isParenthesizedExpression(node)) return this.moduleOf(node.expression);
-    if (isAssignment(node)) return this.moduleOf(node.right);
-    if (ts.isIdentifier(node)) return this.variables.get(node.text);
-    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return undefined;
-    const [argument] = node.arguments;
-    if (node.expression.text === this.requireName)
-      return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
-    return this.loaders.get(node.expression.text);
-  }
-}
-
-/** The values a function returns. */
-function returned(declaration: ts.FunctionLikeDeclaration): (ts.Expression | undefined)[] {
-  const values: (ts.Expression | undefined)[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isReturnStatement(node)) values.push(node.expression);
-    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
-  };
-  if (declaration.body) visit(declaration.body);
-  return values;
+/** What `node` asks for as `internalBinding('x')`, or `library.internalBinding("x")` in js2's own part. */
+function askedBinding(node: ts.Node): string | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const { expression, arguments: given } = node;
+  const callee = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  if (!ts.isIdentifier(callee) || callee.text !== "internalBinding") return undefined;
+  const [name] = given;
+  return name && ts.isStringLiteralLike(name) ? name.text : ANY_BINDING;
 }
 
 class Outliner {
@@ -154,8 +95,9 @@ class Outliner {
     text: string,
     requireName: string,
   ) {
-    this.source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-    this.modules = new ModuleNames(this.source, requireName);
+    const name = /\.[cm]?[jt]sx?$/.test(id) ? id : `${id}.js`;
+    this.source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+    this.modules = new ModuleNames(this.source, id, requireName);
     for (const statement of this.source.statements) this.declaration(statement);
     for (const statement of this.source.statements)
       if (
@@ -167,7 +109,7 @@ class Outliner {
   }
 
   private unit(range: ts.TextRange, nodes: readonly ts.Node[], within?: Unit): Unit {
-    const uses: Uses = { names: new Set(), words: new Set(), modules: new Map() };
+    const uses: Uses = { names: new Set(), words: new Set(), modules: new Map(), bindings: new Set() };
     for (const node of nodes) this.scan(node, uses);
     const unit = { range, uses, within };
     this.units.push(unit);
@@ -180,13 +122,17 @@ class Outliner {
 
   private declaration(statement: ts.Statement): void {
     if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
-      this.ownObjects.add(statement.name!.text);
-      Outliner.file(this.byName, statement.name!.text, this.unit(statement, [statement]));
+      // A program's own file can have `export default function () {}`.
+      const name = statement.name?.text ?? "default";
+      this.ownObjects.add(name);
+      Outliner.file(this.byName, name, this.unit(statement, [statement]));
     } else if (ts.isVariableStatement(statement)) {
       const { declarations } = statement.declarationList;
       const [first] = declarations;
-      if (declarations.length === 1 && ts.isObjectBindingPattern(first!.name) && takenMembers(first!.name) !== "all")
-        this.destructuring(statement, first!.name, first!.initializer!);
+      const { name: pattern, initializer: value } = first!;
+      const isSeparable = declarations.length === 1 && value !== undefined && !hasFallback(value);
+      if (isSeparable && ts.isObjectBindingPattern(pattern) && takenMembers(pattern) !== "all")
+        this.destructuring(statement, pattern, value);
       else {
         const unit = this.unit(statement, [statement]);
         for (const { name, initializer } of declarations) {
@@ -275,7 +221,7 @@ class Outliner {
     let value = expression;
     for (; isAssignment(value); value = value.right) targets.push(value.left);
     if (targets.length === 0 && ts.isCallExpression(value) && FILLS_IN.test(value.expression.getText()))
-      targets.push(value.arguments[0]!);
+      targets.push(...value.arguments.slice(0, 1));
     const changed = targets.map((target) => {
       const member = this.exportedMember(target);
       if (member !== undefined && isAssignment(expression)) return [this.exports, member] as const;
@@ -294,16 +240,21 @@ class Outliner {
 
   private scan(node: ts.Node, uses: Uses): void {
     const visit = (child: ts.Node): void => {
+      if (isModuleStatement(child)) {
+        addUse(uses.modules, specifierOf(child), this.modules.imported(child));
+        return;
+      }
       const module = ts.isExpression(child) ? this.modules.moduleOf(child) : undefined;
-      if (module !== undefined && !isAssignment(child)) this.members(uses, module, this.taken(child as ts.Expression));
-      const own = ts.isPropertyAccessExpression(child) ? this.exportedMember(child) : undefined;
-      if (own !== undefined) this.members(uses, this.id, new Set([own]));
-      if (this.isExportsValue(child)) this.members(uses, this.id, "all");
+      if (module !== undefined && !isAssignment(child))
+        addUse(uses.modules, module, this.modules.taken(child as ts.Expression, module));
       // A function of the exports that calls another: `return this.b()`.
       if (ts.isPropertyAccessExpression(child) && child.expression.kind === ts.SyntaxKind.ThisKeyword)
-        this.members(uses, this.id, new Set([child.name.text]));
-      this.loaderValue(child, uses);
+        addUse(uses.modules, this.id, new Set([child.name.text]));
+      const loaded = this.modules.passedLoader(child);
+      if (loaded !== undefined) addUse(uses.modules, loaded, "all");
       this.lazyExports(child, uses);
+      const binding = askedBinding(child);
+      if (binding !== undefined) uses.bindings.add(binding);
       if (ts.isIdentifier(child) && !isMemberName(child)) uses.names.add(child.text);
       if ((ts.isIdentifier(child) || ts.isStringLiteralLike(child)) && /^[A-Z][A-Z0-9_]+$/.test(child.text))
         uses.words.add(child.text);
@@ -312,70 +263,27 @@ class Outliner {
     visit(node);
   }
 
-  /** `const self = module.exports`, and not a statement that changes the object. */
-  private isExportsValue(node: ts.Node): boolean {
-    if (!isModuleExports(node) || (ts.isIdentifier(node) && isMemberName(node))) return false;
-    const { parent } = node;
-    if (ts.isPropertyAccessExpression(parent) || (isAssignment(parent) && parent.left === node)) return false;
-    const changes =
-      ts.isCallExpression(parent) && /^(defineLazyProperties|Object\w+)$/.test(parent.expression.getText());
-    return !(changes && parent.arguments[0] === node);
-  }
-
-  /** A function that answers a module, where it is not called: `module.exports = { lazyUtil }`. */
-  private loaderValue(node: ts.Node, uses: Uses): void {
-    const module = ts.isIdentifier(node) && !isMemberName(node) ? this.modules.loaders.get(node.text) : undefined;
-    if (module === undefined || ts.isFunctionDeclaration(node.parent)) return;
-    if (!ts.isCallExpression(node.parent) || node.parent.expression !== node) this.members(uses, module, "all");
-  }
-
-  private members(uses: Uses, id: string, members: Set<string> | "all"): void {
-    const known = uses.modules.get(id);
-    uses.modules.set(id, members === "all" || known === "all" ? "all" : new Set([...(known ?? []), ...members]));
-  }
-
   /** `defineLazyProperties(module.exports, '<id>', ['<member>'])`. */
   private lazyExports(node: ts.Node, uses: Uses): void {
     if (!ts.isCallExpression(node) || node.expression.getText() !== "defineLazyProperties") return;
     const [, id, members] = node.arguments;
     if (id && ts.isStringLiteralLike(id))
-      this.members(
-        uses,
+      addUse(
+        uses.modules,
         id.text,
         members && ts.isArrayLiteralExpression(members) && members.elements.every(ts.isStringLiteralLike)
           ? new Set(members.elements.map((member) => (member as ts.StringLiteral).text))
           : "all",
       );
   }
+}
 
-  /** The members taken of a module where `node`, which is that module, stands. */
-  private taken(node: ts.Expression): Set<string> | "all" {
-    const { parent } = node;
-    const none = new Set<string>();
-    if (ts.isParenthesizedExpression(parent)) return none;
-    if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return new Set([parent.name.text]);
-    // `if (!util)`, `util === undefined`; the name of the variable itself.
-    if (ts.isIfStatement(parent) || ts.isPrefixUnaryExpression(parent) || ts.isExpressionStatement(parent)) return none;
-    if (ts.isVariableDeclaration(parent)) {
-      if (parent.name === node) return none;
-      if (ts.isIdentifier(parent.name)) return this.modules.variables.has(parent.name.text) ? none : "all";
-      return takenMembers(parent.name);
-    }
-    if (ts.isReturnStatement(parent)) {
-      const owner = ts.findAncestor(parent, ts.isFunctionLike);
-      const loads = owner && ts.isFunctionDeclaration(owner) && owner.name && this.modules.loaders.has(owner.name.text);
-      return loads ? none : "all";
-    }
-    if (isAssignment(parent)) {
-      if (parent.left === node) return none;
-      if (!ts.isIdentifier(parent.left)) return takenMembers(parent.left);
-      return this.modules.variables.has(parent.left.text) ? this.taken(parent) : "all";
-    }
-    if (ts.isBinaryExpression(parent) && /^[!=]==?$/.test(parent.operatorToken.getText())) return none;
-    // `x.util`, `{ util: 1 }`.
-    if (ts.isIdentifier(node) && isMemberName(node)) return none;
-    return "all";
-  }
+/** What a file of a program takes of the modules that it imports or requires. */
+export function moduleUsesOf(name: string, text: string): ModuleUses {
+  const all: ModuleUses = new Map();
+  for (const { uses } of outlineOf(name, text).units)
+    for (const [id, members] of uses.modules) addUse(all, id, members);
+  return all;
 }
 
 /** `text`, the file `id`, which asks for modules by calling `requireName`. */

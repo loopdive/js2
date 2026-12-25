@@ -7,8 +7,9 @@ import {
   bindingSource,
   libraryFiles,
   libraryText,
+  wholeModules,
   missingParts,
-  PART_PARAMETERS,
+  BINDING_PARAMETERS,
 } from "../../src/node-library/library-text.ts";
 
 /**
@@ -23,12 +24,15 @@ const OWN_FUNCTIONS = {
 };
 
 /** The members of js2's part of Node that `source` makes, from running it here. */
-function membersOf(source: string): Record<string, unknown> {
+function membersOf(library: LibraryFiles, source: string): Record<string, unknown> {
   const module = { exports: {} as Record<string, unknown> };
   const absent = (object: object, members: readonly string[]): void => {
     for (const member of members) Object.defineProperty(object, member, { value: undefined });
   };
-  new Function(...PART_PARAMETERS.split(", "), source)(module, absent, absent);
+  // A binding may ask for another one when it loads.
+  const internalBinding = (name: string): object => membersOf(library, bindingSource(library, name)!);
+  const requireBuiltin = { library: { internalBinding, process: { cwd: () => "/" }, fileMask: 0 } };
+  new Function(...BINDING_PARAMETERS.split(", "), source)(module, absent, absent, requireBuiltin);
   return module.exports;
 }
 
@@ -43,7 +47,7 @@ function answers(object: object, [name, ...rest]: readonly string[]): boolean {
 
 /** The members of `process` that `file` reads and js2's neither has nor declares absent. */
 export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, "process">): string[] {
-  const members = membersOf(library.runtime("process")!);
+  const members = membersOf(library, library.runtime("process")!);
   // Any name may be missing from the environment.
   return file.process.filter((member) => !member.startsWith("env.") && !answers(members, member.split(".")));
 }
@@ -54,14 +58,14 @@ export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, 
  */
 export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[]): void {
   const known = new Map<string, Record<string, unknown>>();
-  const defaults = (membersOf(bindingSource(library, "options")!).getCLIOptionsValues as () => object)();
+  const defaults = (membersOf(library, bindingSource(library, "options")!).getCLIOptionsValues as () => object)();
   const unknown: string[] = [];
   for (const file of files) {
     const { id, bindings, options } = file;
     for (const { name, members } of bindings) {
       const source = bindingSource(library, name);
       if (source === undefined) continue;
-      if (!known.has(name)) known.set(name, membersOf(source));
+      if (!known.has(name)) known.set(name, membersOf(library, source));
       for (const member of members)
         if (!answers(known.get(name)!, member.split("."))) unknown.push(`${id}: internalBinding('${name}').${member}`);
     }
@@ -75,7 +79,7 @@ export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[
 /** The members of the module `id` that can be read, from loading it here; undefined where it does not load. */
 export function moduleMembers(library: LibraryFiles, id: string): string[] | undefined {
   try {
-    const program = runInNewContext(`(${libraryText(library, [id])})`, { ...OWN_FUNCTIONS });
+    const program = runInNewContext(`(${libraryText(library, wholeModules([id]), () => true)})`, { ...OWN_FUNCTIONS });
     const module = (program as (gaps: string[], cwd: string) => (id: string) => object)([], "/")(id);
     return Object.keys(module).filter((name) => {
       try {
