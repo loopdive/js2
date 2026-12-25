@@ -1061,6 +1061,7 @@ export interface IrFromAstResolver
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
+  readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

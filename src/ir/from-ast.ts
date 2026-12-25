@@ -6848,6 +6848,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
+    makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
   };
 }
 

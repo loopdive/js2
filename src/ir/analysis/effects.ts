@@ -142,6 +142,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
       break;
+    case "object.temporary": // (#9568) Nothing uses a result, so this keeps it.
     case "string.repeat": // a negative or an infinite count
       fx.throws = true;
       break;

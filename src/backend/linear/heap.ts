@@ -24,6 +24,7 @@ import {
   type SequenceLayout,
   store,
 } from "./record-layout.js";
+import { addressOf } from "./weak-records.js";
 
 /** The longest sequence: its size in bytes stays below 2 GiB, which `__alloc` needs, for every element size. */
 const MAX_LENGTH = 0x0fffffff;
@@ -121,9 +122,45 @@ export class Heap {
 
   /** `[] -> []`: the record in the local `address`, or none where that is 0, is no longer in use. */
   giveBack(type: number, address: number): Instr[] {
+    return [get(address), when([get(address), call(this.#giveBackBlock(type))])];
+  }
+
+  /** `[address] -> []`: the record is the first one to use again. */
+  #giveBackBlock(type: number): number {
     const free = this.#free.of(type);
-    const body = (): Instr[] => [...header(0, HEADER_COUNT, [free.read]), get(0), free.write];
-    return [get(address), when([get(address), call(this.#sink.helper(`__free_${type}`, [I32], [], [], body))])];
+    return this.#sink.helper(`__free_${type}`, [I32], [], [], () => [
+      ...header(0, HEADER_COUNT, [free.read]),
+      get(0),
+      free.write,
+    ]);
+  }
+
+  /** `[value of `type`] -> [address]`, or 0 for a value that is no object. */
+  addressOf(type: ValType): Instr[] {
+    return addressOf(type, this.#sink, this.#types);
+  }
+  /** The type of the JavaScript objects whose blocks come back (`giveBackObject`), if any do. */
+  get reusedObject(): number | undefined {
+    return this.#free.object;
+  }
+  /** (#9568) `[] -> []`: the same of whatever is there, unless it is no such object or has its properties in a table. */
+  giveBackObject(address: number): Instr[] {
+    const type = this.reusedObject;
+    if (type === undefined) return [];
+    const { fields } = this.#layouts.record(type);
+    const body = (): Instr[] => [
+      ...headerWord(0, HEADER_TYPE),
+      ...load({ ...HEADER_TYPE, offset: 0 }),
+      i32(this.#types.range(type).first),
+      op("i32.ne"),
+      get(0),
+      ...load(fields[1]!),
+      op("i32.or"),
+      when([op("return")]),
+      get(0),
+      call(this.#giveBackBlock(type)),
+    ];
+    return [get(address), when([get(address), call(this.#sink.helper("__free_object", [I32], [], [], body))])];
   }
 
   /** `[fields from first…, address] -> [address]`. */

@@ -117,7 +117,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
-    const free = new FreeRecords(this, program.functions);
+    const free = new FreeRecords(this, this.types, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches);
     const calls = new CallGraph(program);

@@ -6,6 +6,7 @@ import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { I32, i32 } from "./emit.js";
+import type { DeclaredTypes } from "./declared-types.js";
 import type { ModuleSink } from "./module-sink.js";
 
 interface FreeList {
@@ -16,15 +17,28 @@ interface FreeList {
 
 export class FreeRecords {
   readonly #lists = new Map<number, FreeList>();
+  /** The type of the JavaScript objects with properties in the record itself, where some are given back. */
+  readonly object: number | undefined;
 
   /** The lists are there from the start, because the code that empties them is written before all of the program is. */
-  constructor(sink: ModuleSink, functions: readonly { readonly body: readonly NeutralInstr[] }[]) {
+  constructor(
+    sink: ModuleSink,
+    types: DeclaredTypes,
+    functions: readonly { readonly body: readonly NeutralInstr[] }[],
+  ) {
+    const add = (type: number): void => {
+      if (this.#lists.has(type)) return;
+      const index = sink.addGlobal({ name: `__free_${type}`, type: I32, mutable: true, init: [i32(0)] });
+      this.#lists.set(type, { read: { op: "global.get", index }, write: { op: "global.set", index } });
+    };
+    let marksObjects = false;
     for (const { body } of functions)
       walkInstructionDag(body, (instr) => {
-        if (instr.op !== "record.new" || !instr.isTemporary || this.#lists.has(instr.type)) return;
-        const index = sink.addGlobal({ name: `__free_${instr.type}`, type: I32, mutable: true, init: [i32(0)] });
-        this.#lists.set(instr.type, { read: { op: "global.get", index }, write: { op: "global.set", index } });
+        if (instr.op === "record.new" && instr.isTemporary) add(instr.type);
+        marksObjects ||= instr.op === "object.temporary";
       });
+    this.object = marksObjects ? types.objects().find((type) => types.role(type) === "object") : undefined;
+    if (this.object !== undefined) add(this.object);
   }
 
   of(type: number): FreeList {

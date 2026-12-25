@@ -92,8 +92,8 @@ class FunctionLowering implements FunctionLocals {
   #live: ReturnType<typeof liveAtLoops> | undefined;
   /** How many loops are around the code. */
   #loops = 0;
-  /** (#9205) The records to give back, each in a local that is 0 until it is made. */
-  readonly #temporaries: { readonly type: number; readonly local: number }[] = [];
+  /** (#9205) The code that gives back each temporary record, whose address is in a local that is 0 until it is made. */
+  readonly #temporaries: Instr[][] = [];
 
   constructor(module: FunctionModule, fn: NeutralBody) {
     this.#module = module;
@@ -114,20 +114,16 @@ class FunctionLowering implements FunctionLocals {
   }
 
   /** Code in a loop can make several, and one local holds only the last. */
-  temporary(type: number): number | undefined {
+  temporary(giveBack: (address: number) => Instr[]): number | undefined {
     if (this.#loops > 0) return undefined;
     const local = this.fresh("i32");
-    this.#temporaries.push({ type, local });
+    this.#temporaries.push(giveBack(local));
     return local;
   }
   /** Every way out that is no exception and no tail call leads behind the block. */
   #givingBack(body: Instr[]): Instr[] {
-    const { heap } = this.#module;
     const typeIdx = this.#module.signature({ kind: "func", params: [], results: this.#fn.signature.results });
-    return [
-      { op: "block", blockType: { kind: "type", typeIdx }, body },
-      ...this.#temporaries.flatMap(({ type, local }) => heap.giveBack(type, local)),
-    ];
+    return [{ op: "block", blockType: { kind: "type", typeIdx }, body }, ...this.#temporaries.flat()];
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {

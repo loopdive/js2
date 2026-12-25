@@ -1048,6 +1048,7 @@ export function lowerIrFunctionBody<S, Slot>(
       case "object.new":
       case "object.get":
       case "object.set":
+      case "object.temporary":
       case "fnctor.new":
       case "fnctor.get":
       case "class.new":

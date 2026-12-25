@@ -1172,6 +1172,11 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** (#9568) Nothing reaches the object `value` any more when the function ends. */
+  emitObjectTemporary(value: IrValueId): void {
+    this.pushInstr({ kind: "object.temporary", value, result: null, resultType: null });
+  }
+
   /**
    * Emit `object.set` to write a named field. Void result.
    */

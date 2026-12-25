@@ -140,6 +140,8 @@ export type ObjectOperation =
   | { op: "object.is_null" }
   /** Traps on null. */
   | { op: "object.non_null" }
+  /** (#9568) Nothing reaches the operand any more when the function that runs this ends. */
+  | { op: "object.temporary" }
   /** Whether both operands are the same object. */
   | { op: "object.same" }
   /** Whether the operand is of the type or a subtype; false for null. */

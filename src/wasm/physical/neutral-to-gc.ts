@@ -117,6 +117,8 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "ref.is_null" };
     case "object.non_null":
       return { op: "ref.as_non_null" };
+    case "object.temporary":
+      throw new Error("wasmgc backend: the engine manages the memory");
     case "object.same":
       return { op: "ref.eq" };
     case "object.is":
