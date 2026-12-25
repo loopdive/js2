@@ -86,12 +86,11 @@ export function sourceDynamicLocals(
  * program's own type) and (#7687) `undefined` or `null` (`void 0`, a call of a function without a result). A local
  * created with it and stored into again lives in the carrier.
  */
-function slotlessInitializer(checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean {
-  const { initializer } = declaration;
-  return (
-    initializer !== undefined &&
-    (checker.getTypeAtLocation(initializer).flags &
-      (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) !==
-      0
-  );
+function slotlessInitializer(checker: ts.TypeChecker, { initializer }: ts.VariableDeclaration): boolean {
+  if (initializer === undefined) return false;
+  const type = checker.getTypeAtLocation(initializer);
+  // (#9232) `c ? "a" : "b"` has a type of its own for each text.
+  return (type.isUnion() ? type.types : [type]).every(({ flags }) => (flags & SLOTLESS) !== 0);
 }
+
+const SLOTLESS = ts.TypeFlags.StringLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void;

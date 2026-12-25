@@ -12,6 +12,7 @@
 //   default     gc host (hash only)
 //   standalone-dyn  target standalone with a live `Function(...)` call injected,
 //               which activates the #4504 inherited-set runtime without a JS host
+import "../../scripts/lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { compile } from "../../src/index.ts";

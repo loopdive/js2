@@ -439,6 +439,11 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "js.vector.elem-set.externref",
   "js.vector.elem-set.f64",
   "js.vector.fill.f64",
+  "js.vector.new-typed.f32",
+  "js.vector.new-typed.f64",
+  "js.vector.new-typed.i16",
+  "js.vector.new-typed.i32",
+  "js.vector.new-typed.i8",
   "js.vector.reverse.f64",
   "js.vector.slice.f64",
 ] as const);
@@ -448,6 +453,11 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.vector.elem-set.externref",
   "native.js.vector.elem-set.f64",
   "native.js.vector.fill.f64",
+  "native.js.vector.new-typed.f32",
+  "native.js.vector.new-typed.f64",
+  "native.js.vector.new-typed.i16",
+  "native.js.vector.new-typed.i32",
+  "native.js.vector.new-typed.i8",
   "native.js.vector.reverse.f64",
   "native.js.vector.slice.f64",
 ] as const);
