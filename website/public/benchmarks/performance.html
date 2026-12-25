@@ -114,6 +114,32 @@
       .legend-dot.legend-gc-native {
         border-top-width: 3px;
       }
+      .section-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.25rem;
+        margin-bottom: 1.5rem;
+        font-size: 0.9rem;
+      }
+      .section-links a,
+      .speed-section a {
+        color: rgba(255, 255, 255, 0.7);
+      }
+      .speed-section {
+        margin: 3rem 0;
+        scroll-margin-top: 72px;
+        --fg-faint: var(--text-muted);
+        --line: var(--border);
+      }
+      .speed-section .intro {
+        margin-bottom: 1rem;
+      }
+      .eval-chart-pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 1rem;
+        margin-top: 1rem;
+      }
       .bench-section {
         max-width: 1200px;
         margin: 0 auto;
@@ -151,7 +177,7 @@
         display: inline-block;
         min-width: 0;
         width: max-content;
-        max-width: calc(40ch + 76px);
+        max-width: min(100%, calc(40ch + 76px));
         overflow-x: auto;
         padding: 34px 38px;
         border: 1px solid rgba(255, 255, 255, 0.12);
@@ -296,6 +322,9 @@
         padding: 1rem;
         font-size: 12px;
       }
+      .eval-benchmark {
+        scroll-margin-top: 72px;
+      }
       .eval-methodology a {
         color: #6db3ff;
       }
@@ -317,12 +346,190 @@
     <site-nav base="../"></site-nav>
     <h1 class="brand">Performance benchmarks</h1>
     <p class="intro">
-      How js2wasm-compiled WebAssembly performs against plain JavaScript across a set of representative workloads —
-      runtime speed per benchmark, plus how those numbers have trended across benchmark runs over time.
+      Every figure on this page compares a compiled program with the same program as JavaScript in V8, the engine of
+      Node.js and Chrome. 1× is as fast as V8, 0.5× takes twice as long. The figures are measured in CI on the main
+      branch, not on a branch in work.
     </p>
+    <p class="intro">
+      <strong>Warm</strong>
+      is the speed once the program has run often enough for V8 to optimize it.
+      <strong>Cold</strong>
+      is the first run: a new process loads the program from memory, starts it and gets the first result. Compiling
+      JavaScript to WebAssembly happens before and is not part of either. Sections that measure something else say so.
+    </p>
+    <nav class="section-links" aria-label="Benchmarks">
+      <a href="#octane">Octane</a>
+      <a href="#npm">npm packages</a>
+      <a href="#small-programs">Micro benchmarks</a>
+      <a href="#v8-benchmarks">Four programs in detail</a>
+      <a href="#wasmtime">Wasmtime</a>
+      <a href="#eval">eval</a>
+      <a href="#app">Source and trends</a>
+    </nav>
     <a class="back-link" href="../#benchmarks">← Back to home</a>
 
-    <section class="eval-benchmark" aria-labelledby="eval-benchmark-title">
+    <section class="speed-section" id="octane">
+      <h2>Octane</h2>
+      <p class="intro">
+        The benchmark suite that V8 was tuned with until 2017. The programs run unchanged and check their own results,
+        except Box2D, zlib and Mandreel, which have no check. pdf.js and Gameboy are left out because they need a
+        browser's canvas.
+      </p>
+      <benchmark-speeds series="octane" results="./results/"></benchmark-speeds>
+    </section>
+
+    <section class="speed-section" id="npm">
+      <h2>npm packages</h2>
+      <p class="intro">
+        Unchanged packages from npm, each with one typical call: Acorn parses its own source text, uuid checks an id,
+        marked renders a piece of Markdown. The input arrives after compilation. More packages, and how many of their
+        own tests pass, are on the
+        <a href="../npm-compat.html">npm page</a>
+        .
+      </p>
+      <benchmark-speeds series="npm" results="./results/"></benchmark-speeds>
+    </section>
+
+    <section class="speed-section" id="small-programs">
+      <h2>Micro benchmarks</h2>
+      <p class="intro">
+        Small programs that each test one operation. They show where compiling ahead of time helps or hurts, and say
+        little about a whole application. Their source and their history are
+        <a href="#app">at the end of this page</a>
+        .
+      </p>
+      <benchmark-speeds series="small" results="./results/"></benchmark-speeds>
+    </section>
+
+    <section class="eval-benchmark" id="v8-benchmarks" aria-labelledby="v8-benchmarks-title">
+      <h2 id="v8-benchmarks-title">Compiled programs against JavaScript in V8</h2>
+      <p class="eval-summary">
+        The same four programs, compiled to WebAssembly and as plain JavaScript, both run in V8 (Node.js). Bars past the
+        JavaScript baseline mean WebAssembly is faster. Here cold means that V8's optimizing compilers are switched off
+        for both, and warm that both are fully optimized.
+      </p>
+      <div class="eval-chart-grid">
+        <div class="eval-chart-card">
+          <perf-benchmark-chart
+            src="./results/playground-benchmark-sidebar-no-jit.json"
+            mode="perf"
+            title="cold speed"
+            baseline-label="JS"
+            legend="Baseline tiers only — V8 Liftoff for Wasm (no TurboFan), V8 Ignition for JS (jitless). Bars show speedup over the cold-jitless JS runtime."
+          ></perf-benchmark-chart>
+        </div>
+        <div class="eval-chart-card">
+          <perf-benchmark-chart
+            src="./results/playground-benchmark-sidebar.json"
+            mode="perf"
+            rerun-src="./results/loadtime-benchmarks.json"
+            rerun-label="Run Browser Benchmark"
+            title="warm speed"
+            baseline-label="JS"
+            legend="Production tiers enabled — V8 TurboFan for JS, Liftoff→TurboFan for Wasm. Bars show speedup over the warm/hot JS runtime."
+          ></perf-benchmark-chart>
+        </div>
+      </div>
+      <details class="eval-methodology">
+        <summary>Source of the four programs</summary>
+        <p>
+          Each source is the measured kernel taken verbatim from
+          <code>website/playground/examples/benchmarks/</code>
+          . The files also export a
+          <code>main()</code>
+          for the playground card; that scaffolding is compiled but not timed.
+        </p>
+        <div class="v8-benchmark-sources">
+          <div data-test="fib">
+            <h3>fib — fib(30)</h3>
+            <p>Recursive — pure i32/f64 math, no host calls.</p>
+            <pre class="report-code-block">
+export function fib(n: number): number {
+  if (n &lt;= 1) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+export function bench_fib(): number {
+  return fib(30);
+}</pre
+            >
+          </div>
+          <div data-test="loop">
+            <h3>loop — 1M Int32 sum</h3>
+            <p>Tight i32 loop with explicit | 0 wrap, no allocations.</p>
+            <pre class="report-code-block">
+export function bench_loop(): number {
+  let s = 0;
+  for (let i = 0; i &lt; 1000000; i++) s = (s + i) | 0;
+  return s;
+}</pre
+            >
+          </div>
+          <div data-test="string">
+            <h3>string — concat 1k</h3>
+            <p>wasm:js-string concat per iteration.</p>
+            <pre class="report-code-block">
+export function bench_string(): number {
+  let str = "";
+  for (let i = 0; i &lt; 1000; i++) str = str + "abcde";
+  return str.length;
+}</pre
+            >
+          </div>
+          <div data-test="array">
+            <h3>array — fill+sum 10k</h3>
+            <p>Wasm GC array — push / get loop.</p>
+            <pre class="report-code-block">
+export function bench_array(): number {
+  const arr: number[] = [];
+  for (let i = 0; i &lt; 10000; i++) arr.push(i);
+  let total = 0;
+  for (let i = 0; i &lt; arr.length; i++) total = total + arr[i];
+  return total;
+}</pre
+            >
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="eval-benchmark" id="wasmtime" aria-labelledby="wasmtime-title">
+      <h2 id="wasmtime-title">In Wasmtime, without a JavaScript engine</h2>
+      <p class="eval-summary">
+        What one request costs on an edge server, for three ways to run JavaScript without V8, compared with
+        <strong>JS in V8</strong>
+        (1×).
+        <strong>AOT</strong>
+        is the program compiled by js2 and then by Cranelift to machine code.
+        <strong>Interpreter</strong>
+        is a small module per program that uses an embedded interpreter loaded before.
+        <strong>Engine</strong>
+        bundles a whole JavaScript engine into the module.
+      </p>
+      <p class="eval-summary">
+        Cold is a fresh instance per request plus the first call. Each module is compiled once before, while V8 gets a
+        fresh context and compiles the script. Warm is the time per call after many calls.
+      </p>
+      <div id="wasmtime-programs"></div>
+      <h3>Module size</h3>
+      <p class="eval-summary">
+        Size of the .wasm file of one of the programs, compared with its minified JavaScript file. The interpreter's own
+        size is not included in its bar.
+      </p>
+      <div class="eval-chart-card">
+        <perf-benchmark-chart
+          src="./results/wasm-host-wasmtime-module-size-per-test.json"
+          benchmark="fib"
+          mode="absolute-lower-better"
+          title="Fibonacci loop"
+          baseline-label="JS"
+          show-delta
+          delta-kind="factor"
+        ></perf-benchmark-chart>
+      </div>
+    </section>
+
+    <section class="eval-benchmark" id="eval" aria-labelledby="eval-benchmark-title">
       <span class="eval-eyebrow">Dynamic code evaluation</span>
       <h2 id="eval-benchmark-title">Bytecode interpreter vs QuickJS vs AOT</h2>
       <p class="eval-summary">
@@ -411,100 +618,11 @@
       </details>
     </section>
 
-    <section class="eval-benchmark" id="v8-benchmarks" aria-labelledby="v8-benchmarks-title">
-      <h2 id="v8-benchmarks-title">Compiled programs against JavaScript in V8</h2>
-      <p class="eval-summary">
-        The same four programs, compiled to WebAssembly and as plain JavaScript, both run in V8 (Node.js). Bars past the
-        JavaScript baseline mean WebAssembly is faster.
-      </p>
-      <div class="eval-chart-grid">
-        <div class="eval-chart-card">
-          <perf-benchmark-chart
-            src="./results/playground-benchmark-sidebar-no-jit.json"
-            mode="perf"
-            title="cold speed"
-            baseline-label="JS"
-            legend="Baseline tiers only — V8 Liftoff for Wasm (no TurboFan), V8 Ignition for JS (jitless). Bars show speedup over the cold-jitless JS runtime."
-          ></perf-benchmark-chart>
-        </div>
-        <div class="eval-chart-card">
-          <perf-benchmark-chart
-            src="./results/playground-benchmark-sidebar.json"
-            mode="perf"
-            rerun-src="./results/loadtime-benchmarks.json"
-            rerun-label="Run Browser Benchmark"
-            title="warm speed"
-            baseline-label="JS"
-            legend="Production tiers enabled — V8 TurboFan for JS, Liftoff→TurboFan for Wasm. Bars show speedup over the warm/hot JS runtime."
-          ></perf-benchmark-chart>
-        </div>
-      </div>
-      <details class="eval-methodology">
-        <summary>Source of the four programs</summary>
-        <p>
-          Each source is the measured kernel taken verbatim from
-          <code>website/playground/examples/benchmarks/</code>
-          . The files also export a
-          <code>main()</code>
-          for the playground card; that scaffolding is compiled but not timed.
-        </p>
-        <div class="v8-benchmark-sources">
-          <div data-test="fib">
-            <h3>fib — fib(30)</h3>
-            <p>Recursive — pure i32/f64 math, no host calls.</p>
-            <pre class="report-code-block">
-export function fib(n: number): number {
-  if (n &lt;= 1) return n;
-  return fib(n - 1) + fib(n - 2);
-}
-
-export function bench_fib(): number {
-  return fib(30);
-}</pre
-            >
-          </div>
-          <div data-test="loop">
-            <h3>loop — 1M Int32 sum</h3>
-            <p>Tight i32 loop with explicit | 0 wrap, no allocations.</p>
-            <pre class="report-code-block">
-export function bench_loop(): number {
-  let s = 0;
-  for (let i = 0; i &lt; 1000000; i++) s = (s + i) | 0;
-  return s;
-}</pre
-            >
-          </div>
-          <div data-test="string">
-            <h3>string — concat 1k</h3>
-            <p>wasm:js-string concat per iteration.</p>
-            <pre class="report-code-block">
-export function bench_string(): number {
-  let str = "";
-  for (let i = 0; i &lt; 1000; i++) str = str + "abcde";
-  return str.length;
-}</pre
-            >
-          </div>
-          <div data-test="array">
-            <h3>array — fill+sum 10k</h3>
-            <p>Wasm GC array — push / get loop.</p>
-            <pre class="report-code-block">
-export function bench_array(): number {
-  const arr: number[] = [];
-  for (let i = 0; i &lt; 10000; i++) arr.push(i);
-  let total = 0;
-  for (let i = 0; i &lt; arr.length; i++) total = total + arr[i];
-  return total;
-}</pre
-            >
-          </div>
-        </div>
-      </details>
-    </section>
-
     <div id="app"><div class="no-data">Loading benchmark data…</div></div>
 
     <script type="module" src="../components/perf-benchmark-chart.js"></script>
+    <script type="module" src="../components/benchmark-speeds.js"></script>
+    <script type="module" src="./wasmtime-benchmarks.js"></script>
     <script src="../components/site-nav.js"></script>
     <script>
       const BENCH_SUITE_FILES = [
