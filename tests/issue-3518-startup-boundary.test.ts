@@ -153,7 +153,7 @@ describe("#3518 startup contract: actual D0 boundary enforcement", () => {
     f.append(startup, 'export type { AstInput } from "./barrel.js";');
     const result = f.run();
     expect(result.status).not.toBe(0);
-    expect(result.report.counts.total).toBe(5);
+    expect(result.report.counts.total).toBe(clean.length + 2);
     expect(result.report.errors.map((error: { code: string }) => error.code)).toContain("forbidden-transitive-path");
   });
 
