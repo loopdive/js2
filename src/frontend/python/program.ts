@@ -4,22 +4,30 @@ import { irModuleGlobalBindingId, irModuleGlobalRef } from "../../ir/abi-binding
 import { AllocSiteRegistry } from "../../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../../ir/builder.js";
 import { irUnitCallableBindingId, irUnitFuncRef } from "../../ir/core/callable-bindings.js";
-import type { IrFunction } from "../../ir/core/nodes.js";
+import type { IrFunction, IrValueId } from "../../ir/core/nodes.js";
+import { type IrType, irTypeIsBoolean } from "../../ir/core/types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrProgramCallableBindingRecord } from "../../ir/program/callable-bindings.js";
 import type { TypedIrProgramGlobal, TypedIrProgramInput } from "../../ir/program/input-contracts.js";
 import type { IrModuleInitPlan } from "../../ir/program/startup.js";
-import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrTerminalUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { createIrBindingId, createIrSourceId, createIrUnitId } from "../../shared/contracts/identity-values.js";
-import { type ModuleCall, PythonBody, storageType } from "./body.js";
+import {
+  createIrBindingId,
+  createIrClassId,
+  createIrSourceId,
+  createIrUnitId,
+} from "../../shared/contracts/identity-values.js";
+import { type ModuleCall, PythonBody } from "./body.js";
+import { type InstanceType, isInstance } from "./classes.js";
 import { type PythonPosition, refuse } from "./diagnostics.js";
+import { isInstanceValue, none, present } from "./instances.js";
 import { lowerStatements } from "./lower-statement.js";
-import { type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
+import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
-import type { FunctionDefinition, Statement } from "./syntax.js";
-import { irTypeOf, isNumeric, type ResultType, type ValueType } from "./types.js";
+import type { Node, Statement } from "./syntax.js";
+import { F64, irTypeOf, isNumeric, type ResultType, sharedStorage, type ValueType } from "./types.js";
 
 export type PythonProgram = Omit<TypedIrProgramInput, "allocations"> & {
   readonly allocations: AllocSiteRegistry;
@@ -32,19 +40,25 @@ export function pythonProgram(source: string, fileName: string): PythonProgram {
   return new ProgramBuilder(fileName).program(parsePython(source));
 }
 
-interface PendingFunction {
-  readonly module: PythonModule;
-  readonly name: string;
+interface PlacedFunction {
   readonly unit: IrTerminalUnitRecord;
   readonly ref: IrFuncRef;
   /** The host calls it: a public function of numbers. */
   readonly exported: boolean;
+  /** Its code needs all fields of a class, which are known once the other functions are translated. */
+  readonly needsLayout: boolean;
+  /** Undefined once it has begun: a function can need the fields of a class that its own code gives their types. */
+  begin: (() => IrFunction) | undefined;
+  code?: IrFunction;
 }
 
 class ProgramBuilder implements ModuleStorage {
   private readonly sourceId;
   private readonly allocations = new AllocSiteRegistry();
-  private readonly functions: PendingFunction[] = [];
+  private readonly functions: PlacedFunction[] = [];
+  private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
+  private readonly constructors = new Map<InstanceType, PlacedFunction>();
+  private classCount = 0;
   private readonly globals: TypedIrProgramGlobal[] = [];
   private readonly prelude: PythonModule;
   private readonly initUnit: IrTerminalUnitRecord;
@@ -63,10 +77,10 @@ class ProgramBuilder implements ModuleStorage {
     const module = new PythonModule(statements, this, false);
     // The module's own code comes first: it gives the variables their types.
     const init = this.moduleInit(module, statements);
-    for (const name of module.functionNames) module.function(name);
-    const functions: IrFunction[] = [];
+    module.requireAll();
     // Translating one asks for the functions it calls.
-    for (const pending of this.functions) functions.push(this.lowerFunction(pending));
+    for (const needsLayout of [false, true])
+      for (const placed of this.functions) if (placed.needsLayout === needsLayout) translate(placed);
     checkModuleCalls(module, init.calls);
     const units = [...this.functions.map(({ unit }) => unit), this.initUnit];
     return {
@@ -85,7 +99,7 @@ class ProgramBuilder implements ModuleStorage {
         allUnits: units,
         terminalUnits: units,
       },
-      ir: { functions: [...functions, init.function] },
+      ir: { functions: [...this.functions.map(({ code }) => code!), init.function] },
       derivedUnits: [],
       startup: [this.startup()],
       callables: this.callables(),
@@ -94,26 +108,58 @@ class ProgramBuilder implements ModuleStorage {
     };
   }
 
-  functionRef(
-    module: PythonModule,
-    { name, position }: FunctionDefinition,
-    parameters: readonly ValueType[],
-    returns: ResultType,
-  ): IrFuncRef {
+  functionRef(signature: FunctionSignature): IrFuncRef {
+    const { module, name, definition, parameters, returns, element } = signature;
     // A name of the prelude cannot be one of the program's.
-    const display = module.isPrelude ? `python.${name}` : name;
-    const unit = this.unit("top-level-function", this.functions.length, display, position);
-    const ref = irUnitFuncRef({ unitId: unit.id, name: display });
-    const isPublic = !module.isPrelude && !name.startsWith("_");
+    const display = module.isPrelude ? `python.${name}${element ? `[${element}]` : ""}` : name;
+    const isPublic = !module.isPrelude && name === definition.name && !name.startsWith("_");
     const exported = isPublic && [...parameters, returns].every((type) => type === "None" || isNumeric(type));
-    this.functions.push({ module, name, unit, ref, exported });
-    return ref;
+    const body = (unit: IrTerminalUnitRecord): IrFunction => this.lowerFunction(signature, unit, exported);
+    return this.place(display, definition, { exported, needsLayout: false }, body).ref;
+  }
+
+  constructorRef(type: InstanceType): IrFuncRef {
+    let placed = this.constructors.get(type);
+    if (!placed) {
+      const body = (unit: IrTerminalUnitRecord): IrFunction => this.lowerConstructor(type, unit);
+      placed = this.place(`${type}`, type.definition, { exported: false, needsLayout: true }, body);
+      this.constructors.set(type, placed);
+    }
+    return placed.ref;
+  }
+
+  classId(): IrClassId {
+    const { sourceId } = this;
+    return createIrClassId({
+      sourceId,
+      lexicalOwnerId: null,
+      declarationKind: "declaration",
+      ordinal: this.classCount++,
+    });
+  }
+
+  lower({ ref }: PythonFunction): void {
+    translate(this.byRef.get(ref)!);
+  }
+
+  private place(
+    name: string,
+    { position }: Node,
+    traits: Pick<PlacedFunction, "exported" | "needsLayout">,
+    body: (unit: IrTerminalUnitRecord) => IrFunction,
+  ): PlacedFunction {
+    const unit = this.unit("top-level-function", this.functions.length, name, position);
+    const ref = irUnitFuncRef({ unitId: unit.id, name });
+    const placed: PlacedFunction = { unit, ref, ...traits, begin: () => body(unit) };
+    this.functions.push(placed);
+    this.byRef.set(ref, placed);
+    return placed;
   }
 
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef {
     const globalRef = irModuleGlobalRef(this.sourceId, this.globals.length, module.isPrelude ? `python.${name}` : name);
     this.globals.push({
-      binding: { globalRef, tdzGlobalRef: null, type: storageType(type) },
+      binding: { globalRef, tdzGlobalRef: null, type: sharedStorage(type) },
       identity: {
         sourceId: this.sourceId,
         storageOwnerUnitId: this.initUnit.id,
@@ -134,25 +180,57 @@ class ProgramBuilder implements ModuleStorage {
     return { function: builder.finish(), calls: body.moduleCalls };
   }
 
-  private lowerFunction({ module, name, unit, exported }: PendingFunction): IrFunction {
-    const owner = module.function(name)!;
+  private lowerFunction(
+    { module, name, element }: FunctionSignature,
+    unit: IrTerminalUnitRecord,
+    exported: boolean,
+  ): IrFunction {
+    const owner = module.function(name, element)!;
     const { definition, parameters, returns } = owner;
-    const results = returns === "None" ? [] : [irTypeOf(returns)];
-    const identity = { unitId: unit.id, name: unit.displayName };
-    const builder = new IrFunctionBuilder(identity, results, exported, this.allocations);
+    const builder = this.functionBuilder(unit, returns, exported);
     const ids = definition.parameters.map((parameter, index) =>
       builder.addParam(parameter.name, irTypeOf(parameters[index]!)),
     );
     builder.openBlock();
     const body = new PythonBody(builder, module, this.prelude, owner);
-    definition.parameters.forEach((parameter, index) =>
-      body.assign(parameter.name, { type: parameters[index]!, id: ids[index]! }, parameter, true),
-    );
+    definition.parameters.forEach((parameter, index) => {
+      const value = { type: parameters[index]!, id: ids[index]! };
+      // A method is only called on an instance.
+      const isSelf = index === 0 && name !== definition.name && isInstanceValue(value);
+      body.assign(parameter.name, isSelf ? present(body, value) : value, parameter, true);
+    });
     lowerStatements(body, definition.body, false);
-    if (body.bound && returns !== "None")
-      refuse(`${name}() can end without returning a value of type ${returns}`, definition);
-    builder.terminate(body.bound ? { kind: "return", values: [] } : { kind: "unreachable" });
+    body.shareInstance(definition);
+    body.checkInitialization();
+    if (!body.bound) builder.terminate({ kind: "unreachable" });
+    else if (returns === "None") builder.terminate({ kind: "return", values: [] });
+    else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
+    else refuse(`${name}() can end without returning a value of type ${returns}`, definition);
     return builder.finish();
+  }
+
+  /** The struct with empty fields, each of which `__init__` assigns. */
+  private lowerConstructor(type: InstanceType, unit: IrTerminalUnitRecord): IrFunction {
+    const builder = this.functionBuilder(unit, type, false);
+    const initializer = type.method("__init__");
+    const parameters = initializer?.parameters.slice(1) ?? [];
+    const args = parameters.map((parameter, index) => builder.addParam(`arg${index}`, irTypeOf(parameter)));
+    builder.openBlock();
+    const { shape } = type.present;
+    if (!initializer && shape.fields.length)
+      refuse(`${type} has fields but no __init__ that assigns them`, type.definition);
+    const made = builder.emitClassNew(
+      shape,
+      shape.fields.map((field) => emptyContent(builder, field.type)),
+    );
+    if (initializer) builder.emitCall(initializer.ref, [made, ...args], null);
+    builder.terminate({ kind: "return", values: [made] });
+    return builder.finish();
+  }
+
+  private functionBuilder(unit: IrTerminalUnitRecord, returns: ResultType, exported: boolean): IrFunctionBuilder {
+    const results = returns === "None" ? [] : [irTypeOf(returns)];
+    return new IrFunctionBuilder({ unitId: unit.id, name: unit.displayName }, results, exported, this.allocations);
   }
 
   /** The preparation wants an extent of each unit in the source; the order of the units stands for it. */
@@ -224,9 +302,9 @@ class ProgramBuilder implements ModuleStorage {
           legacyKey: "statement:0:1",
         },
       ],
-      exports: this.exported.map(({ name, unit }) => ({
-        externalName: name,
-        localName: name,
+      exports: this.exported.map(({ unit }) => ({
+        externalName: unit.displayName,
+        localName: unit.displayName,
         targetBindingId: irUnitCallableBindingId(unit.id),
         ...extent,
       })),
@@ -240,13 +318,13 @@ class ProgramBuilder implements ModuleStorage {
     };
   }
 
-  private get exported(): readonly PendingFunction[] {
+  private get exported(): readonly PlacedFunction[] {
     return this.functions.filter(({ exported }) => exported);
   }
 
   private callables(): IrProgramCallableBindingRecord[] {
     const { sourceId } = this;
-    const row = ({ unit }: PendingFunction, bindingOrdinal: number) => {
+    const row = ({ unit }: PlacedFunction, bindingOrdinal: number) => {
       const bindingId = irUnitCallableBindingId(unit.id);
       return {
         bindingId,
@@ -284,3 +362,14 @@ function checkModuleCalls(module: PythonModule, calls: readonly ModuleCall[]): v
     if (unbound !== undefined) refuse(`${call.name}() may run before '${unbound}' has a value`, call);
   }
 }
+
+function translate(placed: PlacedFunction): void {
+  const { begin } = placed;
+  placed.begin = undefined;
+  if (begin) placed.code = begin();
+}
+
+const emptyContent = (builder: IrFunctionBuilder, type: IrType): IrValueId => {
+  if (type === F64) return builder.emitConst({ kind: "f64", value: 0 }, type);
+  return builder.emitConst(irTypeIsBoolean(type) ? { kind: "bool", value: false } : { kind: "null", ty: type }, type);
+};

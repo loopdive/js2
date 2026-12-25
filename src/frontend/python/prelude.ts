@@ -1,26 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { ElementType } from "./types.js";
-
-/** The support code of lists of one element type. */
-const listSupport = (element: ElementType): string => `
-def _${element}_list_text(items: list[${element}]) -> str:
-    text = "["
-    for place in range(len(items)):
-        text += str(items[place]) if place == 0 else f", {items[place]}"
-    return text + "]"
-
-def _repeated_${element}s(items: list[${element}], count: int) -> list[${element}]:
-    result: list[${element}] = []
-    length = len(items)
-    for _ in range(count):
-        for place in range(length):
-            result.append(items[place])
-    return result
-`;
-
 /**
  * The support code of Python programs, written in the Python this frontend compiles. A program gets the functions it
- * uses. The functions it calls and does not define are those of `runtime-calls.ts`.
+ * uses. The functions it calls and does not define are those of `runtime-calls.ts`. `T` is any type a list can hold: a
+ * program gets one function for each that it uses.
  */
 export const PRELUDE = `
 def _overflow() -> None:
@@ -55,6 +37,12 @@ def _empty_pop() -> None:
 
 def _math_domain_error() -> None:
     raise ValueError("math domain error")
+
+def _no_attribute(name: str) -> None:
+    raise AttributeError(f"'NoneType' object has no attribute '{name}'")
+
+def _no_attribute_to_set(name: str) -> None:
+    raise AttributeError(f"'NoneType' object has no attribute '{name}' and no __dict__ for setting new attributes")
 
 def _float_floor_division(left: float, right: float) -> float:
     if right == 0.0:
@@ -128,4 +116,18 @@ def _float_text(value: float) -> str:
     if stop > start + 1:
         digits += "." + _part(text, start + 1, stop)
     return sign + digits + (f"e+{length - 1}" if start == 0 else f"e-0{start - 1}")
-${(["int", "float"] as const).map(listSupport).join("")}`;
+
+def _list_text(items: list[T]) -> str:
+    text = "["
+    for place in range(len(items)):
+        text += repr(items[place]) if place == 0 else ", " + repr(items[place])
+    return text + "]"
+
+def _repeated(items: list[T], count: int) -> list[T]:
+    result: list[T] = []
+    length = len(items)
+    for _ in range(count):
+        for place in range(length):
+            result.append(items[place])
+    return result
+`;

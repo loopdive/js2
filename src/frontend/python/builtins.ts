@@ -2,11 +2,11 @@
 /** Python's built-in functions and those of `math`. */
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { joined, lengthOf, textOf, truth } from "./containers.js";
+import { joined, lengthOf, reprOf, textOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
-import type { ComparisonOperator, Expression } from "./syntax.js";
+import type { Expression, NumberComparison } from "./syntax.js";
 import { F64, isNumeric } from "./types.js";
 
 type Args = readonly PythonValue[];
@@ -28,14 +28,14 @@ const ofValue =
 
 /** The first of the arguments that no other one precedes in the order of `operator`. */
 const extreme =
-  (name: string, operator: ComparisonOperator): Builtin =>
+  (name: string, operator: NumberComparison): Builtin =>
   (body, args, at) => {
     if (args.length < 2 || args.some(({ type }) => type !== args[0]!.type || !isNumeric(type)))
       return refuse(`${name} takes two or more numbers of one type`, at);
     return args.reduce((best, next) =>
       body.choose(
         best.type,
-        compared(body, operator, next, best, at).id,
+        compared(body, operator, next, best).id,
         () => next.id,
         () => best.id,
       ),
@@ -44,9 +44,13 @@ const extreme =
 
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
-  str: ofValue("str", (body, value) => ({
+  str: ofValue("str", (body, value, at) => ({
     type: "str",
-    id: textOf(body, value),
+    id: textOf(body, value, at),
+  })),
+  repr: ofValue("repr", (body, value, at) => ({
+    type: "str",
+    id: reprOf(body, value, at),
   })),
   bool: ofValue("bool", (body, value) => ({
     type: "bool",
@@ -91,6 +95,8 @@ export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string
     if ((name !== "sep" && name !== "end") || type !== "str") refuse(`print with '${name}' is not supported`, at);
   const separator = keywords.get("sep")?.id ?? builder.emitStringConst(" ");
   const end = keywords.get("end")?.id ?? builder.emitStringConst("\n");
-  const texts = args.flatMap((value, index) => (index ? [separator, textOf(body, value)] : [textOf(body, value)]));
+  const texts = args.flatMap((value, index) =>
+    index ? [separator, textOf(body, value, at)] : [textOf(body, value, at)],
+  );
   writeText(body, joined(body, [...texts, end]).id);
 }

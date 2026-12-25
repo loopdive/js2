@@ -4,17 +4,19 @@ import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
-import { elementAt, indexed, joined, lengthOf, storeElement, textOf, truth, withinLength } from "./containers.js";
+import { methodName } from "./classes.js";
+import { elementAt, joined, lengthOf, textOf, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
-import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
-import { annotatedType, F64, I32, isList } from "./types.js";
+import type { Expression, ExpressionOf, FunctionDefinition, Statement, StatementOf } from "./syntax.js";
+import { targetOf, targetType } from "./targets.js";
+import { F64, I32, isList } from "./types.js";
 
 /** The exceptions whose message is the text they are raised with. */
 const EXCEPTIONS: ReadonlySet<string> = new Set(
-  "ArithmeticError AssertionError Exception IndexError NotImplementedError OverflowError RuntimeError TypeError ValueError ZeroDivisionError".split(
+  "ArithmeticError AssertionError AttributeError Exception IndexError NotImplementedError OverflowError RuntimeError TypeError ValueError ZeroDivisionError".split(
     " ",
   ),
 );
@@ -30,6 +32,16 @@ type Lower<K extends Statement["kind"]> = (body: PythonBody, statement: Statemen
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   function: (body, at, nested) => {
     if (body.owner || nested) refuse("a function inside of another statement is not supported", at);
+    evaluateSignature(body, at);
+    body.bind(at.name);
+  },
+  class: (body, at, nested) => {
+    if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
+    for (const { annotation } of at.fields) body.evaluate(annotation);
+    for (const method of at.methods) {
+      evaluateSignature(body, method);
+      body.bind(methodName(at.name, method.name));
+    }
     body.bind(at.name);
   },
   import: (body, at, nested) => {
@@ -41,33 +53,23 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     if (!body.owner) refuse("'global' outside of a function has no effect and is not supported", at);
   },
   pass: () => {},
+  future: () => {},
   expression: (body, { value }) => {
     if (value.kind === "call") lowerCall(body, value);
     else lowerExpression(body, value);
   },
   assign: (body, { target, annotation, value }, nested) => {
-    const known = annotation
-      ? annotatedType(annotation)
-      : target.kind === "name"
-        ? body.typeOf(target.name)
-        : undefined;
+    const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
     const lowered = known ? lowerAs(body, value, known, "the value") : lowerExpression(body, value);
-    if (target.kind === "name") return body.assign(target.name, lowered, target, !nested);
-    const { object, index } = elementTarget(target);
-    storeElement(body, lowerExpression(body, object), lowerExpression(body, index), lowered, target);
+    targetOf(body, target, !nested).write(lowered);
+    // In a function Python does not evaluate it.
+    if (annotation && !body.owner) body.evaluate(annotation);
   },
   augmented: (body, { target, operator, value }) => {
-    if (target.kind === "name") {
-      const old = body.read(target.name, target);
-      if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
-      const result = operated(body, operator, old, lowerExpression(body, value), target);
-      return body.assign(target.name, result, target, false);
-    }
-    const parts = elementTarget(target);
-    const object = lowerExpression(body, parts.object);
-    const index = lowerExpression(body, parts.index);
-    const old = indexed(body, object, index, target);
-    storeElement(body, object, index, operated(body, operator, old, lowerExpression(body, value), target), target);
+    const place = targetOf(body, target, false);
+    const old = place.read();
+    if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+    place.write(operated(body, operator, old, lowerExpression(body, value), target));
   },
   if: (body, { condition, then, otherwise }) => {
     const cond = truth(body, lowerExpression(body, condition));
@@ -114,18 +116,21 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   return: (body, at) => {
     const { returns, owner, builder } = body;
     if (!owner) return refuse("'return' outside of a function", at);
-    if (returns === "None") {
-      if (at.value && at.value.kind !== "none")
-        refuse(`${owner.definition.name}() has to declare the type of what it returns: def f() -> int`, at);
+    if (returns !== "None") {
+      const value = at.value ?? { kind: "none", position: at.position };
+      builder.emitEarlyReturn(lowerAs(body, value, returns, "the returned value").id);
+    } else if (at.value && at.value.kind !== "none")
+      refuse(`${owner.name}() has to declare the type of what it returns: def f() -> int`, at);
+    else {
+      body.shareInstance(at);
       builder.emitEarlyReturn(null);
-    } else if (!at.value) refuse(`${owner.definition.name}() has to return a value of type ${returns}`, at);
-    else builder.emitEarlyReturn(lowerAs(body, at.value, returns, "the returned value").id);
+    }
     body.bound = undefined;
   },
   raise: (body, { error }) => {
     const { builder } = body;
     const text = raisedText(body, error);
-    const length = textOf(body, text.length ?? lengthOf(body, text, error));
+    const length = textOf(body, text.length ?? lengthOf(body, text, error), error);
     writeText(body, joined(body, [text.id, builder.emitStringConst(RAISED_MARK), length]).id);
     builder.emitThrow(builder.emitCoerceToExternref(text.id));
     body.bound = undefined;
@@ -154,8 +159,9 @@ export function lowerStatements(body: PythonBody, statements: readonly Statement
 const lowerBlock = (body: PythonBody, statements: readonly Statement[]): IrInstr[] =>
   body.builder.collectBodyInstrs(() => lowerStatements(body, statements, true));
 
-function elementTarget(target: Expression): ExpressionOf<"index"> {
-  return target.kind === "index" ? target : refuse("only a name or an element can be assigned", target);
+function evaluateSignature(body: PythonBody, { parameters, returns }: FunctionDefinition): void {
+  for (const { annotation } of parameters) body.evaluate(annotation);
+  if (returns) body.evaluate(returns);
 }
 
 /** Emit a loop, behind which `after` is bound besides what every `break` had bound. */

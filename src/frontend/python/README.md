@@ -15,6 +15,7 @@ Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory
 | Instructions of the core (`src/ir/core/nodes.ts`) | the same | the same |
 | Instructions of `src/ir/core/dialect/js.ts` | none | yes |
 | Verifier, optimizer, WasmGC and linear backends, emitter | the same | the same |
+| Structs of instances (`IrClassShape`, `class.new`, `class.get`, `class.set`) | the same | the same, for sealed classes |
 | Strings, number vectors, shortest number text, output, `fmod` | the same | the same |
 | Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
 
@@ -35,22 +36,39 @@ line and the reason. Known differences:
 - The host has to start the module before it calls a function. A function it
   calls reads a module variable that was never assigned as zero or a trap, not
   as `NameError`.
+- Without `from __future__ import annotations`, a class whose annotation Python
+  would evaluate too early is refused; Python raises `NameError` there.
 - The code has to be valid Python; not every syntax error is reported.
 
 Types come from the annotations of parameters and results and from the first
-assignment of a variable, and do not change after that.
+assignment of a variable or field, and do not change after that.
 
-Supported: `int`, `float`, `bool`, `str`, `list[int]`, `list[float]`; functions
-and module variables; `if`, `while`, `for` over `range`, lists and strings;
+## Classes
+
+An instance is a struct with typed fields, the one that JavaScript's sealed
+classes use too. The fields are those that `__init__` assigns to its first
+parameter and those the class declares (`x: int`); each has to have its value
+before other code can see the instance. A field that `__init__` of one class
+needs before `__init__` of another gave it a type has to be declared.
+
+A value of the type `C` can always be None, whether the annotation says
+`C | None` or `C`, because Python does not check annotations either: the access
+to an attribute checks it and raises Python's `AttributeError`.
+
+Supported: `int`, `float`, `bool`, `str`, lists of numbers,
+strings, lists and instances; functions with constant defaults, module variables;
+classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
 `raise` of a built-in exception; f-strings without a format; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `bool`, `math.sqrt`, `math.floor`.
-Not supported: classes, `try`, dictionaries, tuples, nested lists, closures,
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
+Not supported: inheritance, other special methods, class variables, properties,
+decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
 
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
 `lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
-`containers.ts`, `builtins.ts`, `runtime-calls.ts`; state: `body.ts`,
-`module.ts`; types: `types.ts`) → `program.ts`, the whole program.
+`containers.ts`, `instances.ts`, `targets.ts`, `builtins.ts`,
+`runtime-calls.ts`; state: `body.ts`, `module.ts`; types: `types.ts`,
+`classes.ts`) → `program.ts`, the whole program.
 `src/compiler/python-program.ts` compiles and runs it.

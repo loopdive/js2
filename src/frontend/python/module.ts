@@ -1,15 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The names a module defines: its functions and its variables. */
+/** The names a module defines: its functions, its classes and its variables. */
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
+import type { IrClassId } from "../../shared/contracts/ir-identity.js";
+import { InstanceType, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
-import type { Expression, FunctionDefinition, Statement } from "./syntax.js";
-import { annotatedResult, annotatedType, type ResultType, type ValueType } from "./types.js";
+import type { Annotation, ClassDefinition, FunctionDefinition, Node, Statement } from "./syntax.js";
+import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
 
-export interface PythonFunction {
+/** What a function is before it has a place in the program. */
+export interface FunctionSignature {
+  readonly module: PythonModule;
+  /** `f`, or `C.f` for a method. */
+  readonly name: string;
   readonly definition: FunctionDefinition;
-  readonly ref: IrFuncRef;
   readonly parameters: readonly ValueType[];
   readonly returns: ResultType;
+  /** What `T` stands for in a function of the prelude that is written for lists of any type. */
+  readonly element: ValueType | undefined;
+}
+
+export interface PythonFunction extends FunctionSignature {
+  readonly ref: IrFuncRef;
   /** The names of the module that the body needs: they have to be bound whenever the function is called. */
   readonly needs: Set<string>;
 }
@@ -19,22 +30,25 @@ export interface ModuleVariable {
   readonly ref: IrGlobalRef;
 }
 
-/** Who gives functions and variables their place in the program. */
+/** Who gives functions, classes and variables their place in the program. */
 export interface ModuleStorage {
-  functionRef(
-    module: PythonModule,
-    definition: FunctionDefinition,
-    parameters: readonly ValueType[],
-    returns: ResultType,
-  ): IrFuncRef;
+  functionRef(signature: FunctionSignature): IrFuncRef;
+  /** The function that makes an instance and runs `__init__` on it. */
+  constructorRef(type: InstanceType): IrFuncRef;
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef;
+  classId(definition: ClassDefinition): IrClassId;
+  /** Translate the body of `callee` now, if that has not begun yet. */
+  lower(callee: PythonFunction): void;
 }
 
 export class PythonModule {
   /** The library modules it imports, by name. */
   readonly imports: ReadonlySet<string>;
-  private readonly definitions = new Map<string, FunctionDefinition>();
+  /** Python does not evaluate the annotations: `from __future__ import annotations`. */
+  readonly defersAnnotations: boolean;
+  private readonly definitions = new Map<string, FunctionDefinition | ClassDefinition>();
   private readonly functions = new Map<string, PythonFunction>();
+  private readonly classes = new Map<string, InstanceType>();
   private readonly variables = new Map<string, ModuleVariable>();
 
   constructor(
@@ -44,38 +58,105 @@ export class PythonModule {
     readonly isPrelude: boolean,
   ) {
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
+    this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     for (const statement of statements)
-      if (statement.kind === "function") {
-        if (this.definitions.has(statement.name)) refuse(`'${statement.name}' is defined twice`, statement);
-        this.definitions.set(statement.name, statement);
+      if (statement.kind === "function") this.define(statement.name, statement);
+      else if (statement.kind === "class") {
+        this.define(statement.name, statement);
+        for (const method of statement.methods) this.define(methodName(statement.name, method.name), method);
       }
   }
 
-  get functionNames(): Iterable<string> {
-    return this.definitions.keys();
+  private define(name: string, definition: FunctionDefinition | ClassDefinition): void {
+    if (this.definitions.has(name)) refuse(`'${name}' is defined twice`, definition);
+    this.definitions.set(name, definition);
+  }
+
+  /** Make every function, method and class a part of the program. */
+  requireAll(): void {
+    for (const [name, { kind }] of this.definitions)
+      if (kind === "function") this.function(name);
+      else this.class(name);
   }
 
   /** The function `name`, which becomes a part of the program when it is first asked for. */
-  function(name: string): PythonFunction | undefined {
+  function(name: string, element?: ValueType): PythonFunction | undefined {
     const definition = this.definitions.get(name);
-    if (!definition) return undefined;
-    let found = this.functions.get(name);
+    if (definition?.kind !== "function") return undefined;
+    const key = element ? `${name}[${element}]` : name;
+    let found = this.functions.get(key);
     if (!found) {
-      const parameters = definition.parameters.map(({ annotation }) => annotatedType(annotation));
-      const returns = definition.returns ? annotatedResult(definition.returns) : "None";
-      const ref = this.storage.functionRef(this, definition, parameters, returns);
-      found = { definition, ref, parameters, returns, needs: new Set() };
-      this.functions.set(name, found);
+      const parameters = definition.parameters.map(({ annotation }) => this.typeOf(annotation, element));
+      const returns = definition.returns ? this.resultOf(definition.returns, element) : "None";
+      const signature = { module: this, name, definition, parameters, returns, element };
+      found = { ...signature, ref: this.storage.functionRef(signature), needs: new Set() };
+      this.functions.set(key, found);
     }
     return found;
+  }
+
+  class(name: string): InstanceType | undefined {
+    const definition = this.definitions.get(name);
+    if (definition?.kind !== "class") return undefined;
+    let found = this.classes.get(name);
+    if (!found) {
+      found = new InstanceType(this, definition, this.storage.classId(definition));
+      // First, because a field can hold an instance of the same class.
+      this.classes.set(name, found);
+      found.defineMembers();
+    }
+    return found;
+  }
+
+  constructorRef(type: InstanceType): IrFuncRef {
+    return this.storage.constructorRef(type);
+  }
+
+  /** Let `__init__` give the fields of `type` their types. */
+  layOut(type: InstanceType): void {
+    const initializer = type.method("__init__");
+    if (initializer) this.storage.lower(initializer);
+  }
+
+  /** `element`: what `T` stands for. */
+  typeOf(annotation: Annotation, element?: ValueType): ValueType {
+    switch (annotation.kind) {
+      case "none":
+        return refuse("None is no type of a value", annotation);
+      case "quoted":
+        return this.typeOf(annotation.type, element);
+      case "optional": {
+        const type = this.typeOf(annotation.type, element);
+        // Every instance can be None.
+        return type instanceof InstanceType ? type : refuse(`'${type} | None' is not supported`, annotation);
+      }
+      case "list": {
+        const inside = this.typeOf(annotation.element, element);
+        return listOf(inside) ?? refuse(`a list of ${inside} is not supported`, annotation);
+      }
+      case "name": {
+        const { name } = annotation;
+        if (element && name === "T") return element;
+        const type = this.class(name) ?? name;
+        return typeof type !== "string" || isScalar(type)
+          ? type
+          : refuse(`the type '${name}' is not supported`, annotation);
+      }
+    }
+  }
+
+  private resultOf(annotation: Annotation, element?: ValueType): ResultType {
+    if (annotation.kind === "quoted") return this.resultOf(annotation.type, element);
+    return annotation.kind === "none" ? "None" : this.typeOf(annotation, element);
   }
 
   variable(name: string): ModuleVariable | undefined {
     return this.variables.get(name);
   }
 
-  defineVariable(name: string, type: ValueType, at: Pick<Expression, "position">): ModuleVariable {
-    if (this.definitions.has(name)) refuse(`'${name}' is a function and a variable`, at);
+  defineVariable(name: string, type: ValueType, at: Node): ModuleVariable {
+    const other = this.definitions.get(name);
+    if (other) refuse(`'${name}' is a ${other.kind} and a variable`, at);
     const variable = { type, ref: this.storage.variableRef(this, name, type) };
     this.variables.set(name, variable);
     return variable;

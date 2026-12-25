@@ -6,7 +6,7 @@ import { type Token, tokenize, unescaped } from "./tokens.js";
 
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
 const ARITHMETIC: readonly ReadonlySet<string>[] = [new Set(["+", "-"]), new Set(["*", "/", "//", "%"])];
-const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">="]);
+const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is"]);
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
     " ",
@@ -107,13 +107,13 @@ export class ExpressionParser {
   private comparison(): Expression {
     const operands = [this.arithmetic(0)];
     const operators: ComparisonOperator[] = [];
-    while (this.token.kind === "operator" && COMPARISONS.has(this.token.text)) {
-      operators.push(this.take().text as ComparisonOperator);
+    while (COMPARISONS.has(this.token.text) && (this.atA("operator") || this.atA("name"))) {
+      const { text } = this.take();
+      operators.push((text === "is" && this.accept("not") ? "is not" : text) as ComparisonOperator);
       operands.push(this.arithmetic(0));
     }
     const { position } = operands[0]!;
-    if (this.at("in") || this.at("is") || this.at("not"))
-      refuse(`the operator '${this.token.text}' is not supported`, this.token);
+    if (this.at("in") || this.at("not")) refuse(`the operator '${this.token.text}' is not supported`, this.token);
     return operators.length ? { kind: "comparison", operands, operators, position } : operands[0]!;
   }
 

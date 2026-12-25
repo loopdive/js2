@@ -5,25 +5,23 @@ import { IN_BOUNDS } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import { isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
+import { instanceText, isInstanceValue, isNotNone } from "./instances.js";
 import { floatConstant, rangeOf } from "./numbers.js";
 import { numberText, partOfText } from "./runtime-calls.js";
-import type { Expression } from "./syntax.js";
-import { elementOf, type ElementType, F64, I32, irTypeOf, isList, listOf, type ListType, STRING } from "./types.js";
+import type { Node } from "./syntax.js";
+import { sharedStorage, F64, I32, isList, type ListType, type ScalarType, STRING } from "./types.js";
 
-type ListValue = PythonValue & { readonly type: ListType };
 const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
 
 const i32 = (body: PythonBody, value: number): IrValueId => body.builder.emitConst({ kind: "i32", value }, I32);
 
-export function newList(body: PythonBody, element: ElementType, values: readonly PythonValue[]): PythonValue {
-  const type = listOf(element);
-  const ids = values.map(({ id }) => id);
-  return {
-    type,
-    id: body.builder.emitVecNewFixed(ids, irTypeOf(element), irTypeOf(type)),
-  };
+export function newList(body: PythonBody, type: ListType, values: readonly PythonValue[]): PythonValue {
+  const storage = sharedStorage(type.element);
+  const ids = values.map((value) => body.intoStorage(value, storage));
+  return { type, id: body.builder.emitVecNewFixed(ids, storage, type.irType) };
 }
 
 /** The length as an `i32`; undefined for a value that has none. */
@@ -33,7 +31,7 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
   return body.builder.emitUnary("i32.trunc_sat_f64_s", body.builder.emitStringLen(value.id), I32);
 }
 
-export function lengthOf(body: PythonBody, value: PythonValue, at: Expression): PythonValue {
+export function lengthOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
   const id = length(body, value) ?? refuse(`a value of type ${value.type} has no length`, at);
   return {
     type: "int",
@@ -43,7 +41,7 @@ export function lengthOf(body: PythonBody, value: PythonValue, at: Expression): 
 }
 
 /** The place `index` stands for, counted from the end if it is negative, after a check against the length. */
-function position(body: PythonBody, of: PythonValue, index: PythonValue, failure: string, at: Expression): IrValueId {
+function position(body: PythonBody, of: PythonValue, index: PythonValue, failure: string, at: Node): IrValueId {
   if (index.type !== "int") refuse(`an index has to be an int, not ${index.type}`, at);
   const { builder } = body;
   const size = length(body, of) ?? refuse(`a value of type ${of.type} has no elements`, at);
@@ -66,11 +64,8 @@ function position(body: PythonBody, of: PythonValue, index: PythonValue, failure
 export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): PythonValue {
   const { builder } = body;
   if (isListValue(of)) {
-    const type = elementOf(of.type);
-    return {
-      type,
-      id: builder.emitVecGet(of.id, place, irTypeOf(type), IN_BOUNDS),
-    };
+    const { element } = of.type;
+    return body.fromStorage(element, builder.emitVecGet(of.id, place, sharedStorage(element), IN_BOUNDS));
   }
   return {
     type: "str",
@@ -78,7 +73,7 @@ export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): 
   };
 }
 
-export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Expression): PythonValue {
+export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Node): PythonValue {
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
 }
 
@@ -87,11 +82,13 @@ export function storeElement(
   of: PythonValue,
   index: PythonValue,
   value: PythonValue,
-  at: Expression,
+  at: Node,
 ): void {
   if (!isList(of.type)) refuse(`a value of type ${of.type} has no elements to assign`, at);
-  if (elementOf(of.type) !== value.type) refuse(`a ${of.type} cannot hold a value of type ${value.type}`, at);
-  body.builder.emitVecSet(of.id, position(body, of, index, "_list_assignment_error", at), value.id, IN_BOUNDS);
+  const { element } = of.type;
+  if (element !== value.type) refuse(`a ${of.type} cannot hold a value of type ${value.type}`, at);
+  const place = position(body, of, index, "_list_assignment_error", at);
+  body.builder.emitVecSet(of.id, place, body.intoStorage(value, sharedStorage(element)), IN_BOUNDS);
 }
 
 /** The loop condition and the element of `for element in of`, which sees what the body appends. */
@@ -102,14 +99,21 @@ type ListMethod = (
   body: PythonBody,
   list: ListValue,
   args: readonly PythonValue[],
-  at: Expression,
+  at: Node,
 ) => PythonValue | undefined;
 
 const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
   append: (body, list, [value, ...more], at) => {
-    if (!value || more.length || value.type !== elementOf(list.type))
-      return refuse(`append to a ${list.type} takes one ${elementOf(list.type)}`, at);
-    body.builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(F64)), [list.id, length(body, list)!, value.id], null);
+    const { element } = list.type;
+    if (!value || more.length || value.type !== element)
+      return refuse(`append to a ${list.type} takes one ${element}`, at);
+    const storage = sharedStorage(element);
+    const stored = body.intoStorage(value, storage);
+    body.builder.emitCall(
+      irIntrinsicFuncRef(irVecElemSetSymbol(storage)),
+      [list.id, length(body, list)!, stored],
+      null,
+    );
     return undefined;
   },
   pop: (body, list, args, at) => {
@@ -124,12 +128,12 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
   },
 };
 
-export function callMethod(
+export function callListMethod(
   body: PythonBody,
   object: PythonValue,
   name: string,
   args: readonly PythonValue[],
-  at: Expression,
+  at: Node,
 ): PythonValue | undefined {
   if (!isListValue(object) || !Object.hasOwn(LIST_METHODS, name))
     return refuse(`the method '${name}' of ${object.type} is not supported`, at);
@@ -137,11 +141,22 @@ export function callMethod(
 }
 
 /** What `str(value)` returns. */
-export function textOf(body: PythonBody, value: PythonValue): IrValueId {
+export function textOf(body: PythonBody, value: PythonValue, at: Node): IrValueId {
+  if (value.type === "str") return value.id;
+  return isInstanceValue(value) ? instanceText(body, value, ["__str__", "__repr__"], at) : reprOf(body, value, at);
+}
+
+/** What `repr(value)` returns. */
+export function reprOf(body: PythonBody, value: PythonValue, at: Node): IrValueId {
   const { builder } = body;
-  switch (value.type) {
+  if (isInstanceValue(value)) return instanceText(body, value, ["__repr__"], at);
+  if (isListValue(value)) {
+    checkElementText(value.type, at);
+    return body.callListPrelude("_list_text", value).id;
+  }
+  switch (value.type as ScalarType) {
     case "str":
-      return value.id;
+      return refuse(NO_TEXT_REPR, at);
     case "int": {
       const { min, max } = rangeOf(value);
       return min === max ? builder.emitStringConst(String(min)) : numberText(body, value.id);
@@ -155,11 +170,16 @@ export function textOf(body: PythonBody, value: PythonValue): IrValueId {
       );
     case "float":
       return body.callPrelude("_float_text", value).id;
-    case "list[int]":
-      return body.callPrelude("_int_list_text", value).id;
-    case "list[float]":
-      return body.callPrelude("_float_list_text", value).id;
   }
+}
+
+const NO_TEXT_REPR = "the text of a str inside of a list, with its quotes, is not supported";
+
+/** The prelude asks for the text of each element, at no place in the program: refuse here what it cannot get. */
+function checkElementText({ element }: ListType, at: Node): void {
+  if (isList(element)) checkElementText(element, at);
+  else if (element === "str") refuse(NO_TEXT_REPR, at);
+  else if (isInstance(element) && !element.method("__repr__")) refuse(`${element} has no __repr__`, at);
 }
 
 export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonValue {
@@ -175,6 +195,7 @@ export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonVal
 export function truth(body: PythonBody, value: PythonValue): IrValueId {
   if (value.type === "bool") return value.id;
   const { builder } = body;
+  if (isInstanceValue(value)) return isNotNone(body, value);
   const size = length(body, value);
   return size === undefined
     ? builder.emitBinary("f64.ne", value.id, floatConstant(body, 0), irBool())

@@ -2,8 +2,7 @@
 /** The static types of Python values and the IR types that carry them. */
 import { irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
-import { refuse } from "./diagnostics.js";
-import type { Expression } from "./syntax.js";
+import type { InstanceType } from "./classes.js";
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
@@ -11,39 +10,60 @@ export const EXTERNREF = irVal({ kind: "externref" });
 export const STRING: IrType = { kind: "string" };
 
 /** An `int` is an `f64` without a fraction, as exact as Python's own up to `MAX_INT` (`numbers.ts`). */
-const IR_TYPES = {
-  int: F64,
-  float: F64,
-  bool: irBool(),
-  str: STRING,
-  "list[int]": irVec(F64),
-  "list[float]": irVec(F64),
-} as const satisfies Record<string, IrType>;
+const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const satisfies Record<string, IrType>;
 
-export type ValueType = keyof typeof IR_TYPES;
+export type ScalarType = keyof typeof SCALARS;
+/** Every type exists once, so `===` compares them. */
+export type ValueType = ScalarType | ListType | InstanceType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
-export type ListType = Extract<ValueType, `list[${string}]`>;
-export type ElementType = "int" | "float";
 
-export const irTypeOf = (type: ValueType): IrType => IR_TYPES[type];
-export const isList = (type: ValueType): type is ListType => type.startsWith("list[");
 export const isNumeric = (type: ValueType): boolean => type === "int" || type === "float" || type === "bool";
-export const elementOf = (type: ListType): ElementType => (type === "list[int]" ? "int" : "float");
-export const listOf = (type: ElementType): ListType => `list[${type}]`;
+export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ? SCALARS[type] : type.irType);
 
-export function annotatedType(annotation: Expression): ValueType {
-  const text = annotationText(annotation);
-  return Object.hasOwn(IR_TYPES, text)
-    ? (text as ValueType)
-    : refuse(`the type '${text}' is not supported`, annotation);
+/** What a list or a variable of the module holds: a number, or a reference in the one form for all types. */
+export const sharedStorage = (type: ValueType): IrType => (isNumeric(type) ? irTypeOf(type) : EXTERNREF);
+
+export abstract class ReferenceType {
+  abstract readonly irType: IrType;
+  private listed: ListType | undefined;
+
+  /** The type of the lists of such values. */
+  asElement(this: ListType | InstanceType): ListType {
+    this.listed ??= new ListType(this);
+    return this.listed;
+  }
+
+  abstract toString(): string;
 }
 
-export const annotatedResult = (annotation: Expression): ResultType =>
-  annotation.kind === "none" ? "None" : annotatedType(annotation);
+export class ListType extends ReferenceType {
+  readonly irType: IrType;
 
-function annotationText(annotation: Expression): string {
-  if (annotation.kind === "name") return annotation.name;
-  if (annotation.kind === "index") return `${annotationText(annotation.object)}[${annotationText(annotation.index)}]`;
-  return refuse("this is no type that is supported", annotation);
+  constructor(readonly element: ValueType) {
+    super();
+    this.irType = irVec(sharedStorage(element));
+  }
+
+  override toString(): string {
+    return `list[${this.element}]`;
+  }
 }
+
+const SCALAR_LISTS: Readonly<Record<Exclude<ScalarType, "bool">, ListType>> = {
+  int: new ListType("int"),
+  float: new ListType("float"),
+  str: new ListType("str"),
+};
+
+export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
+export const isList = (type: ValueType): type is ListType => type instanceof ListType;
+
+/** Undefined: there are no such lists yet. */
+export function listOf(element: ValueType): ListType | undefined {
+  if (element === "bool") return undefined;
+  return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
+}
+
+/** What a local variable or a field holds: an instance keeps its type there. */
+export const storageType = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));
