@@ -16,6 +16,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject, OnlyAccessors } from "../analysis/object-flow/objects.js";
 import {
+  accessorsAbove,
   fieldNames,
   type SealedLayout,
   type SealedLayouts,
@@ -128,12 +129,12 @@ function accessorsOf(
   const accessors = new Map<string, OnlyAccessors>();
   for (const name of names) {
     if (fieldNames(instance)!.includes(name)) return undefined;
-    const holder = settledPrototypes(instance)?.find((above) => above.offers(name));
-    const found = holder?.onlyAccessors(name);
+    const above = accessorsAbove(instance, name);
+    if (!above) return undefined;
     const runsDirectly = (fn: AbstractObject | undefined): boolean =>
-      !fn || (isMemberOf(holder!, fn, known) && hasPlainBody(fn, known, code));
-    if (!found || !runsDirectly(found.get) || !runsDirectly(found.set)) return undefined;
-    accessors.set(name, found);
+      !fn || (isMemberOf(above.holder, fn, known) && hasPlainBody(fn, known, code));
+    if (!runsDirectly(above.accessors.get) || !runsDirectly(above.accessors.set)) return undefined;
+    accessors.set(name, above.accessors);
   }
   return accessors;
 }

@@ -16,7 +16,7 @@ import { throwIfNullish } from "./present-values.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
-import type { SealedAccess } from "./sealed-facts.js";
+import type { Running, SealedAccess } from "./sealed-facts.js";
 import { PROTOTYPE_SLOT, slotOf, type SealedShape, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
@@ -223,7 +223,7 @@ export class SealedMember implements MemberSite {
   }
 
   /** The receivers that have the key as a field or among the `accessors`. */
-  private placesOf(accessors: SealedAccess["getters"]): Places {
+  private placesOf(accessors: Running): Places {
     const { receivers, key, hasOtherReceivers } = this.access;
     const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place[] => {
       const [slot, accessor] = [slots.get(key), accessors.get(maker)];

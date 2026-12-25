@@ -7,7 +7,7 @@ import type ts from "typescript";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import type { AbstractObject } from "./objects.js";
+import type { AbstractObject, OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
 
@@ -68,12 +68,17 @@ const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at ===
 
 /** What the object can have itself: a store does not create a property where it always finds an accessor above. */
 export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
-  object.names()?.filter((name) => object.isDefined(name) || object.isFixed(name) || !findsAccessor(object, name));
+  object.names()?.filter((name) => object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name));
 
-function findsAccessor(object: AbstractObject, name: string): boolean {
-  const holder = settledPrototypes(object)?.find((above) => above.offers(name));
-  // One that a class defines is there before the instances.
-  return holder?.isDefined(name) === true && holder.onlyAccessors(name) !== undefined;
+/** The accessors that every instance finds under `name` on its prototypes, and the prototype that has them. */
+export function accessorsAbove(
+  instance: AbstractObject,
+  name: string,
+): { readonly holder: AbstractObject; readonly accessors: OnlyAccessors } | undefined {
+  const holder = settledPrototypes(instance)?.find((above) => above.offers(name));
+  // What a class defines is there before the instances.
+  const accessors = holder?.isDefinedForCertain(name) ? holder.onlyAccessors(name) : undefined;
+  return accessors && { holder: holder!, accessors };
 }
 
 /** What every instance inherits from, the closest first, where it is the same for all and only the file's code changes it. */

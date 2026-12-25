@@ -118,14 +118,41 @@ describe("#9589 setters of classes", { timeout: 120_000 }, () => {
       "set w(v) { this.n = v; }",
       "[(Object.defineProperty(a, 'w', { value: 7, writable: true }), a.w = 3, a.n), a.w]",
     ],
+    [
+      "a computed name out of several",
+      "set [c](v) { this.n = v; }",
+      "[(a['false'] = 3, a.n), a['false'], (a['true'] = 8, a.n), a['true']]",
+    ],
+    [
+      "a pair with a computed name out of several",
+      "get [c]() { return this.n; } set [c](v) { this.n = v; }",
+      "[(a['false'] = 3, a.n), (a['true'] = 8, a.n), a['false'], a['true']]",
+    ],
     ["a computed name", "set ['x' + 1](v) { this.n = v; }", "[(a.x1 = 4, a.n)]"],
   ])("answer as the engine with %s", async (_, member, answers) => {
-    const source = `class A { constructor() { this.n = 1; } get v() { return this.n; } ${member} } var a = new A;
+    const source = `var c = [1, 2].length > 1; class A { constructor() { this.n = 1; } get v() { return this.n; } ${member} } var a = new A;
       function t(f) { try { return f(); } catch (e) { return e.name; } }
       function test() { return ${answers}.join(); }`;
     expect(checkStructs(`${source}\nexport { test };`, "test();")).toMatchObject({ wrong: [], thrown: undefined });
     expect((await run(source)).answer).toBe(engineAnswerOf(source));
   });
+
+  it("are no accessors of a child whose name can be another one", () =>
+    agrees(
+      `var c = [1, 2].length > 1;
+       class A { constructor() { this.n = 1; } get false() { return "a" + this.n; } set false(v) { this.n = v; } }
+       class B extends A { constructor() { super(); this.m = 1; } get [c]() { return "b"; } }
+       var b = new B; ${report('b["false"] = 3', "b.n", 'b["false"]', 'b["true"]')}`,
+      [],
+    ));
+
+  it("run other setters and create fields", () =>
+    agrees(
+      `class A { constructor() { this.n = 1; this.b = 0; } set v(x) { this.n = x; this.w = x * 2; } set w(x) { this.b = x; } }
+       class B { constructor() { this.n = 1; } set v(x) { this.late = x; } }
+       var a = new A, b = new B; ${report("a.v = 4", "a.n", "a.b", "b.late", "b.v = 5", "b.late")}`,
+      ["A", "B"],
+    ));
 
   it("give way to a property that code makes in the object itself", () =>
     agrees(

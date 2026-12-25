@@ -33,9 +33,12 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
     const constructions = new Map(
       [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
     );
-    // `+` on a struct and the read of a getter have no other way than their direct calls.
-    const reading = [...real.accesses.values()].flatMap(({ getters }) => [...getters.values()]);
-    const needed = new Set([...reading, ...[...real.addends.values()].flat().map(({ callable }) => callable)]);
+    // `+` on a struct and accessors have no other way than their direct calls.
+    const running = [...real.accesses.values()].flatMap(({ getters, setters }) => [
+      ...getters.values(),
+      ...setters.values(),
+    ]);
+    const needed = new Set([...running, ...[...real.addends.values()].flat().map(({ callable }) => callable)]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
   }

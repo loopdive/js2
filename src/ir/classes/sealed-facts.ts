@@ -25,7 +25,7 @@ import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
-type Running = ReadonlyMap<SealedConstructor, SealedCallable>;
+export type Running = ReadonlyMap<SealedConstructor, SealedCallable>;
 
 /** A member access that instances of sealed constructors reach. */
 export interface SealedAccess {

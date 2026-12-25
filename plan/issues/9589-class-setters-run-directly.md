@@ -35,6 +35,10 @@ from outside is refused for that alone: "`x` can change in the prototype".
   storing under the name.
 - `object-flow/sealed-layouts.ts`: `fieldNames` leaves out a name that is only stored and that every instance finds as an accessor of
   a class. `settledPrototypes` moves here from `sealed-constructors.ts`, since both need it.
+- `object-flow/program-flow.ts`: `define` beside `store`, for a property that code creates: it runs no setter. Before, the definition
+  of `set x` ran the setter on the prototype, which so seemed to get all fields that it stores.
+- `sealed-layouts.ts`: `accessorsAbove` is the one lookup of an accessor for both users. The class must be certain to define it: a
+  computed name that can be one of several is none.
 - `sealed-constructors.ts`: `getters` becomes `accessors`, one map for both.
 - `sealed-facts.ts`, `sealed-private-names.ts`: an access has the getters that a read runs and the setters that a store runs, each
   only where the source reads or stores. A private pair is one element (`elementOf`).

@@ -140,7 +140,8 @@ export class AbstractObject {
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
-  readonly #defined = new Set<string>();
+  /** Whether every definition of the property is certain, where there is one. */
+  readonly #defined = new Map<string, boolean>();
   #start?: Fields;
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
@@ -226,13 +227,20 @@ export class AbstractObject {
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
   }
 
-  /** Code creates the property in the object itself, also where a prototype has an accessor that a store would run. */
-  definesItself(name: string): void {
-    this.#defined.add(name);
+  /**
+   * Code creates the property in the object itself, also where a prototype has an accessor that a store would run.
+   * `isCertain`: the code can create no other one instead.
+   */
+  definesItself(name: string, isCertain: boolean): void {
+    this.#defined.set(name, isCertain && this.#defined.get(name) !== false);
   }
 
   isDefined(name: string): boolean {
     return this.#defined.has(name);
+  }
+
+  isDefinedForCertain(name: string): boolean {
+    return this.#defined.get(name) === true;
   }
 
   /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
