@@ -13,6 +13,7 @@ import {
   type CompileOptions,
 } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
+import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
 
 type Api = Record<string, (...args: unknown[]) => unknown>;
 
@@ -23,7 +24,7 @@ const CONSTANTS = 'import { IMPORTED } from "./keys.js"; const CTOR = "construct
 async function load(source: string, options: CompileOptions): Promise<Api> {
   const result = await compileMulti({ ...FILES, "main.js": source }, "main.js", { allowJs: true, ...options });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, HOST_CLOCK);
   return wrapCompiledExports(result, instance) as Api;
 }
 
