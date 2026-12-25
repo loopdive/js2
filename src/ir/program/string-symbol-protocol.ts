@@ -6,7 +6,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { unmodelledKeyPath } from "./unmodelled-keys.js";
 import { requireCallable } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, operand as argument } from "./dynamic-realm-calls.js";

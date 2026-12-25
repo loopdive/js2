@@ -1415,7 +1415,7 @@ function prepareInitializedSources(
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = startupPrologues(dynamicContracts, startupSources, input.entrySource, inventoryOptions);
+    const prologues = startupPrologues(dynamicContracts, startupSources, input, inventoryOptions);
     if (prologues.idle.length > 0) return { kind: "idle-initializers", sources: prologues.idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.

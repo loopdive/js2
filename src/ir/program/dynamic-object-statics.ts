@@ -65,10 +65,10 @@ import {
   constantArgumentOf,
   constantOperandOf,
   accessSymbolKey,
-  unlessUnpinned,
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
+import { unlessUnpinned } from "./unmodelled-keys.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,

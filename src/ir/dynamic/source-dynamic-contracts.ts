@@ -28,6 +28,7 @@
  *   result contracts and the flow rule answer from the same provenance.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
+import { spelledKey } from "../analysis/object-flow/keys.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import type { SourceNumberBuffers } from "./source-number-buffers.js";
@@ -103,6 +104,8 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
+  identifierValueSymbol,
+  importedSymbol,
   skipOuterExpressions,
   storesRightOperand,
   stripParens,
@@ -584,6 +587,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * failure follows (unknown code is strict, as there).
      */
     readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
+    readonly spelledKey?: (key: ts.Expression) => string | undefined;
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
@@ -649,6 +653,10 @@ export interface DynamicSourceInput {
   readonly exportCarrierProjection?: "standalone-native";
   /** (#8853) `Function.prototype.toString` answers the NativeFunction text for every function. */
   readonly omitsFunctionSource?: boolean;
+  /** (#9190) `CompileOptions.guardKeys`. */
+  readonly guardsKeys?: boolean;
+  /** (#9262) `CompileOptions.freezeBuiltIns`. */
+  readonly freezesBuiltIns?: boolean;
   /** Explicit goal for the entry only. */
   readonly entrySourceGoal?: "script" | "module";
   readonly codeStrictness?: (node: ts.Node) => boolean;
@@ -770,6 +778,10 @@ function declarationReceivers(
       !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, callsByName.get(part)!, fn)),
   };
 }
+
+/** (#9190) {@link spelledKey} of an access in the program of `checker`. */
+const spelledKeyOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
+  spelledKey(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
@@ -965,6 +977,8 @@ export function programDynamicContracts(
       sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: costs.observesNewTarget,
       omitsFunctionSource: input.omitsFunctionSource,
+      guardsKeys: input.guardsKeys,
+      freezesBuiltIns: input.freezesBuiltIns,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
@@ -993,15 +1007,11 @@ export function programDynamicContracts(
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           vectorNumberStaysDynamic: provenance.vectorNumberStaysDynamic,
-          withFallbackIsGlobalProperty: (id, outer) => {
-            if (
-              !((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) ||
-              ownStartup.length !== 1 ||
-              excludedGlobalKey(id.text)
-            )
-              return false;
-            return declaredOnlyByPropertyWrites(checker, id.text, outer);
-          },
+          withFallbackIsGlobalProperty: (id, outer) =>
+            ((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) &&
+            ownStartup.length === 1 &&
+            !excludedGlobalKey(id.text) &&
+            declaredOnlyByPropertyWrites(checker, id.text, outer),
           unboundGlobalName: unboundProgramGlobal(
             checker,
             sourceFiles,
@@ -1033,6 +1043,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
+          ...(input.guardsKeys && { spelledKey: spelledKeyOf(checker) }),
           topLevelThis,
         }
       : {},

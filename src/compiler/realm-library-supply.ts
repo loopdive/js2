@@ -15,6 +15,8 @@ export interface SourceSupply {
   readonly kind: "source";
   /** An ES Module's text, which defines the library's keys itself. */
   readonly text: string;
+  /** (#9262) Statements that freeze the objects the library makes, which join its text where the build freezes. */
+  readonly freeze?: string;
 }
 
 interface CompiledSupply {
@@ -61,9 +63,15 @@ export function demandedLibraries(
 export const withLibrarySources = (
   files: Record<string, string>,
   supplies: readonly SourceSupply[],
+  freezeBuiltIns = false,
 ): Record<string, string> => ({
   ...files,
-  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), `// @ts-nocheck\n${text}`])),
+  ...Object.fromEntries(
+    supplies.map(({ library, text, freeze = "" }) => [
+      libraryFileName(library),
+      `// @ts-nocheck\n${text}${freezeBuiltIns ? freeze : ""}`,
+    ]),
+  ),
 });
 
 /** Tell the front end which of `sources` are libraries'. */

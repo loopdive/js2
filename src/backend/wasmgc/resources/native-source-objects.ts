@@ -85,6 +85,12 @@ import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
+  buildFreezeBuiltInsDefinition,
+  buildMayOverrideDefinition,
+  isFrozenBuiltIn,
+} from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
+import { buildFindsBuiltInDefinition, LINK_KEYS } from "../../../runtime/wasmgc/values/built-in-key-bodies.js";
+import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
 } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
@@ -388,6 +394,7 @@ function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, t
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    ...(d.freezesBuiltIns && { isFrozenBuiltIn: isFrozenBuiltIn(d) }),
   };
 }
 function sourceFunctionInit(
@@ -1207,6 +1214,23 @@ const ROWS = {
         })),
       });
     },
+  },
+  "js.object.finds-built-in": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: LINK_KEYS,
+    body: (dependencies, tx) => {
+      const key = literalKey(tx, dependencies);
+      const linkKeys = { constructor: key("constructor"), prototype: key("prototype") };
+      return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
+    },
+  },
+  "js.object.freeze-built-ins": {
+    signature: { params: [], results: [] },
+    body: ({ kernel }, tx) => buildFreezeBuiltInsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
+  "js.object.may-override": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildMayOverrideDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },

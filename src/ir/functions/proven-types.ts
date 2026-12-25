@@ -24,14 +24,8 @@ import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } 
 import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
-/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
-export function provenTypes(
-  checker: ts.TypeChecker,
-  sources: readonly ts.SourceFile[],
-  entry: ts.SourceFile,
-): readonly ProvenDeclaration[] {
-  const calls = callsInSight(checker, sources, entry);
-  if (calls.size === 0) return [];
+/** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */
+function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[], calls: CallsInSight) {
   const typedArrays = typedArrayFlow({
     sources,
     calls: () => calls,
@@ -51,6 +45,28 @@ export function provenTypes(
     ...parameters.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
     ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
   ];
+  return { parameters, proven };
+}
+
+/** (#9190) {@link provenTypes} without the object flow, which does not know that a guarded key misses a built-in. */
+export function provenTypesOfGuardedKeys(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+): readonly ProvenDeclaration[] {
+  const calls = callsInSight(checker, sources, entry);
+  return calls.size === 0 ? [] : provenByCalls(checker, sources, calls).proven;
+}
+
+/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
+export function provenTypes(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+): readonly ProvenDeclaration[] {
+  const calls = callsInSight(checker, sources, entry);
+  if (calls.size === 0) return [];
+  const { parameters, proven } = provenByCalls(checker, sources, calls);
   const numbers: ReadonlySet<ts.Node> = new Set(parameters);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.

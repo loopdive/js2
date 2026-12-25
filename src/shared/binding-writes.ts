@@ -99,6 +99,10 @@ export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Id
     : (checker.getSymbolAtLocation(identifier) ?? withBodyReferenceSymbol(identifier, checker));
 }
 
+/** `symbol`, or the one that it imports. */
+export const importedSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined =>
+  symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
+
 /** True for a compound assignment operator whose write-back is ToNumeric (`-=`, `**=`, `|=`, …). */
 export function isNumericCompoundAssignment(operator: ts.SyntaxKind): boolean {
   return NUMERIC_COMPOUND_ASSIGNMENTS.has(operator);

@@ -15,6 +15,7 @@ import {
   sharedObjectOperation,
   type ObjectOperands,
   type ObjectOperation,
+  type RealmOperation,
 } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { ordinarySet } from "./dynamic-ordinary-set.js";
@@ -22,6 +23,8 @@ import {
   OBJECT_TRAP_METHODS,
   internalMethod,
   proxyDelete,
+  forwardedGet,
+  forwardedSet,
   proxyGet,
   proxyHas,
   proxyMemberAccess,
@@ -29,7 +32,7 @@ import {
 } from "./dynamic-proxy.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, objectKinds, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { carried } from "./dynamic-value-types.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { inheritsFrom, proxyInherits } from "./prototype-chain.js";
@@ -68,12 +71,20 @@ const PROXY_OPERATIONS: InternalMethods = {
   inherits: proxyInherits,
   "for-in-keys": proxyForInKeys,
   "for-in-visits": proxyForInVisits,
+  "get-stored": (b, instr, ...operands) => proxyGet(b, instr, ...operands, true),
+  "set-stored": (b, instr, ...operands) => proxySet(b, instr, ...operands, true),
 };
 
 const realmBody =
-  <O extends ObjectOperation>(operation: O) =>
+  <O extends RealmOperation>(operation: O) =>
   (_b: ObjectStaticBuilders, _instr: IrInstr, ...operands: ObjectOperands<O>): Arm =>
   (r) => [realmCall(realmBodyOf(operation), operands, r)];
+
+/** `access` of the operand `object`, which the member access else asks whether it is a primitive. */
+function onObject(b: ObjectStaticBuilders, object: IrValueId, access: (object: IrValueId) => Arm): Arm {
+  b.kinds.learn(object, objectKinds(b.kinds.kindsOf(object)));
+  return access(object);
+}
 
 /** An operation of an object that is no proxy: the realm's body, which answers a [[Set]] on its own Receiver alone. */
 const ORDINARY_OPERATIONS: InternalMethods = {
@@ -89,6 +100,8 @@ const ORDINARY_OPERATIONS: InternalMethods = {
   inherits: inheritsFrom,
   "for-in-keys": ordinaryForInKeys,
   "for-in-visits": ordinaryForInVisits,
+  "get-stored": (b, instr, object, ...operands) => onObject(b, object, forwardedGet(b, instr, ...operands, true)),
+  "set-stored": (b, instr, object, ...operands) => onObject(b, object, forwardedSet(b, instr, ...operands, true)),
 };
 
 /**

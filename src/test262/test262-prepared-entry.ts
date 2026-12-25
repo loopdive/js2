@@ -47,7 +47,7 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
-import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
+import { GUARDED_SOURCE_ANALYSIS, STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
@@ -612,7 +612,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(standalone && (options.guardKeys ? GUARDED_SOURCE_ANALYSIS : STANDALONE_SOURCE_ANALYSIS)),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -672,7 +672,9 @@ function present(
   const compileWith = (demanded: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     libraries = demanded;
     const { sources, compiled } = demanded;
-    const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
+    const programFiles = sources.length
+      ? withLibrarySources(analyzedFiles, sources, options.freezeBuiltIns)
+      : analyzedFiles;
     const programAst = sources.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),

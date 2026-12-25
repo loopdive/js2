@@ -2,7 +2,7 @@
 //
 // (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
-import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { identifierValueSymbol, importedSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../../shared/import-calls.js";
 import { ts as api } from "../../../ts-api.js";
 import {
@@ -30,7 +30,7 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, textOfConstant } from "./keys.js";
+import { keysOfType, spelledKey } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
@@ -142,11 +142,11 @@ export class Evaluation {
 
   #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
     const node = spelled && skipOuterExpressions(spelled);
-    if (node && (api.isStringLiteralLike(node) || api.isNumericLiteral(node))) return [node.text];
+    if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.constants.get(symbol);
     if (constant !== undefined) return [constant];
-    const text = symbol && textOfConstant(symbol);
+    const text = node && spelledKey(node, (name) => importedSymbol(this.checker, this.symbolOf(name)));
     if (text !== undefined) return [text];
     return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
   }

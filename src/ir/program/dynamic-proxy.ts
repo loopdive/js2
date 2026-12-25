@@ -40,7 +40,7 @@ import {
   type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
-import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import { getNamedOf, objectOperation, sharedObjectOperation } from "./dynamic-object-operations.js";
 import {
   callbackCall,
   realmCall,
@@ -491,9 +491,25 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
+/** The [[Get]] of a target that is no proxy: the member read of a key known only at run time. */
+export const forwardedGet =
+  (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, receiver: IrValueId, guarded: boolean) =>
+  (target: IrValueId): Arm =>
+  (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, guarded, mode: { kind: "read", receiver } }, r);
+
+/** The [[Set]] of a target that is no proxy, a Boolean. */
+export const forwardedSet =
+  (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, value: IrValueId, receiver: IrValueId, guarded: boolean) =>
+  (target: IrValueId): Arm =>
+  (r) => {
+    const mode = { kind: "write", value, failure: "answer", receiver } as const;
+    return computedMemberAccess(b.memberAccess, { instr, recv: target, key, guarded, mode }, r);
+  };
+
 /**
- * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy, by default
- * the member read of a key known only at run time.
+ * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy.
+ * (#9190) A `guarded` key finds what the program stored, and what a trap answers, for the program wrote the trap.
  */
 export const proxyGet = (
   b: ObjectStaticBuilders,
@@ -501,8 +517,8 @@ export const proxyGet = (
   proxy: IrValueId,
   key: IrValueId,
   receiver: IrValueId,
-  forward: (target: IrValueId) => Arm = (target) => (r) =>
-    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+  guarded = false,
+  forward = forwardedGet(b, instr, key, receiver, guarded),
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "get",
@@ -531,8 +547,8 @@ export const proxyGet = (
         b,
         own,
         key,
-        (r) => [realmCall("js.object.get", [own, key, receiver], r)],
-        (r) => [objectOperation(b, "get", [prototype, key, receiver], r)],
+        guarded ? forward(own) : (r) => [realmCall("js.object.get", [own, key, receiver], r)],
+        (r) => [sharedObjectOperation(guarded ? "get-stored" : "get", [prototype, key, receiver], r)],
         CARRIER,
       ),
   });
@@ -545,6 +561,7 @@ export const proxySet = (
   key: IrValueId,
   value: IrValueId,
   receiver: IrValueId,
+  guarded = false,
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "set",
@@ -567,13 +584,9 @@ export const proxySet = (
           ),
         r,
       ),
-    forward: (target) => (r) =>
-      computedMemberAccess(
-        b.memberAccess,
-        { instr, recv: target, key, mode: { kind: "write", value, failure: "answer", receiver } },
-        r,
-      ),
-    linked: (own, prototype) => setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)]),
+    forward: forwardedSet(b, instr, key, value, receiver, guarded),
+    linked: (own, prototype) =>
+      setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)], guarded ? "set-stored" : "set"),
   });
 
 /** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
@@ -598,17 +611,20 @@ export const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrVa
 /** The access `mode` of a site on its proxy receiver under the property key `key`. */
 function proxyAccess(
   b: ObjectStaticBuilders,
-  { instr, recv: proxy, mode }: MemberSite,
+  { instr, recv: proxy, guarded, mode }: MemberSite,
   key: IrValueId,
   throwTypeError: ThrowTypeError,
 ): Arm {
-  if (mode.kind === "read") return (r) => [objectOperation(b, "get", [proxy, key, mode.receiver ?? proxy], r)];
+  if (mode.kind === "read")
+    return (r) => [sharedObjectOperation(guarded ? "get-stored" : "get", [proxy, key, mode.receiver ?? proxy], r)];
   if (mode.kind === "delete") {
     const remove: Arm = (r) => [objectOperation(b, "delete", [proxy, key], r)];
     const deleted: Arm = (r) => [booleanConst(true, r)];
     return mode.strict ? unlessFalsish(b, "deleteProperty", throwTypeError, remove, deleted, BOOLEAN) : remove;
   }
-  const set: Arm = (r) => [objectOperation(b, "set", [proxy, key, mode.value, mode.receiver ?? proxy], r)];
+  const set: Arm = (r) => [
+    sharedObjectOperation(guarded ? "set-stored" : "set", [proxy, key, mode.value, mode.receiver ?? proxy], r),
+  ];
   // PutValue's answer is unread; its `false` is strict code's TypeError.
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   if (mode.failure === "answer") return set;

@@ -16,6 +16,7 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { classHome, classRecordName } from "../classes/class-record.js";
 import { DERIVED_FRAME_NAMES, THIS_BINDINGS, type FrameScope } from "../classes/derived-constructors.js";
 import { instanceInitializerName } from "../classes/class-initializer-units.js";
+import type { GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { boundThis } from "../functions/this-binding.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -68,6 +69,7 @@ export interface SuperReferenceHost extends ReferenceFormHost {
   readonly builder: IrFunctionBuilder;
   readonly scope: FrameScope;
   readonly functionCodeStrict?: boolean;
+  readonly resolver?: GuardedKeyContext["resolver"];
 }
 
 /** The [[HomeObject]] `access` reads; none where no home is in scope. */
@@ -92,17 +94,18 @@ interface SuperKey {
  * The key of `access`, a computed one evaluated here. That one may name a built-in member that the realm left out,
  * which the shared member access asks first; a spelled one the realm holds.
  */
-function superKey(access: SuperProperty, { builder: b, operand }: SuperReferenceHost): SuperKey {
+function superKey(access: SuperProperty, { builder: b, operand, resolver }: SuperReferenceHost): SuperKey {
+  const held = { get: SHARED_OBJECT_OPERATION.helperOf("get"), set: SHARED_OBJECT_OPERATION.helperOf("set") };
   const text = literalFieldName(access);
   if (text !== undefined)
-    return {
-      propertyKey: () => b.emitBox(b.emitStringConst(text), irDynamic(JS_TAG_IDS.String)),
-      get: SHARED_OBJECT_OPERATION.helperOf("get"),
-      set: SHARED_OBJECT_OPERATION.helperOf("set"),
-    };
-  const name = operand((access as ts.ElementAccessExpression).argumentExpression);
+    return { propertyKey: () => b.emitBox(b.emitStringConst(text), irDynamic(JS_TAG_IDS.String)), ...held };
+  const computed = (access as ts.ElementAccessExpression).argumentExpression;
+  const name = operand(computed);
+  const propertyKey = () => b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name], irDynamic())!;
+  // (#9190) The shared member access guards every key where the build guards keys, so not one that the source spells.
+  if (resolver?.spelledKey?.(computed) !== undefined) return { propertyKey, ...held };
   return {
-    propertyKey: () => b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name], irDynamic())!,
+    propertyKey,
     get: SHARED_MEMBER_ACCESS.helperOf("get_from"),
     set: SHARED_MEMBER_ACCESS.helperOf("set_from"),
   };

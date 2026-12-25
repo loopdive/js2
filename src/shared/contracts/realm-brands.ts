@@ -77,6 +77,8 @@ export const REALM_BRAND = {
   rawJson: numbered(17),
   /** (#8898) An AsyncDisposableStack's [[AsyncDisposableState]] and [[DisposeCapability]], in the same carrier. */
   asyncDisposableStack: numbered(18),
+  /** (#9190) An object that the realm made, no function. Only a program with `js.object.finds-built-in` has the brand. */
+  builtIn: numbered(19),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
 /** The brand an object has where it has any of `brands`. Only bits can be tested together. */

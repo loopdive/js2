@@ -461,10 +461,17 @@ function beginRealm(
       ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
+      ...(uses(
+        "js.object.prevent-extensions",
+        "js.object.set-integrity",
+        "js.object.create-raw-json",
+        "js.object.freeze-built-ins",
+      )
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...(uses("js.object.finds-built-in") ? { brandsBuiltIns: true as const } : {}),
+      ...(uses("js.object.freeze-built-ins") ? { freezesBuiltIns: true as const } : {}),
     },
     {
       arguments: substrate.arguments,

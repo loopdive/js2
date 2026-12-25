@@ -3,11 +3,7 @@ import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../../../shared/contracts
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
-import {
-  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
-  markBrand,
-  markObjectFlag,
-} from "./ordinary-object-descriptor-common.js";
+import { FROZEN_OBJECT, markBrand, markObjectFlag } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 interface Operands {
@@ -18,7 +14,6 @@ interface Operands {
 }
 
 const FROZEN_DATA = FULL_DATA_DESCRIPTOR & ~(DESCRIPTOR_WORD.writable | DESCRIPTOR_WORD.configurable);
-const FROZEN = flags.nonExtensible | flags.sealed | flags.frozen;
 
 /**
  * (#8360) `js.object.create-raw-json(text) -> object`: JSON.rawJSON's object, frozen, without a prototype, with an
@@ -36,7 +31,7 @@ export function buildRawJsonDefinition(d: Operands): SourceObjectDefinition {
       get(text),
       { op: "f64.const", value: FROZEN_DATA },
       { op: "call", funcIdx: d.defineData },
-      ...markObjectFlag(d.objectTypeIdx, [get(object)], FROZEN),
+      ...markObjectFlag(d.objectTypeIdx, [get(object)], FROZEN_OBJECT),
       ...markBrand(d.objectTypeIdx, [get(object)], REALM_BRAND.rawJson),
       get(object),
     ],
