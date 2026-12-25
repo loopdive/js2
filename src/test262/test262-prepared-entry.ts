@@ -3,11 +3,13 @@ import { consoleLibrary } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
+  type DemandedLibraries,
   demandedLibraries,
   markLibrarySources,
   type RealmLibrarySupply,
   withLibrarySources,
 } from "../compiler/realm-library-supply.js";
+import type { CompiledLibrary } from "../compiler/program-library.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
@@ -157,7 +159,9 @@ function strictOptions(defaults?: Test262CompileOptions, options?: Test262Compil
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
-  return freezePreparedIrValue(copy) as Test262CompileOptions;
+  // (#8759) A library supply is no data: it reads its library when a program names it.
+  const { realmLibraries, ...data } = copy;
+  return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), realmLibraries } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
   if (files === null || typeof files !== "object" || typeof entryFile !== "string")
@@ -567,7 +571,7 @@ function present(
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const readable = mayRewriteScript ? readableScript(source) : undefined;
-  let libraries: readonly RealmLibrarySupply[] = [];
+  let libraries: DemandedLibraries = { sources: [] };
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -582,7 +586,7 @@ function present(
       },
       options.projectResolutions,
     );
-    markLibrarySources(ast.sourceFiles, libraries);
+    markLibrarySources(ast.sourceFiles, libraries.sources);
     if (readable) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
     return withoutDiagnostics(ast, isPrivateChainDiagnostic);
   };
@@ -624,22 +628,27 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
-    libraries = supplies;
-    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+  const compileWith = (demanded: DemandedLibraries): CompileResult => {
+    libraries = demanded;
+    const { sources, compiled } = demanded;
+    const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
+    const programAst = sources.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added),
+      presentAnalyzed(request, graph, ast, added, compiled),
     );
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   const result = compileWith(demanded);
-  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
-  const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;
+  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library, and
+  // (#8759) no source library joins a program on a compiled one.
+  const inspection =
+    options.allowJs && demanded.compiled === undefined
+      ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst)
+      : undefined;
   if (inspection === undefined) return result;
-  const inspecting = compileWith([...demanded, inspection]);
+  const inspecting = compileWith({ sources: [...demanded.sources, inspection] });
   return inspecting.success ? inspecting : result;
 }
 /** What `present` was asked, for each graph it compiles. */
@@ -689,6 +698,7 @@ function presentAnalyzed(
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
+  library: CompiledLibrary | undefined,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -716,9 +726,9 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const pipelineOptions = singleSource || options.moduleGoal === true
-    ? (freezePreparedIrValue({ ...options, strictJsSyntax: true }) as Test262CompileOptions)
-    : options;
+  const { realmLibraries: _supplied, ...own } = options;
+  const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
+  const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
@@ -748,6 +758,7 @@ function presentAnalyzed(
     importableModules,
     },
     abortBodies,
+    library,
   );
   if (outcome.kind === "output-failed") {
     // Query immediately for this call's actual outcome. No duplicate early-error

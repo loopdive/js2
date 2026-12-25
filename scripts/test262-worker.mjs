@@ -8,6 +8,7 @@ import {
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
 import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
+import { compiledSupplies, takesCompiledLibraries } from "./test262-realm-library.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
@@ -166,6 +167,10 @@ function buildOriginalHarnessSandbox(consoleProxy) {
 }
 
 requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
+/** (#8759) From their text, or as `prewarm-test262-realm-library.mjs` compiled them. The run says which. */
+const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY)
+  ? compiledSupplies(TEST262_REALM_LIBRARIES, compilerBundle.decodeLibrary)
+  : TEST262_REALM_LIBRARIES;
 
 let compileCount = 0;
 const GC_INTERVAL = 25;
@@ -2171,7 +2176,7 @@ process.on("message", async (msg) => {
       preparedRequest && {
         ...preparedRequest,
         ...preparedJobOptions(msg, fixtureGraph),
-        realmLibraries: TEST262_REALM_LIBRARIES,
+        realmLibraries: REALM_LIBRARIES,
       },
     );
     preparedResult = result;

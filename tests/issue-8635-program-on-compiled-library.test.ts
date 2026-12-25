@@ -3,32 +3,14 @@
 // (#8635) A library is compiled once and stored as a file. A program on it is a module that starts with the library's
 // entries, and gives the same result as the library's text and the program's compiled together.
 
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-library.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
-import { compileLibrary, compileOnLibrary } from "./helpers/program-on-library.js";
-
-/** In a process of its own, because the whole runtime needs more memory than a test worker has. */
-async function storedLibrary(source: string): Promise<Uint8Array> {
-  const directory = mkdtempSync(join(tmpdir(), "js2-library-"));
-  try {
-    const [input, output] = [join(directory, "library.js"), join(directory, "library.wasm")];
-    writeFileSync(input, source);
-    const script = join(import.meta.dirname, "helpers/compile-library.ts");
-    const node = ["--max-old-space-size=6144", "--stack-size=4000", "--import", "tsx"];
-    await promisify(execFile)(process.execPath, [...node, script, input, output]);
-    return new Uint8Array(readFileSync(output));
-  } finally {
-    rmSync(directory, { recursive: true });
-  }
-}
+import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
+import { compileOnLibrary } from "./helpers/program-on-library.js";
+import { storedLibrary } from "./helpers/stored-library.js";
 
 async function moduleOf(source: string, library?: CompiledLibrary): Promise<Uint8Array> {
   const result = await compileOnLibrary(source, library);
@@ -201,7 +183,9 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   });
 
   it("refuses a library that binds one of the realm's globals", async () => {
-    await expect(compileLibrary("Array = function () {};")).rejects.toThrow("binds the realm's global 'Array'");
+    await expect(compileRealmLibrary("Array = function () {};", { scriptGoal: true })).rejects.toThrow(
+      "binds the realm's global 'Array'",
+    );
   });
 
   it("refuses a file that is no library, has another format or is damaged", () => {
