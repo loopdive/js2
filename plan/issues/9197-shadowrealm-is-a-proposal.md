@@ -39,5 +39,6 @@ Acceptance criteria: the 64 files are in `Proposals`; no other file changes its 
 
 ## Result
 
-Compared over all files of the pinned corpus before and after: see the pull request. The tests still run and are still
-reported, under proposals.
+Compared over all files of the pinned corpus: 569 change their edition, all to proposals. 64 are `ShadowRealm` (from ES2023), 505
+carry `import-defer` or `source-phase-imports` (from ES2025). The tests still run and are still
+reported, under proposals. Tests: `tests/test262-scope-classification.test.ts`.
