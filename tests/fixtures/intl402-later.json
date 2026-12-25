@@ -7,7 +7,6 @@
   ],
   "DateTimeFormat": [
     "canonicalize-calendar.js",
-    "date-time-options.js",
     "proto-from-ctor-realm.js",
     "prototype/format/related-year-zh.js",
     "prototype/format/temporal-objects-format-weekday-long.js",

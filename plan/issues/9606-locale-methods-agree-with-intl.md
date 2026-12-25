@@ -61,3 +61,14 @@ Acceptance:
 - Only English is there, as in `Intl` (#8873). `(1.5).toLocaleString("de")` writes English until the other languages are.
 - A name that is put together at run time (`x["toLocale" + "String"]`) names nothing, as for every library.
 - Where a type is wrong (`any` cast to `number` holds a date), the program lacks the part and aborts.
+
+## Result
+
+2026-12-25, Node 25.9, 4 cores, not optimized, on the branch of #9390 joined with main of 22:50Z:
+
+- The files of test262 for these methods pass in node with the library, but the German one (`BigInt/.../de-DE.js`) and two that need
+  `$262.detachArrayBuffer`. `intl402/DateTimeFormat/date-time-options.js` passes now too. Not yet run on the IR path.
+- The English parts answer as node for 11,068 texts of numbers, BigInts and dates.
+- `(1234.5).toLocaleString()` compiles in 2.2 s to 224 KB; with a currency 11 s and 1.25 MB; `localeCompare` 8 s and 1.18 MB; a date
+  with options 13 s and 2.25 MB.
+- The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes.
