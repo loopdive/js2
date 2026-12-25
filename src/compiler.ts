@@ -115,7 +115,7 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { jsHostModeRemovedError, resolveCompileTargetProfile } from "./target-profile.js";
+import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
 import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
 import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
@@ -850,27 +850,8 @@ function buildCodegenOptions(
     dtsEntrypointSeeds?: import("./checker/dts-entrypoint-seeds.js").DtsEntrypointSeeds;
   },
 ): CodegenOptions {
-  // (#86) Measurement-integrity guard. The standalone / wasi codegen regime is
-  // derived ONLY from `options.target` (below). There is NO `standalone` /
-  // `wasi` boolean OPTION — a caller that passes `{ standalone: true }` (or
-  // `{ wasi: true }`) to `compile()` intends a standalone/wasi run but silently
-  // gets the default gc-host lane, i.e. VACUOUS standalone coverage (the entire
-  // point of #86). TypeScript's excess-property check catches the direct-literal
-  // form (the fields are typed `never` on CompileOptions), but callers that
-  // widen options to `Record<string, unknown>` erase that — so fail LOUDLY here
-  // too. Use `target: "standalone"` / `target: "wasi"`.
-  const strayRegime = (options as Record<string, unknown>).standalone ?? (options as Record<string, unknown>).wasi;
-  if (strayRegime !== undefined) {
-    const key = (options as Record<string, unknown>).standalone !== undefined ? "standalone" : "wasi";
-    throw new Error(
-      `Unknown compile option '${key}' — the ${key} codegen regime is selected via ` +
-        `target: "${key}", not a '${key}' boolean. Passing { ${key}: true } silently ran the ` +
-        `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
-    );
-  }
-  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
+  rejectRemovedOptions(options);
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
   if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
   }

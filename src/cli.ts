@@ -82,8 +82,10 @@ Options:
                     aggregate/global escapes fall back, with explicit
                     __arena_reset/__arena_used exports retained). Linear target
                     only.
-  --ir              Compile on the IR path (#8980): fewer wrong answers, but it
-                    refuses some programs and its code can be slower. Off by default.
+  --ir, --no-ir     Insist on the IR path (#8980) or on the older direct path.
+                    Default (#9177): the IR path, or the direct path where the
+                    request needs what the IR path lacks (--target wasi or linear,
+                    --link, --wit, --utf8-storage, the web page, timers).
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -213,7 +215,7 @@ let emitWit = false;
 let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
-let ir = false;
+let ir: boolean | undefined;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -305,8 +307,8 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--utf8-storage") {
     utf8Storage = true;
-  } else if (arg === "--ir") {
-    ir = true;
+  } else if (arg === "--ir" || arg === "--no-ir") {
+    ir = arg === "--ir";
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -476,7 +478,7 @@ const compileOptions = {
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
-  ...(ir ? { ir: true } : {}),
+  ...(ir === undefined ? {} : { ir }),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -510,6 +512,10 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const where = e.file ?? absInput;
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
+
+if (result.irPathLacks && !quiet) {
+  console.error(`note: compiled on the direct path; the IR path lacks ${result.irPathLacks.join(", ")}.`);
+}
 
 if (!result.success) {
   for (const e of result.errors) printDiagnostic(e);
