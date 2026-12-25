@@ -404,6 +404,8 @@ describe("ordered borrowed buffers and occurrences", () => {
     ]);
     expect(Object.keys(r)).not.toContain("accepted");
     expect(Object.keys(r)).not.toContain("supported");
+    const unknown = { kind: "future.nonmaterialized", result: null, resultType: null } as unknown as IrInstr;
+    expect(() => collect(data([owner([unknown])]).program)).toThrow("no row for IR instruction kind");
   });
   it("includes semantic and selected runtime states, shared state occurrences, empty blocks and derived owners", () => {
     const leaf = literal(),

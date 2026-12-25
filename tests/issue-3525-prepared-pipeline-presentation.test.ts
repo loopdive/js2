@@ -36,6 +36,7 @@ import type { WasmModule } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
 import { buildCompiledAdapterImports, instantiateWasm } from "../src/runtime.js";
 import { gcModule } from "./helpers/gc-module.js";
+import { expectPresentedFrom } from "./helpers/presented-program.js";
 
 function backendOptions(backend: Backend): PreparedIrBackendOptions {
   return {
@@ -509,14 +510,14 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
           expect(emit).toHaveBeenCalledOnce();
           expect(events.map((event) => event.phase)).toEqual(["prepared", "accepted", "emission-started", "emitted"]);
           for (const event of events) {
-            expect(event.program.abi).toBe(result.program.abi);
+            expectPresentedFrom(result.program, event.program);
             expect(event.programId).toBe(events[0]!.programId);
             expect(event.backend).toBe(backend);
             expect(event.target).toBe("standalone");
           }
           const acceptance = accept.mock.results[0]!.value;
           expect(consumer.isAuthenticAcceptedIrProgram(acceptance)).toBe(true);
-          expect(acceptance.program.abi).toBe(result.program.abi);
+          expectPresentedFrom(result.program, acceptance.program);
           expect(emit.mock.results[0]!.value).toBe(result.emission);
           for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
         } finally {

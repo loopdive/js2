@@ -67,5 +67,9 @@ list (95 MB plus 80 MB of arrays), the neutral module (105 MB), the TypeScript s
 allocation registry beside its frozen copy (33 MB).
 
 `tests/issue-9290-compiler-memory.test.ts` covers the release. Three older test files had expectations that already failed
-on main (buffer and occurrence counts, an additional argument); they are brought up to date because this change edits
-them.
+on main; they are brought up to date because this change edits them. The number of buffers, nested buffers and occurrences
+of the async family is 84, 16 and 194 on main (the tests said 80, 12 and 240), emission takes a second argument, and the
+collection refuses an instruction kind it does not know instead of listing it.
+
+The test collects after the whole pipeline. That the memory is already free in the last stage is shown by the heap
+figures at its start: 2,739 → 1,202 MB on the parser.

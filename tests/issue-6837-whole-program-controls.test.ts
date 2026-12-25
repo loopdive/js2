@@ -27,6 +27,7 @@ import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { expectPresentedFrom } from "./helpers/presented-program.js";
 
 type Backend = "wasmgc" | "linear";
 const APPLICATION: Record<string, string> = {
@@ -456,7 +457,7 @@ describe("delivered whole-program controls with genuine source and original help
           expect(suppliedCounters).not.toBe(core.counters);
           assertApplication(program!);
           expect(program).not.toBe(core.program);
-          expect(artifact.program.abi).toBe(program!.abi);
+          expectPresentedFrom(artifact.program, program!);
           const executed = await execute(artifact.artifacts, APPLICATION_CALLS);
           valuesEqual(executed.direct, nativeValues);
           valuesEqual(executed.helper, nativeValues);
