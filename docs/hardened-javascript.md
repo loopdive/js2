@@ -50,8 +50,8 @@ An option that `ses` does not know, or an unknown value of one, is an error too.
 `lockdown()` throws, as in `ses`, where the program has changed the built-ins in a way that it cannot repair: another
 prototype, a method replaced by something that is no function, an addition that cannot be deleted.
 
-On linear memory, a program that names more than about 1,000 built-ins does not compile with `lockdown` or
-`--freeze-built-ins` ("param count … exceeds internal limit").
+On linear memory, a large program that uses nearly all built-ins can fail to compile ("param count … exceeds internal
+limit"). That is a limit of this memory model, with and without `lockdown`.
 
 ## What is different
 
