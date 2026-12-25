@@ -46,7 +46,6 @@ export interface NativeStringOutputRequirements {
 interface IssuedRequirements {
   readonly demands: NativeStringValueDemands;
   readonly options: NativeStringOutputOptions;
-  readonly metadataCurrent: readonly (() => boolean)[];
   /** The checks below, settled once the requirements (with their demands) and options can no longer change. */
   readonly authentication: PreparedIrSettlement;
 }
@@ -290,49 +289,6 @@ function reconcileViews(
   }
 }
 
-/** Retain metadata identities: an equal-data replacement is not the selected metadata. */
-function metadataIdentityChecks(root: unknown): readonly (() => boolean)[] {
-  const checks: (() => boolean)[] = [];
-  const seen = new Set<object>();
-  const visit = (value: unknown): void => {
-    if (!value || typeof value !== "object" || seen.has(value)) return;
-    seen.add(value);
-    for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor || !("value" in descriptor)) fail("metadata is not plain data");
-      const borrowed = descriptor.value;
-      checks.push(() => {
-        const current = Object.getOwnPropertyDescriptor(value, key);
-        return !!current && "value" in current && Object.is(current.value, borrowed);
-      });
-      visit(borrowed);
-    }
-    if (value instanceof Map) {
-      const rows: [unknown, unknown][] = [...Map.prototype.entries.call(value)];
-      checks.push(() => {
-        const current = [...Map.prototype.entries.call(value)];
-        return (
-          current.length === rows.length &&
-          current.every(([key, item], index) => Object.is(key, rows[index]![0]) && Object.is(item, rows[index]![1]))
-        );
-      });
-      for (const [key, item] of rows) {
-        visit(key);
-        visit(item);
-      }
-    } else if (value instanceof Set) {
-      const rows: unknown[] = [...Set.prototype.values.call(value)];
-      checks.push(() => {
-        const current = [...Set.prototype.values.call(value)];
-        return current.length === rows.length && current.every((item, index) => Object.is(item, rows[index]));
-      });
-      for (const item of rows) visit(item);
-    }
-  };
-  visit(root);
-  return Object.freeze(checks);
-}
-
 function calculate(
   demands: NativeStringValueDemands,
   options: NativeStringOutputOptions,
@@ -381,7 +337,6 @@ export function deriveNativeStringOutputRequirements(
     issued.set(result, {
       demands,
       options,
-      metadataCurrent: metadataIdentityChecks(demands.allocations),
       authentication: settledAtIssue(Object.freeze([result, options])),
     });
   return result;
@@ -392,7 +347,6 @@ export function assertNativeStringOutputRequirementsCurrent(requirements: Native
   const source = issued.get(requirements);
   if (!source || requirements.demands !== source.demands) fail("unissued or foreign output requirements");
   checkUnlessSettled(source.authentication, Object.freeze([requirements, source.options]), () => {
-    if (source.metadataCurrent.some((check) => !check())) fail("borrowed allocation metadata identity changed");
     const current = calculate(source.demands, source.options);
     if (!("demands" in current)) fail("output requirements are no longer supported");
     same(requirements, current, "stale output selections or options");
