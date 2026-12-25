@@ -28,14 +28,14 @@ interface Search {
 }
 
 /** The replacement of the match at the i32 `position`, into the native string `text`. */
-type Replacement = (position: IrValueId, text: IrValueId) => IrInstr[];
+type SearchReplacement = (position: IrValueId, text: IrValueId) => IrInstr[];
 
 /** The string with its first occurrence of the search string replaced. */
 export function replaceFirst(b: ObjectStaticBuilders, call: BuiltinCall, method: string, result: IrValueId): IrInstr[] {
   const { instr } = call;
   const search = searchOf(b, call);
   const splice =
-    (replacement: Replacement): Arm =>
+    (replacement: SearchReplacement): Arm =>
     (r) => {
       const body: IrInstr[] = [];
       const p = positions(b.fresh, body);
@@ -68,7 +68,7 @@ export function replaceFirst(b: ObjectStaticBuilders, call: BuiltinCall, method:
 /** The string with every occurrence of the search string replaced; an empty one occurs at every position. */
 export function replaceEvery(b: ObjectStaticBuilders, call: BuiltinCall, method: string, result: IrValueId): IrInstr[] {
   const search = searchOf(b, call);
-  const replace = (replacement: Replacement): Arm => everyMatch(b, call.instr, search, replacement);
+  const replace = (replacement: SearchReplacement): Arm => everyMatch(b, call.instr, search, replacement);
   return [...search.instrs, ...byReplacement(b, call, method, search, replace, result)];
 }
 
@@ -78,7 +78,7 @@ export function replaceEvery(b: ObjectStaticBuilders, call: BuiltinCall, method:
  * string's end finds nothing.
  */
 const everyMatch =
-  (b: ObjectStaticBuilders, instr: IrInstr, search: Search, replacement: Replacement): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, search: Search, replacement: SearchReplacement): Arm =>
   (result) => {
     const output = b.slot("replaceAll result", VALUE);
     const [end, next] = [b.slot("replaceAll last end", POSITION), b.slot("replaceAll next search", POSITION)];
@@ -137,14 +137,14 @@ function searchOf(b: ObjectStaticBuilders, { instr, receiver, args }: BuiltinCal
  * The replacement a string `replaceValue` gives, and the steps before it: GetSubstitution of ToString(replaceValue) for
  * a match without captures, which is the template itself where it holds no `$`.
  */
-function templateReplacement(
+function searchTemplateReplacement(
   b: ObjectStaticBuilders,
   { instr, args: [, replaceValue] }: BuiltinCall,
   search: Search,
-): { readonly instrs: IrInstr[]; readonly replacement: Replacement } {
+): { readonly instrs: IrInstr[]; readonly replacement: SearchReplacement } {
   const template = b.fresh();
   const instrs = argumentString(b, instr, replaceValue, template);
-  const expanded: Replacement = (position, text) => {
+  const expanded: SearchReplacement = (position, text) => {
     const length = b.fresh();
     const body: IrInstr[] = [stringLength(search.text, length)];
     const at = positions(b.fresh, body).asNumber(position);
@@ -163,7 +163,7 @@ function templateReplacement(
 
 /** ToString(Call(`callback`, undefined, « searchString, 𝔽(position), string »)). */
 const calledAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr, method: string, callback: IrValueId, search: Search): Replacement =>
+  (b: ObjectStaticBuilders, instr: IrInstr, method: string, callback: IrValueId, search: Search): SearchReplacement =>
   (position, text) => {
     const body: IrInstr[] = [];
     const number = positions(b.fresh, body).asNumber(position);
@@ -183,7 +183,7 @@ function byReplacement(
   call: BuiltinCall,
   method: string,
   search: Search,
-  replace: (replacement: Replacement) => Arm,
+  replace: (replacement: SearchReplacement) => Arm,
   result: IrValueId,
 ): IrInstr[] {
   const {
@@ -191,7 +191,7 @@ function byReplacement(
     args: [, replaceValue],
   } = call;
   const templated: Arm = (r) => {
-    const { instrs, replacement } = templateReplacement(b, call, search);
+    const { instrs, replacement } = searchTemplateReplacement(b, call, search);
     return [...instrs, ...replace(replacement)(r)];
   };
   if (replaceValue === undefined) return templated(result);

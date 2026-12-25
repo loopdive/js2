@@ -70,4 +70,7 @@ Measured 2026-12-25 with `TEST262_COMPILER_PATH=ir`, standalone, before the comm
 
 Left: the two last rows of the table above, and three gaps seen on the way, none of them in the list: an object
 literal's method passed as a value that reads a key of the global object, a call of a returned `parseInt`, and
-`globalThis.Array` in a program that prints a value that is not a string.
+`globalThis.Array` in a program that prints a value that is not a string. A callback counts as called without a receiver
+only where its name or the function itself is the argument: `[1].map(t ? f : null)` or a spread list still stops at the
+abort. `Date.parse` answers NaN for texts the specification leaves to the implementation and V8 reads (`"Jan 1, 2000"`,
+`"2020-01-01 10:00"`, one digit of a second's fraction), as `new Date(text)` does: both read by one parser.

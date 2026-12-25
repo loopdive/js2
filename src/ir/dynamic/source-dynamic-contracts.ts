@@ -687,10 +687,12 @@ function declarationReceivers(
   const ownStartup = ownSources(startupSources);
   const ownParts = importingParts(ownStartup, imports);
   // A Script's certified dynamic sources share its bindings.
+  const naming = (part: readonly ts.SourceFile[]) =>
+    part === ownStartup && !part.every(ts.isExternalModule) ? beside : part;
   const callsByName = new Map(
     [...ownParts, ...programParts(startupSources).slice(1)].map((part) => [
       part,
-      declarationsCalledByName(checker, part === ownStartup && !part.every(ts.isExternalModule) ? beside : part),
+      declarationsCalledByName(checker, naming(part)),
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
@@ -710,7 +712,7 @@ function declarationReceivers(
   const homes = new Set<ts.Node>(declarationValues);
   const receiverless = remembered(
     (part: readonly ts.SourceFile[]) =>
-      new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, part)]),
+      new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, naming(part))]),
   );
   return {
     declarationValues,
