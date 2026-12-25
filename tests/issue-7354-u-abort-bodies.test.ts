@@ -151,7 +151,7 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       `function o(){ var i = function(){ return ${UNLOWERABLE}; }; return i(); } o();`,
       "o__closure_0",
     ],
-    ["by `new`", `function G(){ this.r = ${UNLOWERABLE}; } new G();`, "G"],
+    ["by `new`", `function G(){ this.r = ${UNLOWERABLE}; } new G();`, "G__body_0"],
     [
       "as a ToPrimitive method",
       `var o = { toString: function(){ return ${UNLOWERABLE}; } }; var s = "" + o;`,
