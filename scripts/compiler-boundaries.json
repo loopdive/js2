@@ -13635,6 +13635,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/static-branch-hints.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/type-encoding.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"

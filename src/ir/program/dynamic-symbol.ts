@@ -410,10 +410,11 @@ export function symbolMethodAnswer(
 
 /**
  * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or
- * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable.
+ * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable;
+ * (#9020) so may a function that is given that built-in as its prototype.
  */
 export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
-  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
+  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true || b.program.objects.setsPrototypeOf;
 
 /**
  * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the

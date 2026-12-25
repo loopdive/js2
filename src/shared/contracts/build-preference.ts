@@ -14,14 +14,21 @@ export interface BuildLimits {
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
   readonly copiedCallee: number;
+  /** Whether a module on linear memory tells the engine which side of a branch is the usual one (#8977). */
+  readonly hintsBranches: boolean;
 }
 
 /** 20 is Binaryen's own default. */
-const BALANCED: BuildLimits = Object.freeze({ jamsLoops: true, shrinks: false, copiedCallee: 20 });
+const BALANCED: BuildLimits = Object.freeze({
+  jamsLoops: true,
+  shrinks: false,
+  copiedCallee: 20,
+  hintsBranches: true,
+});
 
 const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   fast: Object.freeze({ ...BALANCED, copiedCallee: 50 }),
-  compact: Object.freeze({ ...BALANCED, jamsLoops: false, shrinks: true }),
+  compact: Object.freeze({ ...BALANCED, jamsLoops: false, shrinks: true, hintsBranches: false }),
 });
 
 /** Without a preference: speed where it costs little size. */
