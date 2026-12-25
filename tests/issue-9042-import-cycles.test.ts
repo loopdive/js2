@@ -143,14 +143,20 @@ describe("#9042 import cycles", { timeout: 240_000 }, () => {
     await typedModulesAnswer(files, "110");
   });
 
-  it.each([
-    ["of an entry that forwards exports", `export var n = 5;`, `export { s, n } from "./a.ts"; var out = "ran";`],
-    ["with an annotation", `export var n: number = 5;`, `import { s } from "./a.ts"; var out = s;`],
-  ])("refuses by name an early read of a var that can have no home: %s", async (_label, declaration, entry) => {
+  it("answers undefined for an early read of an annotated var", async () => {
     const files = {
-      "a.ts": `import { early } from "./b.ts"; ${declaration} export const s = early;`,
+      "a.ts": `import { early } from "./b.ts"; export var n: number = 5; export const s = early;`,
       "b.ts": `import { n } from "./a.ts"; export const early = String(n);`,
-      "entry.mjs": entry,
+      "entry.ts": `import { s } from "./a.ts"; var out = s;`,
+    };
+    await typedModulesAnswer(files, "undefined");
+  });
+
+  it("refuses by name an early read of a var that can have no home: an entry that forwards exports", async () => {
+    const files = {
+      "a.ts": `import { early } from "./b.ts"; export var n = 5; export const s = early;`,
+      "b.ts": `import { n } from "./a.ts"; export const early = String(n);`,
+      "entry.mjs": `export { s, n } from "./a.ts"; var out = "ran";`,
     };
     expect(await modulesRefusal(files)).toContain("module var n may be read before its module has run");
   });

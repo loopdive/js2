@@ -7,7 +7,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, preparedOptions, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -71,16 +71,10 @@ it(
 );
 
 it(
-  "an annotated binding with a number part keeps the resolver's refusal",
+  "an annotated binding with a number part",
   async () => {
-    const result = await compile("let x: number | { a: number } = 1; var out = typeof x;", {
-      ...preparedOptions(),
-      fileName: "test.ts",
-    });
-    expect(requiredPreparedEmission(result)).toBeUndefined();
-    expect(result.errors.map(({ message }) => message).join("\n")).toContain(
-      "module binding x has no exact typed storage: unsupported",
-    );
+    const program = "let x: number | { a: number } = 1; x = { a: 2 }; if (x.a !== 2) throw 1;";
+    expect(await runPrepared(program, { ...preparedOptions(), fileName: "test.ts" })).toBe("returned");
   },
   SLOW,
 );
