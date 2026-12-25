@@ -38,8 +38,7 @@ export function callsInSight(
   const visit = (node: ts.Node): void => {
     if (calledFromOutside && passesNamesOn(node)) return;
     if (ts.isIdentifier(node) && names.has(node.text)) {
-      const symbol = identifierValueSymbol(checker, node);
-      const declaration = symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
+      const declaration = declarationRead(checker, node);
       const known = declaration && calls.get(declaration);
       if (known && (declaration as NamedFunction).name !== node) {
         const call = node.parent;
@@ -57,6 +56,12 @@ export function callsInSight(
 export function lazyCallsInSight(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): () => CallsInSight {
   let calls: CallsInSight | undefined;
   return () => (calls ??= callsInSight(checker, sources));
+}
+
+/** The declaration of the value `name` reads, in the module that has it. */
+export function declarationRead(checker: ts.TypeChecker, name: ts.Identifier): ts.Declaration | undefined {
+  const symbol = identifierValueSymbol(checker, name);
+  return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
 }
 
 /** The function `call` calls, if all of its calls are in sight. */
