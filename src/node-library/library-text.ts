@@ -1,0 +1,162 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * Node's own modules as program text: what `cut-files.ts` leaves of each file of `lib/`, in the function Node wraps it
+ * in, behind a loader and js2's own bindings (`scripts/node-lib/runtime/`). The text is one expression, a `require` for
+ * those modules.
+ */
+import { cutFiles, type OwnText } from "./cut-files.js";
+import type { LibraryFile, LibraryFiles } from "./library-file.js";
+import { primordialsText } from "./primordials.js";
+
+/** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */
+export const LIBRARY_PARAMETERS = "exports, require, module, process, internalBinding, primordials";
+
+/** The module that is the loader; `runtime/loader.js` stands for it. */
+const LOADER_ID = "internal/bootstrap/realm";
+
+export const wrap = (parameters: string, body: string): string => `function (${parameters}) {\n${body}\n}`;
+
+/** The files Node runs for each context, before its loader, and what they get. */
+const PER_CONTEXT = "internal/per_context/";
+const PER_CONTEXT_PARAMETERS = "exports, primordials, privateSymbols, perIsolateSymbols";
+
+/** The file `id` of `lib/` as the function Node makes of it, for each context called as every other. */
+export const wrapLibraryFile = (text: string, id = ""): string =>
+  id.startsWith(PER_CONTEXT)
+    ? wrap(
+        LIBRARY_PARAMETERS,
+        `(${wrap(PER_CONTEXT_PARAMETERS, text)})(exports, primordials, internalBinding("util").privateSymbols, internalBinding("symbols"));`,
+      )
+    : wrap(LIBRARY_PARAMETERS, text);
+
+/** What `runtime/<name>.js` exports, as an expression. */
+export const own = (library: LibraryFiles, name: string): string =>
+  `(${wrap("module", `${library.runtime(name)}\nreturn module.exports;`)})({ exports: {} })`;
+
+export const table = (entries: readonly (readonly [string, string])[]): string =>
+  `{\n${entries.map(([key, value]) => `${JSON.stringify(key)}: ${value}`).join(",\n")}\n}`;
+
+/** js2's binding `name`, or undefined when there is none. */
+export const bindingSource = (library: LibraryFiles, name: string): string | undefined =>
+  library.runtime(`bindings/${name}`);
+
+export const PART_PARAMETERS = "module, absent, absentValues";
+const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
+const PROCESS_PARAMETERS = `${BINDING_PARAMETERS}, cwd`;
+
+const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
+
+/** What `process.emitWarning` loads: for a public module that calls it, and for the functions `util` deprecates. */
+const WARNINGS = [
+  "internal/process/warning",
+  "internal/process/task_queues",
+  "internal/console/global",
+  "events",
+  "path",
+];
+
+/** By a file of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
+const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
+  ["util", ["internal/util/comparisons", ...WARNINGS]],
+  ["assert", ["internal/util/comparisons"]],
+  // UTF-16, in a Node without ICU.
+  ["internal/encoding", ["string_decoder"]],
+  ["internal/abort_controller", ["internal/per_context/domexception"]],
+  // `process` becomes an emitter when it loads.
+  ["internal/process/promises", WARNINGS],
+  ["internal/streams/end-of-stream", ["async_hooks"]],
+  ["internal/timers", ["internal/perf/utils", "internal/process/task_queues"]],
+  // Every error with a code: `path.join(1)`.
+  ["internal/errors", ["internal/v8/startup_snapshot"]],
+]);
+
+/** Whether the files of a program have the word `name` in their text. */
+export type Mentions = (name: string) => boolean;
+const mentionsNothing: Mentions = () => false;
+
+/** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
+function programFiles(
+  library: LibraryFiles,
+  ids: readonly string[],
+  mentions: Mentions,
+): ReturnType<LibraryFiles["closure"]> {
+  const { files, missing } = library.closure(ids);
+  const entered = new Set([...files.map(({ id }) => id), ...missing]);
+  const firstUsed = files
+    .flatMap(({ id, process, lazyExports }) => [
+      ...(FIRST_USE.get(id) ?? []),
+      ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
+      ...lazyExports.flatMap(({ name, members }) =>
+        members.some(mentions) && missingParts(library, name).length === 0 ? [name] : [],
+      ),
+    ])
+    .filter((id) => !entered.has(id));
+  if (firstUsed.length > 0) return programFiles(library, [...ids, ...firstUsed], mentions);
+  return { files: withoutLoader(files), missing };
+}
+
+/** The files a program with the public modules `ids` holds; `runtime/loader.js` stands for Node's loader. */
+export function libraryFiles(
+  library: LibraryFiles,
+  ids: readonly string[],
+  mentions: Mentions = mentionsNothing,
+): LibraryFile[] {
+  const { files, missing } = programFiles(library, ids, mentions);
+  if (missing.length > 0) throw new Error(`Node's lib has no module ${missing.join(", ")}`);
+  return files;
+}
+
+/** What loading the module `id` asks for and js2 lacks: modules, and bindings as `internalBinding('x')`. */
+export function missingParts(library: LibraryFiles, id: string): string[] {
+  const { files, missing } = programFiles(library, [id], mentionsNothing);
+  const bindings = files
+    .flatMap((file) => file.bindings.filter(({ lazy }) => !lazy).map(({ name }) => name))
+    .filter((name) => bindingSource(library, name) === undefined);
+  return [...missing, ...new Set(bindings.map((name) => `internalBinding('${name}')`))];
+}
+
+/** js2's part of Node, for what it asks of Node's files. */
+const ownTexts = (library: LibraryFiles): OwnText[] => [
+  { name: "process", text: library.runtime("process")! },
+  // `runtime/loader.js` calls it when the module has loaded.
+  { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
+  ...library.bindingNames().map((name) => ({ name, text: bindingSource(library, name)! })),
+];
+
+/** The files of `libraryText` without what the public modules `ids` do not reach. */
+export const shippedFiles = (
+  library: LibraryFiles,
+  ids: readonly string[],
+  mentions: Mentions = () => true,
+): LibraryFile[] => cutFiles(libraryFiles(library, ids, mentions), ids, ownTexts(library));
+
+/**
+ * An expression: the function `(gaps, cwd) => require` for the public modules `ids`. What the program asks for beyond
+ * the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`. An export such as
+ * `util.parseArgs`, which loads a module of its own, is there where the program `mentions` it.
+ */
+export function libraryText(library: LibraryFiles, ids: readonly string[], mentions?: Mentions): string {
+  const files = shippedFiles(library, ids, mentions ?? mentionsNothing);
+  const names = new Set(files.flatMap((file) => file.primordials));
+  const primordials = primordialsText(library.primordialsSource(), names);
+  if (primordials.unknown.length > 0)
+    throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
+  const [standIns, modules] = [true, false].map((standIn) => files.filter((file) => file.standIn === standIn));
+  const bindings = [...new Set(files.flatMap((file) => file.bindings.map(({ name }) => name)))].flatMap((name) => {
+    const source = bindingSource(library, name);
+    return source === undefined ? [] : [[name, wrap(BINDING_PARAMETERS, source)] as const];
+  });
+  return `function (gaps, cwd) {
+const primordials = { __proto__: null };
+(${wrap("primordials", primordials.text)})(primordials);
+return ${own(library, "loader")}({
+gaps,
+primordials,
+cwd,
+process: ${wrap(PROCESS_PARAMETERS, library.runtime("process")!)},
+bindings: ${table(bindings)},
+standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
+builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text, id)]))},
+}, ${JSON.stringify(library.ids())});
+}`;
+}
