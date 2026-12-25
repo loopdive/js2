@@ -5,8 +5,8 @@
 // bodies call like any sibling.
 //
 // A word that travels as a number costs a conversion each way. `__f64_hi` and
-// `__f64_from_words` pay it and suit tests and exponents; `__f64_high_part`
-// and `__f64_significand` stay on the bits, for the steps the result waits on.
+// `__f64_from_words` pay it and suit tests and exponents; `__f64_high_part`,
+// `__f64_high_26` and `__f64_significand` stay on the bits, for the steps the result waits on.
 import {
   buildF64FromWordsBody,
   buildF64HighPartBody,

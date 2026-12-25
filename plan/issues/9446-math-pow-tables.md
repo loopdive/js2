@@ -1,6 +1,6 @@
 ---
 id: 9446
-title: "Math.pow from tables: Arm's optimized-routines algorithm, three times as fast"
+title: "Math.pow from tables: Arm's optimized-routines algorithm, 2.6 times as fast"
 status: done
 created: 2026-12-25
 updated: 2026-12-25
@@ -38,7 +38,8 @@ It was also not close to what a current Node answers: near 1 it differed from No
   `pow-table.ts`, the steps on bits are physical leaves in `src/wasm/physical/pow-steps.ts`. Indices and exponents stay
   integers there: a first version that made them numbers was hardly faster than the old body (49 to 51 ns).
 - **Reused.** The module state of the trigonometric reduction ([#7896](7896-math-trig.md)). It was written for one user,
-  so it becomes general: `scratch.ts` is now `storage.ts`, `trig-storage.ts` is `math-storage.ts`, a leaf names the
+  so it becomes general: the accessor helper is `src/stdlib/math/storage.ts`, the trigonometric
+  data moves from `scratch.ts` to `trig-storage.ts`, `src/wasm/physical/trig-storage.ts` becomes `math-storage.ts`, a leaf names the
   globals it uses, and a module holds only those.
 - **Removed.** The old body; six repeated accessor literals, now one `storageAccessor`; the special case for the
   trigonometric storage in both pipelines.
@@ -55,10 +56,10 @@ holds for every Node version. `tests/math-library.test.ts` already checks exactl
 
 | Measured 2026-12-25, Node 25 | before | after |
 | --- | --- | --- |
-| one call, WasmGC | 54 ns | 19.9 ns |
-| one call, linear memory | 54 ns | 19.2 ns |
-| Octane raytrace, WasmGC | 0.965 ms | 0.916 ms |
-| Octane raytrace, linear memory | 0.681 ms | 0.622 ms |
+| one call, WasmGC | 54 ns | 20.8 ns |
+| one call, linear memory | 54 ns | 19.4 ns |
+| Octane raytrace, WasmGC | 0.664 ms | 0.590 ms |
+| Octane raytrace, linear memory | 0.675 ms | 0.618 ms |
 
 - Accuracy against Node 25, nine classes of 500,000 pairs each, both backends: never more than 1 ulp, no difference in
   sign, zero or NaN. Different by 1 ulp: 0.02 to 0.08 % of ordinary pairs (before: 2 to 10 %), 0.13 % of integers
@@ -66,3 +67,11 @@ holds for every Node version. `tests/math-library.test.ts` already checks exactl
 - A subnormal result is rounded twice, by `__f64_scale`. The original avoids that with a separate path.
 - **Size.** A program that uses `pow` grows by about 5 KB (2.1 to 7.4 KB for one call), the two tables.
 - Programs without `Math`, and with `sin`, `tan` and `log`, are byte-identical on both backends.
+- Exponents 0, 1, -1 and 0.5 are answered before anything else (3 to 4 ns).
+
+## Review
+
+An adversarial review with fresh context (2026-12-25) found no wrong result: all table constants match the C sources,
+7.5 million pairs at the edges stay within 1 ulp, both backends are identical. It found that `Math.pow(x, 0)` had become
+seven times slower (fixed: 3 ns as before), that the general accessor shared a file with the trigonometric data (split),
+one deviation from `pow.c` that was not written down (now in the header) and four outdated comments (fixed).

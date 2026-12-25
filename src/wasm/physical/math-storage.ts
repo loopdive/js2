@@ -6,7 +6,7 @@ import type { GlobalDef } from "../model/module-records.js";
 import type { NeutralFunction, NeutralInstr, PlainInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "./module-reservations.js";
 
-/** One global: a scalar, a zeroed working array of `slots` doubles, or a constant array. Its name identifies it. */
+/** One global: a scalar, a zeroed working array of `slots` doubles, or a constant array. */
 export type MathGlobal = { readonly name: string } & (
   | { readonly kind: "scalar" }
   | { readonly kind: "scratch"; readonly slots: number }

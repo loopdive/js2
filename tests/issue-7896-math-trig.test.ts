@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { mathGlobalsOf, mathLibraryClosure } from "../src/stdlib/math/index.js";
 import { POW_STEPS } from "../src/stdlib/math/pow.js";
-import { TRIG_STORAGE_FUNCTIONS } from "../src/stdlib/math/storage.js";
+import { TRIG_STORAGE_FUNCTIONS } from "../src/stdlib/math/trig-storage.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 

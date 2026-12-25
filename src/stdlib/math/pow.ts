@@ -51,10 +51,14 @@ export const POW_STEPS: readonly MathLibraryFunction[] = [
  * unless x is -0 or -Infinity), 1 when x is negative and y is an odd integer
  * (the result is negated), 2 otherwise. A y of 2^53 or more is an even integer.
  *
- * A positive normal x and a |y| below 2^63 skip every special case at once.
+ * The exponents 0, 1, -1 and 0.5 have direct answers; `x + 0` makes a -0
+ * positive. A positive normal x and a |y| below 2^63 skip every special case at once.
  *
  * Where |y| >= 2^63 the result overflows when |x| - 1 and y have the same sign
  * and underflows otherwise.
+ *
+ * z_h is z rounded to a multiple of 2^-21 or 2^-20. Above 1 the reference
+ * rounds to nearest where this adds half as much; both leave r_h exact.
  *
  * The reference scales a subnormal result with one rounding, `__f64_scale` with
  * a second one. That stays within one ulp and leaves an exact result exact.
@@ -64,10 +68,15 @@ export function Math_pow(x: number, y: number): number {
   if (y === 2) return x * x;
   let ax: number = x;
   let ay: number = Math.abs(y);
+  if (ay <= 1) {
+    if (y === 0) return 1;
+    if (y === 1) return x;
+    if (y === -1) return 1 / x;
+    if (y === 0.5 && x >= 0) return Math.sqrt(x + 0);
+  }
   let sign: number = 1;
   let k: number = 0;
   if (!(x >= 2.2250738585072014e-308 && x <= 1.7976931348623157e308 && ay < 9223372036854775808)) {
-    if (y === 0) return 1;
     if (x !== x || y !== y) return 0 / 0;
     ax = Math.abs(x);
     if (ay > 1.7976931348623157e308) {
@@ -87,11 +96,6 @@ export function Math_pow(x: number, y: number): number {
       ax = ax * 4503599627370496;
       k = -52;
     }
-  }
-  if (ay <= 1) {
-    if (y === 0.5) return Math.sqrt(x);
-    if (y === 1) return x;
-    if (y === -1) return 1 / x;
   }
   k = k + __math_pow_octave(ax);
   let z: number = __math_pow_reduced(ax);

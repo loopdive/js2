@@ -22,10 +22,10 @@
 //
 //
 // The reduction of x to y0 + y1 in [-pi/4, pi/4] with x = n*pi/2 + y0 + y1
-// (`e_rem_pio2.c`). The result is module state (`scratch.ts`).
+// (`e_rem_pio2.c`). The result is module state (`trig-storage.ts`).
 import type { MathLibraryFunction } from "./index.js";
 import { KERNEL_REM_PIO2, KERNEL_REM_PIO2_FUNCTIONS, REMAINDER_NEGATE } from "./kernel-rem-pio2.js";
-import { TRIG_REMAINDER_SET, TRIG_SCRATCH_SET, TRIG_TABLE } from "./storage.js";
+import { TRIG_REMAINDER_SET, TRIG_SCRATCH_SET, TRIG_TABLE } from "./trig-storage.js";
 import { F64_HIGH_WORD, F64_SCALE } from "./words.js";
 
 /** From about 2^20*pi/2 on: splits |x| into three 24-bit digits, drops trailing zero ones, and calls the kernel. */

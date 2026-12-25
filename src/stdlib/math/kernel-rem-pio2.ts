@@ -36,7 +36,7 @@ import {
   TRIG_SCRATCH_SET,
   TRIG_TABLE,
   TWO_OVER_PI_OFFSET,
-} from "./storage.js";
+} from "./trig-storage.js";
 import { F64_SCALE } from "./words.js";
 
 // The scratch slots: `tx` (the 24-bit digits of |x|) at 0, then the reference's four working arrays of 20 entries.

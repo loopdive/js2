@@ -25,7 +25,7 @@
 // |x| with the double that has that high word.
 import type { MathLibraryFunction } from "./index.js";
 import { REM_PIO2, REM_PIO2_FUNCTIONS } from "./rem-pio2.js";
-import { TRIG_REMAINDER_HEAD, TRIG_REMAINDER_TAIL, TRIG_STORAGE_FUNCTIONS } from "./storage.js";
+import { TRIG_REMAINDER_HEAD, TRIG_REMAINDER_TAIL, TRIG_STORAGE_FUNCTIONS } from "./trig-storage.js";
 import { KERNEL_COS, KERNEL_SIN, KERNEL_TAN, TRIG_KERNEL_FUNCTIONS } from "./trig-kernels.js";
 
 /** The body of `Math_<member>`: `kernel` on [-pi/4, pi/4], else `reduced` over n, y0 and y1 with x = n*pi/2 + y0 + y1. */

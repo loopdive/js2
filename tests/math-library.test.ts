@@ -147,8 +147,8 @@ function trigInputs(): number[] {
 function pairInputs(): Pair[] {
   const { next, unit } = seededRandom();
   const signed = (values: readonly number[]): number[] => [...values.flatMap((v) => [v, -v]), NaN];
-  // Every special value of ES5 15.8.2.13, the interval boundaries of the reference's
-  // logarithm (sqrt(3/2), sqrt(3)), and bases one ulp and 2^-20 either side of 1.
+  // Every special value of ES5 15.8.2.13, the interval boundaries of ieee754.cc's
+  // logarithm (sqrt(3/2), sqrt(3)) and of today's (#9446), and bases one ulp and 2^-20 either side of 1.
   const bases = signed([
     0,
     1,
@@ -162,7 +162,6 @@ function pairInputs(): Pair[] {
     Math.SQRT1_2,
     1.224744871391589,
     1.7320508075688772,
-    // Where the intervals of the logarithm's table start (#9446).
     fromWords(0x3fe69555, 0),
     neighbour(fromWords(0x3fe69555, 0), -1),
     fromWords(0x3ff69555, 0),
