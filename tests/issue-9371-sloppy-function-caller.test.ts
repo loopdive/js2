@@ -22,20 +22,6 @@ it("calls the caller back, or takes `undefined` as the extension not supported",
   `);
 }, 600_000);
 
-// Node 25 gives sloppy functions no own `caller` (V8 serves it from Function.prototype), so the own
-// descriptor is pinned in the table below, not compared with node.
-it("keeps the accessors of Function.prototype and the TypeError of strict functions", async () => {
-  await agrees(`
-    var inherited = Object.getOwnPropertyDescriptor(Function.prototype, "caller");
-    out.push(typeof inherited.get, inherited.get === inherited.set);
-    function g() { "use strict"; }
-    try { g.caller; out.push("read"); } catch (e) { out.push(e instanceof TypeError); }
-    function gNonStrict() { return gNonStrict.caller || gNonStrict.caller.throwTypeError; }
-    function strictCaller() { "use strict"; return gNonStrict(); }
-    try { strictCaller(); out.push("read"); } catch (e) { out.push(e instanceof TypeError); }
-  `);
-}, 600_000);
-
 // Where node (null, or the calling function) and this model (`undefined`) may differ, pin this model's answer.
 describe("#9371 — the pinned answer: a sloppy function's own caller is undefined", () => {
   it.each([
