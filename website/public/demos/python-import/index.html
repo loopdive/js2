@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — Python in the same module</title>
+    <meta
+      name="description"
+      content="A TypeScript program that imports a Python file, compiled by js2 into one WebAssembly module: run it, and see what it costs."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>Python in the same module</h1>
+      <p>
+        A TypeScript program imports a Python file like any other module. js2 compiles both languages into one
+        WebAssembly module, without a Python interpreter.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2>The program</h2>
+        <p>
+          TypeScript checks the calls against Python's type annotations. Numbers and strings pass over as they are,
+          lists are copied, and an instance of a Python class stays the same object on both sides.
+        </p>
+        <div id="program">Loading the program …</div>
+      </section>
+
+      <section>
+        <h2>Run it</h2>
+        <p>
+          Change the readings and the width of the smoothing. No readings at all make Python raise a
+          <code>ValueError</code>
+          that TypeScript catches. A width of 2.5 is no
+          <code>int</code>
+          and gives a
+          <code>TypeError</code>
+          before the smoothing starts.
+        </p>
+        <div class="actions">
+          <label>
+            Readings
+            <input id="readings" size="32" value="21.5, 22.1, 19.8, 24.0, 23.2" />
+          </label>
+          <label>
+            Width
+            <input id="width" type="number" step="any" value="3" />
+          </label>
+          <button id="run" class="run" type="button" disabled>Run</button>
+          <span id="run-status" class="facts" role="status"></span>
+        </div>
+        <pre id="output" aria-live="polite">–</pre>
+      </section>
+
+      <section>
+        <h2>What it costs</h2>
+        <p>
+          One round summarizes and smooths 1,000 readings. Cold is the time from the program in memory to the first
+          result. Warm is one round once the engine has optimized the code.
+        </p>
+        <div class="actions">
+          <button id="measure" type="button" disabled>Measure in this browser</button>
+          <span id="measure-status" class="facts" role="status"></span>
+        </div>
+        <div id="figures"></div>
+        <p>
+          Most of the warm time of the program goes into its lists: each round copies 3,000 numbers between the
+          languages. In the last two rows the list stays in Python. Pyodide is a complete Python with its standard
+          library, where js2 compiles a part of the language.
+        </p>
+      </section>
+
+      <section>
+        <h2>One method, compiled</h2>
+        <p>
+          The annotations give every field a type, so an instance is a structure with fixed fields, and reading one is a
+          single instruction. JavaScript and Python share everything from here on: the optimizer, the strings, the
+          memory and both backends.
+        </p>
+        <div id="function"></div>
+      </section>
+
+      <section>
+        <h2>What this does not do</h2>
+        <ul>
+          <li>
+            js2 compiles functions with type annotations, classes with fixed fields, lists, strings and numbers. It
+            refuses the rest and names the line. There are no dictionaries, no inheritance and no packages such as NumPy
+            yet.
+          </li>
+          <li>An int is exact up to 2⁵³ − 1. Beyond that the program raises an OverflowError.</li>
+          <li>Python cannot call TypeScript yet, and a call from TypeScript cannot name its arguments.</li>
+          <li>A list is copied, so a change on one side does not reach the other.</li>
+        </ul>
+        <p>
+          What works and what differs from CPython:
+          <a href="https://github.com/loopdive/js2/blob/main/src/frontend/python/README.md">
+            README of the Python frontend
+          </a>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The builds and figures are made by
+        <code>scripts/python-import/build.mts</code>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

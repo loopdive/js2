@@ -1,10 +1,10 @@
 ---
 id: 6775
 title: "ES2015 standalone: built-ins misc residue (70 rows) — Error.prototype.stack accessor pair, bound-fn new.target, Reflect.construct NewTarget on builtin carriers, ArrayBuffer/DataView reflective surface, JSON/Symbol/Map/Date/RegExp protocol gaps"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -714,3 +714,7 @@ TypedArray/prototype/slice, TypedArrayConstructors/ctors/buffer-arg) plus every 
   #6771's or #6774's change-set as of 2026-09-30 (`git diff --stat origin/main...origin/<branch>`).
 - Commit early, push the branch immediately, do NOT open a PR and do NOT enqueue: the lead opens
   it. No `git stash`; A/B by file copy from `.tmp/6775/base`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

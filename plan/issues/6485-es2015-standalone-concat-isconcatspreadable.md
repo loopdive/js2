@@ -1,10 +1,11 @@
 ---
 id: 6485
 title: "ES2015 standalone: Array.prototype.concat never performs the @@isConcatSpreadable Get"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -616,3 +617,7 @@ two trees. The DELTA reproduces exactly; the absolute is one row lower here, an
 environment difference (runtime-eval provider), not a regression. An absolute
 pass count from a scoped local run is not CI-comparable — the delta is the
 measurement.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `8f52ca9e60` (2026-09-17); 10 of the 10 test262 files it names pass in the standalone baseline of 2026-12-25.

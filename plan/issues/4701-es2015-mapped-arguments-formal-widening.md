@@ -1,10 +1,11 @@
 ---
 id: 4701
 title: "ES2015 mapped arguments string-valued formal reverse-sync widening"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -168,3 +169,7 @@ the full matrix: 1 exact row + 20 #4699 descriptor controls + 3 numeric
 controls = **24/24 pass**. The PR therefore depends on upstream #4924 for the
 non-owned descriptor implementation; this branch contributes only formal
 carrier widening and its exact/numeric regression tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4927 (`627013f0fc`, 2026-08-25); 18 of the 24 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

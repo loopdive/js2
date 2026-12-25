@@ -1,10 +1,11 @@
 ---
 id: 6715
 title: "standalone: shift the cached undefined singleton global index after a late host import"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-28
-updated: 2026-09-28
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -542,3 +543,7 @@ optional and use these controls to distinguish ordinary host `ToPrimitive`
 fallback from the `@@toPrimitive` bridge. The remaining semantic repair belongs
 to #4016, while #6715 stays independently landable on its focused cache
 regression.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6214 (`af9de0c1c2`, 2026-09-28).

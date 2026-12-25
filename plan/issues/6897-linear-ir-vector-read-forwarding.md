@@ -1,9 +1,10 @@
 ---
 id: 6897
 title: "Linear IR vector reads: resolve relocated array headers before length and payload access"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 sprint: Backlog
 priority: high
 horizon: s
@@ -294,3 +295,7 @@ The full four-file population was **63 registered:58 passed,4 failed,1 skipped**
 Source TS7 and focused-test-inclusive typing, scoped Biome/Prettier and the ordinary build passed. Adapter-inclusive typing still reports five diagnostics; these are recorded, not called clean or repaired outside scope. Both change-scoped LOC/function budget gates passed without allowances: integration **2383→2376** lines and emitter **561→576**. All31 recorded architecture commands and the separately prescribed CI hybrid readiness profile completed successfully; six initial sandbox IPC failures were preserved and only their unchanged commands retried with tool escalation. The plain strict readiness gate passed its own bounded corpus; this is not whole-compiler equivalence or retirement authority. Runtime JSON/IPC names/statuses and **15,890** source/framework input hashes remained exact across the recorded bodies and required checks.
 
 Local evidence remains under `.tmp/vector-read-independent-20261007/`: clean-main three-obligation baseline, `qualification63`, the exact-main `baseline3528` comparison, `qualification1977`, required-check raw channels and IPC recovery records. These ignored artifacts are local receipts, not remote links. Ready publication still requires root review, normal signed hooks and fork delivery. No Session B98, array-return admission, f32 widening, for-of in-body growth semantics, performance equality, default-route switch or legacy retirement is claimed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6582 (`e1e07bd468`, 2026-10-07).
