@@ -489,6 +489,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#8004) The program creates a function value (`ProgramObjects.functions`): a call through a value has a dispatcher. */
     readonly createsFunctionValues?: () => boolean;
+    /** (#9189) The program may change the [[Prototype]] of an object (`ProgramObjects.setsPrototypeOf`). */
+    readonly changesPrototypes?: () => boolean;
     /** (#8109) A for-of and an array pattern iterate by the protocol (`iteratesByProtocol`). */
     readonly iteratesByProtocol?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
@@ -953,6 +955,7 @@ export function programDynamicContracts(
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           createsFunctionValues: () => objects.functions,
+          changesPrototypes: () => objects.setsPrototypeOf,
           iteratesByProtocol: () => iteratesByProtocol(objects),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           unchangedGlobalMember: unchangedGlobalMember(

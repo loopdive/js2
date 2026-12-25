@@ -3,8 +3,9 @@
  * (#8167) A derived class's [[Construct]] on the Prepared path (§10.2.2 with [[ConstructorKind]] derived): its
  * function object's trampoline (`function-declaration-values.ts`) holds the class's heritage, read once at its
  * definition (`class-values.ts`), as its first capture; the second is (#8356) the class's record, where it has one. The
- * constructor's [[Prototype]] is linked to the heritage too (`__ir_class_heritage`), and a change of a class's
- * [[Prototype]] is an abort (`dynamic-set-prototype.ts`), so the capture is GetSuperConstructor's answer (§13.3.7.2).
+ * constructor's [[Prototype]] is linked to the heritage too (`__ir_class_heritage`), so the capture is
+ * GetSuperConstructor's answer (§13.3.7.2). (#9189) Only a program that changes prototypes asks the link instead
+ * ({@link parentSource}).
  *
  * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it and new.target to the parent's
@@ -22,6 +23,7 @@
  *   a TypeError.
  */
 import { ts } from "../../ts-api.js";
+import type { IrFromAstResolver } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import {
@@ -47,10 +49,10 @@ const EXTERNAL = irVal({ kind: "externref" });
 const NUMBER = irVal({ kind: "f64" });
 
 /**
- * The scope names of a derived constructor's frame: its heritage, the object `new` made, its {@link NEW_TARGET}, and
- * the record of its `this` binding (`realm-record.ts`).
+ * The scope names of a derived constructor's frame: its {@link parentSource}, the object `new` made, its
+ * {@link NEW_TARGET}, and the record of its `this` binding (`realm-record.ts`).
  */
-const HERITAGE = "super";
+const PARENT_SOURCE = "super";
 const NEW_OBJECT = "super.object";
 export const THIS_RECORD = "super.this";
 
@@ -60,7 +62,7 @@ const THIS_SLOT = "this";
 
 /** The frame in order: each entry's scope name and its parameter's. */
 const FRAME = [
-  [HERITAGE, "__heritage"],
+  [PARENT_SOURCE, "__heritage"],
   [NEW_OBJECT, "__new_object"],
   [NEW_TARGET, "__new_target"],
   [THIS_RECORD, "__this"],
@@ -107,15 +109,30 @@ export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): 
 
 export type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
 
+type PrototypeResolver = Pick<IrFromAstResolver, "changesPrototypes"> | undefined;
+
+/**
+ * (#9189) What {@link superConstructor} reads a derived class's parent from: the `heritage` of its definition, or, where
+ * the program may change the constructor's [[Prototype]], the constructor itself.
+ */
+export const parentSource = (heritage: IrValueId, ownConstructor: () => IrValueId, resolver: PrototypeResolver) =>
+  resolver?.changesPrototypes?.() ? ownConstructor() : heritage;
+
+/** GetSuperConstructor (§13.3.7.2) of the {@link parentSource} `source`, which `super(…)` takes before its arguments. */
+const superConstructor = (builder: IrFunctionBuilder, source: IrValueId, resolver: PrototypeResolver) =>
+  resolver?.changesPrototypes?.()
+    ? builder.emitCall(irIntrinsicFuncRef("js.object.get-prototype-of"), [source], DYNAMIC)!
+    : source;
+
 interface DerivedConstructorHost {
   readonly builder: IrFunctionBuilder;
   readonly scope: FrameScope;
-  readonly resolver?: ClassValueResolver;
+  readonly resolver?: ClassValueResolver & PrototypeResolver;
 }
 
 /**
- * `super(…args)` in a derived constructor (§13.3.7.1): the arguments in order, then the parent's [[Construct]] of the
- * new object, then BindThisValue, a ReferenceError where `this` is already bound, then (#8336) the class's instance
+ * `super(…args)` in a derived constructor (§13.3.7.1): the parent, the arguments in order, then the parent's
+ * [[Construct]] of the new object, then BindThisValue, a ReferenceError where `this` is already bound, then (#8336) the class's instance
  * fields on it (step 12). Its value is the bound `this`. Undefined outside a derived constructor's frame.
  */
 export function derivedSuperCall(
@@ -125,14 +142,15 @@ export function derivedSuperCall(
 ): IrValueId | undefined {
   const frame = DERIVED_FRAME_NAMES.map((name) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
-  const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
+  const [source, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
+  const parent = superConstructor(builder, source, resolver);
   const args = hasSpreadArgument(expr)
     ? spreadArgumentList(builder, expr.arguments, lowerArgument)
     : argumentVector(
         builder,
         expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument))),
       );
-  const value = superConstruct(builder, [heritage, object, newTarget, args]);
+  const value = superConstruct(builder, [parent, object, newTarget, args]);
   const bound = recordSlot(builder, record, THIS_SLOT);
   throwReferenceErrorIf(builder, bound, "bound", "Super constructor may only be called once");
   setRecordSlot(builder, record, THIS_SLOT, value);
@@ -149,13 +167,13 @@ export function derivedSuperCall(
  */
 export function derivedConstruction(
   builder: IrFunctionBuilder,
-  heritage: IrValueId,
+  source: IrValueId,
   newTarget: IrValueId,
   call: (frame: readonly IrValueId[]) => IrValueId,
 ): IrValueId {
   const object = builder.emitDynCurrentThis(true);
   const record = emitRecord(builder);
-  const result = call([heritage, object, newTarget, record]);
+  const result = call([source, object, newTarget, record]);
   const checked = builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result], DYNAMIC)!;
   return builder.emitIfElseValue(
     builder.emitTagTest(checked, JS_TAG_IDS.Undefined),
@@ -168,8 +186,9 @@ export function derivedConstruction(
 /** The trampoline's [[Construct]] of a derived class without a `constructor`: `super(...args)` over every argument. */
 export function defaultDerivedConstruction(
   builder: IrFunctionBuilder,
-  heritage: IrValueId,
+  source: IrValueId,
   newTarget: IrValueId,
+  resolver: PrototypeResolver,
 ): IrValueId {
   const object = builder.emitDynCurrentThis(true);
   const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], EXTERNAL)!;
@@ -177,7 +196,7 @@ export function defaultDerivedConstruction(
   const none = argumentVector(builder, []);
   const start = builder.emitConst({ kind: "f64", value: 0 }, NUMBER);
   const vector = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS), [none, start, extras], EXTERNAL)!;
-  return superConstruct(builder, [heritage, object, newTarget, vector]);
+  return superConstruct(builder, [superConstructor(builder, source, resolver), object, newTarget, vector]);
 }
 
 /** A new argument vector of `args`: a vector holds at least one carrier, so an empty one holds one `undefined`. */
@@ -189,7 +208,7 @@ function argumentVector(builder: IrFunctionBuilder, args: readonly IrValueId[]):
 
 const superConstruct = (
   builder: IrFunctionBuilder,
-  operands: readonly [heritage: IrValueId, object: IrValueId, newTarget: IrValueId, vector: IrValueId],
+  operands: readonly [parent: IrValueId, object: IrValueId, newTarget: IrValueId, vector: IrValueId],
 ) => builder.emitCall(irRuntimeFuncRef(SUPER_CONSTRUCT_HELPER), operands, DYNAMIC)!;
 
 /** A ReferenceError with `message` where the `this` binding `value` (its record's, `undefined` unbound) is `when`. */

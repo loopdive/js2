@@ -120,7 +120,8 @@ export function superBuiltinFunction(b: ObjectStaticBuilders, call: Call): IrIns
  * construction is its target's, which also takes the place of a newTarget that is the bound parent (§10.4.1.2). A
  * source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its object
  * (`dynamic-builtin-construction.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
- * class that `extends null`) is a TypeError.
+ * class that `extends null`) is a TypeError; (#9189) so is one without a [[Construct]], which only a change of the
+ * class's [[Prototype]] can make its parent.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
@@ -152,10 +153,11 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
       ...construct(walk.target, args.list, args.newTarget, prototype)(r),
     ];
   };
+  const whereParent = b.program.objects.setsPrototypeOf ? whereConstructor : whereFunction;
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
   return [
     realmCall("js.object.get-prototype-of", [receiver], own),
-    ...whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!),
+    ...whereParent(f, instr, parent, constructed, notConstructor)(instr.result!),
   ];
 }
 

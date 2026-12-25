@@ -389,7 +389,7 @@ export interface ConversionMethod {
  * Whether the realm holds its root with the conversion methods: the program names `Object`, or derives a class, whose
  * `super(…)` tests its parent for `Object` (`builtinSuperTests`).
  */
-export const holdsRealmRoot = (program: LegalizationProgram): boolean =>
+const holdsRealmRoot = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "object") || program.objects.derivedClasses === true;
 
 /**
