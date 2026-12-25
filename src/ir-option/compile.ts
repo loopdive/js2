@@ -75,14 +75,18 @@ function checkerErrors(
 
 /**
  * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: syntax and
- * types of each TypeScript source, syntax alone of a JavaScript entry. Other JavaScript is a dependency's.
+ * types of each TypeScript source, syntax alone of a lone JavaScript text. JavaScript in a graph of files is tolerated:
+ * a CommonJS file there may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
+  { resolutions }: IrPathProgram,
   files: IrPathProgram["files"],
   options: CompileOptions,
 ): CompileError[] | undefined {
-  const judged = (source: ts.SourceFile): boolean => isTypeScriptSource(source) || source === ast.entryFile;
+  const isLoneText = !resolutions && Object.keys(files).length === 1;
+  const judged = (source: ts.SourceFile): boolean =>
+    isTypeScriptSource(source) || (isLoneText && source === ast.entryFile);
   const fails = (source: ts.SourceFile): boolean =>
     isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
@@ -200,7 +204,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     },
     program.resolutions,
   );
-  const refusal = sourceErrors(ast, files, options);
+  const refusal = sourceErrors(ast, program, files, options);
   if (refusal) return failResult(refusal);
 
   const targets = programExports(ast, options);

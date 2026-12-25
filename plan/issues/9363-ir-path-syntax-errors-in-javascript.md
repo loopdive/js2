@@ -35,8 +35,8 @@ failure with an empty list of errors.
 ## Implementation Plan
 
 - `src/ir-option/compile.ts`, `sourceErrors`: the gates `compiler.ts` already has. `sourceFailsCompileGates` for each
-  TypeScript source, `sourceFailsToParse` for a JavaScript entry. JavaScript of a dependency stays tolerated, as in
-  `validatePipelineSource`.
+  TypeScript source, `sourceFailsToParse` for a lone JavaScript text. JavaScript in a graph of files stays tolerated, as in
+  `validatePipelineSource`: a CommonJS file there may return at its top level.
 - The refusal lists the checker's errors and the early errors, in the legacy compiler's order.
 - `typeErrors` becomes `checkerErrors` with the sources it reports as a parameter, so both callers share it.
 - Not here: a missing expression (`let x = ;`), which both compilers accept with a warning: #9004.
@@ -46,4 +46,4 @@ written twice.
 
 ## Result
 
-`tests/issue-9363-ir-path-syntax-errors.test.ts`: eight forms with the rows of the legacy compiler, one dependency.
+`tests/issue-9363-ir-path-syntax-errors.test.ts`: eight forms with the rows of the legacy compiler, one dependency and one CommonJS project.

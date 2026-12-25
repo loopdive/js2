@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9363) A program that is no JavaScript is refused on the IR path, with the errors the legacy compiler reports. */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileMulti, type CompileOptions, type CompileResult } from "../src/index.js";
+import { compile, compileMulti, compileProject, type CompileOptions, type CompileResult } from "../src/index.js";
 
 const SLOW = 60_000;
 
@@ -44,6 +47,25 @@ describe("#9363 — syntax errors on the IR path", () => {
       const compiled = (options: CompileOptions) => compileMulti(files, "./main.ts", { allowJs: true, ...options });
       expect((await compiled({ ir: true })).success).toBe(true);
       expect((await compiled({ ir: false })).success).toBe(true);
+    },
+    SLOW,
+  );
+
+  it(
+    "a CommonJS file of a project may return at its top level",
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "issue-9363-"));
+      try {
+        const entry = join(directory, "early.cjs");
+        writeFileSync(
+          entry,
+          "exports.x = function () { return 7; };\nif (exports.x() === 7) return;\nexports.x = null;\n",
+        );
+        expect((await compileProject(entry, { ir: true })).success).toBe(true);
+        expect((await compileProject(entry, { ir: false })).success).toBe(true);
+      } finally {
+        rmSync(directory, { recursive: true });
+      }
     },
     SLOW,
   );
