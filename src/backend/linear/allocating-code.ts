@@ -5,7 +5,7 @@
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import type { CallGraph } from "./call-graph.js";
+import { type CallGraph, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 export class AllocatingCode {
@@ -22,15 +22,15 @@ export class AllocatingCode {
   }
 
   has(code: readonly NeutralInstr[]): boolean {
-    return this.#allocates(code) || [...this.#calls.callees(code)].some((callee) => this.#functions.has(callee));
+    return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
   }
 
-  /** A call of a function value may reach any function. A number or a boolean is no object here. */
+  /** A number or a boolean is no object here. */
   #allocates(code: readonly NeutralInstr[]): boolean {
     let allocates = false;
     walkInstructionDag(code, (instr) => {
       if (instr.op === "record.new") allocates ||= this.#types.primitive(instr.type) === undefined;
-      else allocates ||= /^(?:sequence\.new|function\.(?:tail_)?call$)/.test(instr.op);
+      else allocates ||= instr.op.startsWith("sequence.new");
     });
     return allocates;
   }

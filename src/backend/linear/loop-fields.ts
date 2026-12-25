@@ -7,7 +7,7 @@
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import type { CallGraph } from "./call-graph.js";
+import { type CallGraph, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 interface Field {
@@ -20,14 +20,6 @@ export interface FieldOfLocal extends Field {
 }
 export const keyOfField = ({ local, type, field }: FieldOfLocal): string => `${local}:${type}:${field}`;
 
-/** What a piece of code may change. */
-interface Changes {
-  readonly locals: ReadonlySet<number>;
-  readonly fields: readonly Field[];
-  /** It calls a function value, which may be any function. */
-  readonly callsAny: boolean;
-}
-
 export class LoopFields {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
@@ -38,42 +30,34 @@ export class LoopFields {
   constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, calls: CallGraph) {
     this.#types = types;
     this.#calls = calls;
-    this.#written = program.functions.map(({ body }) => this.#changes(body).fields);
+    this.#written = program.functions.map(({ body }) => writesIn(body));
   }
 
-  /** The fields that the loop reads from variables, if neither a variable nor its field changes in the loop. */
+  /**
+   * The fields that the loop reads from variables, if neither a variable nor its field changes in the loop. One more
+   * than are read does no harm.
+   */
   constant(loop: readonly NeutralInstr[]): readonly FieldOfLocal[] {
     const reads = new Map<string, FieldOfLocal>();
+    const assigned = new Set<number>();
     let before: NeutralInstr | undefined;
     walkInstructionDag(loop, (instr) => {
-      if (instr.op === "record.get" && before?.op === "local.get") {
+      if (instr.op === "local.set" || instr.op === "local.tee") assigned.add(instr.index);
+      else if (instr.op === "record.get" && before?.op === "local.get") {
         const read = { local: before.index, type: instr.type, field: instr.field };
         reads.set(keyOfField(read), read);
       }
       before = instr;
     });
-    if (!reads.size) return [];
-    const { locals, fields, callsAny } = this.#changes(loop);
-    const callees = [...this.#calls.callees(loop)];
-    const mayWrite = (read: Field): boolean => {
-      if (!this.#types.record(read.type).fields[read.field]!.mutable) return false;
-      if (this.#hasWriteTo(fields, read)) return true;
-      const writers = this.#writersOf(read);
-      return callsAny ? writers.size > 0 : callees.some((callee) => writers.has(callee));
-    };
-    return [...reads.values()].filter((read) => !locals.has(read.local) && !mayWrite(read));
-  }
-
-  #changes(code: readonly NeutralInstr[]): Changes {
-    const locals = new Set<number>();
-    const fields: Field[] = [];
-    let callsAny = false;
-    walkInstructionDag(code, (instr) => {
-      if (instr.op === "local.set" || instr.op === "local.tee") locals.add(instr.index);
-      else if (instr.op === "record.set") fields.push(instr);
-      else if (instr.op === "function.call" || instr.op === "function.tail_call") callsAny = true;
-    });
-    return { locals, fields, callsAny };
+    const candidates = [...reads.values()].filter(({ local }) => !assigned.has(local));
+    if (!candidates.length) return [];
+    const written = writesIn(loop);
+    const calls = this.#calls.calls(loop);
+    return candidates.filter(
+      (read) =>
+        !this.#types.record(read.type).fields[read.field]!.mutable ||
+        !(this.#hasWriteTo(written, read) || mayReach(calls, this.#writersOf(read))),
+    );
   }
 
   /** The functions that may write the field, themselves or through what they call. */
@@ -93,4 +77,12 @@ export class LoopFields {
         write.field === field && (this.#types.isSubtype(write.type, type) || this.#types.isSubtype(type, write.type)),
     );
   }
+}
+
+function writesIn(code: readonly NeutralInstr[]): readonly Field[] {
+  const fields: Field[] = [];
+  walkInstructionDag(code, (instr) => {
+    if (instr.op === "record.set") fields.push(instr);
+  });
+  return fields;
 }

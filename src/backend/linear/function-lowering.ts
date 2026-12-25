@@ -13,6 +13,7 @@ import { call, get, I32, i64, op, set, when } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
+import { PAGE_SIZE } from "./memory-image.js";
 import type { PassVariables } from "./memory-regions.js";
 import {
   type CoreKind,
@@ -22,7 +23,7 @@ import {
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack, type Proof } from "./operand-stack.js";
-import { load } from "./record-layout.js";
+import { type FieldLayout, load } from "./record-layout.js";
 import { canonicalNan, hostNumber } from "./value-code.js";
 
 export interface LoweredGlobal {
@@ -186,16 +187,24 @@ class FunctionLowering implements FunctionLocals {
     const { types, loopFields } = this.#module;
     return loopFields
       .constant(loop.body)
-      .filter((field) => !this.#kept.has(keyOfField(field)) && !types.isValue(this.#locals[field.local]!));
+      .filter(
+        (field) =>
+          !this.#kept.has(keyOfField(field)) &&
+          !types.isValue(this.#locals[field.local]!) &&
+          this.#layout(field).offset + 8 <= PAGE_SIZE,
+      );
   }
-  /** The variable may be null, which is address zero: that is memory too, and the reads in the loop still trap. */
+  /** The variable may be null: its address is zero, and the first page is always there. The loop's reads still trap. */
   #keep(fields: readonly FieldOfLocal[]): Instr[] {
-    const { types, layouts } = this.#module;
+    const { types } = this.#module;
     return fields.flatMap((field) => {
       const kept = this.fresh(types.carrier(types.record(field.type).fields[field.field]!.type).kind as CoreKind);
       this.#kept.set(keyOfField(field), kept);
-      return [get(field.local), ...load(layouts.record(field.type).fields[field.field]!), set(kept)];
+      return [get(field.local), ...load(this.#layout(field)), set(kept)];
     });
+  }
+  #layout({ type, field }: FieldOfLocal): FieldLayout {
+    return this.#module.layouts.record(type).fields[field]!;
   }
   kept(field: FieldOfLocal): number | undefined {
     return this.#kept.get(keyOfField(field));

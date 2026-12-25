@@ -48,7 +48,8 @@ The linear backend still knows the types, so it knows that a write to an `f64` e
   `object-lowering.ts` takes the variable in place of the load and still traps for null where the loop reads it. The read
   in front may see null, which is address zero and memory too.
 - **`src/backend/linear/call-graph.ts`** (new) takes over the walk over the callers from `allocating-code.ts`, so that both
-  questions about what a call may do use one.
+  questions about what a call may do use one. A function that calls a function value may lead to every function, however
+  far down the calls it stands (a review found that the first version only looked at the loop itself).
 - WasmGC needs none of this: there a write to an element is known not to change a field.
 
 Acceptance: hand-written programs in which something changes the field answer the same on both backends; no load is left in
@@ -68,7 +69,7 @@ Linux x86-64, one loop over 4096 elements, 5,000 times, in ms:
 The same modules in V8 gain at most a tenth on most of these loops. 13 larger programs keep their time and grow by at
 most 18 bytes.
 
-`tests/issue-9379-fields-kept-in-loops.test.ts` has ten ways to change a field in a loop, four in which it stays, and a
+`tests/issue-9379-fields-kept-in-loops.test.ts` has eleven ways to change a field in a loop, four in which it stays, and a
 null reference that only a later pass reads.
 
 Not done: lists of numbers (`number[]`) whose index is not proven to exist still go through a call in every pass (#9238).

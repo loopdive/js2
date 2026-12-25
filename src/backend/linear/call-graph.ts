@@ -1,37 +1,50 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The direct calls between the functions of a program. A call of a function value is not among them: it may reach any.
+// What the calls of a piece of code may lead to. A call of a function value may reach every function.
 
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 
+export interface Calls {
+  readonly functions: ReadonlySet<number>;
+  /** It calls a function value. */
+  readonly any: boolean;
+}
+
 export class CallGraph {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly #callers: readonly number[][];
+  /** The functions that call a function value. */
+  readonly #callingAny: readonly number[];
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
     this.#callers = program.functions.map(() => []);
-    program.functions.forEach(({ body }, index) => {
-      for (const callee of this.callees(body)) this.#callers[callee]!.push(index);
+    this.#callingAny = program.functions.flatMap(({ body }, index) => {
+      const { functions, any } = this.calls(body);
+      for (const callee of functions) this.#callers[callee]!.push(index);
+      return any ? [index] : [];
     });
   }
 
-  callees(code: readonly NeutralInstr[]): ReadonlySet<number> {
-    const callees = new Set<number>();
+  /** The calls that stand in `code` itself. */
+  calls(code: readonly NeutralInstr[]): Calls {
+    const functions = new Set<number>();
+    let any = false;
     walkInstructionDag(code, (instr) => {
       if (instr.op === "call" || instr.op === "return_call")
-        callees.add(physicalFunctionIndex(this.#program, instr.funcIdx));
+        functions.add(physicalFunctionIndex(this.#program, instr.funcIdx));
+      else any ||= instr.op === "function.call" || instr.op === "function.tail_call";
     });
-    return callees;
+    return { functions, any };
   }
 
-  /** The `functions` and every function whose calls lead to one of them. */
-  reaching(functions: Iterable<number>): ReadonlySet<number> {
+  /** The `targets` and every function whose calls may lead to one of them. */
+  reaching(targets: readonly number[]): ReadonlySet<number> {
     const reaching = new Set<number>();
-    const pending = [...functions];
+    const pending = targets.length ? [...targets, ...this.#callingAny] : [];
     for (let index = pending.pop(); index !== undefined; index = pending.pop()) {
       if (reaching.has(index)) continue;
       reaching.add(index);
@@ -39,4 +52,9 @@ export class CallGraph {
     }
     return reaching;
   }
+}
+
+/** Whether one of the calls may lead to what `reaching` was asked for. */
+export function mayReach({ functions, any }: Calls, reaching: ReadonlySet<number>): boolean {
+  return any ? reaching.size > 0 : [...functions].some((callee) => reaching.has(callee));
 }
