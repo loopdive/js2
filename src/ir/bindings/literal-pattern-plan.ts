@@ -31,7 +31,7 @@ import {
 } from "./binding-pattern-plan.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
-import { sourceMayPatchPrototype } from "../../shared/intrinsic-prototype-writes.js";
+import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 
 /** A position in the literal source. */
 type SourceNode =
@@ -73,7 +73,8 @@ interface RealmPatches {
 /** The plan of `pattern = source`, or null when `source` is not a literal the plan can decompose. */
 export function planLiteralPattern(pattern: ts.BindingPattern, source: ts.Expression): PatternPlan | null {
   const file = source.getSourceFile();
-  const missingKey = sourceMayPatchPrototype(file, "Object");
+  // (#9155) `({}).__proto__` and `Object.getPrototypeOf([])` reach a prototype without its name.
+  const missingKey = sourceMayPatchPrototype(file, "Object") || sourceNamesReflectiveRoute(file);
   const patches = { arraySource: missingKey || sourceMayPatchPrototype(file, "Array"), missingKey };
   return planOver(pattern, source, new Set(collectPatternBindingNames(pattern)), !programBindsUndefined(file), patches);
 }

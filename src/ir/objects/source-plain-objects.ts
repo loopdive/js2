@@ -108,6 +108,7 @@ import {
 } from "./inherited-member-reads.js";
 import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_PREPARE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -176,6 +177,10 @@ const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolea
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
+/** Whether `node` may name Object.prototype's `__proto__`: any but the name of a literal's `__proto__: value`. */
+const spellsProtoAccessor = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  node.text === PROTO_KEY && (!setsLiteralPrototype(node.parent) || isAssignmentPatternPart(node.parent.parent));
+
 /** A direct member call or definition does not take the method as a value; an assignment pattern's element does. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
@@ -242,7 +247,7 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   let reflective = false;
   return {
     note(node: ts.Identifier | ts.StringLiteralLike) {
-      if (spellsErrorFunction(node)) reads.add(node.text);
+      if (spellsErrorFunction(node) || spellsProtoAccessor(node)) reads.add(node.text);
       const { text, parent } = node;
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
@@ -740,7 +745,6 @@ export function programObjects(
   let handsOnConstructor = false;
   let createsFromPrototype = false;
   let setsPrototypeOf = false;
-  let redefinesRootProto = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = readsGlobal("JSON");
   let argumentLists = readsGlobal("Reflect");
@@ -851,8 +855,7 @@ export function programObjects(
     for (const family of rootFamiliesTaken(node)) realmFamilies.add(family);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     functionPrototypes.note(node, objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : undefined);
-    setsPrototypeOf ||= changesPrototype(node);
-    redefinesRootProto ||= redefinesProtoKey(node);
+    setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     const symbolKey = wellKnownSymbolRead(node);
@@ -913,7 +916,9 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  if (rootless || derivedClasses) realmFamilies.add("object");
+  // (#9155) A read of `__proto__` may answer the root, and a primitive's goes through it.
+  const namesProto = methods.reads(PROTO_KEY);
+  if (rootless || derivedClasses || namesProto) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
@@ -984,7 +989,6 @@ export function programObjects(
       readsDescriptors,
       globalNames: globalNames === "all",
       queriesOwnKeys: listsOwnKeys || copiesProperties,
-      redefinesRootProto,
       ...entryFacts(namedEntries),
       moduleNamespaces: lane.moduleNamespaces === true,
       rawJson: methodNames.rawJson(),
@@ -1009,7 +1013,7 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
-    setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
+    setsPrototypeOf: setsPrototypeOf || namesProto || (computedRead && (escapes || realmFamilies.has("reflect"))),
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
@@ -1044,31 +1048,6 @@ const readsGlobalObject = (
   topLevelThis(node) === "script" ||
   readsGlobalThisObject(node, globals.isPristineGlobal) ||
   (ts.isIdentifier(node) && readsScriptProperty(node));
-
-/**
- * Whether `node` may change an object's [[Prototype]]: it names `setPrototypeOf`, or (#9372) writes a member
- * `__proto__`, whose setter on the root is [[SetPrototypeOf]].
- */
-const changesPrototype = (node: ts.Node): boolean =>
-  (isNameOrText(node) && node.text === "setPrototypeOf") ||
-  ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-    memberKeyOf(node)?.text === "__proto__" &&
-    occurrenceIsWriteTarget(node));
-
-/**
- * (#9372) Whether `node` may give Object.prototype another `__proto__`: it deletes a member by the key, or defines one
- * by it or by a key the source does not spell (`Object.defineProperty(o, "__proto__", d)`, `with`), outside the realm's
- * own code. A member write runs the accessor (`memberWrites`' stores of a member access).
- */
-function redefinesProtoKey(node: ts.Node): boolean {
-  if (deletedKey(node) === "__proto__") return true;
-  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return false;
-  let defines = false;
-  memberWrites(node, (write) => {
-    defines ||= "key" in write && (write.key === undefined || write.key === "__proto__");
-  });
-  return defines && !holdsBuiltins(node.getSourceFile());
-}
 
 /** Whether `read`, which `node` is, may lead to `JSON.parse` or `JSON.rawJSON`. */
 const mayParseJson = (node: ts.Node, read?: { readonly object?: RealmObject; readonly member?: string }): boolean =>

@@ -41,21 +41,11 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
 
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.
   it.each([
-    ["a dynamic value's __proto__", "function f(v){ return v.__proto__; } f(1);"],
-    // (#7354 P1) The routes a populated Object.prototype method opens: it is a built-in function object, and every key
-    // that would lead from it to a prototype (Function.prototype's, Object.prototype's accessor) aborts; (#7557) its
-    // `call` is the realm's Function.prototype.call.
-    ...(["constructor", "__proto__"] as const).flatMap((key) =>
-      ["({})", "1"].map((receiver): [string, string] => [
-        `a method of ${receiver}'s ${key}`,
-        `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.${key}; } f(${receiver});`,
-      ]),
-    ),
-    // (#7354 G1) The Error family's values and prototypes are the program's to read and write, but none leads on to a
-    // prototype the premise covers: each route past them (a function's or an object's [[Prototype]], Function) aborts.
-    ...["TypeError.__proto__", "Error.prototype.__proto__"].map((route): [string, string] => [
-      `the Error family's ${route}`,
-      `var fv = function(){ return 1; }; fv(); function f(){ return ${route}; } f();`,
+    // (#7354 P1) The route a populated Object.prototype method opens: it is a built-in function object, whose
+    // `constructor` aborts; (#7557) its `call` is the realm's Function.prototype.call.
+    ...["({})", "1"].map((receiver): [string, string] => [
+      `a method of ${receiver}'s constructor`,
+      `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.constructor; } f(${receiver});`,
     ]),
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],

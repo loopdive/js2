@@ -5,7 +5,11 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, MAP_GROUP_BY, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
-import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
+import {
+  ITERATOR_GETTER_IDS,
+  ITERATOR_PROTOTYPE_ACCESSORS,
+  iteratorAccessorId,
+} from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { abstractConstructorRungs } from "./dynamic-abstract-constructors.js";
 import { collectionMethod, mapGroupBy } from "./dynamic-collections.js";
@@ -146,6 +150,7 @@ import {
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
+  reachesIteratorConstructor,
   reachesIteratorPrototype,
   namesUnheldSymbol,
   readsSymbolKey,
@@ -184,7 +189,9 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { iteratorSetter } from "./dynamic-iterator-setters.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
+import { protoGetter, protoSetter } from "./dynamic-proto-accessor.js";
 import { captureStackTrace, errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
   ERROR_CAPTURE_STACK_TRACE,
@@ -199,6 +206,9 @@ import {
   GLOBAL_FUNCTION_IDS,
   GLOBAL_NUMBER_PREDICATES,
   MAP_GROUP_BY_ID,
+  PROTO_GETTER_ID,
+  PROTO_KEY,
+  PROTO_SETTER_ID,
   REGEXP_ESCAPE_ID,
   REGEXP_ESCAPE_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -479,6 +489,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
       .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
+    ...(objects.methodValues.has(PROTO_KEY)
+      ? [identityRung(PROTO_GETTER_ID, protoGetter, {}), identityRung(PROTO_SETTER_ID, protoSetter, {})]
+      : []),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
@@ -548,6 +561,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
     ...abstractConstructorRungs(program),
+    // (#9249) A key names a setter only through a value of `Iterator` or an heir of its prototype.
+    ...(reachesIteratorConstructor(program)
+      ? ITERATOR_PROTOTYPE_ACCESSORS.filter(([name]) => name === "constructor" || holdsFamily(program, "symbol")).map(
+          ([name]) => identityRung(iteratorAccessorId("set", name), iteratorSetter(name), {}),
+        )
+      : []),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [

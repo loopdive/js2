@@ -137,6 +137,7 @@ import {
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
   nativeBuiltinFunctionSingletonBindings,
+  rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
@@ -381,13 +382,18 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+/** `refused`: the partially held rows whose keys the walk cannot visit. */
+function objectIntegrityOperands(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  refused: readonly string[],
+) {
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, refused),
   };
 }
 function sourceFunctionInit(
@@ -1079,18 +1085,27 @@ const ROWS = {
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.set-integrity": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
-    body: (dependencies, tx) =>
-      buildSetIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
-        preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
-        defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
-      }),
+    body: (dependencies, tx) => {
+      const { requests, functions } = dependencies.kernel;
+      // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do
+      // not carry their attributes is refused.
+      const fixed = new Set(rowsWithoutAttributes(requests.requirements).map(({ id }) => id));
+      return buildSetIntegrityDefinition({
+        ...objectIntegrityOperands(
+          dependencies,
+          tx,
+          requests.partialOwnKeys.filter((id) => fixed.has(id)),
+        ),
+        preventExtensions: functions.preventExtensions.handle,
+        defineAttributes: functions.defineAttributes.handle,
+      });
+    },
   },
   "js.object.test-integrity": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildTestIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, dependencies.kernel.requests.partialOwnKeys),
         isExtensible: dependencies.kernel.functions.isExtensible.handle,
       }),
   },

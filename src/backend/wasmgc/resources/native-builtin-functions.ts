@@ -104,7 +104,7 @@ import {
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey, unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/program-accessors.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { withOwnElement } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
@@ -412,15 +412,12 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
+/** The held rows whose own keys the realm knows by name alone or must keep as they are. */
+export const rowsWithoutAttributes = ({ intrinsics, objects }: NativeBuiltinFunctionRequests["requirements"]) =>
+  [...intrinsics, ...(objects ?? [])].filter((row) => row.identityOnly || row.fixed);
 /** Named refusals for incomplete rows reached by kernel operations or a complete own-name or own-key query. */
 const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: NativeBuiltinFunctionRequests): string[] => [
-  ...new Set([
-    ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
-      .filter((row) => row.identityOnly || row.fixed)
-      .map((row) => row.id),
-    ...partialOwnNames,
-    ...partialOwnKeys,
-  ]),
+  ...new Set([...rowsWithoutAttributes(requirements).map((row) => row.id), ...partialOwnNames, ...partialOwnKeys]),
 ];
 /**
  * What tells an own miss of the constructor `row`, held in part, each key as `literal` writes it. The bag's lookup has
@@ -976,21 +973,23 @@ export function fillNativeBuiltinFunctionResources(
     nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
   );
   const kinds = converting(wrappers.kinds);
-  const accessorDispatcher = (half: "get" | "set") =>
-    (owner.dependencies.accessorCalls ?? fail("an accessor function the program runs without its dispatchers"))[half]
-      .handle;
+  const { accessorCalls } = owner.dependencies;
+  // (#9155) A program that reaches an accessor only by a listed or a computed key has no dispatchers: a call traps.
+  const programHalf = (id: string) => {
+    const half = PROGRAM_ACCESSOR_HALVES[id];
+    return half && accessorCalls && { half, method: accessorCalls[half].handle };
+  };
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
-    const half = PROGRAM_ACCESSOR_HALVES[entry.id];
+    const program = programHalf(entry.id);
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
       wrapper
         ? { locals: [], body: wrapperThisValue(wrappers, wrapper, builtinFailure(d)) }
-        : half
+        : program
           ? buildProgramAccessorDefinition(d, {
-              half,
-              method: accessorDispatcher(half),
+              ...program,
               singleton: d.entries[index]!.singleton,
             })
           : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),

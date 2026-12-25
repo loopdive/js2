@@ -15,14 +15,7 @@ import {
   OBJECT_PROTOTYPE_KEYS,
   objectPrototypeConversion,
 } from "../src/ir/program/builtin-prototype-keys.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  gapText,
-  refusal,
-  runnerOptions,
-  throwsAsNode,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, gapText, refusal, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -105,8 +98,8 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   );
 
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
-  // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
-  // `__proto__` is the only key no object can answer, so it still refuses at compile time.
+  // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. (#9155) The
+  // accessor `__proto__` answers (tests/issue-9155-proto-accessor.test.ts).
   const DATA_KEYS = [...OBJECT_PROTOTYPE_KEYS].filter((key) => key !== "__proto__");
   // (#7354 P1) A method the realm's Object.prototype holds is found there, as in node.
   // (#8600) So is a conversion method, which the read holds, and (#9147) `constructor`.
@@ -137,34 +130,6 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
       ),
     180_000,
   );
-  it.each([
-    [
-      "A17: a write of __proto__ to an object",
-      "function g(){ var o = {a:1}; o.__proto__ = null; } g();",
-      "member write '__proto__' of an object needs Object.prototype's accessor",
-    ],
-    [
-      "a read of __proto__ off an object",
-      "function g(){ var o = {a:1}; return o.__proto__; } g();",
-      "member read '__proto__' of an object needs Object.prototype's accessor",
-    ],
-  ])(
-    "ends %s at the run-time abort by name",
-    async (_label, source, reason) => {
-      await abortsAtRunTime(source, runnerOptions(), reason);
-    },
-    180_000,
-  );
-
-  // (#7354 C2) Each refused at compile time before: a parameter may also be `undefined` or `null`, whose arm answers
-  // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
-  // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
-  it.each([
-    // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
-    ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
-    ["C6: a strict __proto__ write", '"use strict"; function f(v){ v.__proto__ = 2; } f(1);'],
-  ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
-
   // (#8600) B24
   it(
     "reads Object.prototype.valueOf off a boolean",

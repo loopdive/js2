@@ -109,7 +109,6 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   createsFromPrototype: true,
   moduleNamespaces: true,
   setsPrototypeOf: true,
-  redefinesRootProto: true,
   recompilesRegExp: true,
   resizableBuffers: true,
   onlyRegExpPatterns: false,

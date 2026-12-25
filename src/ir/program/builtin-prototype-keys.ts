@@ -868,9 +868,12 @@ const familyKeys = (
 
 /**
  * (#7574) The keys the realm's root holds where the program holds the Object family (`constructor`, the conversion
- * methods), seeded with the family (`familyObjects`).
+ * methods), seeded with the family (`familyObjects`), and (#9155) its accessor's, whose name in the source holds both.
  */
-export const OBJECT_FAMILY_ROOT_KEYS = familyKeys(OBJECT_PROTOTYPE_ID);
+export const OBJECT_FAMILY_ROOT_KEYS: ReadonlySet<string> = new Set([
+  ...familyKeys(OBJECT_PROTOTYPE_ID),
+  ...OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+]);
 
 /** (#7557) The catalog ids of the prototype methods a realm holds by name (`NATIVE_PROTOTYPE_METHODS`), by name. */
 export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
@@ -1010,8 +1013,8 @@ const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
 );
 
 /**
- * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (`__proto__`,
- * the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
+ * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family
+ * (the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
  */
 export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),

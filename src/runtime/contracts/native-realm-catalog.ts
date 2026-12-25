@@ -148,6 +148,7 @@ import {
   errorParameters,
   type NativeErrorConstructor,
 } from "./realm-error-family.js";
+import { PROTO_ACCESSOR_ROWS, PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "./program-accessors.js";
 import { ERROR_STACK_ROWS } from "./realm-error-stack.js";
 
 /** (#8547) The row types and builders live beside the catalog, which re-exports what its readers use. */
@@ -164,6 +165,7 @@ export { realmMethodId } from "./realm-catalog-rows.js";
  */
 export * from "./realm-buffer-family.js";
 export * from "./realm-error-family.js";
+export * from "./program-accessors.js";
 
 const objectStatics: readonly Method[] = [
   ["assign", 2, ["ToObject", "OwnPropertyKeys", "GetOwnProperty", "Get", "Set"]],
@@ -1802,19 +1804,13 @@ function generatorRows(): NativeRealmIntrinsic[] {
       initialStringKeys: ["length", "name", "prototype", ...ITERATOR_STATICS.map(([name]) => name)],
     },
     ...members("Iterator", ITERATOR_STATICS),
-    ...ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name, spelled]) => [
-      accessorFunction(
-        "get",
-        iteratorAccessorId("get", name),
-        spelled,
-        `%IteratorPrototype%.${name}`,
-        [ITERATOR_ID],
-        "native",
-      ),
-      accessorFunction("set", iteratorAccessorId("set", name), spelled, `%IteratorPrototype%.${name}`, [
-        "SetterThatIgnoresPrototypeProperties",
-      ]),
-    ]),
+    ...ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name, spelled]) =>
+      (["get", "set"] as const).map((half) => {
+        const needs = half === "get" ? ITERATOR_ID : "SetterThatIgnoresPrototypeProperties";
+        const property = `%IteratorPrototype%.${name}`;
+        return accessorFunction(half, iteratorAccessorId(half, name), spelled, property, [needs], "native");
+      }),
+    ),
     ...generatorObjectRows("Generator", ITERATOR_PROTOTYPE_ID, ["GeneratorValidate", "GeneratorResume"]),
     callable(
       ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -1995,7 +1991,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         reference("constructor", "%Object%"),
         ...methodProperties("Object.prototype", objectMethods),
         {
-          ...accessor("__proto__", "%get Object.prototype.__proto__%", "%set Object.prototype.__proto__%"),
+          ...accessor(PROTO_KEY, PROTO_GETTER_ID, PROTO_SETTER_ID),
           normativeOptional: true,
           legacy: true,
         },
@@ -2050,15 +2046,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ? { ...row, heldWith: row.id }
         : row,
     ),
-    ...(
-      [
-        ["get", ["ToObject", "GetPrototypeOf"]],
-        ["set", ["RequireObjectCoercible", "SetPrototypeOf"]],
-      ] as const
-    ).map(([half, needs]) => {
-      const property = "Object.prototype.__proto__";
-      return accessorFunction(half, `%${half} ${property}%`, "__proto__", property, needs, "unavailable", true);
-    }),
+    ...PROTO_ACCESSOR_ROWS,
     ...members("Object.prototype", legacyMethods, true),
     ...members("Function.prototype", functionMethods),
     {
@@ -2292,6 +2280,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   SYMBOL_TO_PRIMITIVE_ID,
   // (#9201) Appended alike.
   MAP_GROUP_BY_ID,
+  // Appended alike.
+  PROTO_GETTER_ID,
+  PROTO_SETTER_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

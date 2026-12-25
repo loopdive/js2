@@ -99,6 +99,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#9155) the functions of its accessor property
+      "%get Object.prototype.__proto__%",
+      "%set Object.prototype.__proto__%",
       // (#8725) its legacy accessor methods
       "%Object.prototype.__defineGetter__%",
       "%Object.prototype.__defineSetter__%",
@@ -466,7 +469,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
-      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and the two accessors' getters
+      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and (#9249) the two accessors
       "%IteratorPrototype.chunks%",
       "%IteratorPrototype.drop%",
       "%IteratorPrototype.every%",
@@ -485,7 +488,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Iterator.from%",
       "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
+      "%set IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
+      "%set IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame

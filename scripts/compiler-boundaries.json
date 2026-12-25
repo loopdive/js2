@@ -7174,6 +7174,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/program-accessors.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-error-family.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -8315,6 +8320,11 @@
       "destination": "frontend-ts",
       "owner": "8686",
       "nextBoundary": "Frontend source-shape reader (#8686, moved out of source-dynamic-contracts.ts): whether a catch clause reads its payload; move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/program/dynamic-proto-accessor.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-error-stack.ts",

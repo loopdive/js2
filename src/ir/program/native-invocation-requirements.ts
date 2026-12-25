@@ -30,6 +30,8 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
+import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
 import { definesAccessors } from "../runtime/ordinary-object-callables.js";
 import {
   BUILTIN_CALLER_CALLABLES,
@@ -254,6 +256,16 @@ function undefinedScalarArguments(
   });
 }
 
+/** Whether the read `call` of a realm function names an accessor's that runs in the program. */
+const namesProgramAccessor = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, IrInstr>): boolean => {
+  const selector = definitions.get(call.args.at(-1)!);
+  return (
+    selector?.kind === "const" &&
+    selector.value.kind === "i32" &&
+    Object.hasOwn(PROGRAM_ACCESSOR_HALVES, NATIVE_INTRINSIC_SELECTORS[selector.value.value]!)
+  );
+};
+
 function calculate(
   source: NativeSourceClosureRequirements,
   objectAccess?: NativeObjectAccessRequirements,
@@ -269,7 +281,19 @@ function calculate(
   }
   const { demands } = source,
     index = indexNativeStringValueOwners(demands);
-  const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
+  const definitions = new Map<IrUnitId, ReadonlyMap<IrValueId, IrInstr>>();
+  const definitionsOf = (unitId: IrUnitId): ReadonlyMap<IrValueId, IrInstr> => {
+    const known = definitions.get(unitId);
+    if (known) return known;
+    const defs = new Map<IrValueId, IrInstr>();
+    for (const occurrence of index.occurrences.get(unitId)!) {
+      const { bufferIndex, instruction } = demands.occurrences[occurrence]!;
+      if (demands.buffers[bufferIndex]!.view === "projection" && instruction.result !== null)
+        defs.set(instruction.result, instruction);
+    }
+    definitions.set(unitId, defs);
+    return defs;
+  };
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
   // even when the program never defines an accessor.
   const accesses = objectAccess?.uses;
@@ -289,7 +313,9 @@ function calculate(
     const call: IrInstrCall = row.instruction,
       binding = call.target.binding;
     if (binding.kind !== "intrinsic") continue;
-    realmAccessors ||= definesAccessors(binding.symbol);
+    realmAccessors ||=
+      definesAccessors(binding.symbol) ||
+      (binding.symbol === "js.object.intrinsic" && namesProgramAccessor(call, definitionsOf(buffer.ownerUnitId)));
     const kind = closureInvocationKind(binding.symbol);
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);
@@ -325,17 +351,7 @@ function calculate(
       if (argv?.kind !== "vec" || !external(argv.elementType) || argv.layout)
         fail("apply lacks its actual native argument-vector input");
     }
-    let defs = definitions.get(unitId);
-    if (!defs) {
-      defs = new Map();
-      for (const candidateOccurrence of index.occurrences.get(unitId)!) {
-        const candidate = demands.occurrences[candidateOccurrence]!;
-        const region = demands.buffers[candidate.bufferIndex]!;
-        if (region.view === "projection" && candidate.instruction.result !== null)
-          defs.set(candidate.instruction.result, candidate.instruction);
-      }
-      definitions.set(unitId, defs);
-    }
+    const defs = definitionsOf(unitId);
     // (#7354 F2) A callee that is no packed allocation is a dynamic value: the dispatcher answers it over every source
     // closure (each meets the contract `dynamicCalleeGaps` checks), or throws its TypeError.
     if (kind === "method" && !packedAllocation(packedCallable(callee, defs, types)?.pack, defs)) {
