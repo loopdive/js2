@@ -200,7 +200,7 @@ describe("#7685 internal leaf module var exports", () => {
     expect(probe()).toBeNaN();
   });
 
-  // (#9243) As a forwarded number: the importer's binding is the leaf's, and the Wasm module exports functions alone.
+  // (#9243) As a forwarded number: importers read the leaf's binding, and the Wasm module does not export it (#9256).
   it.each([
     `export { TokenType as PublicType } from "./leaf.mjs";`,
     `export * from "./leaf.mjs";`,

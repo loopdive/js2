@@ -324,8 +324,8 @@ function builtinGlobalFacts(
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
-      // (#9090) A module's names are bound in that module alone, (#9243) but for the texts of its direct evals: they
-      // are sources of the graph that are no modules.
+      // (#9090) A module's names are bound in that module alone, (#9243) but for the texts of its direct evals. Those
+      // are sources of the graph that are no modules, and a Script is not told from them.
       const visibleInTexts = new Set<string>();
       for (const [file, names] of declarations) {
         const isModule = isModuleSourceFile(file);

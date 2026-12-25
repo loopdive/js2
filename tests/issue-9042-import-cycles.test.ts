@@ -4,6 +4,7 @@
 // Before that a `var` is undefined, a function exists, and a `let`, `const`, class or default export throws.
 import { describe, expect, it } from "vitest";
 import {
+  modulesAgreeWithNode,
   modulesPrintAsNode,
   modulesRefusal,
   typedModulesAnswer,
@@ -143,15 +144,20 @@ describe("#9042 import cycles", { timeout: 240_000 }, () => {
     await typedModulesAnswer(files, "110");
   });
 
-  it.each([
-    ["of an entry that forwards exports", `export var n = 5;`, `export { s, n } from "./a.ts"; var out = "ran";`],
-    ["with an annotation", `export var n: number = 5;`, `import { s } from "./a.ts"; var out = s;`],
-  ])("refuses by name an early read of a var that can have no home: %s", async (_label, declaration, entry) => {
+  it("refuses by name an early read of a var that its annotation leaves no home", async () => {
     const files = {
-      "a.ts": `import { early } from "./b.ts"; ${declaration} export const s = early;`,
+      "a.ts": `import { early } from "./b.ts"; export var n: number = 5; export const s = early;`,
       "b.ts": `import { n } from "./a.ts"; export const early = String(n);`,
-      "entry.mjs": entry,
+      "entry.mjs": `import { s } from "./a.ts"; var out = s;`,
     };
     expect(await modulesRefusal(files)).toContain("module var n may be read before its module has run");
+  });
+
+  it("(#9243) reads undefined early from a var that the entry forwards", async () => {
+    await modulesAgreeWithNode({
+      "a.mjs": `import { early } from "./b.mjs"; export var n = 5; export const s = early;`,
+      "b.mjs": `import { n } from "./a.mjs"; export const early = String(n);`,
+      "entry.mjs": `import { s, n } from "./a.mjs"; export { s, n } from "./a.mjs"; var out = s + n;`,
+    });
   });
 });

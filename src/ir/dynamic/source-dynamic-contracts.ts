@@ -826,7 +826,6 @@ export function programDynamicContracts(
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
       nativeDynamicLane(policy),
       moduleExports,
-      input.entrySource,
       (id) =>
         evalGlobalNames.has(id.text) ||
         propertyVars?.resolves(id) === true ||

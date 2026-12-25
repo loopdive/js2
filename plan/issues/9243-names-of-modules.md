@@ -36,7 +36,8 @@ Measured with the census on the head of PR 8955 (5bd4054ab8), 2026-12-25. Three 
   variable (#8569), whoever forwards it. The test that the entry forwards nothing (`entryExportsOnlyLocalBindings`)
   goes; the entry's own variables keep their exports.
 - `src/ir/realm/builtin-global-binding.ts`, `unboundGlobal`: a module's names are visible in that module and in the
-  texts of its direct evals, which are sources that are no modules. They no longer hide a name in another module.
+  texts of its direct evals, which are sources that are no modules (as a Script, which stays refused). They no longer
+  hide a name in another module.
 - `src/ir/program/descriptor-compatibility.ts`: an export of a namespace object reads as a writable data property,
   so a change of its value counts as allowed. In a program with a namespace object (`ProgramObjects.moduleNamespaces`)
   a property counts as writable only where it also takes the value it has (`takesOwnValue`): an export refuses every
@@ -50,4 +51,4 @@ Acceptance: the three files pass, no other file of `language/module-code`, `Refl
 ## Result
 
 The three files pass. A forwarded variable is not among the exports of the Wasm module, as a forwarded number was not
-before this change: only code inside the module graph reads it. A direct eval inside a module is still not lowered.
+before this change: only code inside the module graph reads it (#9256). A direct eval inside a module is still not lowered.
