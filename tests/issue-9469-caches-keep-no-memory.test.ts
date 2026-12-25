@@ -30,14 +30,25 @@ export function variable(text) {
   last = undefined;
   return length;
 }
-export function passes(text) {
-  let sum = 0;
-  for (let i = 0; i < 40; i++) {
-    class Point { constructor() { this.x = i; this.y = text + i; } size() { return this.y.length; } }
-    sum += new Point().size() + limits.longest;
-  }
-  return sum;
-}`;
+function extra(holder) { return holder.extra; }
+// Two objects of different layout that follow each other at one address: a site that still knew the first would read the
+// wrong property of the second.
+function throughParent(i, swapped) {
+  const parent = {};
+  if (swapped) { parent.extra = i; parent.rest = -i; } else { parent.rest = -i; parent.extra = i; }
+  const pair = new Pair(1, 2);
+  Object.setPrototypeOf(pair, parent);
+  return extra(pair);
+}
+export function reused(i) { return throughParent(i, i % 2 === 1); }
+export function passes(count) {
+  let wrong = 0;
+  for (let i = 0; i < count; i++) if (throughParent(i, (i >> 4) % 2 === 1) !== i) wrong++;
+  return wrong;
+}
+let atStart = 0;
+for (let i = 0; i < 2000; i++) atStart += throughParent(i, i % 2 === 1);
+export function start() { return atStart; }`;
 
 describe("#9469 a program with site caches", () => {
   let memory: WebAssembly.Memory;
@@ -66,7 +77,6 @@ describe("#9469 a program with site caches", () => {
     ["local", 1500, (length) => length],
     ["parent", 1500, (length) => length],
     ["variable", 1500, (length) => length],
-    ["passes", 60, (length) => 40 * (length + 5) + 70],
   ])("%s gives back its memory", (name, rounds, answer) => {
     let size = 0;
     for (let round = 0; round < rounds; round++) {
@@ -76,5 +86,11 @@ describe("#9469 a program with site caches", () => {
     }
     expect(memory.buffer.byteLength).toBe(size);
     expect(api.longest!()).toBe(10);
+  });
+
+  it("does not use what it remembered of freed memory", () => {
+    for (let i = 0; i < 200; i++) expect(api.reused!(i)).toBe(i);
+    expect(api.passes!(9000)).toBe(0);
+    expect(api.start!()).toBe(1999000);
   });
 });

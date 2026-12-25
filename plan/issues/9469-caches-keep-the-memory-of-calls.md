@@ -37,11 +37,16 @@ lies in a module variable, and a class or a prototype can be made in a call.
 - Module: `src/backend/linear/weak-records.ts` knows the caches. A write into one does not count as a write into something
   older. Instead the cache joins a list, and when memory is given back, the caches in it that refer there lose their
   references. `memory-regions.ts` keeps deciding when that is.
-- The list is linked through one more word per cache, so nothing is searched and nothing can overflow. The next outermost
-  region empties it.
-- Reuses the regions and the layouts; `addressOf` moves out of `memory-regions.ts`, because both need it.
+- The list is linked through one more word per cache, so nothing can overflow. The next outermost region empties it. It is
+  walked only when a cache was written since the region began whose memory goes, so filled sites cost a long call nothing.
+- Reuses the regions and the layouts; `addressOf` moves out of `memory-regions.ts`, because both need it, and
+  `Layouts.references` replaces the same list in `live-heap.ts`.
 - Accepted when: memory stays the same over 1,500 calls also with a class made in the call, no site is lost, WasmGC output is
   byte-identical, and no program of the speed guard gets slower.
+
+The second review found no wrong answer. Its findings are fixed: a test that fails when caches keep references to freed memory,
+the walk of the list per pass of a loop (5,000 filled sites made such a loop 2.5 times as slow), the duplicated list of
+fields, and a `cache` made at run time is refused.
 
 A first version stopped remembering the objects of variables that more than one function writes. The review showed that this
 hit ordinary constants of programs with 15 or more variables (reads 1.4 to 2.6 times as slow) and left the leak through the
