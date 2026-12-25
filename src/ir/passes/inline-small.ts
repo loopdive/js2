@@ -438,14 +438,15 @@ export function inlineIntoFunction(
  * `IrFunctionBuilder.declareSlot` guarantees) — the site then stays a call and
  * nothing is appended. Each inlined copy gets its own slots, mirroring the
  * fresh SSA ids: two inlined copies must never share mutable state, and
- * without the remap the callee's slot 0 aliased the caller's slot 0.
+ * without the remap the callee's slot 0 aliased the caller's slot 0. The dot keeps a
+ * copy from passing for a variable of the source (`slow-causes.ts`).
  */
 function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number | null {
   const defs = callee.slots ?? [];
   if (defs.some((def, i) => def.index !== i)) return null;
   const offset = callerSlots.length;
   for (const { index, name, type, typeRef } of defs)
-    callerSlots.push({ index: offset + index, name: `${callee.name}$${name}`, type, typeRef });
+    callerSlots.push({ index: offset + index, name: `${callee.name}.${name}`, type, typeRef });
   return offset;
 }
 
