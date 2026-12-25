@@ -66,6 +66,9 @@ const OPEN_BRACKET = 91; // [
 const CLOSE_BRACKET = 93; // ]
 const DQUOTE = 34; // "
 
+// A pipe hands over 64 KiB at once, so a larger buffer would only be cleared for nothing.
+const READ_CHUNK = 65536;
+
 // Decode the little-endian uint32 the browser wrote as the first 4 bytes.
 function decodeLength(header: Uint8Array): number {
   return header[0] + header[1] * 256 + header[2] * 65536 + header[3] * 16777216;
@@ -77,8 +80,9 @@ function decodeLength(header: Uint8Array): number {
 // message). Returns false on EOF / error mid-fill.
 function readFillExact(read: NmRead, buf: Uint8Array, start: number, n: number): boolean {
   let got = 0;
+  let tmp = new Uint8Array(n < READ_CHUNK ? n : READ_CHUNK);
   while (got < n) {
-    const tmp = new Uint8Array(n - got);
+    if (n - got < tmp.length) tmp = new Uint8Array(n - got);
     const r = read(tmp);
     if (r === null || r <= 0) return false; // EOF or error
     let i = 0;
