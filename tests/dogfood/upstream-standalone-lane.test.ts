@@ -6,8 +6,11 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error — .mjs dogfood runner has no declaration file
 import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM, compileAndRunUpstreamModule } from "./upstream-suite-runner.mjs";
 import { compile } from "../../src/index.ts";
+// @ts-expect-error — .mjs renderer has no declaration file
+import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 import {
   STANDALONE_COMPILE_OVERRIDES,
+  standaloneHarnessExports,
   UPSTREAM_TARGET_ENV,
   UPSTREAM_TEST_STANDALONE_EXPORTS,
   runStandaloneUpstreamTestsIsolated,
@@ -110,16 +113,13 @@ describe("#7013 standalone upstream unit lane", () => {
   }, 600_000);
 
   it("isolates a test that never returns and continues with the next one", async () => {
-    const source = `${UPSTREAM_TEST_SHIM}
-test("spins forever", () => {
-  let i = 0;
+    const source = `const names = ["spins forever", "still runs afterwards"];
+function run(index: number): number {
+  let i = index === 0 ? 0 : -1;
   while (i >= 0) i = (i + 1) % 7;
-});
-test("still runs afterwards", () => {
-  expect(2 + 2).toBe(4);
-});
-${UPSTREAM_TEST_EXPORTS}
-${UPSTREAM_TEST_STANDALONE_EXPORTS}`;
+  return 1;
+}
+${standaloneHarnessExports({ count: "names.length", run: "run(index)", name: "names[index]", error: '""' })}`;
     const result = await compile(source, {
       fileName: "hang.ts",
       skipSemanticDiagnostics: true,
@@ -131,5 +131,22 @@ ${UPSTREAM_TEST_STANDALONE_EXPORTS}`;
     expect(run.statuses).toEqual([false, true]);
     expect(run.errors[0]).toContain("did not finish within 5000 ms");
     expect(run.names).toEqual(["spins forever", "still runs afterwards"]);
+  }, 600_000);
+
+  it("names the error a module throws where it starts", async () => {
+    const result = await compile(`const options: any = null; options.read; export const count = (): number => 1;`, {
+      fileName: "throws.ts",
+      skipSemanticDiagnostics: true,
+      deferTopLevelInit: true,
+      ...STANDALONE_COMPILE_OVERRIDES,
+    });
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+    let text = "";
+    try {
+      (instance.exports.__module_init as () => void)();
+    } catch (error) {
+      text = renderHarnessThrownText(error, instance);
+    }
+    expect(text).toMatch(/^TypeError: .*read/);
   }, 600_000);
 });

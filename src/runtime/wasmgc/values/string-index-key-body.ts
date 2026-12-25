@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { i32Const as n, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
+import { i32Const as n, ifEmpty, localGet as get, localSet as set, nullableRef } from "./emit-idioms.js";
 
 export const SMALL_INDEX_KEY_COUNT = 16;
+/** How many whole numbers from 0 keep their text once it was asked for: counters and small keys repeat. */
+export const KEPT_INDEX_TEXT_COUNT = 1024;
 
 interface IndexKeyCache {
   readonly arrayType: TypeHandle;
@@ -34,8 +36,8 @@ const WIDE: DigitArithmetic = {
   repeats: [{ op: "i64.const", value: 0n }, { op: "i64.ne" }],
 };
 
-/** The decimal text of the integer `value` pushes, as a property key, after the one parameter. */
-function decimalKey(flatType: number, dataType: number, integer: DigitArithmetic, value: PlainInstr[]): Definition {
+/** The decimal text of the integer `value` pushes, as a flat string, after the one parameter. */
+function decimalText(flatType: number, dataType: number, integer: DigitArithmetic, value: PlainInstr[]): Definition {
   if (![flatType, dataType].every((v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff))
     throw Error("String index key: invalid physical types");
   const [REMAINING, DIGITS, CURSOR, DATA] = [1, 2, 3, 4];
@@ -98,22 +100,22 @@ function decimalKey(flatType: number, dataType: number, integer: DigitArithmetic
       n(0),
       get(DATA),
       { op: "record.new", type: flatType },
-      { op: "value.from_object" },
     ],
   };
 }
+const AS_KEY: NeutralInstr = { op: "value.from_object" };
 
 /** ToString for unsigned integer property indices. */
 export function buildStringIndexKeyDefinition(flatType: number, dataType: number, cache?: IndexKeyCache): Definition {
-  const { locals, body } = decimalKey(flatType, dataType, NARROW, [get(0)]);
-  return { locals, body: [...(cache ? smallIndexKey(cache) : []), ...body] };
+  const { locals, body } = decimalText(flatType, dataType, NARROW, [get(0)]);
+  return { locals, body: [...(cache ? smallIndexKey(cache) : []), ...body, AS_KEY] };
 }
 
 /**
  * (#8552) ToString of an integral f64 from 0 to 2^53 - 1: below 2^32 `indexKey`'s answer, which also takes -0 to "0".
  */
 export function buildNumberIndexKeyDefinition(flatType: number, dataType: number, indexKey: FuncHandle): Definition {
-  const wide = decimalKey(flatType, dataType, WIDE, [get(0), { op: "i64.trunc_sat_f64_s" }]);
+  const wide = decimalText(flatType, dataType, WIDE, [get(0), { op: "i64.trunc_sat_f64_s" }]);
   const narrow = 1 + wide.locals.length;
   return {
     locals: [...wide.locals, { name: "narrow", type: { kind: "i32" } }],
@@ -126,6 +128,7 @@ export function buildNumberIndexKeyDefinition(flatType: number, dataType: number
       { op: "f64.eq" },
       ifEmpty<NeutralInstr>([get(narrow), { op: "call", funcIdx: indexKey }, { op: "return" }]),
       ...wide.body,
+      AS_KEY,
     ],
   };
 }
@@ -148,4 +151,36 @@ function smallIndexKey(cache: IndexKeyCache): NeutralInstr[] {
       ],
     },
   ];
+}
+
+/** The text of an unsigned integer. `texts` holds nullable flat strings and starts out empty. */
+export function buildIndexTextDefinition(flatType: number, dataType: number, texts: IndexKeyCache): Definition {
+  const { locals, body } = decimalText(flatType, dataType, NARROW, [get(0)]);
+  const text = 1 + locals.length;
+  const entry: NeutralInstr[] = [{ op: "global.get", index: texts.global }, get(0)];
+  const ifKept = (then: NeutralInstr[]): NeutralInstr[] => [
+    get(0),
+    n(KEPT_INDEX_TEXT_COUNT),
+    { op: "i32.lt_u" },
+    ifEmpty(then),
+  ];
+  const answer: NeutralInstr[] = [get(text), { op: "object.non_null" }];
+  return {
+    locals: [...locals, { name: "text", type: nullableRef(flatType) }],
+    body: [
+      ...ifKept([
+        ...entry,
+        { op: "sequence.get", type: texts.arrayType },
+        set(text),
+        get(text),
+        { op: "object.is_null" },
+        { op: "i32.eqz" },
+        ifEmpty<NeutralInstr>([...answer, { op: "return" }]),
+      ]),
+      ...body,
+      set(text),
+      ...ifKept([...entry, get(text), { op: "sequence.set", type: texts.arrayType }]),
+      ...answer,
+    ],
+  };
 }

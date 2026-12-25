@@ -184,6 +184,10 @@ class ValueBridge {
       return array;
     }
     if (value instanceof Date) return remember(this.build("date", value, value.getTime()));
+    if (value instanceof RegExp) {
+      const [source, flags] = [this.toModule(value.source, seen), this.toModule(value.flags, seen)];
+      return remember(this.build("regexp", value, source, flags));
+    }
     if (value instanceof Map) {
       const map = remember(this.build("map", value));
       for (const [key, item] of value) this.invoke("map_set", map, this.toModule(key, seen), this.toModule(item, seen));
@@ -259,6 +263,10 @@ class ValueBridge {
       }
       case K.date:
         return remember(new Date(this.invoke("date_time", handle)));
+      case K.regexp:
+        return remember(
+          new RegExp(this.read(handle, "source", seen) as string, this.read(handle, "flags", seen) as string),
+        );
       case K.promise:
         return remember(this.promise(handle));
       case K.error:

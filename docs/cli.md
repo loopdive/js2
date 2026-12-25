@@ -80,6 +80,15 @@ Binaryen's `wasm-opt` over the compiled binary. If `wasm-opt` is not available
 in your environment, the compiler emits a one-line warning and ships the
 unoptimized binary — it never fails.
 
+The compiler takes the first of these:
+
+1. a `wasm-opt` that you put on PATH yourself;
+2. the native build from the optional package `@wasm-opt/<platform>`, which npm
+   installs with js2 on Node.js 24.14 or newer, on Linux and Windows (x64 and
+   arm64) and on macOS (arm64). It uses all cores;
+3. the `binaryen` package, if you installed it. It writes the same bytes on one
+   core and takes 4 to 10 times as long.
+
 > The default flip applies to the **CLI only**. The programmatic `compile()`
 > API still defaults to no optimization (pass `{ optimize: 3 }` to opt in), so
 > embedding js2wasm has no surprise behaviour change.

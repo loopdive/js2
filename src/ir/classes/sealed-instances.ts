@@ -1,60 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8948) The operations on instances of sealed constructors (`sealed-shapes.ts`), site by site: `new F(…)` allocates
- * F's struct, and a member access of an instance reads or writes its slot. Outside this module an instance is a
- * dynamic value and a field a number, a Boolean, a string or a dynamic value (`sealed-values.ts`).
- *
- * A receiver that is none of the site's constructors takes the generic operation, which is what throws the TypeError
- * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
- * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
+ * F's struct, and a member access of an instance reads or writes its slot (`sealed-members.ts`). Outside these modules
+ * an instance is a dynamic value and a field a number, a Boolean, a string or a dynamic value (`sealed-values.ts`).
  */
 import ts from "typescript";
-import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
-import type { IrValueId } from "../core/nodes.js";
-import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import type { IrValueId } from "../core/nodes.js";
+import { irDynamic } from "../core/types.js";
+import type { IrGlobalRef } from "../core/value-references.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { type ArraySource, lowerArrayCall, makeProvenArray, ProvenArrayMember } from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
-import type { SealedConstructor } from "./sealed-constructors.js";
-import type { SealedAccess, SealedView } from "./sealed-facts.js";
-import { localStorage } from "./sealed-locals.js";
-import {
-  boxed,
-  emptyContent,
-  fromContent,
-  instanceOf,
-  intoContent,
-  isInstance,
-  knownNullish,
-  provenInstance,
-  unboxed,
-  valueType,
-} from "./sealed-values.js";
-import {
-  BOOLEAN,
-  PROTOTYPE_SLOT,
-  slotOf,
-  type SealedShape,
-  type SealedShapes,
-  type SealedSlot,
-  type SlotStorage,
-} from "./sealed-shapes.js";
-
-/** One receiver's slot for the access's key. */
-interface Slot {
-  readonly shape: IrClassShape;
-  readonly storage: SlotStorage;
-}
-
-const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
-  builder.emitBox(builder.emitStringConst(key), irDynamic(JS_TAG_IDS.String));
-
-/** A slot's content as the site's value. */
-const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
-  fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
+import type { SealedView } from "./sealed-facts.js";
+import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
+import { kept, type MemberSite, namedKey, prototypeSlot, type SealedHomes, SealedMember } from "./sealed-members.js";
+import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
+import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
 function initialContent(
@@ -63,29 +27,6 @@ function initialContent(
   readPrototype: (key: string) => IrValueId,
 ): IrValueId {
   return field.isInherited ? intoContent(builder, readPrototype(field.name), storage) : emptyContent(builder, storage);
-}
-
-/** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
-export interface SealedHomes {
-  prototype(maker: SealedConstructor): IrGlobalRef | undefined;
-  inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
-}
-
-/** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
-function kept(
-  builder: IrFunctionBuilder,
-  home: IrGlobalRef,
-  make: () => IrValueId,
-  isThere: (value: IrValueId) => IrValueId = (value) =>
-    builder.emitDynEq(value, builder.emitDynUndefined(), { loose: true, negate: true }),
-): IrValueId {
-  const value = builder.emitGlobalGet(home, irDynamic());
-  const makeOnce = () => {
-    const first = make();
-    builder.emitGlobalSet(home, first);
-    return first;
-  };
-  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, irDynamic());
 }
 
 /**
@@ -145,165 +86,17 @@ function firstInstance(builder: IrFunctionBuilder, { shape, slots }: SealedShape
   );
 }
 
-/** What an access finds on the instances of one constructor. */
-interface Alternative {
-  readonly shape: IrClassShape;
-  readonly type: IrType;
-  readonly read: () => IrValueId;
-}
-
-/** A member access that instances of sealed constructors reach. */
-export class SealedMember {
-  constructor(
-    private readonly access: SealedAccess,
-    private readonly shapes: SealedShapes,
-    private readonly homes: SealedHomes,
-  ) {}
-
-  /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
-  read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    const { key, hasOtherReceivers, receivers } = this.access;
-    const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
-    const present = this.withoutNullish(builder, receiver, get);
-    if (present) return present.read(builder, receiver);
-    const slots = this.slots();
-    const found = slots.length > 0 ? this.fields(builder, receiver, slots) : this.inherited(builder, receiver);
-    const isComplete = found.length === receivers.length;
-    const [first, ...others] = found.map(({ type }) => type);
-    const isOneType = isComplete && !hasOtherReceivers && others.every((type) => irTypeEquals(type, first!));
-    const result = isOneType ? first! : irDynamic();
-    const into = (value: IrValueId) =>
-      result.kind === "dynamic" ? boxed(builder, value) : unboxed(builder, value, result);
-    const from = (index: number): IrValueId => {
-      const alternative = found[index];
-      if (!alternative) {
-        const start = isComplete ? receiver : this.prototypeOf(builder, receiver);
-        return into(builder.emitDynMemberGet(start, namedKey(builder, key)));
-      }
-      const own = () => into(alternative.read());
-      if (this.isLast(index)) return own();
-      const isOwn = isInstance(builder, receiver, alternative.shape);
-      return builder.emitIfElseValue(isOwn, own, () => from(index + 1), result);
-    };
-    return from(0);
-  }
-
-  private fields(builder: IrFunctionBuilder, receiver: IrValueId, slots: readonly Slot[]): Alternative[] {
-    return slots.map(({ shape, storage }, index) => ({
-      shape,
-      type: valueType(storage),
-      read: () => fromSlot(builder, this.instanceAt(builder, receiver, shape, index), this.access.key, storage),
-    }));
-  }
-
-  /** What each receiver finds on its prototypes, or nothing where one needs a lookup. */
-  private inherited(builder: IrFunctionBuilder, receiver: IrValueId): Alternative[] {
-    const { key, receivers } = this.access;
-    const homes = receivers.map((maker) => this.homes.inherited(maker, key));
-    if (homes.includes(undefined)) return [];
-    const find = () =>
-      builder.emitDynMemberGet(prototypeSlot(builder, receiver, this.shapes.header), namedKey(builder, key));
-    return receivers.map((maker, index) => ({
-      shape: this.shapes.of.get(maker)!.shape,
-      type: irDynamic(),
-      read: () => kept(builder, homes[index]!, find),
-    }));
-  }
-
-  readDynamic(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    return boxed(builder, this.read(builder, receiver));
-  }
-
-  /** The [[Set]] of `value`, which was evaluated after the receiver. */
-  write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
-    const { key } = this.access;
-    const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
-    const present = this.withoutNullish(builder, receiver, set);
-    if (present) {
-      present.write(builder, receiver, value, sloppy);
-      return;
-    }
-    const slots = this.slots();
-    const from = (index: number): void => {
-      const slot = slots[index];
-      if (!slot) {
-        set();
-        return;
-      }
-      const own = () => {
-        const content = intoContent(builder, value, slot.storage);
-        builder.emitClassSet(this.instanceAt(builder, receiver, slot.shape, index), slotOf(key), content);
-      };
-      if (this.isLast(index)) {
-        own();
-        return;
-      }
-      const cond = isInstance(builder, receiver, slot.shape);
-      const then = builder.collectBodyInstrs(own);
-      builder.emitIfStmt({ cond, then, else: builder.collectBodyInstrs(() => from(index + 1)) });
-    };
-    from(0);
-  }
-
-  /**
-   * The access of a receiver that is known as a reference and that a test here shows to be no null or undefined, for
-   * which `generic` throws. Undefined where the receiver has another form or is never null.
-   */
-  private withoutNullish(
-    builder: IrFunctionBuilder,
-    receiver: IrValueId,
-    generic: () => void,
-  ): SealedMember | undefined {
-    if (!this.access.mayBeNullish || this.access.hasOtherReceivers) return undefined;
-    const cond = knownNullish(builder, receiver);
-    if (cond === undefined) return undefined;
-    builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(generic), else: [] });
-    return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes);
-  }
-
-  /** The slots of the receivers that have the key as a field. */
-  private slots(): Slot[] {
-    return this.access.receivers.flatMap((maker) => {
-      const { shape, slots } = this.shapes.of.get(maker)!;
-      const slot = slots.get(this.access.key);
-      return slot ? [{ shape, storage: slot.storage }] : [];
-    });
-  }
-
-  /** The receiver as an instance of alternative `index`, which a test has shown unless it is the last one. */
-  private instanceAt(builder: IrFunctionBuilder, receiver: IrValueId, shape: IrClassShape, index: number): IrValueId {
-    return this.isLast(index) ? provenInstance(builder, receiver, shape) : instanceOf(builder, receiver, shape);
-  }
-
-  /** Whether every receiver that got as far as alternative `index` is its constructor's. */
-  private isLast(index: number): boolean {
-    const { receivers, hasOtherReceivers, mayBeNullish } = this.access;
-    return index === receivers.length - 1 && !hasOtherReceivers && !mayBeNullish;
-  }
-
-  /** Where the lookup of a key that no instance has as its own starts: at the prototype. */
-  private prototypeOf(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    const { header } = this.shapes;
-    if (!this.access.hasOtherReceivers && !this.access.mayBeNullish)
-      return prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
-    const own = () => prototypeSlot(builder, receiver, header);
-    return builder.emitIfElseValue(builder.emitClassInstanceOf(receiver, header), own, () => receiver, irDynamic());
-  }
-}
-
-const prototypeOfInstance = (builder: IrFunctionBuilder, instance: IrValueId, header: IrClassShape): IrValueId =>
-  builder.emitBox(builder.emitClassGet(instance, PROTOTYPE_SLOT, header.fields[0]!.type), irDynamic());
-
-const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
-  prototypeOfInstance(builder, instanceOf(builder, value, header), header);
-
 /** What the lowering of one source asks about its sites. */
 export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
-  member(access: ts.Node): SealedMember | undefined;
+  member(access: ts.Node): MemberSite | undefined;
+  /** (#9115) The array that `expr` makes, where it is a proven one. */
+  array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
   primitiveOf(expr: ts.Expression): Primitive | undefined;
+  /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
+  numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
@@ -314,6 +107,14 @@ export interface SealedSites {
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
+  /** (#9115) The same of a parameter, and of a `var` that the entry of the function binds. */
+  parameterStorage(parameter: ts.ParameterDeclaration): SlotStorage | undefined;
+  hoistedVarStorage(
+    name: string,
+    body: ts.Block,
+    place: "cell" | "slot",
+    checker: ts.TypeChecker,
+  ): SlotStorage | undefined;
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
   /**
@@ -331,7 +132,7 @@ export interface SealedSites {
 type Primitive = "number" | "boolean" | "string";
 
 const primitiveOf = ({ kind, nullable }: FieldType): Primitive | undefined => {
-  if (nullable !== "never" || kind === "dynamic" || kind === "instance") return undefined;
+  if (nullable !== "never" || kind === "dynamic" || kind === "instance" || kind === "array") return undefined;
   return kind === "int32" ? "number" : kind;
 };
 
@@ -341,15 +142,29 @@ export function sealedSites(
   homes: SealedHomes,
   bodies: SealedBodies,
 ): SealedSites {
-  const { accesses, constructions } = facts;
+  const { accesses, constructions, arrays } = facts;
+  const lowerCall = sealedCallLowering(facts.calls, shapes, bodies);
   return {
-    call: sealedCallLowering(facts.calls, shapes, bodies),
+    call: (call, builder, source) =>
+      lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     member(node) {
       const access = accesses.get(node);
-      return access && new SealedMember(access, shapes, homes);
+      if (access) return new SealedMember(access, shapes, homes);
+      const array = arrays.accesses.get(node);
+      return array && new ProvenArrayMember(node, array, shapes);
+    },
+    array(expr, builder, source) {
+      const array = arrays.madeAt(expr);
+      return array && makeProvenArray(builder, expr, array, shapes, source);
     },
     constantOf: facts.constantOf,
+    numericOf(expr) {
+      const { kind, nullable } = facts.typeOf(expr);
+      if (kind !== "int32" && kind !== "number") return undefined;
+      if (nullable === "never") return "number";
+      return nullable === "undefined" && arrays.exist ? "optional" : undefined;
+    },
     primitiveOf: (expr) => primitiveOf(facts.typeOf(expr)),
     isInt32(expr) {
       const { kind, nullable } = facts.typeOf(expr);
@@ -361,6 +176,9 @@ export function sealedSites(
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
+    parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
+    hoistedVarStorage: (name, body, place, checker) =>
+      arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
     construction(node) {
       const known = constructions.get(node);
       if (!known) return undefined;

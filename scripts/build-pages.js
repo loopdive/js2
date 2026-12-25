@@ -562,6 +562,7 @@ writeJson(join(PLAYGROUND_APP_DATA_DIR, "test262-file-results.json"), test262Dat
 const TOP_BENCH_RESULTS = join(PAGES_DIST, "benchmarks", "results");
 for (const fileName of [
   "benchmark-manifest.json",
+  "acorn-benchmark.json",
   "playground-benchmark-sidebar.json",
   "playground-benchmark-sidebar-no-jit.json",
   "loadtime-benchmarks.json",

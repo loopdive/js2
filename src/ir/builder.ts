@@ -27,6 +27,7 @@ import {
   IrFunction,
   IrGlobalRef,
   IrInstr,
+  IrInstrRegExpLiteral,
   IrInstrGenYield,
   IrLabelId,
   IrObjectShape,
@@ -74,6 +75,27 @@ interface OpenBlock {
   readonly blockArgTypes: IrType[];
   readonly instrs: IrInstr[];
 }
+
+/** The operators whose NaN is a quiet one (Wasm core §4.3.3, NaN propagation). */
+const QUIET_OPERATORS: ReadonlySet<string> = new Set([
+  "f64.add",
+  "f64.sub",
+  "f64.mul",
+  "f64.div",
+  "f64.convert_i32_s",
+  "f64.convert_i32_u",
+]);
+/** The operators that give the same for every NaN, up to which quiet one it is. */
+const NAN_BLIND_OPERATORS: ReadonlySet<string> = new Set([
+  ...QUIET_OPERATORS,
+  "f64.eq",
+  "f64.ne",
+  "f64.lt",
+  "f64.le",
+  "f64.gt",
+  "f64.ge",
+  "i32.trunc_sat_f64_s",
+]);
 
 export class IrFunctionBuilder {
   private readonly allocator = new IrValueIdAllocator();
@@ -287,6 +309,7 @@ export class IrFunctionBuilder {
   emitConst(value: IrConst, resultType: IrType): IrValueId {
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "const", value, result, resultType });
+    if (value.kind === "f64") this.quietNumbers.add(result);
     return result;
   }
 
@@ -365,7 +388,9 @@ export class IrFunctionBuilder {
 
   emitBinary(op: IrBinop, lhs: IrValueId, rhs: IrValueId, resultType: IrType): IrValueId {
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "binary", op, lhs, rhs, result, resultType });
+    const operand = (value: IrValueId): IrValueId => (NAN_BLIND_OPERATORS.has(op) ? this.beforeQuiet(value) : value);
+    this.pushInstr({ kind: "binary", op, lhs: operand(lhs), rhs: operand(rhs), result, resultType });
+    if (QUIET_OPERATORS.has(op)) this.quietNumbers.add(result);
     return result;
   }
 
@@ -385,8 +410,15 @@ export class IrFunctionBuilder {
       if (exactI32 !== undefined) return exactI32;
     }
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "unary", op, rand, result, resultType });
+    this.pushInstr({
+      kind: "unary",
+      op,
+      rand: NAN_BLIND_OPERATORS.has(op) ? this.beforeQuiet(rand) : rand,
+      result,
+      resultType,
+    });
     if (op === "f64.convert_i32_s") this.exactI32Widenings.set(result, rand);
+    if (QUIET_OPERATORS.has(op)) this.quietNumbers.add(result);
     return result;
   }
 
@@ -611,7 +643,8 @@ export class IrFunctionBuilder {
     return value;
   }
 
-  private made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
+  /** `value`, made here where it is a deferred one: what a call and the read of its method share has to be one value. */
+  made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
 
   /** An arm's value is made in the arm. */
   private madeInArm(body: readonly IrInstr[], value: IrValueId): [readonly IrInstr[], IrValueId] {
@@ -632,6 +665,35 @@ export class IrFunctionBuilder {
   noteBox(box: IrValueId, operand: IrValueId): void {
     this.boxOperands.set(box, operand);
   }
+
+  private readonly numberContents = new Map<IrValueId, IrValueId>();
+
+  /** (#9115) The f64 of a dynamic value that is a number or, as a hole, undefined. It is in scope wherever that is. */
+  numberContent(value: IrValueId): IrValueId | undefined {
+    return this.numberContents.get(value);
+  }
+
+  noteNumberContent(value: IrValueId, content: IrValueId): void {
+    this.numberContents.set(value, content);
+  }
+
+  /** Numbers whose NaN, if they are one, is quiet: what arithmetic gives, and constants. */
+  private readonly quietNumbers = new Set<IrValueId>();
+  private readonly quieted = new Map<IrValueId, IrValueId>();
+
+  /** (#9115) `value`, whose NaN, if it is one, is no marker of `undefined`: those are signaling. */
+  emitQuietNumber(value: IrValueId): IrValueId {
+    if (this.quietNumbers.has(value)) return value;
+    const f64 = irVal({ kind: "f64" });
+    const quiet = this.emitBinary("f64.add", value, this.emitConst({ kind: "f64", value: -0 }, f64), f64);
+    this.quieted.set(quiet, value);
+    return quiet;
+  }
+
+  private beforeQuiet = (value: IrValueId): IrValueId => this.quieted.get(value) ?? value;
+
+  /** (#9115) The i32 that the f64 `value` was widened from. */
+  wordOf = (value: IrValueId): IrValueId | undefined => this.exactI32Widenings.get(value);
 
   private returned = (value: IrValueId | null): IrValueId | null => value;
 
@@ -938,6 +1000,8 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynToNumber operand ${value} is not dynamic — carrier ToNumber applies only to the boxed-any carrier (#2949 S5.3) (func ${this.id.name})`,
       );
     }
+    const content = this.numberContent(value);
+    if (content !== undefined) return this.emitQuietNumber(content);
     const resultType = irVal({ kind: "f64" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.to_number", value, result, resultType });
@@ -1586,20 +1650,12 @@ export class IrFunctionBuilder {
 
   /** The source plan supplies the realm carrier type for a native literal. */
   emitRegExpLiteral(
-    pattern: string,
-    flags: string,
+    literal: Pick<IrInstrRegExpLiteral, "pattern" | "flags" | "shared">,
     resultType: IrType = { kind: "extern", className: "RegExp" },
   ): IrValueId {
     const result = this.freshValue(resultType);
     const alloc = this.allocId("extern", resultType);
-    this.pushInstr({
-      kind: "extern.regex",
-      pattern,
-      flags,
-      result,
-      resultType,
-      alloc,
-    });
+    this.pushInstr({ kind: "extern.regex", ...literal, result, resultType, alloc });
     return result;
   }
 
