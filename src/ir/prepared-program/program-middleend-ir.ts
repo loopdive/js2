@@ -5,6 +5,7 @@ import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-ca
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
+import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
@@ -23,6 +24,7 @@ import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
@@ -164,11 +166,13 @@ export function optimizePreparedIrProgramIr(
   const planned = standalone
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
+  const reentryOf = reentryIn(planned);
   const ir = {
     ...inlined,
     ...tagged.module,
     functions: narrowIntegers(planned.map(foldIntoArms)).map((fn) => {
-      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+      const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+      const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       const batched =
         batch === "off"
           ? optimized

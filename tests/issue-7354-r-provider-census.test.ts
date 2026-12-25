@@ -543,8 +543,9 @@ describe("#7354 D1/T — the census on a dynamic-value program", () => {
 describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
+  // `pick` calls itself, so no caller takes it over and knows the kinds of its results (#9114).
   const program =
-    'function pick(n: number): any { return n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
+    'function pick(n: number): any { return n > 3 ? pick(n - 3) : n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
     'export function main(one: number): number { return (typeof pick(one) === "number" ? 1 : 0) + (typeof pick(one + 1) === "boolean" ? 2 : 0) +' +
     ' (typeof pick(one + 2) === "string" ? 4 : 0); }';
   const refusal = async () => {
@@ -630,10 +631,9 @@ describe("#7354 H — the census on a script var in the dynamic home", () => {
 
 describe("#7354 Str — the census on a typed string program", () => {
   const program =
-    "function cat(a: string, b: string): string { return a + b; }\n" +
-    "function eq(a: string, b: string): boolean { return a === b; }\n" +
-    "let swap = false; export function flip(): void { swap = !swap; }\n" +
-    "export function main(): number { const s = cat(swap ? 'bc' : 'a', swap ? 'a' : 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
+    "export function main(): number { let a = 'a'; for (let i = 0; i < 2; i++) a = a + 'x';" +
+    " let b = 'b'; const s = b + 'cd';" +
+    " return (a.length === 3 ? 1 : 0) + (s === 'bcd' ? 2 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -758,7 +758,7 @@ describe("#7354 Str — the census on a typed string program", () => {
 
   it("refuses a native setup that strips the role of one literal global the program uses", async () => {
     census.setup = declarations((row) =>
-      row.role[0] === "literal-global" && String(row.role[1]).endsWith(":abc") ? { ...row, role: ["foreign"] } : row,
+      row.role[0] === "literal-global" && String(row.role[1]).endsWith(":bcd") ? { ...row, role: ["foreign"] } : row,
     );
     expect(await refusal()).toContain(RUNTIME_DEMAND);
   });
@@ -832,7 +832,7 @@ describe("#7354 Str — the census on a typed string program", () => {
       role("output", "concat"),
       role("string-equality", "equals"),
     ],
-    ["two literal globals", role("literal-global", "u16:a"), role("literal-global", "u16:bc")],
+    ["two literal globals", role("literal-global", "u16:a"), role("literal-global", "u16:bcd")],
   ])("refuses a native setup that exchanges role and name of %s", async (_, left, right) => {
     census.setup = exchange(left, right);
     expect(await refusal()).toContain(RUNTIME_DEMAND);
