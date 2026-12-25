@@ -11,7 +11,7 @@ import {
   closureVectorArity,
 } from "../core/closure-invocation-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
+import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
 import { objectResultIsBoolean } from "./native-object-result-values.js";
@@ -297,13 +297,16 @@ function calculate(
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
   // even when the program never defines an accessor.
   const accesses = objectAccess?.uses;
-  let realmAccessors = !!(
-    source.units.length &&
-    accesses?.some((use) => use.feature === "js.object.create-array") &&
-    accesses.some(
-      (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
-    )
-  );
+  const whole = demands.program.wholeRuntime === true;
+  let realmAccessors =
+    whole ||
+    !!(
+      source.units.length &&
+      accesses?.some((use) => use.feature === "js.object.create-array") &&
+      accesses.some(
+        (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
+      )
+    );
   for (const [occurrence, row] of demands.occurrences.entries()) {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (buffer.view !== "projection" || row.instruction.kind !== "call") continue;
@@ -404,7 +407,13 @@ function calculate(
       callbacks,
     });
   }
-  const builtinCaller = uses.some((use) => use.kind === "install-builtin-caller");
+  const has = (kind: NativeInvocationUse["kind"]): boolean => whole || uses.some((use) => use.kind === kind);
+  const arities = (kind: NativeInvocationUse["kind"]): readonly number[] =>
+    ascending([
+      ...(whole ? WHOLE_RUNTIME_ARITIES : []),
+      ...uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])),
+    ]);
+  const builtinCaller = has("install-builtin-caller");
   // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
   const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
   if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });
@@ -417,26 +426,25 @@ function calculate(
   return {
     uses,
     getterUses: getters.getterUses,
-    methodArities: [
-      ...new Set([
-        ...uses.flatMap((use) => (use.kind === "method" && use.arity !== undefined ? [use.arity] : [])),
-        ...(getters.getterUses.length ? [0] : []),
-        ...(realmAccessors ? [0, 1] : []),
-        ...(builtinCaller ? [BUILTIN_CALLER_ARITY] : []),
-      ]),
-    ].sort((a, b) => a - b),
-    applyVector: uses.some((use) => use.kind === "apply-vector"),
-    receiver: uses.some((use) => use.kind === "receiver"),
-    argumentsLength: uses.some((use) => use.kind === "arguments-length"),
-    publishArgc: uses.some((use) => use.kind === "publish-argc"),
-    argumentExtra: uses.some((use) => use.kind === "argument-extra"),
-    extrasVector: uses.some((use) => use.kind === "extras-vector"),
-    publishConstruct: uses.some((use) => use.kind === "publish-construct"),
-    takeNewTarget: uses.some((use) => use.kind === "take-new-target"),
-    publishExtrasArities: aritiesOf(uses, "publish-extras"),
-    vectorArities: aritiesOf(uses, "vector"),
+    methodArities: ascending([
+      ...(whole ? WHOLE_RUNTIME_ARITIES : []),
+      ...uses.flatMap((use) => (use.kind === "method" && use.arity !== undefined ? [use.arity] : [])),
+      ...(getters.getterUses.length ? [0] : []),
+      ...(realmAccessors ? [0, 1] : []),
+      ...(builtinCaller ? [BUILTIN_CALLER_ARITY] : []),
+    ]),
+    applyVector: has("apply-vector"),
+    receiver: has("receiver"),
+    argumentsLength: has("arguments-length"),
+    publishArgc: has("publish-argc"),
+    argumentExtra: has("argument-extra"),
+    extrasVector: has("extras-vector"),
+    publishConstruct: has("publish-construct"),
+    takeNewTarget: has("take-new-target"),
+    publishExtrasArities: arities("publish-extras"),
+    vectorArities: arities("vector"),
     builtinCaller,
-    callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => uses.some((use) => use.kind === kind)).map((kind) => ({
+    callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => has(kind)).map((kind) => ({
       kind,
       ...builtinCallerCallableSignature(kind),
     })),
@@ -508,6 +516,4 @@ function needsObjectResultProof(source: NativeSourceClosureRequirements): boolea
 /** A use checks only that the planner issued the pack (`issued-packs.ts`). */
 export const assertNativeInvocationRequirementsIssued = invocationPacks.assertIssued;
 
-/** The distinct arities of the `kind` uses, ascending. */
-const aritiesOf = (uses: readonly NativeInvocationUse[], kind: NativeInvocationUse["kind"]): readonly number[] =>
-  [...new Set(uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])))].sort((a, b) => a - b);
+const ascending = (arities: readonly number[]): readonly number[] => [...new Set(arities)].sort((a, b) => a - b);

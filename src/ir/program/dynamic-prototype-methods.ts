@@ -50,7 +50,7 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
-import { numberPredicate } from "./dynamic-number-predicates.js";
+import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -121,11 +121,13 @@ import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
+import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
 import {
+  MATH_HYPOT,
   MATH_RANDOM,
   MATH_SUM_PRECISE,
   NUMERIC_MATH_METHODS,
@@ -194,6 +196,8 @@ import {
 import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_NUMBER_PREDICATES,
   PROTO_GETTER_ID,
   PROTO_KEY,
   PROTO_SETTER_ID,
@@ -235,12 +239,13 @@ const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
 };
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
- * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has
- * a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions and (#8540) the
- * Atomics functions. A method without one has no rung: a call of it is the run-time abort.
+ * natively, (#9126) `Math.hypot`, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions
+ * (`JSON.stringify` has a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions
+ * and (#8540) the Atomics functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
+  [realmMethodId("Math", MATH_HYPOT), mathHypot],
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   [realmMethodId("JSON", "rawJSON"), rawJson],
@@ -546,11 +551,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
     ...(holdsFamily(program, "globalFunction")
-      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
-          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
-        )
+      ? [
+          ...HELD_STRING_FUNCTION_NAMES.map((name) =>
+            identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+          ),
+          ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
+          ),
+        ]
       : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { absentSymbolIds } from "../../../runtime/contracts/absent-symbols.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
@@ -656,6 +657,8 @@ export function reserveNativeBuiltinFunctionResources(
 function current(tx: PhysicalModuleReservations, pack: NativeBuiltinFunctionReservations): Owner {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied builtin owner");
+  // Every body of the realm asks here. What follows re-proves what the reservation has checked.
+  if (!preparedValidationEnabled()) return owner;
   assertBuiltinFunctionDataRecord(owner.dependencies);
   for (const key of Object.keys(owner.identities) as (keyof NativeBuiltinFunctionDependencies)[])
     if (owner.dependencies[key] !== owner.identities[key]) fail("substituted dependency identity");
@@ -938,7 +941,7 @@ function fillGlobalKeys(
   const { globalKeys } = requests.requirements;
   const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(
+  tx.fillProgramGlobal(
     table,
     globalKeyTable(layout, { ...globalKeys!, realm }, heldGlobalNames(requests.requirements), d.text),
   );

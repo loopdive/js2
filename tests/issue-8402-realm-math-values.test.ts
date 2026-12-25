@@ -7,7 +7,7 @@
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MATH_SUM_PRECISE, REALM_MATH_ALGORITHMS } from "../src/shared/contracts/math-methods.js";
+import { MATH_METHODS_CALLED_AS_VALUES } from "../src/shared/contracts/math-methods.js";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import {
   abortBodies,
@@ -26,13 +26,12 @@ const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
 
 describe("#8402 — the contract's numeric methods", () => {
-  it("are the realm's native Math functions, with random and sumPrecise", () => {
+  it("are the realm's native Math functions, with random, hypot and sumPrecise", () => {
     const native = NATIVE_REALM_CATALOG.intrinsics.filter(
       (row) => row.id.startsWith("%Math.") && row.callable && row.callable.implementation !== "unavailable",
     );
-    expect(native.map((row) => row.id)).toEqual(
-      [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE].map((name) => `%Math.${name}%`),
-    );
+    const called = MATH_METHODS_CALLED_AS_VALUES.map((name) => `%Math.${name}%`);
+    expect(native.map((row) => row.id).sort()).toEqual(called.sort());
   });
 });
 
@@ -166,9 +165,9 @@ var out = "" + g(false);`,
   });
 
   it("ends the program in that function when it is called, and names it", { timeout: SLOW }, async () => {
-    const source = "function u(x) { return Math.hypot(x) + Math.random(); } var out = ''; u(1);";
+    const source = "function u(x) { return Math.f16round(x) + Math.random(); } var out = ''; u(1);";
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("u");
-    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*Math\.hypot/)]);
+    expect(await abortBodies(source, runnerOptions())).toEqual([expect.stringMatching(/^u: .*Math\.f16round/)]);
   });
 });
 
