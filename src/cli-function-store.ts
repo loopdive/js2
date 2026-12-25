@@ -30,11 +30,12 @@ function fingerprintOf(commandLine: string): string {
 /** A directory that cannot be read or written makes the build slower, not wrong and not a failure. */
 export function openFunctionStore(cacheDir: string, commandLine = fileURLToPath(import.meta.url)): FunctionStore {
   const directory = join(cacheDir, "functions", fingerprintOf(commandLine));
-  const fileOf = (question: string) => join(directory, `${createHash("sha256").update(question).digest("hex")}.json`);
+  const fileOf = (question: Uint8Array) =>
+    join(directory, `${createHash("sha256").update(question).digest("hex")}.bin`);
   return {
     read(question) {
       try {
-        return readFileSync(fileOf(question), "utf8");
+        return readFileSync(fileOf(question));
       } catch {
         return undefined;
       }
