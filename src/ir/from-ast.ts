@@ -85,6 +85,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
@@ -4046,7 +4047,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (cx.resolver?.numberVectors?.buffers.bufferOf(d.name)) {
+  if (cx.resolver?.numberVectors?.buffers.memoryOf(d.name)?.buffer) {
     // Its memory has the elements from the start: only its name is initialized here.
     endTdz(cx.builder, cx.moduleBindings!.get(name)!);
     return;
@@ -4985,9 +4986,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // by checking the resolver's `getExternClassInfo` before the slice-4
   // class-shape lookup.
   if (ts.isNewExpression(expr)) {
-    const hostDateSnapshot = lowerHostDateSnapshotExpression(expr, cx);
-    if (hostDateSnapshot !== undefined) return hostDateSnapshot;
-    return lowerNewExpression(expr, cx);
+    const own = lowerHostDateSnapshotExpression(expr, cx) ?? lowerTypedArrayAllocation(expr, numberBufferHost(cx));
+    return own ?? lowerNewExpression(expr, cx);
   }
   // (#7364) Lowering uses the same literal plan as selection.
   if (expr.kind === ts.SyntaxKind.RegularExpressionLiteral) {
@@ -5451,63 +5451,6 @@ function templateSubstitutionToString(value: IrValueId, source: ts.Expression, c
   return asString;
 }
 
-/**
- * #5092 — the two arm families `typeof`'s runtime tag dispatch may test.
- *
- * (2026-08-28 review repair) These come from the mixed-conditional PROOF, not
- * from `checker.getTypeAtLocation` at the operand's syntactic location. The
- * checker reports the ASSERTED type there, so
- * `typeof ((c ? 7 : "s") as number | boolean)` compiled to a number-vs-BOOLEAN
- * dispatch and answered `"boolean"` on the string arm — a wrong answer, not a
- * demote. An assertion is not runtime evidence: this walk strips the erased
- * wrappers and follows a local `const` to its initializer (the provenance rule
- * `makeIrPrimitiveExpressionClassifier` already applies), then reads the arms
- * off the same proof the carrier's box tags were emitted from. `whenTrue` stays
- * first so the emitted `tag.test` interrogates the then-arm's honest tag. An
- * operand whose dynamic value is not backed by that proof returns null and
- * demotes exactly as before.
- */
-function exactDynamicPrimitiveTypeofFamilies(
-  expression: ts.Expression,
-  cx: LowerCtx,
-  seen: ReadonlySet<ts.VariableDeclaration> = new Set(),
-): readonly [IrPrimitiveExpressionFamily, IrPrimitiveExpressionFamily] | null {
-  if (!cx.checker) return null;
-  try {
-    const candidate = skipOuterExpressions(expression);
-    if (ts.isConditionalExpression(candidate)) {
-      const proof = proveMixedPrimitiveConditional(candidate, cx);
-      return proof === null ? null : [proof.whenTrue, proof.whenFalse];
-    }
-    if (!ts.isIdentifier(candidate)) return null;
-    const symbol = cx.checker.getSymbolAtLocation(candidate);
-    const declaration = [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])].find(
-      (node): node is ts.VariableDeclaration =>
-        node !== undefined && ts.isVariableDeclaration(node) && node.getSourceFile() === candidate.getSourceFile(),
-    );
-    if (declaration?.initializer === undefined || seen.has(declaration)) return null;
-    return exactDynamicPrimitiveTypeofFamilies(declaration.initializer, cx, new Set(seen).add(declaration));
-  } catch {
-    return null;
-  }
-}
-
-function lowerExactDynamicPrimitiveTypeof(
-  inner: IrValueId,
-  families: readonly [IrPrimitiveExpressionFamily, IrPrimitiveExpressionFamily],
-  cx: LowerCtx,
-): IrValueId {
-  const tagFor = (family: IrPrimitiveExpressionFamily) =>
-    family === "number" ? JS_TAG_IDS.NumberF64 : family === "boolean" ? JS_TAG_IDS.Boolean : JS_TAG_IDS.String;
-  const labelFor = (family: IrPrimitiveExpressionFamily): string => (family === "boolean" ? "boolean" : family);
-  return cx.builder.emitIfElseValue(
-    cx.builder.emitTagTest(inner, tagFor(families[0])),
-    () => cx.builder.emitStringConst(labelFor(families[0])),
-    () => cx.builder.emitStringConst(labelFor(families[1])),
-    { kind: "string" },
-  );
-}
-
 /** Lower `typeof <expr>`; a `void x` leaf is its f64 NaN sentinel under the value's hint, so it is split (#7361). */
 function lowerTypeOf(expr: ts.TypeOfExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
@@ -5542,7 +5485,7 @@ function lowerTypeOfVoidLeaves(operand: ts.Expression, cx: LowerCtx): IrValueId 
   return lowerConditionalBranches(e, cx, lowerTypeOfVoidLeaves, () => ({ kind: "string" }));
 }
 
-/** `typeof <operand>` by static fold (slice 1), or #5092's exact tag dispatch for a two-family dynamic carrier. */
+/** `typeof <operand>`: a constant where the type of the value is known, else a question to the value (#7104). */
 function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   // (#7106 S1b) `typeof <unshadowed ambient global>` is a constant tag: the selector's `ambientTypeofTag` proof.
   const ambientTag = globalTypeofTag(operand, cx);
@@ -5551,12 +5494,7 @@ function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const innerType = cx.builder.typeOf(inner);
   const tag = staticTypeOfFor(innerType);
   if (tag === null) {
-    if (innerType.kind === "dynamic") {
-      const families = exactDynamicPrimitiveTypeofFamilies(operand, cx);
-      if (families !== null) return lowerExactDynamicPrimitiveTypeof(inner, families, cx);
-      // #7104 — the general case: every partition through the lane's `__typeof`.
-      return cx.builder.emitDynTypeof(inner);
-    }
+    if (innerType.kind === "dynamic") return cx.builder.emitDynTypeof(inner);
     demoteToLegacy(
       "operand-coercion-unsupported",
       `ir/from-ast: typeof of non-static IrType (${describeIrType(innerType)}) is deferred (${cx.funcName})`,
@@ -6730,6 +6668,7 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
       const binding = cx.resolver?.resolveModuleBinding?.(name);
       if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
     },
+    lowerArray: (array) => lowerExpr(array, cx, irDynamic()),
     lowerKey: (access) => lowerElementKey(access, cx),
     lowerValue: (value) => lowerExpr(value, cx, IR_F64),
     lowerInteger: (value) => lowerBitwiseOperand(value, null, cx),
@@ -7158,7 +7097,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
-    lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
+    lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
     lowerPureStringCandidate: (source) => {
       if (ts.isStringLiteralLike(source)) return cx.builder.emitStringConst(source.text);
       if (!ts.isIdentifier(source) || cx.objectEnvironment) return;
@@ -15176,16 +15115,15 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
   // read off the carrier does; elsewhere only a name's, so the ordinary pipeline compiles as before.
+  const onDynamicLane = functionObjects.onPreparedDynamicLane(cx.resolver);
   if (
     ts.isElementAccessExpression(other) &&
-    !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
+    !(onDynamicLane && cx.builder.isLastDynamicMemberRead(v)) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
-    !(
-      (functionObjects.onPreparedDynamicLane(cx.resolver) || ts.isIdentifier(other.expression)) &&
-      expressionProducesDynamic(other.expression, cx)
-    )
+    cx.resolver?.numberVectors?.isDynamic(other) === undefined &&
+    !((onDynamicLane || ts.isIdentifier(other.expression)) && expressionProducesDynamic(other.expression, cx))
   ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",

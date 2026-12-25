@@ -539,9 +539,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
-   * (#8980) Compile on the IR path (default: false). It gives JavaScript's answer where the default path is known to be
-   * wrong, and refuses a program that it does not support. Code it cannot compile is a warning, and throws an
-   * Error with the reason when it is reached. See docs/cli.md for what it does not do yet.
+   * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
+   * the IR path lacks, such as source maps or the page's `document`, is an error that names it. With `true` only an
+   * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
+   * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */
   ir?: boolean;
   /**
@@ -841,12 +842,12 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** (#9190) `object[key]` finds only what the program stored: with a key that the source does not spell, never
    *  `__proto__`, `constructor`, `prototype` or a member of a built-in, but `undefined`. A store under such a key makes
    *  an ordinary property, `"__proto__"` included. So data cannot reach what all code of the program shares. A program
-   *  that picks a built-in by name (`Math[name]`, `list[method]()`) stops working. Implies `ir`. Default false. */
+   *  that picks a built-in by name (`Math[name]`, `list[method]()`) stops working. IR path only. Default false. */
   guardKeys?: boolean;
   /** (#9262) Freeze the built-ins before the program's own code runs: no code can change what all code shares, such as
    *  `Array.prototype`, `Object.prototype`, `Math` or `Promise`. A write fails as on any frozen object, but an object may
    *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
-   *  added. Implies `ir`. Default false. */
+   *  added. IR path only. Default false. */
   freezeBuiltIns?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
@@ -1229,10 +1230,12 @@ import * as path from "path";
 import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
+import { failResult } from "./compiler/output.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
+import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1254,27 +1257,20 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  * ```
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
-  if (takesIrPath(options)) {
-    const entry = options.fileName ?? "input.ts";
-    return compileIr({ files: { [entry]: source }, entry }, options);
-  }
-  return withImportObject(await compileSource(source, options));
+  const entry = options?.fileName ?? "input.ts";
+  return onChosenPath({ files: { [entry]: source }, entry }, options, () => compileSource(source, options));
 }
 
-/** (#9190, #9262) Which run-time guards the options name. Only the IR path has them, and no build leaves one out in silence. */
-const GUARDS = ["guardKeys", "freezeBuiltIns"] as const;
-const guardOf = (options: CompileOptions | undefined) => GUARDS.find((guard) => options?.[guard]);
-
-const takesIrPath = (
+/** (#9177) The IR path, or `direct` where the caller chose it. */
+async function onChosenPath(
+  program: IrPathProgram,
   options: CompileOptions | undefined,
-): options is CompileOptions &
-  ({ readonly ir: true } | { readonly guardKeys: true } | { readonly freezeBuiltIns: true }) =>
-  Boolean(options?.ir || guardOf(options));
-
-/** Loaded on demand: the default path needs nothing of it. */
-async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  direct: () => CompileResult | Promise<CompileResult>,
+): Promise<CompileResult> {
+  if (!usesIrPath(options)) return withImportObject(await direct());
+  // Loaded on demand: the legacy compiler needs nothing of it.
   const { compileOnIrPath } = await import("./ir-option/compile.js");
-  return withImportObject(await compileOnIrPath(program, options));
+  return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 
 /**
@@ -1391,8 +1387,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
-  if (takesIrPath(options)) return compileIr({ files, entry: entryFile }, options);
-  return withImportObject(await compileMultiSource(files, entryFile, options));
+  return onChosenPath({ files, entry: entryFile }, options, () => compileMultiSource(files, entryFile, options));
 }
 
 /**
@@ -1413,7 +1408,7 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
-  if (takesIrPath(options)) return compileProject(entryPath, options);
+  if (usesIrPath(options)) return compileProject(entryPath, options);
   return withImportObject(await compileFilesSource(entryPath, options));
 }
 
@@ -1434,6 +1429,29 @@ export function compileToObject(source: string, options?: CompileOptions) {
   return compileToObjectSource(source, options);
 }
 
+/** The files of a project, read from disk by following its imports, or the failed result of an import that is wrong. */
+function resolveProject(entryFile: string, requested: CompileOptions | undefined) {
+  const logicalEntry = path.resolve(entryFile);
+
+  // Auto-enable allowJs when entry file is .js/.mjs (#1107)
+  const isJs = /\.[cm]?js$/.test(logicalEntry);
+  const options = isJs && !requested?.allowJs ? { ...requested, allowJs: true } : requested;
+
+  const resolver = new ModuleResolver(path.dirname(logicalEntry), options);
+  const resolvedEntry = resolver.canonicalize(logicalEntry);
+  const rootDir = path.dirname(resolvedEntry);
+  const allFiles = resolveAllImports(resolvedEntry, resolver);
+  const failures = resolver.getDiagnostics();
+  const failed =
+    failures.length > 0 ? withImportObject(failResult(failures.map((failure) => ({ ...failure })))) : undefined;
+  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
+  const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
+  const program = { files, entry: entryKey, resolutions: projectResolutions };
+  return { options, program, failed, allFiles, fileKeys, resolvedEntry, rootDir };
+}
+
+type ResolvedProject = ReturnType<typeof resolveProject>;
+
 /**
  * Compile a TypeScript project from an entry file on disk.
  * Resolves npm package imports and relative imports recursively,
@@ -1443,43 +1461,14 @@ export function compileToObject(source: string, options?: CompileOptions) {
  * @param options - Compile options including resolve and externals settings
  */
 export async function compileProject(entryFile: string, options?: CompileOptions): Promise<CompileResult> {
-  const logicalEntry = path.resolve(entryFile);
-  const logicalRootDir = path.dirname(logicalEntry);
+  const project = resolveProject(entryFile, options);
+  return project.failed ?? onChosenPath(project.program, project.options, () => compileProjectDirectly(project));
+}
 
-  // Auto-enable allowJs when entry file is .js/.mjs (#1107)
-  const isJs = /\.[cm]?js$/.test(logicalEntry);
-  const effectiveOptions = isJs && !options?.allowJs ? { ...options, allowJs: true } : options;
-
-  // Create resolver
-  const resolver = new ModuleResolver(logicalRootDir, effectiveOptions);
-  const resolvedEntry = resolver.canonicalize(logicalEntry);
-  const rootDir = path.dirname(resolvedEntry);
-
-  // Resolve all imports recursively
-  const allFiles = resolveAllImports(resolvedEntry, resolver);
-  const resolutionDiagnostics = resolver.getDiagnostics();
-  if (resolutionDiagnostics.length > 0) {
-    return withImportObject({
-      binary: new Uint8Array(0),
-      wat: "",
-      dts: "",
-      importsHelper: "",
-      success: false,
-      errors: resolutionDiagnostics.map((diagnostic) => ({ ...diagnostic })),
-      stringPool: [],
-      imports: [],
-      hasMain: false,
-      hasTopLevelStatements: false,
-    });
-  }
-
-  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
-  const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-
-  if (takesIrPath(effectiveOptions)) {
-    return compileIr({ files, entry: entryKey, resolutions: projectResolutions }, effectiveOptions);
-  }
-
+/** The direct path's project compile: packages as modules of their own where that works, else one module. */
+async function compileProjectDirectly(project: ResolvedProject): Promise<CompileResult> {
+  const { allFiles, fileKeys, resolvedEntry, rootDir, options } = project;
+  const { files, entry: entryKey, resolutions: projectResolutions } = project.program;
   const linkedAttempt = await compileLinkedProject({
     allFiles,
     fileKeys,
@@ -1487,7 +1476,7 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     resolvedEntry,
     rootDir,
     projectResolutions,
-    options: withIrCompileRoute(effectiveOptions, "compileProject"),
+    options: withIrCompileRoute(options, "compileProject"),
   });
   if (linkedAttempt.kind === "separate") {
     // A strict separate-module attempt can return the consumer's authoritative
@@ -1495,12 +1484,12 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     // instantiate provider artifacts when there is no consumer binary.
     if (!linkedAttempt.result.success) {
       linkedAttempt.result.linkPlan = linkedAttempt.plan;
-      return withImportObject(linkedAttempt.result);
+      return linkedAttempt.result;
     }
-    if (effectiveOptions?.packageLinking === "merge") {
+    if (options?.packageLinking === "merge") {
       const merged = mergePackageProviders(linkedAttempt.result, linkedAttempt.artifacts, {
-        optimize: effectiveOptions.optimize,
-        prefer: effectiveOptions.prefer,
+        optimize: options.optimize,
+        prefer: options.prefer,
       });
       if (merged.kind === "merged") {
         linkedAttempt.result.binary = merged.bundle.binary;
@@ -1510,25 +1499,25 @@ export async function compileProject(entryFile: string, options?: CompileOptions
         linkedAttempt.result.stringPool = merged.bundle.manifest.hostMetadata.stringPool;
         linkedAttempt.result.runtimeRecGroupFingerprint = undefined;
         linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mode: "merged" };
-        return withImportObject(linkedAttempt.result);
+        return linkedAttempt.result;
       }
       linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
       linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mergeFallbackReason: merged.reason };
-      return withImportObject(linkedAttempt.result);
+      return linkedAttempt.result;
     }
     linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
     linkedAttempt.result.linkPlan = linkedAttempt.plan;
-    return withImportObject(linkedAttempt.result);
+    return linkedAttempt.result;
   }
   const bundled = await compileMultiSource(
     files,
     entryKey,
-    withIrCompileRoute(effectiveOptions, "compileProject"),
+    withIrCompileRoute(options, "compileProject"),
     undefined,
     projectResolutions,
   );
   if (linkedAttempt.kind === "fallback") bundled.linkPlan = linkedAttempt.plan;
-  return withImportObject(bundled);
+  return bundled;
 }
 
 /**

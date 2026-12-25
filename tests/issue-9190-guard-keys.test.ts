@@ -174,19 +174,27 @@ const STORES: Record<string, readonly [key: string, body: string]> = {
 /** A program with a proxy or the global object holds every built-in: those share one compile, the others another. */
 const HOLDS_ALL = /Proxy|globalThis/;
 const PROGRAMS = Object.entries({ ...FINDS_NOTHING, ...KEEPS, ...STORES });
-const GROUPS = {
-  "": PROGRAMS.filter(([, [, body]]) => !HOLDS_ALL.test(body)),
-  " beside every built-in": PROGRAMS.filter(([, [, body]]) => HOLDS_ALL.test(body)),
-};
+/** In halves: a longer compile keeps the worker from answering the test runner in time. */
+const halves = (group: string, programs: typeof PROGRAMS) =>
+  [0, 1].map((half) => [`${group}, half ${half + 1}`, programs.filter((_, index) => index % 2 === half)] as const);
+const GROUPS = [
+  ...halves(
+    "",
+    PROGRAMS.filter(([, [, body]]) => !HOLDS_ALL.test(body)),
+  ),
+  ...halves(
+    " beside every built-in",
+    PROGRAMS.filter(([, [, body]]) => HOLDS_ALL.test(body)),
+  ),
+];
 const CASES = (["standalone", "linear"] as const).flatMap((target) =>
-  (Object.keys(GROUPS) as (keyof typeof GROUPS)[]).map((group) => [group, target] as const),
+  GROUPS.map(([group, programs]) => [group, target, programs] as const),
 );
 
 describe("#9190 guardKeys", () => {
   it.each(CASES)(
     "a computed key%s finds what the program stored, and nothing else: %s",
-    async (group, target) => {
-      const programs = GROUPS[group];
+    async (_group, target, programs) => {
       const functions = programs.map(([, [, body]], index) => `export function p${index}(k) { ${body} }`).join("\n");
       const api = await load(`${CONSTANTS}\n${functions}`, { target, guardKeys: true });
       const answers = programs.map(([name, [key]], index) => {

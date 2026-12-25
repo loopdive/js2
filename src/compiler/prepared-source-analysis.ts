@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AnalyzeOptions } from "../checker/index.js";
-import { provenNumbers, provenTypes } from "../ir/functions/proven-types.js";
+import { provenTypes, provenTypesOfGuardedKeys } from "../ir/functions/proven-types.js";
 
 /** How the standalone lane of the Prepared path analyzes the sources of a program. */
 export const STANDALONE_SOURCE_ANALYSIS: AnalyzeOptions = {
@@ -16,4 +16,7 @@ export const STANDALONE_SOURCE_ANALYSIS: AnalyzeOptions = {
 };
 
 /** (#9190) The object flow takes a key that a guarded build does not look up for one that finds a built-in. */
-export const GUARDED_SOURCE_ANALYSIS: AnalyzeOptions = { ...STANDALONE_SOURCE_ANALYSIS, provenTypes: provenNumbers };
+export const GUARDED_SOURCE_ANALYSIS: AnalyzeOptions = {
+  ...STANDALONE_SOURCE_ANALYSIS,
+  provenTypes: provenTypesOfGuardedKeys,
+};

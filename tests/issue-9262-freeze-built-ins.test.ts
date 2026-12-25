@@ -180,7 +180,7 @@ describe("#9262 the option", () => {
     const api = await load(
       `${cases("f", TIMER_CHANGES, attempt)}
        export const own = () => { const t = setTimeout(() => {}, 1); clearTimeout(t); t.mine = 1; return typeof t.mine; };`,
-      { freezeBuiltIns: true },
+      { freezeBuiltIns: true, ir: true },
     );
     expect(answers(api, "f", TIMER_CHANGES)).toEqual(all(TIMER_CHANGES, "TypeError"));
     expect(api.own!()).toBe("number");
