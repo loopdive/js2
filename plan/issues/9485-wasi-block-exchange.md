@@ -73,6 +73,10 @@ with one read buffer:
 Native is level: 62 and 84 ms before, 64 and 68 ms after, best of 30 for two copies of each binary. The same host in C
 needs 75 ms and 3 MB.
 
+Measured in kB instead of whole MB, the native host needs 3,560 and the one in C 3,330. Its data is smaller (1,460 against
+2,150); its program is larger, and it loaded the mathematics library without calling it. A native program links that
+library only where it calls it now: 3,290 kB.
+
 The old host lost the last elements of a body two bytes above the cap: it took a read that filled its buffer for the
 end. `tests/issue-2521-native-messaging-rechunk.test.ts` covers the sizes around the cap.
 
