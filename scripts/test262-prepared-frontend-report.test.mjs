@@ -97,12 +97,16 @@ test("requires the active job, process, backend, target and exact source", () =>
     assert.throws(() => validate(message(), job, source, request, jobId, pid), /association/);
 });
 
-test("retains parse versus early and rejects resolution, runtime and wrong expected error types", () => {
+test("retains parse, early and resolution and rejects runtime and wrong expected error types", () => {
   assert.equal(
     validate(message({ phase: "early", expectedPhase: "early" }), { ...job, negativePhase: "early" }).phase,
     "early",
   );
   assert.equal(validate(message({ phase: "early" })).expectedPhase, "parse");
+  const resolution = { ...job, negativePhase: "resolution" };
+  const linkError = message({ phase: "resolution", expectedPhase: "resolution" });
+  assert.equal(validate(linkError, resolution).phase, "resolution");
+  assert.throws(() => validate(message({ expectedPhase: "resolution" }), resolution), /reporting mismatch/);
   for (const expectation of [
     { ...job, negativePhase: "early" },
     { ...job, negativePhase: "resolution" },
