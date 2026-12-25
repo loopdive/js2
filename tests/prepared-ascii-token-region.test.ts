@@ -266,6 +266,7 @@ it("keeps the original getter property access and its exact Prepared intent", ()
     returnsDynamic: () => false,
     needsDynamicCarrier: () => false,
     realmOwnsLiterals: true,
+    isStruct: () => false,
   });
   expect(ordinary.preparedOrdinaryPropertyRead(stack!)).toEqual({
     key: "stack",

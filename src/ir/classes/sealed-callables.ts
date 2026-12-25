@@ -14,7 +14,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { constructorCode, isPlainClass } from "./sealed-classes.js";
+import { codeOf, isPlainClass } from "./sealed-classes.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
 export type SealedFunction = (
@@ -42,7 +42,7 @@ export interface SealedCallable {
   readonly result: FieldType | undefined;
 }
 
-/** What a function object runs, a class for `new`. */
+/** The body that a direct call of the function object runs, or `new` of a class. */
 export type Callables = (made: AbstractObject) => SealedCallable | undefined;
 
 /** `callAt`: the direct call that `call` is in the current context. */
@@ -94,7 +94,7 @@ export function sealedCallables(
     if (found.has(made)) return found.get(made);
     found.set(made, undefined); // for a function that hands its arguments on to itself
     const { context } = made.origin;
-    const fn = constructorCode(made.origin.at as ts.Node);
+    const fn = codeOf(made.origin.at as ts.Node);
     if (fn && isTypable(fn, known))
       found.set(
         made,
@@ -110,7 +110,7 @@ export function hasPlainBody(
   known: KnownTypes,
   receivesObject: (fn: ts.Node) => boolean,
 ): boolean {
-  const fn = constructorCode(at as ts.Node);
+  const fn = codeOf(at as ts.Node);
   if (!fn || !isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
   return (
     !(context && makesFunctions(fn)) && known.flow.contexts.within(context, () => hasProperThis(fn, receivesObject))

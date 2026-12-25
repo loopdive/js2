@@ -48,7 +48,7 @@ in the same way. The members of any other class are closures.
 ## Implementation Plan
 
 1. New `sealed-classes.ts`: `isPlainClass` (top of the file, no `extends` or `super`, only a constructor and methods with plain
-   names; static methods are data on the class and stay ordinary) and `constructorCode`, the code that `new` runs for a function object.
+   names; static methods are data on the class and stay ordinary) and `codeOf`, the code that `new` runs for a function object.
 2. `sealed-constructors.ts` takes plain classes; `sealed-callables.ts` takes their constructor and methods.
 3. `sealed-facts.ts`: a class has structs only where its constructor has a typed body and every `new` can call it directly: no spread
    argument, no callee that can be undefined.
@@ -59,7 +59,8 @@ in the same way. The members of any other class are closures.
   computed keys, further properties, `for-in`.
 - **Kept without extra code:** the strict mode, names, `length`, enumerability and the error of a call without `new` belong to the function
   objects, which do not change. The class binding is read before the arguments, with its temporal dead zone.
-- **Quality criterion:** no second way to lower a body or an instance; the rules for classes are in one module.
+- **Quality criterion:** no second way to lower a body or an instance; what a class may contain is in one module, and that `new` has to
+  call it directly is in `sealed-facts.ts`, next to the same question for functions.
 
 ## Result (2026-12-25)
 
@@ -79,8 +80,12 @@ The module of the first program shrinks from 59 to 19 KB. The modules of Octane'
 What was simplified: "can a direct call run this constructor" was asked in one place and is now one predicate for both of its uses; the
 function object of an instance has one name (`makerOf`) in `sealed-facts.ts`.
 
+The independent review ran 317 random and 50 written programs. It found none that classes get wrong by themselves, but a counter such as
+`let next = 1; class P { constructor() { this.id = next; next++; } }` gave each instance the same number: issue 9470, older, fixed on its own.
+
 ## Not part of this
 
 - Field initializers, the most common of what is refused: their unit defines properties on the finished object. A struct needs
   them as stores in front of the constructor's typed body.
 - Classes without a constructor, with `extends` or accessors, class expressions and nested classes.
+- Constructors with default, rest or destructured parameters, `arguments` or `new.target`.

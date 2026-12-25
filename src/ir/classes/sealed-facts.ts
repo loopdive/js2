@@ -17,7 +17,7 @@ import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { hasPlainBody, type SealedCallable, sealedCallables } from "./sealed-callables.js";
-import { constructorCode } from "./sealed-classes.js";
+import { codeOf } from "./sealed-classes.js";
 import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
@@ -95,9 +95,10 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(source);
 
-  const makerOf = (instance: AbstractObject): AbstractObject => flow.madeWith(instance, "function")!;
+  /** The function that makes the instance; the object of a literal has none. */
+  const makerOf = (object: AbstractObject): AbstractObject | undefined => flow.madeWith(object, "function");
   const isClass = (fn: AbstractObject): boolean => fn.code?.isClass === true;
-  /** Whether structs can stand for what `maker` makes, or for the object of a literal, which has no maker. */
+  /** Whether structs can stand for what `maker` makes: `new` of a class needs a body for direct calls. */
   const isPlainMaker = (maker: AbstractObject | undefined): boolean =>
     !maker || !isClass(maker) || hasPlainBody(maker, known, receivesObject);
   /** Whether a direct call can run the constructor: it is there, and the arguments are listed. */
@@ -111,7 +112,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const made = known.expression(node);
     const [instance] = objectsOf(made);
     if (!instance || !isOnly(made, instance)) return undefined;
-    const maker = makerOf(instance);
+    const maker = makerOf(instance)!;
     const isDirect = isOnly(known.expression(node.expression), maker) && (!isClass(maker) || runsDirectly(node));
     return isDirect ? instance : undefined;
   };
@@ -136,7 +137,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     (instance) =>
       !madeOtherwise.has(instance) &&
       !uses.has(instance) &&
-      isPlainMaker(flow.madeWith(instance, "function")) &&
+      isPlainMaker(makerOf(instance)) &&
       !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, receivesObject)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
@@ -183,12 +184,10 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const instance = instanceAt(node);
     const maker = instance && constructors.of(instance);
     if (!maker) return undefined;
-    const fn = makerOf(instance);
+    const fn = makerOf(instance)!;
     const { context, at } = fn.origin;
     const callable = runsDirectly(node) ? callableOf(fn) : undefined;
-    const result = contexts.within(context, () =>
-      known.declared(constructorCode(at as ts.Node) as SealedCallable["fn"]),
-    );
+    const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node)!));
     return {
       maker,
       callable,

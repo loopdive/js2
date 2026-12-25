@@ -184,8 +184,8 @@ export function sealedShapes(
       (family, ordinal) => [family, createDerivedIrClassId({ parentId, role: "sealed-family", ordinal })] as const,
     ),
     ...constructors.map((maker) => {
-      const { ordinal, layout } = maker;
-      const role = ts.isObjectLiteralExpression(layout.declaration) ? "sealed-literal" : "sealed-instance";
+      const { isLiteral, ordinal } = maker;
+      const role = isLiteral ? "sealed-literal" : "sealed-instance";
       return [maker, createDerivedIrClassId({ parentId: unitOf(maker), role, ordinal })] as const;
     }),
   ]);

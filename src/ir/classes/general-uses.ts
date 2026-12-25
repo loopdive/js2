@@ -10,7 +10,7 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, isIndexName, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
@@ -19,7 +19,7 @@ export function spelledKey(node: Access): string | undefined {
   const key = api.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
   const isSpelled =
     api.isStringLiteralLike(key) || (key === (node as ts.PropertyAccessExpression).name && api.isIdentifier(key));
-  return !isSpelled || key.text === "__proto__" || isIndexName(key.text) ? undefined : key.text;
+  return isSpelled && canNameSlot(key.text) ? key.text : undefined;
 }
 
 /** The function whose `this` and `new.target` the code at `node` means. */
@@ -68,7 +68,7 @@ export function generalUses(source: ts.SourceFile, known: KnownTypes): GeneralUs
   };
 }
 
-/** Whether the object is of a kind that `sealed-layouts.ts` looks at. */
+/** Whether the object is an instance or that of a literal; `sealed-layouts.ts` says which of them qualify. */
 const canBeSealed = (object: AbstractObject, flow: KnownTypes["flow"]): boolean =>
   ["instance", "literal"].some((role) => flow.madeWith(object, role) === object);
 
@@ -106,7 +106,8 @@ class Uses {
       this.#addAt(node.expression);
       const { awaitModifier, initializer } = node;
       this.areAll ||= awaitModifier !== undefined || isPatternLiteral(initializer);
-    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node)) this.#addAt(node.expression);
+    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node) || api.isWithStatement(node))
+      this.#addAt(node.expression);
     else if (api.isYieldExpression(node) && node.asteriskToken) this.#addAt(node.expression);
     else if (api.isObjectBindingPattern(node) || api.isArrayBindingPattern(node)) this.#pattern(node);
     api.forEachChild(node, this.visit);

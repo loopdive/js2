@@ -29,7 +29,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
-import { constructorCode } from "./sealed-classes.js";
+import { codeOf } from "./sealed-classes.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
@@ -121,8 +121,10 @@ export function prepareSealedProgram(
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   /** The unit of the constructor, or the one around the literal. */
-  const unitOf = ({ layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = api.findAncestor(constructorCode(declaration), (node) => identity.unitIdByDeclaration.has(node));
+  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
+    const unit = isLiteral
+      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
+      : codeOf(declaration);
     return unit
       ? identity.unitIdByDeclaration.get(unit)!
       : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
@@ -214,7 +216,7 @@ function bodyIdentities(
 /** Adds the global among the `var`s of the constructor's source, whose module-init owns it. */
 function addHome(
   unitId: IrUnitId,
-  { ordinal, layout }: SealedConstructor,
+  { isLiteral, ordinal, layout }: SealedConstructor,
   key: string,
   identity: Pick<IrPlanningIdentityContext, "unitByUnitId">,
   { startup, globalById }: SealedProgramStorage,
@@ -224,7 +226,7 @@ function addHome(
   const plan = startup[row];
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
   const name = `${unit.displayName}.${key}`;
-  const role = `sealed${api.isObjectLiteralExpression(layout.declaration) ? "-literal" : ""}:${key}`;
+  const role = `sealed${isLiteral ? "-literal" : ""}:${key}`;
   const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
   const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type: irDynamic(), mutable: true });
   const { pos, end } = layout.declaration;

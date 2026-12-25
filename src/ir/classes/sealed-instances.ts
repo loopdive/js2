@@ -69,22 +69,23 @@ export const constructedBy = (
 
 /** What slots hold from the start, by field. */
 type Contents = ReadonlyMap<string, IrValueId>;
+const NO_CONTENTS: Contents = new Map();
 
 /**
- * `new F(…)`: the instance before the constructor's body runs on it. `readPrototype` is the [[Get]] of F.prototype. Or
- * (#9433) the object of a literal, with the contents that it is `given`.
+ * A new object: for `new F(…)` the instance before the constructor's body runs on it, and `readPrototype` is the [[Get]]
+ * of F.prototype; (#9433) for a literal its object, with the contents that it is `given`.
  */
 export function allocateSealedInstance(
   builder: IrFunctionBuilder,
   site: SealedShape & Pick<SealedConstructionSite, "prototypeHome">,
   readPrototype: () => IrValueId,
-  given: Contents = new Map(),
+  given: Contents = NO_CONTENTS,
 ): IrValueId {
   const { shape, slots, prototypeHome } = site;
   if (!prototypeHome) return firstInstance(builder, site, readPrototype(), given);
   if (![...slots].some(([key, { field }]) => field.isInherited && !given.has(key)))
     return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype), given);
-  const make = () => firstInstance(builder, site, readPrototype());
+  const make = () => firstInstance(builder, site, readPrototype(), NO_CONTENTS);
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const own = new Map([...given].map(([key, content]) => [slotOf(key), content]));
@@ -97,7 +98,7 @@ function firstInstance(
   builder: IrFunctionBuilder,
   { shape, slots }: SealedShape,
   prototype: IrValueId,
-  given: Contents = new Map(),
+  given: Contents,
 ): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots].map(([key, slot]) => given.get(key) ?? initialContent(builder, slot, inherited));
@@ -189,10 +190,12 @@ export function sealedSites(
       const maker = facts.literals.get(expr);
       if (!maker) return undefined;
       const shape = shapes.of.get(maker)!;
-      const values = expr.properties.map((property): [string, IrValueId] => {
-        const { name, initializer = name } = property as ts.PropertyAssignment;
-        return [(name as ts.Identifier).text, lower(initializer as ts.Expression)];
-      });
+      const values = (expr.properties as ts.NodeArray<ts.PropertyAssignment | ts.ShorthandPropertyAssignment>).map(
+        (property) => {
+          const { text } = property.name as ts.Identifier | ts.StringLiteral;
+          return [text, lower(ts.isPropertyAssignment(property) ? property.initializer : property.name)] as const;
+        },
+      );
       const given = new Map(
         values.map(([key, value]) => [key, intoContent(builder, value, shape.slots.get(key)!.storage)]),
       );

@@ -10,12 +10,15 @@ import { ts as api } from "../../ts-api.js";
 import { classHeritage, findConstructorImplementation, isTopLevelClass } from "../../shared/class-syntax.js";
 import { usesSuperProperty } from "../objects/super-syntax.js";
 
-/** The code that `new` runs for a function object with the text `maker`; none where a class spells no constructor. */
-export const constructorCode = (maker: ts.Node): ts.Node | undefined =>
-  api.isClassLike(maker) ? findConstructorImplementation(maker) : maker;
+/** The code of a function object with the text `node`: for a class its constructor, or none where it spells none. */
+export const codeOf = (node: ts.Node): ts.FunctionLikeDeclaration | undefined =>
+  api.isClassLike(node) ? findConstructorImplementation(node) : (node as ts.FunctionLikeDeclaration);
 
 export const isPlainClass = (node: ts.Node): node is ts.ClassDeclaration =>
-  isTopLevelClass(node) && !classHeritage(node) && node.members.every(isPlainMember);
+  isTopLevelClass(node) &&
+  !classHeritage(node) &&
+  findConstructorImplementation(node) !== undefined &&
+  node.members.every(isPlainMember);
 
 const isPlainMember = (member: ts.ClassElement): boolean => {
   if (api.isSemicolonClassElement(member)) return true;
