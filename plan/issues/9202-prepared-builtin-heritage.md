@@ -22,7 +22,7 @@ assignee: "ttraenkler/claude-es2015-part2"
 
 ## Problem
 
-`class extends C {}` with `C = errors[i]` aborted in `super(…)`: the program held no construction of a built-in under
+`class extends C {}` with `var C = errors[i]` aborted in `super(…)`: the program held no construction of a built-in under
 that name. `class P extends Proxy {}` was refused at select, though it only has to throw. Two listed test262 files,
 measured on main 1684a0b17 on 2026-12-24.
 
@@ -47,3 +47,5 @@ Measured 2026-12-25 on the branch, on top of #9182; "before" is #9161:
 | 115 files of built-in subclasses and `Reflect.construct` | 101 pass | 104 pass |
 
 The third file won is `Error/prototype/stack/getter-foreign-new-target.js`. No file lost.
+
+A program that gives `Proxy` a prototype and then runs `super(…)` of a class that extends it aborts at run time.

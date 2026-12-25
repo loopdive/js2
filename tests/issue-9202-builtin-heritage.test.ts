@@ -3,7 +3,7 @@
 // (#9202) Classes that extend a built-in taken from a list, and `Proxy`, which has no `prototype`.
 import { afterEach, describe, it, vi } from "vitest";
 import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -20,6 +20,12 @@ describe("#9202 — built-ins as a class's heritage", { timeout: 240_000 }, () =
         var e = new Sub("msg");
         log.push(typeof e.stack, e instanceof Base, Object.getPrototypeOf(e) === Sub.prototype, e.message, e.errors);
       }
+      var Assigned;
+      Assigned = errors[0];
+      class A extends Assigned {}
+      log.push(new A("a").message);
+      var mixin = (Base) => class extends Base {};
+      log.push(new (mixin(AggregateError))("ab").errors);
       var out = log.join();`,
       true,
       options,
@@ -51,5 +57,12 @@ describe("#9202 — built-ins as a class's heritage", { timeout: 240_000 }, () =
       var out = log.join();`,
       true,
       options,
+    ));
+
+  it("aborts at super() of a Proxy that the program gave a prototype", () =>
+    abortsAtRunTime(
+      "Proxy.prototype = {}; class P extends Proxy {} var out = String(new P({}, {}));",
+      runnerOptions(),
+      "super() of a realm built-in constructor no class names as its heritage",
     ));
 });

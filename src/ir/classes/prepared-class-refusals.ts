@@ -242,7 +242,7 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 /**
  * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
  * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no
- * `prototype`.
+ * `prototype`; where the program gives it one, only `super(…)` is the run-time abort.
  */
 function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
