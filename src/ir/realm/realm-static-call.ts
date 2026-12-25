@@ -375,7 +375,7 @@ function exactUnaryBoundary(intrinsic: IrMathMethodPlan["intrinsic"], x: number)
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
-  const values = call.arguments.map((arg) => host.lowerExpression(arg));
+  const values = call.arguments.map((arg) => host.lowerExpression(arg, irVal({ kind: "f64" })));
   if ("contract" in plan) return host.builder.emitCall(irIntrinsicFuncRef(plan.contract), [], irVal({ kind: "f64" }));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
   const emit = (operands: IrValueId[]) =>

@@ -22322,6 +22322,38 @@
       "nextBoundary": "Checker-and-source proof of what parameters and results hold (#9065); moves under frontend/ts with number-parameters.ts."
     },
     {
+      "path": "src/ir/arrays/number-memory-access.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "The elements of a number buffer or of a typed array that is a vector (#9091); moves with number-buffer-lowering.ts."
+    },
+    {
+      "path": "src/ir/arrays/typed-array-allocation-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "from-ast's allocation of a typed array that is a vector (#9091); moves with from-ast.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/number-memory-allocations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "The syntax that allocates memory of numbers (#8886, #9091); moves with source-number-buffers.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/typed-array-flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9091",
+      "nextBoundary": "Syntactic flow of typed arrays through variables, parameters and results (#9091); moves under frontend/ts."
+    },
+    {
       "path": "src/ir/arrays/number-buffer-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

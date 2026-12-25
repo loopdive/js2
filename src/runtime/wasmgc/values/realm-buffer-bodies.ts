@@ -24,6 +24,7 @@ import {
   type NamedBufferAccessor,
   TYPED_ARRAY_ELEMENTS,
   type ViewElement,
+  MAX_BYTE_LENGTH,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -61,11 +62,6 @@ export const REALM_BUFFER_LITERALS = Object.freeze({
   detached: DETACHED_BUFFER_MESSAGE,
 } as const);
 
-/**
- * The longest byte array the realm allocates: a longer one is the allocation's RangeError (§6.2.9.1 step 2). (#8741) An
- * engine traps, uncatchably, past its own limit, which counts the array's header (V8 in node 25: 2^30 - 25 elements).
- */
-export const MAX_BYTE_LENGTH = 2 ** 30 - 2 ** 16;
 /** ToIndex's upper bound, 2^53 - 1 (§7.1.22). */
 const MAX_INDEX = Number.MAX_SAFE_INTEGER;
 
