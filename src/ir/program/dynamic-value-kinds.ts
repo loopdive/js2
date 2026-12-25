@@ -660,6 +660,7 @@ export function carrierKindOf(
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.date-part-text" ||
+    feature === "js.object.date-locale-text" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||
