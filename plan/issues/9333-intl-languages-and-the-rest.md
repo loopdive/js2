@@ -29,7 +29,7 @@ With #8873 a program that names `Intl` gets all constructors but `Segmenter`, wi
 | `Segmenter` | 79 |
 | Other languages (de, es, ja, ko, pl, pt, zh-Hant, en-IN and single others) | 60 |
 | `getCalendars`, `getWeekInfo` and the other methods of `Locale` (#9517) | 40 |
-| Calendars other than `gregory` | 20 |
+| Calendars other than `gregory` (#9615) | 20 |
 | Temporal objects in `DateTimeFormat` and `DurationFormat` | 65 |
 
 And without a file of their own: `toLocaleString`, `localeCompare` and `toLocaleUpperCase` have to agree with `Intl`.

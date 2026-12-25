@@ -26,6 +26,9 @@ A changed copy of the parts of [FormatJS](https://github.com/formatjs/formatjs) 
 - `intl-collator` is written again on the packed table, with its own decomposition of characters. The order of the ideographs outside the
   main blocks is by code point, because their ranks alone are 600 KB.
 - The offsets of a time zone after the last change in the table follow its rule. FormatJS gives a few zones a wrong offset there.
+- The calendars beside the Gregorian are in a file of their own, which only a program that names one gets. They are computed by
+  `src/stdlib/temporal/calendars`, as in Temporal, not by the arithmetic of `intl-datetimeformat`.
+- The patterns that join a date and a time are not in the data: `addCombinedFormats` makes them, as the generator of FormatJS does.
 - A number that is given as text does not keep its trailing zeros. They are a proposal, not part of ECMA-402.
 - The fields of a date are written without `NumberFormat`: a program with dates alone has 37 % less code.
 - `DurationFormat` reads the text of a duration (`"PT1H2M"`) with the parser of `src/stdlib/temporal`, so also in a program without Temporal.

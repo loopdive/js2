@@ -5,8 +5,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packRules } from "./import-collation.mjs";
+import { addCombinedFormats } from "./intl-datetimeformat/combined-formats.js";
 import { packText } from "./pack-text.mjs";
-import { bundledTable, localeData } from "./published.mjs";
+import { bundledTable, calendarLocaleData, localeData } from "./published.mjs";
 
 const [packages] = process.argv.slice(2);
 const DATA = fileURLToPath(new URL("./data/", import.meta.url));
@@ -31,6 +32,15 @@ const timeSeparators = bundledTable(packages, "intl-durationformat", "TIME_SEPAR
 const collationLocales = bundledTable(packages, "intl-collator", "collationLocaleData");
 const collationRules = bundledTable(packages, "intl-collator", "collationTailorings");
 
+/** The calendars beside the Gregorian that have a package of their own. */
+const CALENDARS =
+  "buddhist chinese coptic dangi ethioaa ethiopic hebrew indian islamic-civil islamic-tbla islamic-umalqura japanese persian roc".split(
+    " ",
+  );
+
+/** The languages whose dates are in another calendar unless a program asks for one; the packages have the Gregorian first for all. */
+const USUAL_CALENDAR = { th: "buddhist" };
+
 const languageOf = (locale) => locale.split("-")[0];
 const published = (name, locale) => localeData(packages, name, locale);
 
@@ -45,6 +55,52 @@ function shareZoneNames({ timeZoneName, ...rest }) {
     zones[zone] = indices.get(text);
   }
   return { ...rest, timeZoneName: zones, timeZoneNameSets: sets };
+}
+
+/** `formats` without those that `addCombinedFormats` adds. */
+function withoutCombined(formats, templates) {
+  const dates = new Set(templates.dates.map(([skeleton]) => skeleton));
+  const times = new Set(templates.times.map(([skeleton]) => skeleton));
+  const single = Object.fromEntries([...dates, ...times].map((skeleton) => [skeleton, formats[skeleton]]));
+  const combined = addCombinedFormats(single, templates);
+  const kept = Object.entries(formats).filter(([key]) => dates.has(key) || times.has(key) || !(key in combined));
+  const result = Object.fromEntries(kept);
+  if (JSON.stringify(addCombinedFormats({ ...result }, templates)) !== JSON.stringify(formats))
+    throw new Error("the combined formats do not follow from the others");
+  return result;
+}
+
+/** The names and patterns of the days and times of a locale. */
+function dateTimeData(locale) {
+  const { formats, ...data } = shareZoneNames(published("datetimeformat", locale));
+  const templates = { iso8601: data.calendarData?.iso8601?.intervalFormatTemplates };
+  const lean = Object.entries(formats).map(([calendar, all]) => [
+    calendar,
+    withoutCombined(all, templates[calendar] ?? data.intervalFormatTemplates),
+  ]);
+  const ca = [...new Set([USUAL_CALENDAR[locale] ?? data.ca[0], ...data.ca])];
+  return { ...data, ca, formats: Object.fromEntries(lean), decimal: decimals(locale) };
+}
+
+/** The other calendars of a locale. Most of them have most fields in common, so a calendar has the numbers of its `values`. */
+function calendarData(locale) {
+  const values = [];
+  const indices = new Map();
+  const share = (value) => {
+    const text = JSON.stringify(value);
+    if (!indices.has(text)) indices.set(text, values.push(value) - 1);
+    return indices.get(text);
+  };
+  const calendars = {};
+  for (const calendar of CALENDARS) {
+    const { data, formats } = calendarLocaleData(packages, calendar, locale);
+    const fields = Object.entries({
+      ...data,
+      formats: withoutCombined(formats, data.intervalFormatTemplates),
+    }).map(([name, value]) => [name, share(value)]);
+    calendars[calendar] = Object.fromEntries(fields);
+  }
+  return { values, calendars };
 }
 
 /** The numbering systems of a locale and what it writes between hours and minutes, where that is no colon. */
@@ -95,10 +151,8 @@ for (const [locale, others] of Object.entries(LOCALES)) {
   const { fn, ...plurals } = published("pluralrules", locale === "pt-PT" ? locale : languageOf(locale));
   const records = {
     collator: collatorData(locale),
-    datetimeformat: withPlainSpaces({
-      ...shareZoneNames(published("datetimeformat", locale)),
-      decimal: decimals(locale),
-    }),
+    datetimeformat: withPlainSpaces(dateTimeData(locale)),
+    calendars: withPlainSpaces(calendarData(locale)),
     durationformat: durationData(locale),
     pluralrules: plurals,
   };

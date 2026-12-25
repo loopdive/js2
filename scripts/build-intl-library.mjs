@@ -65,6 +65,8 @@ defineMember(intl, 'supportedValuesOf', supportedValuesOf)`,
   Locale: ownModule("Locale"),
   Segmenter: ownModule("Segmenter"),
   ...Object.fromEntries(Object.keys(FORMATJS).map((name) => [name, formatjsModule(name)])),
+  "DateTimeFormat.calendars": `${localeImports(["calendars"])}
+import '#packages/intl-datetimeformat/calendar-dates.js'`,
   ...Object.fromEntries(Object.entries(LOCALE_METHODS).map(([name, entry]) => [name, methodsModule(entry)])),
 };
 
@@ -77,14 +79,22 @@ const LOCALE_RECORDS = {
     "import '#packages/intl-collator/root-rules.js'\nimport {takeRules} from '#packages/intl-collator/tailoring.js'",
   ],
   datetimeformat: [
-    "prepareLocaleData(read())",
+    "prepareLocaleData(tags[0], read())",
     "import {prepareLocaleData} from '#packages/intl-datetimeformat/locale-data.js'",
   ],
 };
 
+const dataFile = (locale, name) =>
+  `${locale}/${name}.${existsSync(`${DATA}/${locale}/${name}.json`) ? "json" : "packed"}`;
+
 function localeModule(locale, name) {
+  const file = dataFile(locale, name);
+  // The calendars belong to the locales of DateTimeFormat.
+  if (name === "calendars")
+    return `import {calendarRecords, unshareCalendars} from '#packages/intl-datetimeformat/calendar-records.js'
+import read from '#data/${file}'
+calendarRecords['${LOCALES[locale][0]}'] = () => unshareCalendars(read())`;
   const [record, imported] = LOCALE_RECORDS[name] ?? ["read()", ""];
-  const file = `${locale}/${name}.${existsSync(`${DATA}/${locale}/${name}.json`) ? "json" : "packed"}`;
   return `import {locales} from '#packages/intl-${name}/locales.js'
 import read from '#data/${file}'
 ${imported.replace("$", locale)}

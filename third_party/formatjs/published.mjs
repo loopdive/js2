@@ -9,12 +9,16 @@ export function registered(file) {
   const context = createContext({});
   runInContext(
     `var got; const take = (data) => { got = data; };
-     globalThis.Intl = new Proxy({}, { has: () => true, get: () => ({ __addLocaleData: take, __addTZData: take }) });`,
+     globalThis.Intl = new Proxy({}, { has: () => true, get: () => ({ __addLocaleData: take, __addCalendarLocaleData: take, __addTZData: take }) });`,
     context,
   );
   runInContext(readFileSync(file, "utf8"), context);
   return context.got;
 }
+
+/** The names and patterns that `locale` has for `calendar`: `{ data, formats }`. */
+export const calendarLocaleData = (packages, calendar, locale) =>
+  registered(join(packages, `intl-datetimeformat-calendar-${calendar}/locale-data/${locale}.js`));
 
 export const localeData = (packages, name, locale) =>
   registered(join(packages, `intl-${name}/locale-data/${locale}.js`)).data;

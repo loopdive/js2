@@ -2,6 +2,7 @@
 //
 // #8843 — which of the locales a type has data for a program gets (ECMA-402, "Locale and Parameter Negotiation"). "best fit"
 // is "lookup" here, as the specification allows.
+import { toLowercase } from "../shared/ascii.js";
 import type { PropertyBag } from "../shared/get-option.js";
 import { sliceText } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
@@ -85,7 +86,7 @@ export function resolveLocale(
     const isOffered = fromTag !== undefined && indexOf(choices, fromTag) >= 0;
     let value = isOffered ? fromTag : choices[0];
     const option = options[key] as string | null | undefined;
-    const wanted = typeof option === "string" ? canonicalKeywordValue(key, option) || "true" : option;
+    const wanted = typeof option === "string" ? canonicalKeywordValue(key, toLowercase(option)) || "true" : option;
     if (wanted !== undefined && wanted !== value && indexOf(choices, wanted as string) >= 0) value = wanted as string;
     else if (isOffered) insertField(kept, key, inTag!);
     append(values, value);

@@ -29,6 +29,13 @@ const LOCALE_METHODS: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 export const INTL_LOCALE_METHOD_PARTS: readonly string[] = [...new Set([...LOCALE_METHODS.values()].flat())];
 
+/** The calendars beside the Gregorian, for DateTimeFormat and what formats a date with it. */
+export const INTL_CALENDARS_PART = "DateTimeFormat.calendars";
+const FORMATS_DATES: readonly string[] = ["DateTimeFormat", "Date.prototype", TEMPORAL_PART];
+/** The method that lists them, an identifier of one, also inside a tag (`"en-u-ca-hebrew"`), and the language of Thailand, whose calendar is Buddhist. */
+const NAMES_CALENDAR =
+  /^supportedValuesOf$|\b(buddhist|chinese|coptic|dangi|ethioaa|ethiopic|hebrew|indian|islamic\w?|japanese|persian|roc)\b|^th\b/i;
+
 /** The names of single members. Any other name may give the object itself or ask it for its members (`hasOwnProperty`). */
 const OWN_MEMBERS: ReadonlySet<string> = new Set(["getCanonicalLocales", ...INTL_MEMBERS]);
 const onlyOwn = (names: readonly string[]) => (names.every((name) => OWN_MEMBERS.has(name)) ? names : INTL_MEMBERS);
@@ -124,8 +131,10 @@ function reached(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): In
   const named = new Set<string>();
   const called = new Set<string>();
   let hasTemporal = false;
+  let namesCalendar = false;
   const visitName = (node: ts.Identifier | ts.StringLiteralLike): void => {
     hasTemporal ||= TEMPORAL_NAMES.includes(node.text);
+    namesCalendar ||= NAMES_CALENDAR.test(node.text);
     const parts = LOCALE_METHODS.get(node.text);
     if (parts === undefined) return;
     const needed = (node.text === "toLocaleString" && partOfReceiver(checker, node)) || parts;
@@ -146,6 +155,7 @@ function reached(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): In
   // Beside an object of Intl every method agrees with it, also where a call names no locale.
   (members.size > 0 ? named : called).forEach((part) => members.add(part));
   if (!hasTemporal) members.delete(TEMPORAL_PART);
+  if (namesCalendar && FORMATS_DATES.some((part) => members.has(part))) members.add(INTL_CALENDARS_PART);
   return { members, locales };
 }
 

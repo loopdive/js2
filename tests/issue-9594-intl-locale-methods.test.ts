@@ -49,8 +49,6 @@ describe("the methods a program gets", () => {
 
 describe("test262 in node", () => {
   const library = `{ ${temporalGlobalLibrary()} }\n${linkedIntlLibrary()}`;
-  /** Temporal's files that need another calendar than the Gregorian in DateTimeFormat (#9333, step 3). */
-  const CALENDARS = /calendar-mismatch|dateStyle\.js/;
   /** They need a named time zone in Temporal (#9527). */
   const TIME_ZONES = / is not an available time zone/;
   const temporal = [
@@ -68,9 +66,7 @@ describe("test262 in node", () => {
     (name) => {
       const { count, failures } = failingFiles(library, new URL(`../test262/test/intl402/${name}/`, import.meta.url));
       expect(count).toBeGreaterThan(0);
-      const unknown = Object.entries(failures).filter(
-        ([file, text]) => !CALENDARS.test(file) && !TIME_ZONES.test(text),
-      );
+      const unknown = Object.entries(failures).filter(([, text]) => !TIME_ZONES.test(text));
       expect(unknown).toEqual([]);
     },
     SLOW,

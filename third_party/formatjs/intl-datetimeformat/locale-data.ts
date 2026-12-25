@@ -7,6 +7,8 @@ import {
   parseDateTimeSkeleton,
 } from '#packages/ecma402-abstract/DateTimeFormat/skeleton.js'
 import {DATE_TIME_PROPS} from '#packages/ecma402-abstract/DateTimeFormat/utils.js'
+import {calendarRecords} from '#packages/intl-datetimeformat/calendar-records.js'
+import {addCombinedFormats} from '#packages/intl-datetimeformat/combined-formats.js'
 
 type Formats = any
 const reflectApply = Reflect.apply
@@ -204,9 +206,6 @@ function parseDateTimeStyles(styles: any): any {
   }
 }
 
-// Calendar arithmetic and locale patterns may arrive in either order. Retain
-// raw records so adding a calendar does not discard previously loaded calendars.
-
 /** Defines `record[key]` as a field whose value `make` produces when it is first read. */
 function defineLazily(record: object, key: string, make: () => unknown): void {
   let value: unknown
@@ -248,41 +247,45 @@ function prepareCalendar(data: any): any {
   }
 }
 
-/** The data of a locale as the formatter uses it. `data` is the record that CLDR's files were packed into. */
-export function prepareLocaleData(data: any): any {
+/**
+ * The data of the locale `tag` as the formatter uses it. `data` is the record that CLDR's files were packed into; the
+ * other calendars are in a record of their own, for a program that names one.
+ */
+export function prepareLocaleData(tag: string, data: any): any {
   const {formats, calendarData, ca, ...fields} = data
+  const {intervalFormatTemplates} = fields
   const prepared = prepareCalendar(fields)
-  const {intervalFormats} = prepared
+  const records = {...calendarData, ...calendarRecords[tag]?.()}
+  const others: any = {}
   const calendars: string[] = []
-  const parsedFormats = {}
+  const parsedFormats: any = {}
   for (let index = 0; index < ca.length; index++) {
     const calendar = ca[index]
+    const record = HasOwnProperty(records, calendar) ? records[calendar] : undefined
+    const patterns = record?.formats ?? (HasOwnProperty(formats, calendar) ? formats[calendar] : undefined)
     // A calendar needs both arithmetic and patterns.
-    if (!hasArithmetic(calendar) || !HasOwnProperty(formats, calendar)) continue
+    if (!hasArithmetic(calendar) || patterns === undefined) continue
     setDataProperty(calendars, calendars.length, calendar)
-    defineLazily(parsedFormats, calendar, () =>
-      parseFormats(formats[calendar], calendarData?.[calendar]?.intervalFormats ?? intervalFormats)
-    )
-  }
-  if (arrayIndexOf(calendars, 'iso8601') < 0) {
-    setDataProperty(calendars, calendars.length, 'iso8601')
-    defineLazily(parsedFormats, 'iso8601', () => (parsedFormats as any).gregory)
-  }
-  setDataProperty(prepared, 'ca', calendars)
-  setDataProperty(prepared, 'formats', parsedFormats)
-  if (calendarData) {
-    const others = {}
-    const names = objectKeys(calendarData)
-    for (let index = 0; index < names.length; index++)
-      defineLazily(others, names[index], () => ({
+    if (record !== undefined)
+      defineLazily(others, calendar, () => ({
         ...prepared,
         monthStandalone: undefined,
         yearNames: undefined,
         leapMonthPatterns: undefined,
-        ...prepareCalendar(calendarData[names[index]]),
-        calendarData: undefined,
+        ...prepareCalendar(record),
+        formats: parsedFormats,
       }))
-    setDataProperty(prepared, 'calendarData', others)
+    defineLazily(parsedFormats, calendar, () => {
+      const all = addCombinedFormats(patterns, record?.intervalFormatTemplates ?? intervalFormatTemplates)
+      return parseFormats(all, (others[calendar] ?? prepared).intervalFormats)
+    })
   }
+  if (arrayIndexOf(calendars, 'iso8601') < 0) {
+    setDataProperty(calendars, calendars.length, 'iso8601')
+    defineLazily(parsedFormats, 'iso8601', () => parsedFormats.gregory)
+  }
+  setDataProperty(prepared, 'ca', calendars)
+  setDataProperty(prepared, 'formats', parsedFormats)
+  setDataProperty(prepared, 'calendarData', others)
   return prepared
 }

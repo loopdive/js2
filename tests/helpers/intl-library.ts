@@ -3,6 +3,7 @@
 // #8843 — the Intl library as one JavaScript text, as a program gets it (#8873), and its own modules.
 import { readdirSync } from "node:fs";
 import {
+  INTL_CALENDARS_PART,
   INTL_LOCALE_METHOD_PARTS,
   INTL_MEMBERS,
   INTL_OTHER_LOCALES,
@@ -20,5 +21,5 @@ export const INTL_MODULES: readonly string[] = [
 
 /** The library, with all languages. It replaces the global object's property `Intl` when it runs, as a library in a program does (#8373). */
 export const linkedIntlLibrary = (
-  members: readonly string[] = [...INTL_MEMBERS, ...INTL_LOCALE_METHOD_PARTS],
+  members: readonly string[] = [...INTL_MEMBERS, ...INTL_LOCALE_METHOD_PARTS, INTL_CALENDARS_PART],
 ): string => intlLibraryText({ members: new Set(members), locales: new Set(INTL_OTHER_LOCALES) });
