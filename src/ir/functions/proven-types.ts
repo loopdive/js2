@@ -44,24 +44,28 @@ const PASSES_VALUES: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.ExportKeyword,
   ts.SyntaxKind.Parameter,
   ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.VoidKeyword,
   ts.SyntaxKind.Block,
   ts.SyntaxKind.ReturnStatement,
   ts.SyntaxKind.ExpressionStatement,
   ts.SyntaxKind.CallExpression,
+  ts.SyntaxKind.PrefixUnaryExpression,
   ts.SyntaxKind.NumericLiteral,
   ts.SyntaxKind.EndOfFileToken,
 ]);
 
 /**
  * A module of functions that only call what it imports, and `Number`, with what they get, as the typed entry of a
- * benchmark does. It can change neither an object nor a built-in.
+ * benchmark does, and the entries for the host (`checker/host-functions.ts`). It can change neither an object nor a
+ * built-in: `++` and `--` reach only its own parameters.
  */
 function onlyPassesValues(source: ts.SourceFile, checker: ts.TypeChecker): boolean {
   const isKnown = (name: ts.Identifier): boolean =>
     name.text === "Number" ||
     identifierValueSymbol(checker, name)?.declarations?.some((each) => each.getSourceFile() === source) === true;
   const doesMore = (node: ts.Node): boolean => {
-    if (ts.isImportDeclaration(node)) return false;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return false;
     if (ts.isIdentifier(node)) return !isKnown(node);
     return !PASSES_VALUES.has(node.kind) || forEachChild(node, doesMore) === true;
   };

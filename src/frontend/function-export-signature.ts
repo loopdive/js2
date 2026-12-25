@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7833) The signature a function export of a Prepared program presents a source declaration in: each parameter a
- * number or a required Boolean, the result a number, a Boolean, nothing, or (asynchronously) a Promise of one. The
+ * required number or Boolean, the result a number, a Boolean, nothing, or (asynchronously) a Promise of one. The
  * presentation captures it, and the carrier-export projection asks whether a declaration has one
  * (`exportsAsValue`): an export of a declaration without it is the declaration's function value.
  */
@@ -46,7 +46,7 @@ export function primitiveSignature(
   for (const param of declaration.parameters) {
     const kind = primitiveKind(checker.getTypeAtLocation(param));
     const required = !param.questionToken && !param.dotDotDotToken && !param.initializer;
-    if (kind === "number" || (kind === "boolean" && required)) params.push(kind);
+    if (required && (kind === "number" || kind === "boolean")) params.push(kind);
     else return undefined;
   }
   const returnType = checker.getReturnTypeOfSignature(signature);

@@ -221,6 +221,25 @@ describe("across modules", () => {
     expect((exports.run as (n: number) => number)(7)).toBe(answer);
   });
 
+  it("a default export, and names that come through a star", () => {
+    const lib = "export default function twice(x) { return x * 2; } export function half(x) { return x / 2; }";
+    const main = (call: string) =>
+      `import d from './a.js'; import { half } from './lib.js'; export function run() { return d(${call}) + half(4); }`;
+    const files = { "a.js": lib, "lib.js": "export * from './a.js';" };
+    expect(proven({ ...files, "main.js": main("2") })).toEqual(["twice(x number)", "half(x number)"]);
+    expect(proven({ ...files, "main.js": main("'2'") })).toEqual(["half(x number)"]);
+    const both = "export * from './a.js'; export { default as double } from './a.js';";
+    expect(proven({ ...files, "lib.js": both, "main.js": main("2") })).toEqual(["half(x number)"]);
+  });
+
+  it("a function the host calls through a star", () => {
+    const files = {
+      "a.js": "export function f(x) { return x * 2; }",
+      "main.js": "import { f } from './a.js'; export * from './a.js'; f(2);",
+    };
+    expect(proven(files)).toEqual([]);
+  });
+
   it("the entry's own exports stay as the host calls them", () => {
     expect(proven({ "main.js": "export function run(n) { return n * 2; }" })).toEqual([]);
   });

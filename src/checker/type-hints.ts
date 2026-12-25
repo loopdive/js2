@@ -8,7 +8,7 @@ import { erasedModuleSyntax } from "../shared/module-requests.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
-import { appendHostEntries, dropReplacedExports, hostFunctions } from "./host-functions.js";
+import { appendHostEntries, dropReplacedExports, hostEntries } from "./host-functions.js";
 import { keyOf, replaceChild, SourceEdits } from "./source-edits.js";
 
 /**
@@ -26,18 +26,15 @@ export function withoutTypeHints(
   const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
-  const called = isTypeScript(entrySource) ? hostFunctions(checker, entrySource) : { typed: [], entries: [] };
+  const called = isTypeScript(entrySource) ? hostEntries(checker, entrySource) : [];
   for (const source of sources) {
     const edits = planned.get(source) ?? new SourceEdits();
     if (isTypeScript(source)) for (const node of erasedModuleSyntax(checker, source)) edits.add(node, { kind: "drop" });
-    if (source === entrySource) dropReplacedExports(source, called, edits);
+    if (source === entrySource) dropReplacedExports(called, edits);
     if (!isTypeScript(source) && edits.size === 0) continue;
     const fresh = parse(source);
     edits.apply(fresh);
-    if (isTypeScript(source)) {
-      const typed = new Set(called.typed.filter((fn) => fn.getSourceFile() === source).map(keyOf));
-      eraseTypeHints(fresh, edits.types, typed);
-    }
+    if (isTypeScript(source)) eraseTypeHints(fresh, edits.types);
     if (source === entrySource) appendHostEntries(fresh, called);
     edited.set(source.fileName, fresh);
   }
@@ -51,12 +48,8 @@ export function withoutTypeHints(
 
 const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
 
-/** Takes the hints out of `file`, which no program has bound yet, but for `kept` and the types of the functions `typed`. */
-function eraseTypeHints(file: ts.SourceFile, kept: ReadonlySet<ts.Node>, typed: ReadonlySet<string>): void {
-  const isKept = (type: ts.Node, owner: ts.Node): boolean => {
-    const fn = ts.isParameter(owner) ? owner.parent : owner;
-    return kept.has(type) || (ts.isFunctionDeclaration(fn) && typed.has(keyOf(fn)));
-  };
+/** Takes the hints out of `file`, which no program has bound yet, but for `kept`. */
+function eraseTypeHints(file: ts.SourceFile, kept: ReadonlySet<ts.Node>): void {
   const visit = (node: ts.Node): void => {
     if (isErased(node)) {
       replaceChild(node.parent, node, undefined);
@@ -69,7 +62,7 @@ function eraseTypeHints(file: ts.SourceFile, kept: ReadonlySet<ts.Node>, typed: 
     const erased = erasedOperand(node);
     if (erased) replaceChild(node.parent, node, erased);
     else if (isAnnotated(node)) {
-      if (node.type && !isKept(node.type, node)) node.type = undefined;
+      if (node.type && !kept.has(node.type)) node.type = undefined;
       // Without a type, the mark of an optional or of a definite name means nothing.
       if (!node.type) node.questionToken = node.exclamationToken = undefined;
     } else (node as { typeArguments?: unknown }).typeArguments = undefined;
@@ -96,10 +89,10 @@ const isTypeOnly = (node: ts.Node): boolean =>
   ts.isTypeAliasDeclaration(node) ||
   (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node));
 
-/** JavaScript has nothing in its place. A type a module declares stays, for the functions that keep their types. */
+/** JavaScript has nothing in its place. */
 function isErased(node: ts.Node): boolean {
   if (ts.isTypeNode(node)) return false;
-  if (isTypeOnly(node)) return !ts.isSourceFile(node.parent);
+  if (isTypeOnly(node)) return true;
   if (ts.isHeritageClause(node)) return node.token === ts.SyntaxKind.ImplementsKeyword;
   if (ts.isParameter(node)) return ts.isIdentifier(node.name) && node.name.text === "this";
   // The signature of an overload, an index signature.

@@ -20,7 +20,7 @@ export function isParsedAsJs(node: ts.Node): boolean {
 }
 
 /** Move `node`, parsed elsewhere, to the place `at` under `parent`: TypeScript reports an error of it there. */
-export function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {
+export function adoptNode<T extends ts.Node>(node: T, at: Pick<ts.Node, "getStart" | "end">, parent: ts.Node): T {
   const range = { pos: at.getStart(), end: at.end };
   const place = (moved: ts.Node): void => {
     ts.setTextRange(moved, range);
