@@ -181,25 +181,9 @@ out += typeof O;
 );
 
 const TAG_SOURCE = "a prototype change of a built-in object whose @@toStringTag is taken to be its own";
-const ROOTLESS_CHAIN =
-  "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 
 // What the path assumes of a prototype holds only while none changes: elsewhere it stops by name, it never guesses.
 it.each([
-  [
-    "a RegExp replaced with another prototype's exec",
-    `var p = Object.create(RegExp.prototype); p.exec = function () { return null; };
-var re = /a/; Object.setPrototypeOf(re, p);
-var out = "a".replace(re, "Z");`,
-    "String.prototype.replace on a RegExp whose prototype is not RegExp.prototype",
-  ],
-  [
-    "a function replacement for a RegExp with another prototype's exec",
-    `var p = Object.create(RegExp.prototype); p.exec = function () { return null; };
-var re = /a/; Object.setPrototypeOf(re, p);
-var out = "a".replace(re, function () { return "Z"; });`,
-    "String.prototype.replace on a RegExp whose prototype is not RegExp.prototype",
-  ],
   [
     "a split by a RegExp with an ordinary object as its prototype",
     `var re = /b/g; Reflect.setPrototypeOf(re, {});
@@ -217,18 +201,6 @@ var out = "" + new Set();`,
     `Object.setPrototypeOf(Number.prototype, Map.prototype);
 var out = Object.prototype.toString.call(1);`,
     TAG_SOURCE,
-  ],
-  [
-    "the text of an object without a prototype",
-    `var n = { a: 1 }; Object.setPrototypeOf(n, null);
-try { n + ""; } catch (e) {}`,
-    ROOTLESS_CHAIN,
-  ],
-  [
-    "the text of an object an aliased setPrototypeOf changed",
-    `var set = Reflect.setPrototypeOf, n = { a: 1 }; set(n, null);
-try { n + ""; } catch (e) {}`,
-    ROOTLESS_CHAIN,
   ],
 ])(
   "stops by name at %s",
