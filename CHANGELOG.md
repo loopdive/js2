@@ -12,6 +12,11 @@
 
 - A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
 - With `ir: true`, syntax errors that TypeScript does not report are errors, as on the default path.
+- The command line refuses a program that needs a Node module js2 does not have, such as
+  `node:crypto`, and names the module. It wrote a module that could not start.
+  `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
+- For other imports that something has to provide, the command line lists them.
+- The folder of `-o` is created if it does not exist.
 
 ### Fixed: wrong results
 

@@ -200,6 +200,10 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
+/** Whether a realm holds `name` of `Object.prototype` as a method, which its global object then answers to a bare name. */
+export const isObjectPrototypeMethod = (name: string): boolean =>
+  nativeObjectPrototypeMethod(name) !== undefined || objectPrototypeConversion(name) !== undefined;
+
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
 /** (#8624) `name` as the name of a String.prototype method the realm runs, if it is one. */
@@ -308,7 +312,7 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * has an async function. (#8586) `keyedPromise`: the keyed Promise combinators' element functions', held where a Promise
  * program names one of those.
  * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
- * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}). (#8361) `lazyIterator`: the
+ * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}, `GLOBAL_FUNCTION_IDS`). (#8361) `lazyIterator`: the
  * iterators made over others, held where an iterator program names a method making one ({@link isLazyIteratorName}).
  */
 export type RealmFamily =

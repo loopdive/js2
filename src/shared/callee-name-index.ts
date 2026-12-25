@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { forEachChild, ts } from "../ts-api.js";
+import { isNonReferenceName } from "./binding-writes.js";
 
 /**
  * (#4416) Call sites bucketed by callee name, built ONCE per source file.
@@ -64,6 +65,11 @@ export function identifierIndex(sourceFile: ts.SourceFile): ReadonlyMap<string, 
   forEachChild(sourceFile, visit);
   identifierIndexBySourceFile.set(sourceFile, index);
   return index;
+}
+
+/** The identifiers of `file` spelled `name` that refer to a binding, in document order. */
+export function referencesTo(name: string, file: ts.SourceFile): readonly ts.Identifier[] {
+  return (identifierIndex(file).get(name) ?? []).filter((identifier) => !isNonReferenceName(identifier));
 }
 
 /**
