@@ -246,6 +246,8 @@ export class IntegerRanges {
         return intrinsicRange(def.id, operands.map(withoutNaN)) ?? null;
       }
       case "if":
+        // Which arm runs is not known yet, and one that never does would stay in the range.
+        if (this.found(def.cond) === undefined) return undefined;
         return unionOfFound(this.answersOf(def).map((answer) => this.found(answer)));
       case "select":
         return unionOfFound([this.found(def.whenTrue), this.found(def.whenFalse)]);

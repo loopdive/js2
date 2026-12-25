@@ -249,7 +249,13 @@ describe("#7683 counter proof", () => {
 
   it.each<[string, LoopShape]>([
     ["a fractional initial value", { init: 0.5 }],
-    ["an initial -0", { init: -0 }],
+    [
+      "an initial -0 that somebody tells from 0",
+      {
+        init: -0,
+        after: [read(20), num(21, 1), bin(22, "f64.div", 21, 20), bin(23, "f64.lt", 22, 90), ifStmt(23, [])],
+      },
+    ],
     ["a step that is not a constant", { delta: "param" }],
     ["a fractional step", { delta: 0.5 }],
     ["a bound that is not proven", { bound: "param" }],
@@ -268,6 +274,7 @@ describe("#7683 counter proof", () => {
   // (#8891, #8892) The range of every value decides, not the shape of the loop.
   it.each<[string, LoopShape]>([
     ["a zero step", { delta: 0 }],
+    ["an initial -0 that nobody tells from 0", { init: -0 }],
     ["a post-test loop", { postCond: true }],
     ["a last step past int32, to a uint32", { relation: "f64.le", bound: 2147483647 }],
     ["a sum that is a uint32", { init: 5, bound: 6, step: "f64.sub", delta: -2147483648 }],
