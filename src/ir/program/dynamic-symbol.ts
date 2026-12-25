@@ -14,8 +14,9 @@ import {
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { receiverKinds } from "./dynamic-builtin-methods.js";
 import {
   callbackCall,
   realmCall,
@@ -407,6 +408,10 @@ export function symbolMethodAnswer(
       : [...symbolDescriptiveString(b, instr, symbol, text), carried(text, r)]),
   ];
 }
+
+/** (#8994) §20.4.3.5 Symbol.prototype[@@toPrimitive]: thisSymbolValue, whatever the hint. */
+export const symbolToPrimitive: Algorithm = (b, { instr, receiver, detached }, result) =>
+  thisFamilyValue(b, instr, "symbol", "[@@toPrimitive]", receiver, receiverKinds(b, receiver, detached), result);
 
 /**
  * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or

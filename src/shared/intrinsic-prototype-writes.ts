@@ -141,12 +141,17 @@ export function mayReadGlobalBindingWriter(name: string): boolean {
 
 const cache = new WeakMap<ts.SourceFile, PrototypeUse>();
 
+const afterUnseenCode = new WeakSet<ts.SourceFile>();
+/** (#8635) Code the program does not hold, a stored library's, has run in its realm: any prototype may be patched. */
+export const markRunsAfterUnseenCode = (sourceFile: ts.SourceFile): void => void afterUnseenCode.add(sourceFile);
+export const runsAfterUnseenCode = (sourceFile: ts.SourceFile): boolean => afterUnseenCode.has(sourceFile);
+
 export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
   return prototypeUse(sourceFile).writes.has(intrinsic);
 }
 
 export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
-  return prototypeUse(sourceFile).mayPatch.has(intrinsic);
+  return runsAfterUnseenCode(sourceFile) || prototypeUse(sourceFile).mayPatch.has(intrinsic);
 }
 
 /**
@@ -243,7 +248,7 @@ export function sourceMayWriteUnspelledMember(
   isNumber: (key: ts.Expression) => boolean = () => false,
 ): boolean {
   const { unspelledWrite, computedStoreKeys } = prototypeUse(sourceFile);
-  return unspelledWrite || !computedStoreKeys.every(isNumber);
+  return runsAfterUnseenCode(sourceFile) || unspelledWrite || !computedStoreKeys.every(isNumber);
 }
 
 /**
@@ -322,7 +327,9 @@ export function sourceMayReplaceArrayIterator(
     (use.objectIterationStatic && use.writtenNames.has("Object")) ||
     readsByKey(ARRAY_ITERATOR_METHODS);
   return (
-    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) || (next && use.reflective && reachesIterator())
+    runsAfterUnseenCode(sourceFile) ||
+    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) ||
+    (next && use.reflective && reachesIterator())
   );
 }
 

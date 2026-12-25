@@ -52,6 +52,7 @@ import {
 } from "../nodes.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { isWordOperator } from "../analysis/operator-ranges.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
@@ -159,26 +160,35 @@ function tryFoldInstr(
   constDefs: ReadonlyMap<IrValueId, IrConst>,
   stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
 ): IrInstr {
-  if (instr.kind === "binary") return tryFoldBinary(instr, constDefs);
-  if (instr.kind === "unary") return tryFoldUnary(instr, constDefs);
+  if (instr.kind === "binary" || instr.kind === "unary") {
+    const value = foldOperator(instr, (operand) => constDefs.get(operand));
+    return value
+      ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site }
+      : instr;
+  }
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
   return instr;
 }
 
-function tryFoldBinary(instr: IrInstrBinary, constDefs: ReadonlyMap<IrValueId, IrConst>): IrInstr {
-  const l = constDefs.get(instr.lhs);
-  const r = constDefs.get(instr.rhs);
-  if (!l || !r) return instr;
-  const folded = foldBinary(instr.op, l, r, instr.resultType);
-  if (!folded) return instr;
-  return {
-    kind: "const",
-    value: folded,
-    result: instr.result,
-    resultType: instr.resultType,
-    site: instr.site,
-  };
+/** What `operator` answers, where its constant operands decide it. */
+export function foldOperator(
+  operator: IrInstrBinary | IrInstrUnary,
+  constantOf: (operand: IrValueId) => IrConst | undefined,
+): IrConst | null {
+  if (operator.kind === "unary") {
+    const operand = constantOf(operator.rand);
+    return operand ? foldUnary(operator.op, operand) : null;
+  }
+  const { op, lhs, rhs, resultType } = operator;
+  const [left, right] = [constantOf(lhs), constantOf(rhs)];
+  // With NaN, arithmetic and comparisons of f64 answer the same whatever the other operand is.
+  const nan = isWordOperator(op) ? undefined : [left, right].find(isNaNConstant);
+  const [l, r] = [left ?? nan, right ?? nan];
+  return l && r ? foldBinary(op, l, r, resultType) : null;
 }
+
+const isNaNConstant = (constant: IrConst | undefined): boolean =>
+  constant?.kind === "f64" && Number.isNaN(constant.value);
 
 function tryFoldStringConcat(
   instr: IrInstrStringConcat,
@@ -197,20 +207,6 @@ function tryFoldStringConcat(
     // allocations. Keep the stable allocation identity so registry hygiene
     // and later ownership passes observe one continuous site.
     ...(instr.alloc === undefined ? {} : { alloc: instr.alloc }),
-  };
-}
-
-function tryFoldUnary(instr: IrInstrUnary, constDefs: ReadonlyMap<IrValueId, IrConst>): IrInstr {
-  const o = constDefs.get(instr.rand);
-  if (!o) return instr;
-  const folded = foldUnary(instr.op, o);
-  if (!folded) return instr;
-  return {
-    kind: "const",
-    value: folded,
-    result: instr.result,
-    resultType: instr.resultType,
-    site: instr.site,
   };
 }
 
