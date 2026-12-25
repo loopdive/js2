@@ -16867,6 +16867,14 @@
       "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
     },
     {
+      "path": "src/ir/passes/joins-in-slots.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9114",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
+    },
+    {
       "path": "src/ir/passes/number-parts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

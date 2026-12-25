@@ -15,6 +15,16 @@ import {
 export const isNumberReader = (instr: IrInstr): instr is IrInstrIntrinsic =>
   instr.kind === "intrinsic" && !instr.provider && ["js.value.is_number", "js.number.unbox"].includes(instr.id);
 
+/**
+ * (#9114) Whether `instr` is the comparison of two small integers and `atHand` holds for both. It is only a shortcut:
+ * with both numbers at hand it may miss and needs no box. With one of them, the test and the unbox of the other cost more.
+ */
+export const isNeedlessShortcut = (instr: IrInstr, atHand: (value: IrValueId) => boolean): boolean =>
+  instr.kind === "intrinsic" &&
+  !instr.provider &&
+  instr.id === "js.value.try_i31_difference" &&
+  instr.args.every(atHand);
+
 export interface NumberTests {
   /** The candidates that a number test, an unbox or a copy reads. */
   readonly tested: ReadonlySet<IrValueId>;
@@ -81,7 +91,7 @@ export function testedAsNumbers(
       if (isCopy(instr)) {
         copies.set(instr, weight);
         uses.forEach((value) => candidates.has(value) && tested.add(value));
-      } else uses.forEach(use);
+      } else if (!isNeedlessShortcut(instr, (value) => candidates.has(value))) uses.forEach(use);
       if (isLoop(instr)) weight *= LOOP_WEIGHT;
       forEachNestedBuffer(instr, visitRegion);
     }
