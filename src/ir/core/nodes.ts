@@ -215,16 +215,25 @@ export type IrConst =
 // builders can omit it without the verifier complaining.
 
 export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
   | {
       readonly line: number;
       readonly column: number;
+      /** (#9513) The offset where the node ends: several begin at one place. */
+      readonly end?: number;
+      readonly file?: string;
+      readonly origin?: never;
+    }
+  | {
+      readonly line: number;
+      readonly column: number;
+      readonly end?: never;
       readonly file?: never;
       readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
     }
   | {
       readonly line?: never;
       readonly column?: never;
+      readonly end?: never;
       readonly file?: never;
       readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
     };

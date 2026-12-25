@@ -31,12 +31,31 @@ function omitted(rest: number, what: string): string[] {
   return rest > 0 ? [`${" ".repeat(10)}and ${counted(rest, `more ${what}`)}`] : [];
 }
 
+/**
+ * (#9513) `types: 8 % proven, 20 % guessed, 72 % dynamic`, rounded so that they make 100 % together. Empty for a program
+ * without an operation that needs a type.
+ */
+function typeShares({ types: { proven, guessed, dynamic } }: PerformanceReport): string {
+  const all = proven + guessed + dynamic;
+  if (all === 0) return "";
+  const [first, second] = [proven, proven + guessed].map((count) => Math.round((count / all) * 100)) as [number, number];
+  return `types: ${first} % proven, ${second - first} % guessed, ${100 - second} % dynamic; `;
+}
+
+/** What the three words mean, and what they are a share of. */
+function typeLines({ types: { proven, guessed, dynamic } }: PerformanceReport): string[] {
+  return [
+    `The shares are of the ${counted(proven + guessed + dynamic, "operation")} in the source that need to know a type.`,
+    "Guessed: a check at run time leads to code for one type. Dynamic: each run finds out what the value is.",
+  ];
+}
+
 /** One line for the end of a compile. */
 export function performanceSummary(report: PerformanceReport): string {
   const slow = slowCount(report);
   if (slow === 0) return "every type is proven";
   const places = report.functions.reduce((sum, { placeCount }) => sum + placeCount, 0);
-  return `${slow} of ${report.functionCount} functions decide at run time what the compiler could not prove (${counted(places, "place")})`;
+  return `${typeShares(report)}${slow} of ${report.functionCount} functions decide at run time what the compiler could not prove (${counted(places, "place")})`;
 }
 
 export function formatPerformanceReport(report: PerformanceReport): string {
@@ -45,6 +64,8 @@ export function formatPerformanceReport(report: PerformanceReport): string {
   const functions = report.functions.filter(({ time, placeCount }) => (measured ? time! > 0 : placeCount > 0));
   return `${[
     `performance: ${performanceSummary(report)}`,
+    "",
+    ...typeLines(report),
     "",
     measured
       ? "Functions by measured time, each with the helpers of the compiler that it calls:"

@@ -20,6 +20,7 @@ import { resolvedProgram } from "../lib/resolved-program.mjs";
 import { corpusVersion, INSTALL, installProblem } from "../npm-corpus/program.mts";
 import { PACKAGES } from "./packages.mjs";
 import { measuredReport } from "./measure.mts";
+import { observedTypes } from "./observed-types.mts";
 import { callModule, loaderSource, type PackageModule, PROGRAM_EXPORTS, programSource } from "./program.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
@@ -83,10 +84,22 @@ async function compile(pkg: PackageModule) {
 }
 
 /** Writes what the page shows about the speed of `pkg`. */
-async function writeReport(pkg: PackageModule, { program, built }: Awaited<ReturnType<typeof compile>>): Promise<void> {
-  const report = await measuredReport(pkg, built.reported!, basename(program));
+async function writeReport(
+  pkg: PackageModule,
+  { program, input, built }: Awaited<ReturnType<typeof compile>>,
+): Promise<void> {
+  const wrapper = basename(program);
+  const observed = await observedTypes(pkg, input, built.reported!.operations, wrapper);
+  const report = await measuredReport(pkg, built.reported!, wrapper);
   const functions = report.functions.slice(0, SHOWN_FUNCTIONS).map(({ wasmFunctions: _, ...shown }) => shown);
-  const shown = { version: corpusVersion(pkg.name), built: today(), commit: commit(), ...report, functions };
+  const shown = {
+    version: corpusVersion(pkg.name),
+    built: today(),
+    commit: commit(),
+    ...report,
+    ...observed,
+    functions,
+  };
   writeFileSync(join(OUT, `${pkg.name}.performance.json`), `${JSON.stringify(shown)}\n`);
 }
 
