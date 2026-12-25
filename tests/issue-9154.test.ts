@@ -1,5 +1,5 @@
-// #9154 — the default (IR) view of the trend graph draws the JS host and direct
-// codegen behind the IR path. The JS-host history exists only among the direct
+// #9154 — the default view of the trend graph draws the JS host and direct
+// codegen behind the selected backend. The JS-host history exists only among the direct
 // path's files; asking for it under results/ir/ left the graph without that lane.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -71,28 +71,30 @@ describe("#9154 — the trend graph's default view", () => {
     dom.window.close();
   });
 
+  const note = (lane: string) => root.querySelector(`[data-lane="${lane}"] .note`)!.textContent;
+
   it("draws all three lanes", () => {
-    for (const lane of ["standaloneRate", "otherPathRate", "hostRate"])
+    for (const lane of ["selected", "direct", "host"])
       expect(
         points.some((point) => (point[lane] ?? 0) > 0),
         lane,
       ).toBe(true);
   });
 
-  it("starts the IR line at its first measured run instead of at zero", () => {
-    expect(points[0]!.standaloneRate).toBeNull();
-    expect(points.map((point) => point.standaloneRate)).not.toContain(0);
+  it("starts the main line at its first measured run instead of at zero", () => {
+    expect(points[0]!.selected).toBeNull();
+    expect(points.map((point) => point.selected)).not.toContain(0);
   });
 
   it("names each lane's newest figure, commit and date", () => {
-    const note = (lane: string) => root.querySelector(`[data-lane="${lane}"] .note`)!.textContent;
-    expect(note("standalone")).toBe("95.0% · commit ffffffff · 2026-12-24");
-    expect(note("otherPath")).toBe("88.0% · commit dddddddd · 2026-12-24");
+    expect(note("selected")).toBe("95.0% · commit ffffffff · 2026-12-24");
+    expect(note("direct")).toBe("88.0% · commit dddddddd · 2026-12-24");
     expect(note("host")).toBe("81.0% · commit bbbbbbbb · 2026-10-11");
   });
 
-  it("links the other path to its detailed view", () => {
-    const link = root.querySelector('[data-lane="otherPath"] a')!;
-    expect(link.getAttribute("href")).toBe("/?ir=0");
+  it("marks linear memory as not measured, and links no lane (#9212)", () => {
+    expect(note("otherBackend")).toBe("not measured yet");
+    expect(points.every((point) => point.otherBackend === null)).toBe(true);
+    expect(root.querySelector(".legend a")).toBeNull();
   });
 });

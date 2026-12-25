@@ -18,7 +18,6 @@ export function numberFormatSignatures<R>(refs: { readonly data: R; readonly nul
     new: { params: [f64], results: [refs.nullableData] },
     get: { params: [refs.nullableData, f64], results: [f64] },
     set: { params: [refs.nullableData, f64, f64], results: [] },
-    trap: { params: [], results: [] },
     fin: { params: [refs.nullableData, f64], results: [refs.anyString] },
     radixBody: { params: [f64, f64], results: [refs.anyString] },
     radixThunk: { params: [f64, f64], results: [extern] },

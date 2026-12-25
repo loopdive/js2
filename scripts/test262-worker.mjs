@@ -1,3 +1,4 @@
+import "./lib/direct-path.mjs";
 import {
   capturePreparedJobRequest,
   preparedJobOptions,

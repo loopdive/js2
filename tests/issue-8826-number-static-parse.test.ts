@@ -3,12 +3,11 @@
 // #8826 — `Number.parseInt(…)` and `Number.parseFloat(…)` off the unchanged global `Number` are the calls of the global
 // functions of those names (§21.1.2.12-13) on the Prepared path. The operands are parameters, so nothing folds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortBodies, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 120_000;
-const UNREACHABLE = (name: string) => `Number.${name} is not reachable on this path yet (#7350 B3bc)`;
 
 describe("#8826 Number.parseInt / Number.parseFloat", () => {
   it("is the first value of the program", () => agreesWithNode(`var out = String(Number.parseInt("ff", 16));`), SLOW);
@@ -70,24 +69,18 @@ var out = own("7") + param({ parseFloat: function (v) { return "p:" + v; } }, "8
     ["a definition", `Object.defineProperty(Number, "parseInt", { value: function () { return 5; } });`],
   ])(
     "does not read past %s",
-    async (_label, write) => {
-      const source = `${write}\nvar out = String(Number.parseInt("ff", 16));`;
-      expect(await refusal(source, runnerOptions())).toContain(UNREACHABLE("parseInt"));
-    },
+    (_label, write) =>
+      agreesWithNode(`${write}\nvar out = String(Number.parseInt("ff", 16));`, true, preparedOptions(), freshRealmOut),
     SLOW,
   );
 
   it(
-    "still refuses the member's value, an optional and a spread call by name",
-    async () => {
-      const bodies = await abortBodies(`function value() { return Number.parseInt; }
+    "serves the member's value, an optional and a spread call (#8928)",
+    () =>
+      agreesWithNode(`function value() { return Number.parseInt; }
 function optional(s) { return Number.parseFloat?.(s); }
 function spread(a) { return Number.parseInt(...a); }
-var out = "x";`);
-      expect(bodies.map((row) => row.split(":")[0]).sort()).toEqual(["optional", "spread", "value"]);
-      expect(bodies.find((row) => row.startsWith("value"))).toContain(UNREACHABLE("parseInt"));
-      expect(bodies.find((row) => row.startsWith("optional"))).toContain(UNREACHABLE("parseFloat"));
-    },
+var out = value()("7") + ":" + optional("1.5") + ":" + spread(["12", 3]);`),
     SLOW,
   );
 });

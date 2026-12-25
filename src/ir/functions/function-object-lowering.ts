@@ -104,7 +104,8 @@ export interface FunctionObjectLoweringHost {
   /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
-  readonly lowerExpression: (source: ts.Expression) => IrValueId;
+  /** `expected` is a hint, by default the dynamic value. */
+  readonly lowerExpression: (source: ts.Expression, expected?: IrType) => IrValueId;
   /** A non-throwing read of a plain local or a literal string, safe to speculate. */
   readonly lowerPureStringCandidate?: (source: ts.Expression) => IrValueId | undefined;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
@@ -253,7 +254,7 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
  * ({@link isFunctionObject} says which closures). A function whose name is a computed key the compiler cannot evaluate refuses by name.
  *
  * (#7489) A sloppy constructor function (a declaration or expression, neither a generator nor async: the functions
- * §17.1 lets an implementation extend) owns V8's `caller`, read only and `null`; every other function's `caller` is
+ * §17.1 lets an implementation extend) owns V8's `caller`, read only and (#9217) `undefined`; every other function's `caller` is
  * Function.prototype's %ThrowTypeError% accessor. The strictness is the program's (`closureCodeStrictness`); where
  * it has no answer for such a function the function refuses by name, since a guess would answer a sloppy function's
  * `caller` with the accessor's TypeError.

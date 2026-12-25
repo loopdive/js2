@@ -8,19 +8,20 @@
  *   3. Assemble the literal upstream harness and untouched test body
  *   4. Compile with allowJs, instantiate, and run top-level initialization
  */
+import "../scripts/lib/direct-path.mjs";
 import { readFileSync } from "fs";
 import { join, relative } from "path";
 import { createHash } from "crypto";
 import { createContext, runInContext } from "node:vm";
 import { compile, compileMulti } from "../src/index.js";
-import { findCategoryTestFiles, TEST_CATEGORIES } from "./test262-categories.js";
+import { ALL_TEST_CATEGORIES, findCategoryTestFiles, TEST_CATEGORIES } from "./test262-categories.js";
 // (#5248) The compile-once `Temporal` provider (#4628). Source ACQUISITION is
 // not imported here — `tests/dogfood/setup-temporal-polyfill.mjs` owns the
 // pinned-tarball contract and is loaded lazily, only when a Temporal row runs.
 import { buildTemporalProvider, compileWithTemporalGlobal, type TemporalProvider } from "../src/temporal-provider.js";
 import { buildImports, markCoherentBuiltinRealm } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
-import { proposalReason } from "../scripts/lib/test262-proposals.mjs";
+import { folderScope, proposalReason } from "../scripts/lib/test262-scopes.mjs";
 import { negativeCompileErrorMatches } from "../scripts/negative-verdict.mjs";
 import { runtimeNegativeThrowAccepted } from "../scripts/test262-runtime-verdict.mjs";
 // (#3613) ONE renderer for a thrown Wasm payload, shared with the CI worker.
@@ -247,7 +248,7 @@ export interface Test262Meta {
   esid?: string;
 }
 
-export type Test262Scope = "standard" | "annex_b" | "proposal";
+export type Test262Scope = "standard" | "annex_b" | "proposal" | "staging" | "intl";
 
 export interface Test262ScopeInfo {
   scope: Test262Scope;
@@ -296,9 +297,8 @@ export function classifyTestScope(
   const relPath = getTest262RelativePath(filePath, canonicalRelPath) ?? "";
   const strict = classifyStrictMode(meta, relPath);
 
-  if (relPath.startsWith("test/staging/") || relPath.startsWith("staging/")) {
-    return { scope: "proposal", official: false, reason: "test262 staging proposal", strict };
-  }
+  const folder = folderScope(relPath);
+  if (folder) return { scope: folder.scope, official: false, reason: folder.reason, strict };
 
   if (relPath.startsWith("test/annexB/") || relPath.startsWith("annexB/")) {
     return { scope: "annex_b", official: true, reason: "Annex B", strict };
@@ -414,7 +414,8 @@ export function shouldSkip(
   // TEST262_INCLUDE_PROPOSALS=1 they show as ~31 false `compile_error: no test
   // export` entries. Skip the whole subtree unconditionally so the conformance
   // report stays clean regardless of the proposals flag.
-  if (filePath) {
+  // The IR path runs them (#9306): it measures all of test262.
+  if (filePath && process.env.TEST262_COMPILER_PATH !== "ir") {
     const relPath = getTest262RelativePath(filePath, canonicalRelPath) ?? "";
     if (relPath.includes("language/import/import-defer/")) {
       return {
@@ -430,7 +431,7 @@ export function shouldSkip(
   // syntax in eval strings, ~48 tests) and Gap 3 (indirect eval wiring, ~24
   // tests) will fail naturally — they were false positives before #1006.
 
-  if (scope.scope === "proposal" && process.env.TEST262_INCLUDE_PROPOSALS !== "1") {
+  if (!scope.official && process.env.TEST262_INCLUDE_PROPOSALS !== "1") {
     return {
       skip: true,
       reason: `Proposal excluded from default scope${scope.reason ? `: ${scope.reason}` : ""}`,
@@ -3567,7 +3568,8 @@ export function discoverTest262TestFiles(
   }
 
   const discovered: Test262DiscoveredFile[] = [];
-  for (const category of TEST_CATEGORIES) {
+  const categories = process.env.TEST262_COMPILER_PATH === "ir" ? ALL_TEST_CATEGORIES : TEST_CATEGORIES;
+  for (const category of categories) {
     for (const filePath of findTestFiles(category, test262Root)) {
       // Preserve the legacy category-walk identity byte-for-byte; only exact
       // manifests impose canonical POSIX `test/...` identities.

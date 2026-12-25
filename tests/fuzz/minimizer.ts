@@ -13,6 +13,7 @@
  * can't introduce new UB), which is the right safety property for a minimizer
  * whose whole value rests on never changing *why* a case fails.
  */
+import "../../scripts/lib/direct-path.mjs";
 import { compile } from "../../src/index.js";
 import { buildImports } from "../../src/runtime.js";
 import type { GeneratedProgram } from "./generator.js";

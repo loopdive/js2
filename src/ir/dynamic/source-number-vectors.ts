@@ -44,11 +44,12 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import { typedArrayFlow } from "../functions/typed-array-flow.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { missingNumbers } from "./missing-numbers.js";
 import { normalCompletion } from "./normal-completion.js";
-import { isUpdate, numberConsumers } from "./number-consumers.js";
+import { isUpdate, type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
 import {
@@ -59,12 +60,17 @@ import {
 } from "./source-number-buffers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 
-export interface SourceNumberVectors {
+export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsArguments"> {
   /** `expression` is a number vector: what allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
   /** The array is one, or (#8886) a number buffer. */
   readonly holdsNumbers: (array: ts.Expression) => boolean;
-  /** (#8886) The arrays of a module that are number buffers. */
+  /**
+   * Whether `expression` is a dynamic value, where it is known here: an array of numbers, (#9091) a typed array that is
+   * a value, and the numbers and booleans read from either are none; an element that may answer `undefined` is one.
+   */
+  readonly isDynamic: (expression: ts.Expression) => boolean | undefined;
+  /** (#8886) The arrays that are memory of numbers. */
   readonly buffers: SourceNumberBuffers;
   /** (#8993) Both operands are numbers that are NaN only where an element is missing, and may be: then they are equal. */
   readonly equatesMissing: (operation: ts.BinaryExpression) => boolean;
@@ -83,14 +89,15 @@ export interface SourceNumberVectors {
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
   /** (#8666) For how many elements the number vector `literal` allocates should have room, if it is one. */
   readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
-  /** (#8537) A method of a number vector answers a Boolean. */
-  readonly readsBoolean: (node: ts.Expression) => boolean;
   /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
   readonly isInPlace: (fn: ts.Node | undefined) => boolean;
 }
 
 export interface NumberVectorProgram
-  extends Pick<NumberSources, "carries" | "otherWrites">, Pick<NumberBufferProgram, "isPristineGlobal"> {
+  extends
+    Pick<NumberSources, "carries" | "otherWrites">,
+    Pick<NumberBufferProgram, "isPristineGlobal">,
+    Pick<NumberConsumption, "convertsArguments"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   /** The functions all of whose calls the source spells. */
@@ -106,6 +113,7 @@ type VectorFunction = Parameters<typeof inferArrayElementTypes>[0];
 const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isVector: () => false,
   holdsNumbers: () => false,
+  isDynamic: () => undefined,
   buffers: NO_NUMBER_BUFFERS,
   equatesMissing: () => false,
   readsNumber: () => false,
@@ -114,14 +122,15 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   onlyHoldsNumbers: () => false,
   hasElement: () => false,
   roomOf: () => undefined,
-  readsBoolean: () => false,
   isInPlace: () => false,
+  convertsArguments: () => false,
 };
 
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
   if (program === undefined) return NO_NUMBER_VECTORS;
-  const { sourceFiles, oracle, solved, carries, otherWrites, isHoisted, isPristineGlobal, calls } = program;
+  const { sourceFiles, oracle, solved, carries, otherWrites, isHoisted, isPristineGlobal, calls, convertsArguments } =
+    program;
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
 
@@ -193,6 +202,13 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     oracle,
     solved,
     isPristineGlobal,
+    typedArrays: typedArrayFlow({
+      sources: sourceFiles,
+      calls,
+      declarationOf: oracle.aliasedValueDeclarationOf.bind(oracle),
+      isBuiltinConstructor: isPristineGlobal,
+      keepsInitializer: (variable) => isInitializedLocal(variable) && otherWrites(variable.name)?.length === 0,
+    }),
     isNumber,
     isNumberOrMissing,
     isReadAsNumber: (element) => isConsumedAsNumber(element),
@@ -200,7 +216,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     mayBeNaN,
     prototypesArePristine: () => !mayInheritElements(sourceFiles),
   });
-  const holdsNumbers = (array: ts.Expression): boolean => isVector(array) || buffers.bufferOf(array) !== undefined;
+  const holdsNumbers = (array: ts.Expression): boolean => isVector(array) || buffers.memoryOf(array) !== undefined;
   const isConsumedAsNumber = numberConsumers({
     oracle,
     solved,
@@ -208,10 +224,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isInitializedLocal,
     onlyHoldsNumbers,
     holdsNumbers,
-    isBuffer: (array) => buffers.bufferOf(array) !== undefined,
+    isBuffer: (array) => buffers.memoryOf(array) !== undefined,
     mayBeMissing,
     mayBeNaN,
     tellsMissingApart: buffers.tellsMissingApart,
+    convertsArguments,
     mayNameProperty: buffers.mayNameProperty,
     calls,
     answeredTo: (value) => answeredTo(value),
@@ -313,9 +330,20 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   };
   const mayAnswerNumber = (call: ts.CallExpression): boolean =>
     ["number", "element"].includes(vectorMethodCall(call)!.method.result);
+  const readsBoolean = (node: ts.Expression): boolean =>
+    isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean";
+  const isTypedArray = (expression: ts.Expression): boolean => {
+    const memory = buffers.memoryOf(expression);
+    return memory !== undefined && !memory.buffer;
+  };
   return {
     isVector,
     holdsNumbers,
+    isDynamic: (expression) => {
+      if (isVector(expression) || readsNumber(expression) || readsBoolean(expression) || isTypedArray(expression))
+        return false;
+      return ts.isElementAccessExpression(expression) && buffers.memoryOf(expression.expression) ? true : undefined;
+    },
     buffers,
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
@@ -323,11 +351,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       !buffers.tellsMissingApart(operation),
     readsNumber,
     mayReadNumber: reads(
-      (receiver) => groupOf(receiver) !== undefined || buffers.mayBeBuffer(receiver),
+      (receiver) => groupOf(receiver) !== undefined || buffers.mayBeMemory(receiver),
       mayAnswerNumber,
     ),
     isInPlace,
-    readsBoolean: (node) => isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean",
+    convertsArguments,
     isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => (isVector(access.expression) ? hasElement(access) : buffers.hasElement(access)),
