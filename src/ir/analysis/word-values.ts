@@ -39,6 +39,8 @@ export class WordValues {
   private readonly parameterTypes: ReadonlyMap<IrValueId, IrType>;
   private readonly wordParameters: ReadonlySet<IrValueId>;
   private readonly uses: FunctionUses;
+  /** What the function returns behind its last instruction. */
+  private readonly answers: ReadonlySet<IrValueId>;
 
   /** Which numbers the function gets and returns as words. */
   readonly signature: WordSignature;
@@ -53,6 +55,9 @@ export class WordValues {
     this.parameterTypes = parameterTypesOf(fn);
     this.wordParameters = new Set(
       fn.params.filter((_, index) => this.signature.parameters[index]).map(({ value }) => value),
+    );
+    this.answers = new Set(
+      fn.blocks.flatMap(({ terminator }) => (terminator.kind === "return" ? terminator.values : [])),
     );
     this.uses = usesOf(fn, ({ terminator }) => !this.signature.result || terminator.kind !== "return");
   }
@@ -116,7 +121,8 @@ export class WordValues {
   isLeftOver(instr: IrInstr): boolean {
     const { result } = instr;
     if (result === null || this.isReadAsNumber(result)) return false;
-    return this.divisorOf(result) !== undefined || (isMagnitude(instr) && this.usersOf(result).every(this.isTest));
+    if (this.divisorOf(result) !== undefined) return true;
+    return isMagnitude(instr) && !this.answers.has(result) && this.usersOf(result).every(this.isTest);
   }
 
   // The questions below look for a reason against the word, so a cycle of variables that no reason enters has words.
