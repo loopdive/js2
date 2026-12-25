@@ -17,12 +17,11 @@ import type { IrFunction } from "../nodes.js";
 import { abortBody } from "../control-flow/abort-bodies.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { functionAround } from "./general-uses.js";
+import { functionAround, spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
-import type { Access } from "./sealed-places.js";
 import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
@@ -110,8 +109,8 @@ export function unreachedBody({ identity, signature }: SealedBody, allocations: 
 export interface SealedCallSource {
   /** The dynamic value of an expression. */
   value(source: ts.Expression): IrValueId;
-  /** The [[Get]] of the method on a receiver that has none, which throws. */
-  readMethod(access: Access, receiver: IrValueId): void;
+  /** The [[Get]] of the method on null or undefined, which throws. */
+  readMethod(key: string, receiver: IrValueId): void;
   /** Throws what a call of undefined does. */
   throwNotCallable(): IrValueId;
 }
@@ -154,7 +153,7 @@ export function sealedCallLowering(
     const receiver = access && source.value(access.expression);
     if (known.mayBeNullish) {
       const cond = emitNullishTest(builder, receiver!);
-      const then = builder.collectBodyInstrs(() => source.readMethod(access!, receiver!));
+      const then = builder.collectBodyInstrs(() => source.readMethod(spelledKey(access!)!, receiver!));
       builder.emitIfStmt({ cond, then, else: [] });
     }
     const selfOf = (self: SealedCall["self"]): IrValueId | undefined => {
@@ -187,6 +186,8 @@ export function sealedCallLowering(
 function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
   const [first, ...others] = results;
   if (!first || first.kind === "dynamic") return DYNAMIC;
+  if (first.kind === "optional-f64")
+    return others.every((other) => other?.kind === first.kind && other.absent === first.absent) ? first : DYNAMIC;
   if (first.kind !== "reference") return others.every((other) => other?.kind === first.kind) ? first : DYNAMIC;
   const isOneClass = (each: SlotStorage | undefined): each is ReferenceStorage =>
     each?.kind === "reference" && each.classId === first.classId;

@@ -65,6 +65,12 @@ export class PropertyValues {
     return Math.max(BEFORE_THE_FILE, ...(this.#properties.get(name)?.at.keys() ?? []));
   }
 
+  /** The one moment at which `name` is stored, or undefined where there are others. */
+  onlyStore(name: string): number | undefined {
+    const [moment, ...others] = this.#properties.get(name)?.at.keys() ?? [];
+    return others.length === 0 ? moment : undefined;
+  }
+
   get(name: string): Cell | undefined {
     return this.#properties.get(name)?.all;
   }

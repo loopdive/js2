@@ -10,9 +10,10 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
+import { type ArrayMethod, type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
-import { constantVars } from "./constant-vars.js";
+import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
@@ -41,6 +42,24 @@ export interface SealedConstruction {
   readonly mayReturnInstance: boolean;
 }
 
+/** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
+export interface SealedArray {
+  readonly elements: ElementKind;
+  /** What a read under any index gives. */
+  readonly element: FieldType;
+  readonly mayBeNullish: boolean;
+}
+
+export interface SealedArrays {
+  /** Whether the program has such arrays. */
+  readonly exist: boolean;
+  /** The array that `node` makes. */
+  madeAt(node: ts.Expression): SealedArray | undefined;
+  /** What stands before the dot or the bracket of an access. */
+  readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
+  readonly calls: ReadonlyMap<ts.CallExpression, SealedArray & { readonly method: ArrayMethod }>;
+}
+
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
@@ -48,11 +67,12 @@ export interface SealedView {
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
   readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  readonly arrays: SealedArrays;
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
-  typeOfLocal(local: ts.VariableDeclaration): FieldType;
-  /** The number that every read of the name gives, where it is a constant of the program. */
-  constantOf(name: ts.Identifier): number | undefined;
+  typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
+  /** The number that every read of the name or the property gives, where it is a constant of the program. */
+  constantOf(read: ConstantRead): number | undefined;
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
 }
@@ -70,7 +90,8 @@ export interface SealedFacts extends SealedView {
 export function sealedFacts(known: KnownTypes): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
-  const layouts = sealedLayouts(known);
+  const arrays = provenArrays(known);
+  const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);
 
   /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
@@ -122,6 +143,17 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     };
   };
+  const arrayAt = (node: ts.Expression): SealedArray | undefined => {
+    const value = known.expression(node);
+    const elements = arrays.kindOf(value);
+    const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
+    return elements && { elements, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+  };
+  const arrayCallAt = (call: ts.CallExpression) => {
+    const method = arrays.methodAt(call);
+    const array = method && arrayAt((call.expression as Access).expression);
+    return array && { ...array, method };
+  };
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     const here = contexts.copy(call, call);
@@ -161,9 +193,18 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       constructions: found(constructions, here(constructionAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
+      arrays: {
+        exist: arrays.exist,
+        madeAt: here((node) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined)),
+        accesses: found(
+          accesses,
+          here(({ expression }) => arrayAt(expression)),
+        ),
+        calls: found(calls, here(arrayCallAt)),
+      },
       typeOf,
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
-      constantOf: constantVars(known, typeOf),
+      constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
     };
   };

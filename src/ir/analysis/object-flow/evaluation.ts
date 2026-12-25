@@ -9,10 +9,10 @@ import { isImportBinding } from "../../modules/module-export-resolution.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
 import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
 import {
-  From,
   add,
   arithmetic,
   BOOLEAN,
+  From,
   join,
   type Known,
   logical,
@@ -318,7 +318,7 @@ export class Evaluation {
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
-    return builtIn ?? open("global or imported name", node, node.text === "require" ? From.loader : From.host);
+    return builtIn ?? this.names.undeclared(symbol, node);
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */

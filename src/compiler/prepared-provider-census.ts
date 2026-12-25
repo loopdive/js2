@@ -25,6 +25,7 @@ import {
   type PhysicalNativeNumberFormatSetup,
   type PhysicalNativeStringSetup,
 } from "../ir/prepared-program/program-physical-plan.js";
+import { sealedClassTypes } from "../ir/prepared-program/program-sealed-classes.js";
 import {
   formatterSetupJoins,
   formatterJoins,
@@ -557,8 +558,9 @@ export function runtimeCensus(
       : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
   // (#8948) So are the sealed classes, whose slots the ABI bound.
-  const classes = new Set(
-    plan.sealedClasses?.map(({ bindingId }) => emittedProgramBindingIndex(emission, bindingId)!.index),
+  const classes = sealedClassTypes(
+    plan.sealedClasses ?? [],
+    (bindingId) => emittedProgramBindingIndex(emission, bindingId)!.index,
   );
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);

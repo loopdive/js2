@@ -331,6 +331,8 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   // the lambda return to `number` ambiguously, and so the const f64 we
   // produce is the unsigned interpretation.
   "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
+  // References are never constants.
+  "ref.eq": () => null,
 };
 
 function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {

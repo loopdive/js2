@@ -2184,7 +2184,7 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       const operand = typeOf.get(instr.value);
       if (from !== null && from !== "externref" && !(operand && isInstanceViewed(operand)))
         roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
-      if (instr.resultType && !isFrameViewed(instr.resultType) && !isInstanceViewed(instr.resultType))
+      if (instr.resultType && !isFrameViewed(instr.resultType))
         roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
       return;
     }

@@ -4,7 +4,7 @@
 // externref or a closure receiver boxed, a module vec as the carrier's object, and the proven `Symbol.iterator` key
 // in its native Symbol representation (`isolatedSymbolBinding`).
 
-import type { SealedMember } from "../classes/sealed-instances.js";
+import type { MemberSite } from "../classes/sealed-members.js";
 import { outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { OperandFamily } from "../analysis/operand-admissibility.js";
@@ -114,7 +114,7 @@ export interface DynamicMember {
   /** (#8577) A reference to the member converts its key, once for the read and the write. */
   readonly convertsKey?: boolean;
   /** (#8948) Instances of sealed constructors reach the access. */
-  readonly sealed?: SealedMember;
+  readonly sealed?: MemberSite;
 }
 
 /** (#8948) Whether a store takes a value of `type` as it is: a sealed instance's slot may hold it without a box. */
@@ -126,8 +126,8 @@ export function memberReference(builder: IrFunctionBuilder, member: DynamicMembe
   const { target, sloppy, sealed } = member;
   if (sealed)
     return {
-      read: () => sealed.readDynamic(builder, target),
-      write: (value) => sealed.write(builder, target, value, sloppy),
+      read: () => sealed.readDynamic(builder, target, member.key),
+      write: (value) => sealed.write(builder, target, value, sloppy, member.key),
     };
   const key = member.convertsKey
     ? builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [target, member.key], irDynamic())!

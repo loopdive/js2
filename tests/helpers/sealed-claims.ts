@@ -33,7 +33,7 @@ export interface CheckedStructs {
   readonly thrown?: unknown;
 }
 
-interface Mark {
+export interface Mark {
   readonly from: number;
   readonly to: number;
   readonly open: string;
@@ -41,7 +41,7 @@ interface Mark {
 }
 
 /** `source` with text around some of its nodes. What encloses another mark stays outside of it. */
-function insert(source: string, marks: readonly Mark[]): string {
+export function insert(source: string, marks: readonly Mark[]): string {
   const points = marks.flatMap(({ from, to, open, close }, index) => [
     { at: from, isClose: false, length: from === to ? Number.POSITIVE_INFINITY : to - from, index, text: open },
     ...(from === to ? [] : [{ at: to, isClose: true, length: to - from, index, text: close }]),
@@ -130,6 +130,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     if (value === null) return nullable === "null" || nullable === "both";
     if (value === undefined) return nullable === "undefined" || nullable === "both";
     if (kind === "int32") return Object.is((value as number) | 0, value);
+    // Its elements are the business of `array-claims.ts`.
+    if (kind === "array") return Array.isArray(value);
     const maker = made.get(value as object);
     if ("layouts" in type)
       // An object without a struct is not recorded.

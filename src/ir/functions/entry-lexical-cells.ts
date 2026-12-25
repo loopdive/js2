@@ -7,6 +7,8 @@
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ScopeBinding } from "../from-ast.js";
+import { writeSealedLocal } from "../classes/sealed-locals.js";
+import { fromContent, intoContent } from "../classes/sealed-values.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
@@ -26,6 +28,8 @@ export interface EntryCell {
 type CellBinding = Extract<ScopeBinding, { kind: "local" }> & {
   readonly type: Extract<IrType, { kind: "boxed" }>;
 };
+
+type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
 
 export const isCell = (binding: ScopeBinding): binding is CellBinding =>
   binding.kind === "local" && binding.type.kind === "boxed";
@@ -70,13 +74,25 @@ export function initializeEntryLexical(
 /** Read a captured or shared cell, after its initialization check. */
 export function readCell(binding: CellBinding, name: string, builder: IrFunctionBuilder): IrValueId {
   requireInitialized(binding, name, builder);
-  return builder.emitRefCellGet(binding.value, binding.type.inner);
+  const held = builder.emitRefCellGet(binding.value, binding.type.inner);
+  return binding.content ? fromContent(builder, held, binding.content) : held;
+}
+
+/** Write a cell whose initialization a read has checked, or that needs no check. */
+export function storeInCell({ value: cell, content }: CellBinding, value: IrValueId, builder: IrFunctionBuilder): void {
+  builder.emitRefCellSet(cell, content ? intoContent(builder, value, content) : value);
+}
+
+/** Write the slot of a local whose value fits it. */
+export function storeInSlot({ slotIndex, content }: SlotBinding, value: IrValueId, builder: IrFunctionBuilder): void {
+  if (content) writeSealedLocal(builder, slotIndex, content, value);
+  else builder.emitSlotWrite(slotIndex, value);
 }
 
 /** Write a captured or shared cell, after its initialization check. */
 export function writeCell(binding: CellBinding, name: string, value: IrValueId, builder: IrFunctionBuilder): void {
   requireInitialized(binding, name, builder);
-  builder.emitRefCellSet(binding.value, value);
+  storeInCell(binding, value, builder);
 }
 
 function requireInitialized({ entry }: CellBinding, name: string, builder: IrFunctionBuilder): void {

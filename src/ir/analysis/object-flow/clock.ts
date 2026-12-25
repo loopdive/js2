@@ -67,6 +67,11 @@ export class Clock {
     return this.at(start, run, start + LAST);
   }
 
+  /** Whether `statement` at the top of a file stores at `moment`, itself and not a function that it calls. */
+  isStoredBy(statement: ts.Node, moment: number): boolean {
+    return moment === this.#startOf(statement) + LAST;
+  }
+
   /** The statement at the top of the file that runs now calls a function with these steps, as the call of this turn. */
   inOrder<T>(steps: readonly T[], turn: Turn, run: (step: T) => void): void {
     const statement = this.#now;

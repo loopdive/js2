@@ -17,6 +17,24 @@ export function steadyObject(node: ts.Expression, known: KnownTypes): AbstractOb
   return isOne && isSilent(skipOuterExpressions(node), known) ? object : undefined;
 }
 
+/**
+ * (#9151) What the one store of `Direction.FORWARD = 1;` gives, where that is a statement at the top of the file. The
+ * types say whether a read can come before it, and then finds undefined.
+ */
+export function onlyStored(read: ts.PropertyAccessExpression, known: KnownTypes): ts.Expression | undefined {
+  const object = steadyObject(read.expression, known);
+  const moment = api.isIdentifier(read.name) ? object?.onlyStore(read.name.text) : undefined;
+  if (moment === undefined) return undefined;
+  const statements = [...known.sources].flatMap(({ statements }) => [...statements]);
+  const statement = statements.find((each) => known.flow.clock.isStoredBy(each, moment));
+  if (!statement || !api.isExpressionStatement(statement)) return undefined;
+  const { expression: store } = statement;
+  if (!api.isBinaryExpression(store) || store.operatorToken.kind !== api.SyntaxKind.EqualsToken) return undefined;
+  const { left, right } = store;
+  const isIt = api.isPropertyAccessExpression(left) && steadyObject(left.expression, known) === object;
+  return isIt && left.name.text === read.name.text ? right : undefined;
+}
+
 function isSilent(node: ts.Expression, known: KnownTypes): boolean {
   if (api.isIdentifier(node)) {
     const declaration = known.declarationOf(node);
