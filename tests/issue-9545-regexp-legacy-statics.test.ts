@@ -119,6 +119,15 @@ describe("#9545 — after a match, as in node", () => {
     SLOW,
   );
   it(
+    "a name the program computes",
+    () =>
+      agrees(
+        step(`for (var n of ["$1", "$&", "lastParen", "input", "none"]) out += RegExp["" + n] + ","`),
+        step(`for (var i = 1; i < 3; i++) out += Object.getOwnPropertyDescriptor(RegExp, "$" + i).get.call(RegExp)`),
+      ),
+    SLOW,
+  );
+  it(
     "a program that stores a number and has no function of its own",
     () =>
       agreesWithNode(
@@ -140,10 +149,10 @@ describe("#9545 — the accessors", () => {
          var input = Object.getOwnPropertyDescriptor(RegExp, "input"); class S extends RegExp {}
          function t(f) { try { f(); } catch (e) { if (e instanceof TypeError) n++; } }
          for (var r of [undefined, null, {}, RegExp.prototype, S, 1, "x"]) { t(() => get.call(r)); t(() => input.set.call(r, "s")); }
-         t(() => S.$1); t(() => { S.input = "s"; }); /(b)/.exec("abc");
+         for (var i = 1; i < 3; i++) t(() => S["$" + i]); t(() => { S.input = "s"; }); /(b)/.exec("abc");
          input.set.call(RegExp, { toString: () => "made" });
          out += n + get.call(RegExp) + input.get.call(RegExp);`,
-        "16bmade",
+        "17bmade",
       ),
     SLOW,
   );

@@ -50,11 +50,11 @@ bytes; no second search and no second table of names.
 
 ## Result
 
-- 106 test262 files on the Prepared path (2026-12-25, main 552b9ba5a with PR 9381's libraries, before the last merge of
-  main): 100 pass, among them 20 of the 24 accessor files and all sampled `testIntl.js` files but two, which stop at
-  `toLocaleString` later on.
-- Open: the four files of `legacy-accessors/index` build the name (`"$" + i`). A key the program computes still ends the
-  program with a clear reason where no accessor of that name is held.
+- test262 on the Prepared path, 2026-12-25: RESULTLINE
+  With PR 9381's libraries, 18 sampled files of `test/intl402` that use `testIntl.js` or its guard pass this point; two of them
+  stop later on at `toLocaleString`.
+- A name the program computes (`RegExp["$" + i]`, its descriptor, a member of a class that extends RegExp) holds all of
+  the accessors. A computed name on another alias of RegExp still ends the program with a clear reason.
 - Open: js2's own library code matches with the same matcher, so `new URL(…)` between a match and a read of `RegExp.$1`
   changes the answer. In an engine whose URL is native it does not.
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep the bytes they have on the merged main.

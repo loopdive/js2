@@ -56,18 +56,8 @@ out += "," + keys.join("|");`),
 );
 
 it(
-  "%RegExp%'s legacy statics: a key the program computes aborts instead of missing (#9545 tests the spelled ones)",
-  async () => {
-    const match = `/(b)/.exec("abc");\n`;
-    await abortsAtRunTime(
-      `${match}var k = "$"; for (var i = 1; i < 2; i++) k += i; var out = "" + RegExp[k];`,
-      runnerOptions(),
-      undefined,
-      freshRealmOut,
-    );
-    // A key the program spells holds its accessor: the property is there, as in node.
-    await inFreshRealm(`var out = "" + RegExp.hasOwnProperty("lastMatch") + RegExp.hasOwnProperty("$9");`);
-  },
+  "a key the program spells holds a legacy static of %RegExp%: the property is there, as in node",
+  () => inFreshRealm(`var out = "" + RegExp.hasOwnProperty("lastMatch") + RegExp.hasOwnProperty("$9");`),
   SLOW,
 );
 

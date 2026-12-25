@@ -223,16 +223,20 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   const ofRegExp = new Set<string>();
   const regexpLegacyNames = new Set<string>();
   let reachesRegExp = false;
+  let readsRegExpByKey = false;
+  let extendsRegExp = false;
   return {
     ofPrototypes,
     /**
      * (#9545) The names of %RegExp%'s legacy statics, where the program can reach %RegExp% itself. A store of `input` runs
      * its setter in the program's caller of built-ins.
      */
-    holdRegExpLegacy(methodValues: Set<string>): ReadonlySet<string> {
+    holdRegExpLegacy(methodValues: Set<string>, computedRead: boolean): ReadonlySet<string> {
       if (!reachesRegExp || !families.has("regexp")) return new Set();
-      for (const name of REGEXP_LEGACY_SETTABLE) if (regexpLegacyNames.has(name)) methodValues.add(name);
-      return regexpLegacyNames;
+      const byKey = readsRegExpByKey || (extendsRegExp && computedRead);
+      const names = byKey ? REGEXP_LEGACY_NAMES : regexpLegacyNames;
+      for (const name of REGEXP_LEGACY_SETTABLE) if (names.has(name)) methodValues.add(name);
+      return names;
     },
     stringStatics,
     rawJson: () => rawJson,
@@ -244,6 +248,9 @@ function methodNameSurvey(families: Set<RealmFamily>) {
       this.note(node.text);
       if (spellsRegExpLegacyName(node)) regexpLegacyNames.add(node.text);
       reachesRegExp ||= mayReachRegExp(node);
+      if (node.text !== "RegExp") return;
+      readsRegExpByKey ||= mayComputeMemberOf(node);
+      extendsRegExp ||= ts.isExpressionWithTypeArguments(node.parent);
     },
     note(name: string) {
       if (PROTOTYPE_METHOD_NAMES.has(name) || isNativeNumberDecimalFormatMethod(name)) ofPrototypes.add(name);
@@ -1046,7 +1053,7 @@ export function programObjects(
     functions: functions || functionValues.length > 0,
     namesSymbol,
     prototypeMethodNames: methodNames.ofPrototypes,
-    regexpLegacyNames: methodNames.holdRegExpLegacy(methodValues),
+    regexpLegacyNames: methodNames.holdRegExpLegacy(methodValues, computedRead),
     methodValues,
     lazyIteratorNames,
     globalObject,
@@ -1089,6 +1096,22 @@ const spellsRegExpLegacyName = (node: ts.Identifier | ts.StringLiteralLike): boo
   REGEXP_LEGACY_NAMES.has(node.text) &&
   (!ts.isIdentifier(node) ||
     (ts.isPropertyAccessExpression(node.parent) ? node.parent.name === node : takenKey(node.parent) === node.text));
+
+/**
+ * (#9545) Whether a key the program computes may name a member of `node`: `node[key]` and
+ * `Object.getOwnPropertyDescriptor(node, key)`.
+ */
+const mayComputeMemberOf = (node: ts.Node): boolean => {
+  const user = node.parent;
+  const key = ts.isElementAccessExpression(user)
+    ? user.argumentExpression
+    : ts.isCallExpression(user) && user.arguments[0] === node && isDescriptorCall(user)
+      ? user.arguments[1]
+      : undefined;
+  return key !== undefined && key !== node && !ts.isStringLiteralLike(key);
+};
+const isDescriptorCall = ({ expression }: ts.CallExpression): boolean =>
+  ts.isPropertyAccessExpression(expression) && expression.name.text === "getOwnPropertyDescriptor";
 
 /** (#9545) Whether `node` can hand %RegExp% on: it names it but to construct or to test an instance, or `constructor`. */
 const mayReachRegExp = (node: ts.Identifier | ts.StringLiteralLike): boolean => {

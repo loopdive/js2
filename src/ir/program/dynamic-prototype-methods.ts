@@ -181,6 +181,7 @@ import { regexpSymbolMatchAll } from "./regexp-match-all.js";
 import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "../../runtime/contracts/program-accessors.js";
+import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
 import { regexpInputRungs, spelledLegacyGetters } from "./regexp-legacy-statics.js";
@@ -720,8 +721,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),
-    // (#8157) The native getters, held as values through a property descriptor's `get`.
-    ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    // (#8157) The native getters, held as values through a property descriptor's `get`, and (#9545) by a key the program
+    // computes for a member of RegExp.
+    ...(objects.readsDescriptors || objects.regexpLegacyNames === REGEXP_LEGACY_NAMES
+      ? nativeGetterRungs(program)
+      : []),
     ...(holdsFamily(program, "proxy")
       ? [
           identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),
