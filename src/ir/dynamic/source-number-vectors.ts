@@ -34,7 +34,12 @@ import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
-import { type EmptyArrayElementInference, inferArrayElementTypes } from "../arrays/array-element-inference.js";
+import {
+  type EmptyArrayElementInference,
+  inferArrayElementTypes,
+  type ProvenVectorUses,
+} from "../arrays/array-element-inference.js";
+import { isFilledArray, type SizedArray } from "../../shared/filled-arrays.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { typedArrayType } from "../arrays/number-memory-access.js";
 import { irVal, irVec, type IrType } from "../core/types.js";
@@ -137,14 +142,14 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
   const places = vectorPlaces(oracle, calls);
-  const provenUses = {
+  const isAllocation = (node: ts.Node): node is SizedArray => isFilledArray(node) && isPristineGlobal(node.expression);
+  const provenUses: ProvenVectorUses = {
     methodOf: vectorMethodCall,
-    isInPlace: (fn: ts.Node) => inPlaceCall(fn) !== undefined,
-    comesFromFunction: (origin: ts.ParameterDeclaration | ts.CallExpression) =>
-      places.mayHoldArrays(ts.isParameter(origin) ? origin : places.calleeOf(origin)),
-    goesToFunction: (value: ts.Expression) => places.mayHoldArrays(places.placeOf(value)),
+    isInPlace: (fn) => inPlaceCall(fn) !== undefined,
+    isAllocation,
+    comesFromFunction: (origin) => places.mayHoldArrays(ts.isParameter(origin) ? origin : places.calleeOf(origin)),
+    goesToFunction: (value) => places.mayHoldArrays(places.placeOf(value)),
   };
-
   const inferenceOf = (fn: VectorFunction): EmptyArrayElementInference => {
     let inference = inferences.get(fn);
     if (!inference) inferences.set(fn, (inference = inferArrayElementTypes(fn, oracle, provenUses)));
@@ -162,7 +167,13 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   };
   const groupOf = (expression: ts.Expression): VectorGroup | undefined => {
     const node = skipOuterExpressions(expression);
-    if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node) && !ts.isCallExpression(node)) return undefined;
+    if (
+      !ts.isIdentifier(node) &&
+      !ts.isArrayLiteralExpression(node) &&
+      !ts.isCallExpression(node) &&
+      !isAllocation(node)
+    )
+      return undefined;
     const fn = homeOf(node);
     // The inference reads a function. A frame that keeps its locals over a `yield` or an `await` has no vector slot.
     if (!fn?.body || ts.isClassStaticBlockDeclaration(fn) || suspends(fn)) return undefined;
@@ -292,8 +303,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.every(isNumber) && goesOn(use);
     const made = vectorMethodCall(use);
-    if (made && !isVector(made.receiver)) return false;
-    if (!made && ts.isCallExpression(use) && !holdsVectors(places.calleeOf(use)!)) return false;
+    if (isAllocation(use)) {
+      if (!isNumber(use.arguments![0]!)) return false;
+    } else if (made) {
+      if (!isVector(made.receiver)) return false;
+    } else if (ts.isCallExpression(use) && !holdsVectors(places.calleeOf(use)!)) return false;
     const member = use.parent;
     // `a?.[0]`, and `a.push?.(1)`: from-ast lowers a chain over dynamic values.
     if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;

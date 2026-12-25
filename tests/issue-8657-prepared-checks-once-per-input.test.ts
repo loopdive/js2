@@ -58,7 +58,7 @@ describe.each([true, false])("#8657 — checks that stay on, self-checks %s", (o
     expect(new Set(projectedCalls.map((row) => row.bufferIndex)).size).toBeGreaterThan(1);
     expect(() => deriveNativeObjectAccessRequirements(program, projection)).not.toThrow();
     const buffers = demands.buffers.map((row, index) =>
-      index === last ? { ...row, path: [...row.path, ...row.path, 7] as unknown as typeof row.path } : row,
+      index === last ? { ...row, path: { within: row.path, instructionIndex: 7, childBufferIndex: 7 } } : row,
     );
     vi.spyOn(demandCensus, "collectNativeStringValueDemands").mockReturnValue({ ...demands, buffers });
     expect(() => deriveNativeObjectAccessRequirements(program, projection)).toThrow(

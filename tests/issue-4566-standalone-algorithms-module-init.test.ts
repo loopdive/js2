@@ -293,7 +293,9 @@ describe("#4566 standalone Algorithms compile-once component", () => {
     expect(mainTargets).toContain("number_toString");
     expect(mainTargets).not.toContain("__ir_number_toString_native");
     expect(count(mainTargets, "__str_concat_3")).toBe(7);
-    expect(count(mainTargets, "__str_concat")).toBe(6);
+    // (#9213) The joining of seven strings is a call: its body, with the six joins of long texts, is not inlined here.
+    expect(count(mainTargets, "__str_concat_7")).toBe(1);
+    expect(count(mainTargets, "__str_concat")).toBe(0);
     expect(ir.wat).toContain("(func $__str_concat_7");
     expect(watCallTargets(ir, watFunction(ir, "__module_init").body)).toEqual(
       watCallTargets(direct, watFunction(direct, "__module_init").body),
@@ -538,15 +540,14 @@ describe("#4566 standalone Algorithms compile-once component", () => {
     }
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(result.irPostClaimErrors?.map((error) => error.func).sort()).toEqual(["<module-init>", "read"]);
-    for (const observed of [outcome(result, "module-init", "<module-init>"), outcome(result, "function", "read")]) {
-      expect(observed).toMatchObject({
-        kind: "unsupported",
-        code: "late-preparation-unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-    }
+    // The module body alone withdraws; `read` keeps its IR body, whose guard the calls below test.
+    expect(outcome(result, "module-init", "<module-init>")).toMatchObject({
+      kind: "unsupported",
+      code: "late-preparation-unsupported",
+      legacyBodyEmitted: true,
+      irBodyEmitted: false,
+    });
+    expect(outcome(result, "function", "read")).toMatchObject({ kind: "emitted", irBodyEmitted: true });
     const moduleExports = WebAssembly.Module.exports(new WebAssembly.Module(result.binary));
     expect(moduleExports.filter((entry) => entry.name === "__module_init")).toEqual([
       { name: "__module_init", kind: "function" },

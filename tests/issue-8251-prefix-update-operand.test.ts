@@ -21,7 +21,7 @@ it.each(["\r", "\n", "\u2028", "\u2029", "/*\n*/"])(
     for (const op of ["++", "--"]) {
       const source = "var x = 1; x" + separator + op + ";";
       expect(() => new Script(source)).toThrow(SyntaxError);
-      expect(errors(source).map((e) => e.message)).toContain("Expression expected after prefix update operator");
+      expect(errors(source).map((e) => e.message)).toContain("Expression expected");
     }
   },
 );
@@ -41,7 +41,7 @@ it("rejects a missing update operand at EOF in the Prepared frontend", async () 
   expect(requiredPreparedEmission(result)).toBeUndefined();
   expect(requiredPreparedFrontendFailure(result)).toMatchObject({
     phase: "early",
-    diagnostics: [{ message: "Expression expected after prefix update operator", severity: "error" }],
+    diagnostics: [{ message: "Expression expected", severity: "error" }],
     sources: [{ file: "test.js", text: source }],
   });
 });

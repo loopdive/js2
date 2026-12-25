@@ -17,6 +17,11 @@ const TOLD = "const told = (x) => (x !== x ? 7 : x);\n";
 
 /** Every array stays memory of numbers. */
 const MEMORY: Readonly<Record<string, NumberProgram>> = {
+  "a filled array (#9377) as an argument and as a result": [
+    `function make(n) { return Array(n).fill(2); }
+     function total(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; }`,
+    "const a = make(5); a[1] = 7; return total(a) + total(new Array(3).fill(4)) * 100;",
+  ],
   "a parameter": [SUM, "const a = [1, 2.5]; a.push(4); return sum(a) + sum(a) * 10;"],
   "a literal as the argument": [SUM, "return sum([1, 2, 3]) + sum([]) * 10 + sum([0.5]);"],
   "a result": [MAKE, "const a = make(9); return a.length * 100 + a[8] + a[0];"],

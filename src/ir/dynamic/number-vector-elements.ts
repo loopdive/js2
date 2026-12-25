@@ -5,12 +5,12 @@
  * that no function captures it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isStoreTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
-import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
+import { sameVector, type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
 import { vectorIndexProof, type VectorIndexProgram, type VectorOrigin } from "./vector-index-proof.js";
 
 /** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
@@ -54,9 +54,10 @@ export function vectorElements(program: VectorGroups): VectorElements {
   /**
    * The declaration that the vector comes from: each name of one is initialized by the literal, by a call or by a name
    * declared before it, or it is (#9302) a parameter. A name that only shares the text of one (a `catch` binding, a
-   * `for-of` head) has none.
+   * `for-of` head) has none, and so has an array of anything else, which code out of sight may resize.
    */
   const allocationOf = (vector: ts.Expression): VectorOrigin | undefined => {
+    if (!groupOf(vector)) return undefined;
     let name = sameVector(vector);
     let end = Infinity;
     for (;;) {
@@ -147,13 +148,6 @@ export function someVectorUse(
     return forEachChild(node, isAsked) === true;
   };
   return isAsked(root);
-}
-
-/** The vector itself: a method that answers its receiver (`a.reverse()`) names no other. */
-function sameVector(vector: ts.Expression): ts.Expression {
-  const node = skipOuterExpressions(vector);
-  const called = vectorMethodCall(node);
-  return called?.method.result === "receiver" ? sameVector(called.receiver) : node;
 }
 
 /** What a plain assignment puts into `target`. An update or a compound assignment stores a number it computed. */

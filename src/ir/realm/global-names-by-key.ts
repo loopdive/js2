@@ -80,16 +80,15 @@ const asksItsObject = (node: ts.PropertyAccessExpression | ts.ElementAccessExpre
 };
 
 /**
- * The literal keys `node` uses with the global object: a call that takes both, a member of a script's `this` or of one
- * of its `names`, (#9345) a member the object itself is asked for, or a pattern that takes the object apart
- * (`const { Map } = globalThis`).
+ * The literal keys `node` uses with the global object: a call that takes both, a member of a script's `this`
+ * or of one of its `names`, (#9345) a member the object itself is asked for, or a pattern that takes the object apart (`const { Map } = globalThis`).
  */
 function keysBesideGlobalObject(node: ts.Node, names: ReadonlySet<string>): readonly string[] {
   const isNamed = (object: ts.Expression) => ts.isIdentifier(object) && names.has(object.text);
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const object = skipOuterExpressions(node.expression);
-    const isHeld = isNamed(object) || isScriptThis(object) || (spellsGlobalObject(object) && asksItsObject(node));
-    const key = isHeld ? literalFieldName(node) : undefined;
+    const isAsked = isNamed(object) || isScriptThis(object) || (spellsGlobalObject(object) && asksItsObject(node));
+    const key = isAsked ? literalFieldName(node) : undefined;
     return key === undefined ? [] : [key];
   }
   if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
