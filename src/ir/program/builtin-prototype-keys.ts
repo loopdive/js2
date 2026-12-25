@@ -200,6 +200,10 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
+/** Whether a realm holds `name` of `Object.prototype` as a method, which its global object then answers to a bare name. */
+export const isObjectPrototypeMethod = (name: string): boolean =>
+  nativeObjectPrototypeMethod(name) !== undefined || objectPrototypeConversion(name) !== undefined;
+
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
 /** (#8624) `name` as the name of a String.prototype method the realm runs, if it is one. */

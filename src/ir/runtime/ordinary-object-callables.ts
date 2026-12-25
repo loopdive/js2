@@ -384,6 +384,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  // (#9125) `descriptor-define` of a data property whose attributes are known: its value and its descriptor word.
+  "js.object.define-element-data": declaration(
+    "js.object.define-element-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
+    [],
+  ),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
   "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),

@@ -22,6 +22,7 @@ import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
+  isObjectPrototypeMethod,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -359,6 +360,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.define-element-data",
   "js.object.reflect-array-length",
 ]);
 /**
@@ -1189,7 +1191,7 @@ function globalObjectKeys(
   const { stored: names = [], live: writtenNames = [], unseeded = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
-  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeMethod(key) && !live.includes(key)))
     fail("a global-object property read names a global the realm holds");
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");

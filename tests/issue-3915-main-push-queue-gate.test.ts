@@ -23,17 +23,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { UNKNOWN, decide, readArtifactAgeHours, readQueueLength } from "../scripts/main-push-queue-gate.mjs";
+import { workflowStep, workflowStepScript } from "./helpers/workflow-step.js";
 
 const ROOT = resolve(import.meta.dirname ?? ".", "..");
 const FLOOR = 6;
-
-/** Slice one workflow step out by name, up to the next sibling `- name:`. */
-function step(workflow: string, name: string): string {
-  const start = workflow.indexOf(`      - name: ${name}`);
-  expect(start, `step not found: ${name}`).toBeGreaterThanOrEqual(0);
-  const next = workflow.indexOf("\n      - name: ", start + 1);
-  return workflow.slice(start, next === -1 ? undefined : next);
-}
 
 /**
  * Exit-code -> (step status, $GITHUB_OUTPUT) contract every gated pusher must
@@ -57,11 +50,7 @@ const GATE_EXIT_TABLE: Array<[number, number, string]> = [
  * path would surface as a red step. Only the `|| RC=$?` form survives.
  */
 function runGateStep(gate: string, code: number): { status: number | null; output: string; stderr: string } {
-  const script = gate.slice(gate.indexOf("\n        run: |") + "\n        run: |".length);
-  const body = script
-    .split("\n")
-    .map((l) => (l.startsWith("          ") ? l.slice(10) : l))
-    .join("\n");
+  const body = workflowStepScript(gate);
   const dir = mkdtempSync(join(tmpdir(), "gate-3915-"));
   try {
     // Stub `node` so the gate invocation contributes nothing but its exit code.
@@ -234,8 +223,8 @@ describe("#3915 queue-length reading", () => {
 
 describe("#3915 wiring: benchmark-refresh.yml", () => {
   const wf = readFileSync(resolve(ROOT, ".github/workflows/benchmark-refresh.yml"), "utf8");
-  const gate = step(wf, "Gate the main push on the merge queue");
-  const promote = step(wf, "Atomically promote the complete benchmark set");
+  const gate = workflowStep(wf, "Gate the main push on the merge queue");
+  const promote = workflowStep(wf, "Atomically promote the complete benchmark set");
 
   it("the gate step declares the id the push step reads", () => {
     expect(gate).toContain("id: queue_gate");
@@ -281,8 +270,8 @@ describe("#3915 wiring: benchmark-refresh.yml", () => {
 
 describe("#3915 wiring: refresh-baseline.yml", () => {
   const wf = readFileSync(resolve(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
-  const gate = step(wf, "Gate the main audit push on the merge queue");
-  const promote = step(wf, "Commit baseline refresh to main (audit trail)");
+  const gate = workflowStep(wf, "Gate the main audit push on the merge queue");
+  const promote = workflowStep(wf, "Commit baseline refresh to main (audit trail)");
 
   it("guards the main audit push with the gate's output", () => {
     expect(gate).toContain("id: queue_gate");
@@ -320,8 +309,8 @@ describe("#3915 wiring: refresh-baseline.yml", () => {
 
 describe("#6799 wiring: diff-test.yml", () => {
   const wf = readFileSync(resolve(ROOT, ".github/workflows/diff-test.yml"), "utf8");
-  const gate = step(wf, "Gate the main push on the merge queue");
-  const promote = step(wf, "Promote the refreshed baseline");
+  const gate = workflowStep(wf, "Gate the main push on the merge queue");
+  const promote = workflowStep(wf, "Promote the refreshed baseline");
 
   it("guards the baseline push with an explicit proceed", () => {
     expect(gate).toContain("id: queue_gate");
