@@ -40,6 +40,7 @@ import {
 } from "../functions/function-declaration-values.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import { libraryGlobals } from "../realm-library/program-parts.js";
 
 export interface ClassRefusal {
   readonly code: IrUnsupportedCode;
@@ -137,7 +138,7 @@ function classRefusal(
     return unsupported("is a Script's in a program of more than one source (#7842)");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
-  const heritage = heritageRefusal(program.checker, node);
+  const heritage = heritageRefusal(program, node);
   if (heritage) return unsupported(heritage);
   if (written) return unsupported("has a binding the program writes (#7842)");
   // A read outside a declaration tests its binding: (#8825) the home of a top-level one has a TDZ slot
@@ -248,17 +249,22 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
+ * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make, unless a
+ * library of the program defines it as a class of JavaScript. `undefined`
  * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
  */
-function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
+function heritageRefusal({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage) return undefined;
   if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
   const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
   if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
     const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
-    if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
+    if (
+      declarations.length > 0 &&
+      declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile) &&
+      !libraryGlobals([...identity.sourceFileBySourceId.values()]).includes(heritage.text)
+    )
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
   }
   return undefined;

@@ -11,14 +11,30 @@ import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 export interface RealmLibrarySupply {
   readonly library: RealmLibrary;
   readonly kind: "source";
-  /** An ES Module's text, which defines the library's keys itself. */
+  /** The code of an ES Module, which defines the library's keys itself. */
   readonly text: string;
+  /** The supplies whose keys the text names. */
+  readonly uses?: readonly RealmLibrarySupply[];
 }
+
+/** The supply of a library whose code `text` defines `globals`, or adds `members` to objects of the realm. */
+export const librarySupply = (
+  name: string,
+  text: string,
+  globals: readonly string[],
+  { members = [], uses = [] }: { members?: readonly string[]; uses?: readonly RealmLibrarySupply[] } = {},
+): RealmLibrarySupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, uses });
+
+/** `supply` after everything it uses. */
+export const withUses = (supply: RealmLibrarySupply): readonly RealmLibrarySupply[] => [
+  ...(supply.uses ?? []).flatMap(withUses),
+  supply,
+];
 
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
-/** The supplies whose library a source of the program or a literal dynamic-code text of it names. */
+/** The supplies whose library a source of the program or a literal dynamic-code text of it names, with those they use. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
@@ -26,9 +42,11 @@ export function demandedLibraries(
   dynamicCodeTexts: readonly string[],
 ): readonly RealmLibrarySupply[] {
   const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
-  return supplies.filter(({ library }) =>
+  const named = supplies.filter(({ library }) =>
     sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
   );
+  const demanded = new Set(named.flatMap(withUses));
+  return supplies.filter((supply) => demanded.has(supply));
 }
 
 /** `files` with the libraries' sources, whose types are checked where they are written. */

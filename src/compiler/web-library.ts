@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9351) The library of `src/stdlib/web`: the classes of the web platform that need no page and no network. A program
+ * gets the parts whose globals it names, with those they are built from, as one module.
+ */
+import {
+  WEB_ABORT,
+  WEB_BASE64,
+  WEB_BLOBS,
+  WEB_CRYPTO,
+  WEB_EVENTS,
+  WEB_EXCEPTION,
+  WEB_FORMS,
+  WEB_HEADERS,
+  WEB_MESSAGES,
+  WEB_STREAMS,
+  WEB_URLS,
+  WEB_UTF8,
+  WEB_VALUES,
+} from "../stdlib/generated/web-library.js";
+import { librarySupply, type RealmLibrarySupply } from "./realm-library-supply.js";
+import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
+
+const part = (name: string, text: string, globals: readonly string[], uses: readonly RealmLibrarySupply[]) =>
+  librarySupply(`web-${name}`, text, globals, { uses });
+
+const VALUES = part("values", WEB_VALUES, [], []);
+const URLS = part("urls", WEB_URLS, ["URL", "URLSearchParams"], [VALUES]);
+const UTF8 = part("utf8", WEB_UTF8, [], []);
+const HEADERS = part("headers", WEB_HEADERS, ["Headers"], [VALUES]);
+const EXCEPTION = part("exception", WEB_EXCEPTION, ["DOMException"], [VALUES]);
+const BASE64 = part("base64", WEB_BASE64, ["btoa", "atob"], [EXCEPTION]);
+const EVENTS = part(
+  "events",
+  WEB_EVENTS,
+  ["Event", "CustomEvent", "EventTarget"],
+  [VALUES, MICROTASK_LIBRARY, PERFORMANCE_LIBRARY],
+);
+const ABORT = part("abort", WEB_ABORT, ["AbortController", "AbortSignal"], [EXCEPTION, EVENTS, TIMER_LIBRARY]);
+const STREAMS = part(
+  "streams",
+  WEB_STREAMS,
+  ["ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamDefaultController"],
+  [VALUES],
+);
+const BLOBS = part("blobs", WEB_BLOBS, ["Blob", "File"], [UTF8, STREAMS]);
+const FORMS = part("forms", WEB_FORMS, ["FormData"], [BLOBS]);
+const MESSAGES = part("messages", WEB_MESSAGES, ["Request", "Response"], [URLS, HEADERS, ABORT, FORMS]);
+
+const CRYPTO = part("crypto", WEB_CRYPTO, ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"], [EXCEPTION, STREAMS]);
+
+/** A part after those it uses. */
+export const WEB_LIBRARY_PARTS: readonly RealmLibrarySupply[] = [
+  VALUES,
+  URLS,
+  UTF8,
+  HEADERS,
+  EXCEPTION,
+  BASE64,
+  EVENTS,
+  ABORT,
+  STREAMS,
+  BLOBS,
+  FORMS,
+  MESSAGES,
+  CRYPTO,
+];
+
+/** `supplies` with the parts of the web library among them joined to one, whose parts share their functions. */
+export function joinWebLibrary(supplies: readonly RealmLibrarySupply[]): readonly RealmLibrarySupply[] {
+  const parts = supplies.filter((supply) => WEB_LIBRARY_PARTS.includes(supply));
+  if (parts.length === 0) return supplies;
+  const globals = parts.flatMap(({ library }) => library.globals);
+  const web = librarySupply("web", parts.map(({ text }) => text).join(""), globals);
+  return [...supplies.filter((supply) => !parts.includes(supply)), web];
+}
