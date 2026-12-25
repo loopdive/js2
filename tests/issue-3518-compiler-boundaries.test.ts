@@ -704,9 +704,9 @@ describe("#3518 real compiler boundary detector", () => {
   it("lets an activated entry disappear only when a removal names it and its issue", () => {
     const f = fixture();
     const gone = "src/foundation/gone.ts";
-    const { path, ...row } = f.policy.files[0];
+    const { path, ...classification } = f.policy.files[0];
     writeFileSync(resolve(f.root, gone), "export {};\n");
-    f.policy.files.push({ path: gone, ...row });
+    f.policy.files.push({ path: gone, ...classification });
     f.policy.layers[0].entries.push(gone);
     f.policy.activationHistory = [{ layer: "foundation", entries: [path, gone], minModules: 1 }];
     const base = history(f)();
@@ -717,8 +717,13 @@ describe("#3518 real compiler boundary detector", () => {
     f.policy.files.pop();
     f.policy.layers[0].entries.pop();
     expect(f.run("inventory", true, base).exit).toBe(0);
-    f.policy.removals = [{ path: gone }];
-    expect(failures()).toContain("invalid-removal");
+    const row = { path: gone, issue: 9284 };
+    for (const removals of [[{ path: gone }], [{ ...row, issue: 0 }], [row, row], [{ ...row, path: "../gone.ts" }]]) {
+      f.policy.removals = removals;
+      expect(failures()).toContain("invalid-removal");
+    }
+    f.policy.removals = {};
+    expect(failures()).toContain("policy-shape");
     f.policy.removals = [];
     expect(failures()).toContain("activation-demoted");
   });

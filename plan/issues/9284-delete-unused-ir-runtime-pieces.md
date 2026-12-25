@@ -36,13 +36,19 @@ Early slices of #3518 built WasmGC runtime pieces ahead of their first user (pri
 
 ## Acceptance
 
-- Type check, lint and the boundary inventory pass; no file names a deleted module.
+- Type check, lint and the boundary inventory pass; no code, test or script names a deleted module
+  (other than the `removals` rows).
+- A row is a reviewed claim like a `moves` row: the checker proves that the file is gone, not that its code is.
 - The checker rejects an entry deleted without a row, a row without an issue, and a row for a file that still exists.
 
 ## Result
 
 - 17 source files (4,375 lines) and 18 test and helper files (8,560 lines) deleted. The last commit with them is
   `214fdac77a`.
+- Also gone: `buildStringOwnKeysDefinition` and its helpers in `string-own-keys-body.ts` (about 290 lines), whose only
+  user was the deleted `native-string-own-keys.ts`, and the unneeded `export` of `ordinaryObjectKeyDefinitions`.
 - No emitted Wasm can change: nothing the compiler loads imported them.
 - `issue-7139-native-async-value-scopes.test.ts` was red on main in two rows (`expected 194 to be greater than 200`, a
   count of operations in a compiled program). The bound only shows that the program is not trivial, so it is 100 now.
+- `issue-8480-object-layout-positions.test.ts` was red on main in one row: it called `buildDisposedGetter` without its
+  `brand` parameter. The call has it now.

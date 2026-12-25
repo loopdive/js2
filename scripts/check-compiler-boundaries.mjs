@@ -106,6 +106,9 @@ function validatePolicy(policy, error) {
     error("policy-path", "sourceRoot and tsconfig must be relative paths");
   for (const key of ["layers", "files", "nonModules", "externalPackages", "moves", "evidence", "activationHistory"])
     if (!Array.isArray(policy[key])) error("policy-shape", key + " must be an array");
+  // Optional: the policy of an older comparison commit has no `removals`.
+  if (policy.removals !== undefined && !Array.isArray(policy.removals))
+    error("policy-shape", "removals must be an array");
   if (
     !Array.isArray(policy.moduleExtensions) ||
     ![".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"].every((extension) =>
@@ -128,7 +131,7 @@ function validatePolicy(policy, error) {
 function removedEntries(policy, error) {
   const removed = new Set();
   for (const { path, issue } of policy.removals ?? []) {
-    if (!safePath(path) || !Number.isInteger(issue) || removed.has(path)) error("invalid-removal", path);
+    if (!safePath(path) || !Number.isInteger(issue) || issue < 1 || removed.has(path)) error("invalid-removal", path);
     removed.add(path);
   }
   return removed;
