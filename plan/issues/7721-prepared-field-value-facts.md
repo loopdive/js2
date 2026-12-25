@@ -1,10 +1,11 @@
 ---
 id: 7721
 title: "Preserve proven own data field values through prepared IR legalization"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -105,3 +106,7 @@ of 152 checks. Its String descriptor post-completion mutation check
 failed identically on upstream before the change. Two independent String
 wrapper assignment probes hit the same upstream trap before and after.
 The full Session B regression fixture covers the working String path.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `08f90c5760` (2026-12-03); covered by `tests/prepared-own-data-assignment.test.ts`.

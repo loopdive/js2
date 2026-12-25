@@ -10,3 +10,10 @@ export interface LocaleSlots {
 }
 
 export const localeSlots = createSlotMap<LocaleSlots>();
+
+export interface SegmenterSlots {
+  readonly locale: string;
+  readonly granularity: string;
+}
+
+export const segmenterSlots = createSlotMap<SegmenterSlots>();

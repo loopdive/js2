@@ -1,10 +1,11 @@
 ---
 id: 4768
 title: "Compiled generators are buffer-backed: one host-side next() runs the whole body (elision + every iterator-step row)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/codex-4768-es6-step-errors
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -810,3 +811,7 @@ the refreshed artifacts are `.tmp/4768-host-current-main.jsonl` (SHA-256
 `f80a8b8bfd00ebca6eaba93f04cbc229caf712a4cb8ab046453fdc5f69a99e43`).
 Focused #4768 coverage also remained **12/12 pass**. The remaining landing
 gates are the normal push hooks and refreshed required upstream CI.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `bf7d633342` (2026-08-27); 45 of the 45 test262 files it names pass in the standalone baseline of 2026-12-25.

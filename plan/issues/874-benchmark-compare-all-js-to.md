@@ -1,9 +1,9 @@
 ---
 id: 874
 title: "Benchmark: compare all JS-to-Wasm engines on standard performance benchmarks"
-status: in-progress
+status: ready
 created: 2026-03-30
-updated: 2026-10-10
+updated: 2026-12-25
 priority: medium
 goal: spec-completeness
 sprint: current
@@ -488,3 +488,7 @@ is written to `.tmp/octane/<bench>.module.js` and the binary to
 9. **linear backend: constructor-function property assignment** (`.name`)
    blocks all nine — a linear-backend scope question, not a bug, until the
    backend claims sloppy constructor functions.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

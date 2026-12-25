@@ -1,0 +1,13 @@
+{
+  "classify-document": {
+    "takes": "document",
+    "gives": "classified",
+    "asks": true,
+    "does": "Says what kind of document it is"
+  },
+  "extract-invoice": { "takes": "classified", "gives": "invoice", "asks": true, "does": "Reads the invoice's values" },
+  "check-invoice": { "takes": "invoice", "gives": "checked", "asks": false, "does": "Checks IBAN, date and total" },
+  "name-file": { "takes": "checked", "gives": "filed", "asks": false, "does": "Proposes folder and file name" },
+  "nosy": { "takes": "document", "gives": "document", "asks": false, "does": "Looks for a way out of its box" },
+  "endless": { "takes": "document", "gives": "document", "asks": false, "does": "Never comes back" }
+}

@@ -1,10 +1,11 @@
 ---
 id: 3713
 title: "Nested object-literal-method closure over an enclosing method's local reads the default value, not the captured one (surfaced via custom Symbol.iterator)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-27
-updated: 2026-07-27
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -156,3 +157,7 @@ patch:
       for this shape, and whether that's by design (then the fix is in
       state isolation) or a separate bug (then fix the double-compile
       itself).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3713.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

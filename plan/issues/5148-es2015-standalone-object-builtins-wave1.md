@@ -1,10 +1,11 @@
 ---
 id: 5148
 title: "ES2015 standalone: object-builtins conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -358,3 +359,7 @@ limitation, a documented out-of-wave residual).
   **#4530/#2728** — `Object(x)`/`Object(sym)` ToObject host arms; **#4119** —
   standalone toString classifier; **#4491** — ES5 defineProperty MOP residual
   (adjacent descriptor semantics).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `01995d44bb` (2026-08-29); 27 of the 28 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

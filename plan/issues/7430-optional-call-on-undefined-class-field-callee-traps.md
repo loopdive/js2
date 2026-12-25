@@ -1,10 +1,11 @@
 ---
 id: 7430
 title: "`o?.f?.()` traps when the class field `f` holds `undefined` instead of short-circuiting"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -44,3 +45,7 @@ traps.
   and standalone.
 - A defined callee is called exactly once, with the receiver as `this`.
 - Pinned by a test covering undefined and defined callees, with and without arguments that have side effects.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7430.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `ec4c810654` (2026-11-26).

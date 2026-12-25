@@ -1,14 +1,18 @@
-// #9498 — the label `priority` keeps PRs that change the same files out of the merge queue, and the label `queue-check`
+// #9498 — the label `priority` keeps PRs that conflict with it out of the merge queue, and the label `queue-check`
 // runs the queue's own checks on a PR before it is queued.
 
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { hasPriority, priorityFirst, priorityGate } from "../scripts/lib/queue-priority.mjs";
+import { conflictChecker, hasPriority, priorityFirst, priorityGate } from "../scripts/lib/queue-priority.mjs";
 import { CHECKS, report, start } from "../scripts/queue-check.mjs";
 
 const pr = (number: number, ...labels: string[]) => ({
   number,
   headRefName: `branch-${number}`,
+  headRefOid: `head-${number}`,
   labels: labels.map((name) => ({ name })),
 });
 
@@ -19,16 +23,32 @@ describe("#9498 the label priority", () => {
     3: ["src/c.ts"],
     4: ["plan/issues/1.md"],
   };
-  const gateOf = (prs: ReturnType<typeof pr>[], asked: number[] = []) =>
-    priorityGate(prs, (number: number) => {
-      asked.push(number);
-      return files[number]!;
+  const gateOf = (
+    prs: ReturnType<typeof pr>[],
+    asked: number[] = [],
+    conflicts = (_one: string, _other: string) => true,
+  ) =>
+    priorityGate(prs, {
+      pathsOf(number: number) {
+        asked.push(number);
+        return files[number]!;
+      },
+      conflicts,
     });
 
   it("holds back only the PRs that change the same files", () => {
     const prs = [pr(1, "priority"), pr(2), pr(3), pr(4)];
     const gate = gateOf(prs);
-    expect(prs.map(gate)).toEqual([null, "waits-for-priority:#1 (1 shared files, such as src/b.ts)", null, null]);
+    expect(prs.map(gate)).toEqual([null, "waits-for-priority:#1 (they conflict; shared: src/b.ts)", null, null]);
+  });
+
+  it("lets a PR pass that shares a file but does not conflict (#9579)", () => {
+    const prs = [pr(1, "priority"), pr(3, "priority"), pr(2)];
+    const pairs: string[] = [];
+    const clean = (one: string, other: string) => pairs.push(`${one} ${other}`) < 0;
+    expect(gateOf(prs, [], clean)(pr(2))).toBeNull();
+    expect(pairs).toEqual(["head-2 head-1", "head-2 head-3"]);
+    expect(gateOf(prs, [], (_one, other) => other === "head-3")(pr(2))).toMatch(/^waits-for-priority:#3 /);
   });
 
   it("counts a labelled PR on hold, and lets labelled PRs pass each other", () => {
@@ -47,11 +67,51 @@ describe("#9498 the label priority", () => {
     expect(asked).toEqual([1, 2, 3]);
   });
 
-  it("makes a PR wait when the files cannot be read", () => {
-    const gate = priorityGate([pr(1, "priority"), pr(2)], () => {
+  it("makes a PR wait when the files or the merge cannot be read", () => {
+    const fails = () => {
       throw new Error("HTTP 502\nmore");
-    });
-    expect(gate(pr(2))).toBe("priority-files-unreadable: HTTP 502");
+    };
+    const prs = [pr(1, "priority"), pr(2)];
+    expect(priorityGate(prs, { pathsOf: fails, conflicts: fails })(pr(2))).toBe("priority-unreadable: HTTP 502");
+    expect(gateOf(prs, [], fails)(pr(2))).toBe("priority-unreadable: HTTP 502");
+  });
+
+  it("merges the two heads in a shallow checkout to find a conflict (#9579)", () => {
+    const origin = mkdtempSync(join(tmpdir(), "priority-origin-"));
+    const sweep = mkdtempSync(join(tmpdir(), "priority-sweep-"));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    const gitIn = (cwd: string) => (args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        cwd,
+        env,
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+    try {
+      const git = gitIn(origin);
+      const lines = Array.from({ length: 9 }, (_, i) => `line ${i}`);
+      const commit = (edit: Record<number, string>) => {
+        writeFileSync(join(origin, "a.txt"), lines.map((line, i) => edit[i] ?? line).join("\n"));
+        git(["add", "."]);
+        git(["commit", "-q", "-m", "x"]);
+        return git(["rev-parse", "HEAD"]).trim();
+      };
+      git(["init", "-q"]);
+      for (const key of ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"]) git(["config", key, "true"]);
+      const base = commit({});
+      const [top, bottom, otherTop] = [{ 0: "top" }, { 8: "bottom" }, { 0: "other" }].map((edit) => {
+        git(["checkout", "-q", "--detach", base]);
+        return commit(edit);
+      });
+      gitIn(sweep)(["init", "-q"]);
+      gitIn(sweep)(["remote", "add", "origin", `file://${origin}`]);
+      const conflicts = conflictChecker({ gh: () => `${base}\n`, git: gitIn(sweep), repo: "o/r" });
+      expect(conflicts(top!, bottom!)).toBe(false);
+      expect(conflicts(top!, otherTop!)).toBe(true);
+      expect(() => conflicts(top!, "f".repeat(40))).toThrow();
+    } finally {
+      for (const dir of [origin, sweep]) rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("puts labelled PRs first and keeps the order otherwise", () => {

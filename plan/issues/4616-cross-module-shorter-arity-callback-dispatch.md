@@ -1,10 +1,11 @@
 ---
 id: 4616
 title: "typed callback call sites throw for shorter-arity callbacks compiled in later modules — jest diff-sequences cluster"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -654,3 +655,7 @@ Validation on the follow-up branch: 30-file random Temporal sample has 0
 status diffs vs pre-merge main; the named regression files pass; class/elements
 25-file sample 25/25; full branch regression battery 19/19; cookie/webpack/
 stylelint/clsx/jest suites re-measured green at the fixed counts.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `569d78f78a` (2026-08-23).

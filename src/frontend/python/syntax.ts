@@ -3,9 +3,10 @@
 import type { PythonPosition } from "./diagnostics.js";
 
 export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**";
-export type ComparisonOperator = "==" | "!=" | "<" | "<=" | ">" | ">=";
+export type NumberComparison = "==" | "!=" | "<" | "<=" | ">" | ">=";
+export type ComparisonOperator = NumberComparison | "is" | "is not";
 
-interface Node {
+export interface Node {
   readonly position: PythonPosition;
 }
 
@@ -73,28 +74,52 @@ export type Expression = Node &
 
 export type ExpressionOf<K extends Expression["kind"]> = Extract<Expression, { readonly kind: K }>;
 
-export interface Parameter extends Node {
+export type Annotation = Node &
+  (
+    | { readonly kind: "name"; readonly name: string }
+    | { readonly kind: "none" }
+    | { readonly kind: "list"; readonly element: Annotation }
+    /** `X | None` */
+    | { readonly kind: "optional"; readonly type: Annotation }
+    /** `"X"`, which Python does not evaluate. */
+    | { readonly kind: "quoted"; readonly type: Annotation }
+  );
+
+export interface Declaration extends Node {
   readonly name: string;
-  readonly annotation: Expression;
+  readonly annotation: Annotation;
+}
+
+export interface Parameter extends Declaration {
+  /** A constant, which can be evaluated at each call instead of once. */
+  readonly standard: Expression | undefined;
 }
 
 export interface FunctionDefinition extends Node {
   readonly kind: "function";
   readonly name: string;
   readonly parameters: readonly Parameter[];
-  readonly returns: Expression | undefined;
+  readonly returns: Annotation | undefined;
   readonly body: readonly Statement[];
+}
+
+export interface ClassDefinition extends Node {
+  readonly kind: "class";
+  readonly name: string;
+  readonly fields: readonly Declaration[];
+  readonly methods: readonly FunctionDefinition[];
 }
 
 export type Statement =
   | FunctionDefinition
+  | ClassDefinition
   | (Node &
       (
         | { readonly kind: "expression"; readonly value: Expression }
         | {
             readonly kind: "assign";
             readonly target: Expression;
-            readonly annotation: Expression | undefined;
+            readonly annotation: Annotation | undefined;
             readonly value: Expression;
           }
         | {
@@ -124,6 +149,8 @@ export type Statement =
         | { readonly kind: "raise"; readonly error: Expression }
         | { readonly kind: "global"; readonly names: readonly string[] }
         | { readonly kind: "import"; readonly module: string }
+        /** `from __future__ import annotations`: no annotation is evaluated. */
+        | { readonly kind: "future" }
         | { readonly kind: "break" }
         | { readonly kind: "continue" }
         | { readonly kind: "pass" }
