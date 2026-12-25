@@ -428,6 +428,38 @@ const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
     ),
 ];
 
+/** The statics and methods of the TypedArrays, and those Uint8Array has of its own. */
+const typedArrayRungs = (): BuiltinRung[] => [
+  ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
+    identityRung(realmMethodId("TypedArray", name), TYPED_ARRAY_STATIC_ALGORITHMS[name], { name }),
+  ),
+  ...BUILTIN_RUNG_NAMES.typedArray.map((name) =>
+    identityRung(realmMethodId("TypedArray.prototype", name), (b, call, r) => typedArrayMethod(b, call, name, r), {
+      name,
+    }),
+  ),
+  ...BUILTIN_RUNG_NAMES.uint8ArrayStatics.map((name) =>
+    identityRung(realmMethodId("Uint8Array", name), UINT8_ARRAY_STATIC_ALGORITHMS[name], { name }),
+  ),
+  ...BUILTIN_RUNG_NAMES.uint8Array.map((name) =>
+    identityRung(realmMethodId("Uint8Array.prototype", name), UINT8_ARRAY_METHOD_ALGORITHMS[name], { name }),
+  ),
+];
+
+/** (#7933) The methods of the keyed collections, and (#9201) Map.groupBy. */
+const collectionRungs = (): BuiltinRung[] => [
+  ...KEYED_COLLECTIONS.flatMap((collection) =>
+    nativeCollectionMembers(collection).map(([name, method]) =>
+      identityRung(
+        realmMethodId(`${collection.name}.prototype`, method),
+        (b, call, r) => collectionMethod(b, collection, method, call, r),
+        { name },
+      ),
+    ),
+  ),
+  identityRung(MAP_GROUP_BY_ID, mapGroupBy, { name: MAP_GROUP_BY, thisless: true }),
+];
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
@@ -496,26 +528,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "sharedBuffer")
       ? [bufferSliceRung("SharedArrayBuffer"), bufferResizeRung("SharedArrayBuffer")]
       : []),
-    ...(holdsFamily(program, "typedArray")
-      ? [
-          ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
-            identityRung(realmMethodId("TypedArray", name), TYPED_ARRAY_STATIC_ALGORITHMS[name], { name }),
-          ),
-          ...BUILTIN_RUNG_NAMES.typedArray.map((name) =>
-            identityRung(
-              realmMethodId("TypedArray.prototype", name),
-              (b, call, r) => typedArrayMethod(b, call, name, r),
-              { name },
-            ),
-          ),
-          ...BUILTIN_RUNG_NAMES.uint8ArrayStatics.map((name) =>
-            identityRung(realmMethodId("Uint8Array", name), UINT8_ARRAY_STATIC_ALGORITHMS[name], { name }),
-          ),
-          ...BUILTIN_RUNG_NAMES.uint8Array.map((name) =>
-            identityRung(realmMethodId("Uint8Array.prototype", name), UINT8_ARRAY_METHOD_ALGORITHMS[name], { name }),
-          ),
-        ]
-      : []),
+    ...(holdsFamily(program, "typedArray") ? typedArrayRungs() : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
       object.methods.flatMap((name) => {
         const id = realmMethodId(object.name, name);
@@ -612,20 +625,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
-    ...(holdsFamily(program, "collection")
-      ? [
-          ...KEYED_COLLECTIONS.flatMap((collection) =>
-            nativeCollectionMembers(collection).map(([name, method]) =>
-              identityRung(
-                realmMethodId(`${collection.name}.prototype`, method),
-                (b, call, r) => collectionMethod(b, collection, method, call, r),
-                { name },
-              ),
-            ),
-          ),
-          identityRung(MAP_GROUP_BY_ID, mapGroupBy, { name: MAP_GROUP_BY, thisless: true }),
-        ]
-      : []),
+    ...(holdsFamily(program, "collection") ? collectionRungs() : []),
     ...(holdsFamily(program, "weakHolder")
       ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
           methods.map(([name]) =>

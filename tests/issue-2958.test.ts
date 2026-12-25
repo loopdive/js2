@@ -5,9 +5,8 @@
  * The native `$Promise` carrier (`src/codegen/async-scheduler.ts`) previously
  * let a promise that settled REJECTED with no reaction vanish silently: the
  * program exited 0 with the error swallowed. This adds Node-parity reporting:
- * at PROGRAM EXIT (the WASI `_start` tail, after the microtask/event-loop
- * drain), every still-unhandled rejection is written to stderr and the program
- * exits nonzero.
+ * whenever the microtask queue has run empty, the first still-unhandled
+ * rejection is written to stderr and the program exits nonzero.
  *
  * Mechanism (see `ensureUnhandledRejectionTracking` / `…Reporter`): an intrusive
  * `$__unhandled_node` list is prepended on a handler-less rejection (both the
@@ -143,10 +142,10 @@ describe("#2958 — WASI unhandled-rejection tracking", () => {
     expect(r.stdout).toBe("before\nafter\n");
   });
 
-  it("reports once per independent unhandled rejection", async () => {
+  it("ends with the first unhandled rejection, as node does", async () => {
     const r = await runWasi(`Promise.reject(new Error("a")); Promise.reject(new Error("b"));`, "two-unhandled");
     expect(r.exitCode).toBe(1);
-    expect(r.reportLines).toBe(2);
+    expect(r.stderr).toBe("Unhandled promise rejection: Error: a\n");
   });
 
   it("non-Error rejection reasons are also reported (string, number)", async () => {

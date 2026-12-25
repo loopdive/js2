@@ -50,3 +50,5 @@ Measured 2026-12-25 on main 41d010ca37 with this change, IR path, standalone:
 - `tests/issue-9201.test.ts` compares order, keys (-0, NaN, objects), errors and the closing of the iterator with node.
 - A static found in the list of `Reflect.ownKeys(Map)` runs when called, where it stopped the program before
   (`tests/issue-8547-prepared-own-keys-of-builtins.test.ts`).
+- `heldBuiltinRungs` had reached its size limit: the rungs of the TypedArrays and of the keyed collections are functions
+  of their own now (`typedArrayRungs`, `collectionRungs`), beside `bufferRungs`.
