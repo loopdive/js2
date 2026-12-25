@@ -271,6 +271,7 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
   "math.cosh": definition("math.cosh", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.exp": definition("math.exp", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.expm1": definition("math.expm1", F64_UNARY_INTRINSIC_SIGNATURE),
+  "math.f16round": definition("math.f16round", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.floor": definition("math.floor", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.fround": definition("math.fround", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.imul": definition("math.imul", F64_BINARY_INTRINSIC_SIGNATURE),
