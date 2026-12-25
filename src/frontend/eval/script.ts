@@ -117,6 +117,12 @@ export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
   return declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 
+/** `text` parsed as sloppy code, if it is a Script without a static SyntaxError. */
+export function parseSloppyScript(text: string): ts.SourceFile | undefined {
+  const { sourceFile } = parseEvalSource(text, false, false);
+  return sloppyScriptHasStaticSyntaxError(sourceFile) || hasScriptOnlyEarlyError(sourceFile) ? undefined : sourceFile;
+}
+
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
 function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolean {
   if ((ts.isReturnStatement(node) && async === undefined) || (ts.isAwaitExpression(node) && async !== true))

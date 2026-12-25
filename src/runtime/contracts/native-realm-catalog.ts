@@ -804,11 +804,12 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+export const EVAL_ID = "%eval%";
 // (#8213) These rows supply the function values. Calls through an alias retain the
 // named unavailable algorithm until the realm has that call implementation.
 // Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
-  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable(EVAL_ID, "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
   callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
@@ -2256,6 +2257,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_ESCAPE_ID,
   // (#8898) Appended alike.
   ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
+  // (#8781) Appended alike.
+  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

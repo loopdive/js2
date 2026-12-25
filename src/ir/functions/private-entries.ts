@@ -6,10 +6,12 @@
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
+import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
+import { UNKNOWN_REALM_CODE } from "../program/dynamic-realm-code.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { lowerCreateRealmCall } from "../realm/realm-entry.js";
@@ -55,6 +57,7 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [HAS_SLOT_ENTRY, internalSlot(HAS_SLOT_ENTRY)],
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
   [CREATE_REALM_ENTRY, lowerCreateRealmCall],
+  [UNKNOWN_REALM_CODE, (_, builder) => emitUnsupportedValue(builder)],
   ...Object.values(AGENT_ENTRIES).map((name) => [name, agentEntry(name)] as const),
 ]);
 

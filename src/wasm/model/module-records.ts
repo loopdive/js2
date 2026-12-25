@@ -135,6 +135,11 @@ export interface RealmCopySlots {
   readonly state: number;
   /** The built-in function types, whose [[Realm]] field names the realm a routed function runs in. */
   readonly builtins: readonly TypeHandle[];
+  /**
+   * The closure root and ordinary object types, and the functions that create a source function's bag, an ordinary
+   * object, in which a copy's versions name the copy as the function's realm.
+   */
+  readonly closures: { readonly root: TypeHandle; readonly object: TypeHandle; readonly inits: readonly FuncHandle[] };
   /** `(selector) -> global object`: initializes its realm. Each of its calls answers the next copy's. */
   readonly entry: FuncHandle;
   /** `(value) -> i32`, the type of the pass's `realm-of`. */
@@ -147,10 +152,14 @@ export interface RealmCopySlots {
    */
   readonly unmodelled?: { readonly dispatch: FuncHandle; readonly stops: readonly FuncHandle[] };
   /**
-   * Functions that run in the realm of their parameter `callee`: a built-in function's [[Realm]]; their caller's, where
-   * it is a proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own, a source function's.
+   * Functions that run in the realm of their parameter `callee`: a function's [[Realm]]; their caller's, where it is a
+   * proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own.
    */
   readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+  /** The globals of the built-in objects that do not store all of their keys, and what runs in the realm of such a one. */
+  readonly partialObjects: { readonly globals: readonly number[]; readonly routed: readonly FuncHandle[] };
+  /** The global that holds the built-in caller's closure, where the program installs one. */
+  readonly installedCaller?: number;
   /** The proxy carrier, where the realm holds proxies. */
   readonly proxies?: TypeHandle;
   /**

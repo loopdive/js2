@@ -94,11 +94,23 @@ function keysBesideGlobalObject(node: ts.Node, names: ReadonlySet<string>): read
   return operands.flatMap((key) => (ts.isStringLiteralLike(key) ? [key.text] : []));
 }
 
+const isMemberOfAnotherObject = (name: ts.Identifier): boolean =>
+  ts.isPropertyAccessExpression(name.parent) &&
+  name.parent.name === name &&
+  !spellsGlobalObject(name.parent.expression);
+
+/** Whether code below `node` reads a member by the `name` of another value. */
+const readsComposedName = (node: ts.Node): boolean =>
+  (ts.isElementAccessExpression(node) &&
+    ts.isPropertyAccessExpression(node.argumentExpression) &&
+    node.argumentExpression.name.text === "name") ||
+  ts.forEachChild(node, readsComposedName) === true;
+
 /**
  * The names {@link keysBesideGlobalObject} finds (`byKey`), and (#8781) in a program that makes realms those it may
  * read off another realm's global object (`otherRealm`), an object it cannot tell from any other: every member name
- * read off something else than its own global object (`$262.createRealm().global.Map`). A composed name
- * (`other[TA.name]`) is missed, and its access stops at the other realm's `%GlobalObject%` row.
+ * read off something else than its own global object (`$262.createRealm().global.Map`), and where it reads a member by
+ * a name it composes (`other[TA.name]`), every name the program spells.
  */
 export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
   readonly byKey: ReadonlySet<string>;
@@ -107,14 +119,14 @@ export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
   const byKey = new Set<string>();
   const otherRealm = new Set<string>();
   const realms = makesRealms(sourceFiles);
+  const composes = realms && sourceFiles.some(readsComposedName);
   for (const source of sourceFiles) {
     if (!realms && !/this|globalThis|\\/.test(source.text)) continue;
     const objects = globalObjectNames(source);
     const visit = (node: ts.Node): void => {
       for (const key of keysBesideGlobalObject(node, objects)) if (HELD_GLOBALS.has(key)) byKey.add(key);
-      const member = realms && ts.isPropertyAccessExpression(node) ? node : undefined;
-      if (member && HELD_GLOBALS.has(member.name.text) && !spellsGlobalObject(member.expression))
-        otherRealm.add(member.name.text);
+      if (realms && ts.isIdentifier(node) && HELD_GLOBALS.has(node.text))
+        if (composes || isMemberOfAnotherObject(node)) otherRealm.add(node.text);
       ts.forEachChild(node, visit);
     };
     visit(source);

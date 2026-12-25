@@ -13,7 +13,7 @@
  * A held function is reached only through calls and function references in bodies: the pass refuses a module that
  * names one in a table, the start function or a global of no realm.
  */
-import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import {
   equals,
   i32Const as i32,
@@ -27,26 +27,36 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { RealmCopySlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type {
   FunctionReservation,
+  GlobalReservation,
   PhysicalModuleReservations,
   PhysicalModuleStorage,
 } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalFunctionSignatures } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { BUILTIN_FUNCTION_REALM_FIELD } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
+import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { abortAtPartialReceivers } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import {
+  nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionReservationInventory,
   nativeRealmCopyGlobalKeys,
 } from "../resources/native-builtin-functions.js";
 import { nativePartialReceiverRefusals } from "../resources/native-realm-arrays.js";
 import type { nativeRealmReservationInventory } from "./native-realm.js";
+import { functionInitializers } from "./realm-feature-groups.js";
+import { CALLERS_REALM, markSourceFunctionRealm, realmOfFunction, realmOfPartialObject } from "./realm-of.js";
 
 /**
  * The kernel's functions that run in the realm of their parameter 0, a function: its [[GetPrototypeOf]], since a source
- * function, which is the module's own realm's, links implicitly to the %Function.prototype% of the realm whose version
+ * function links implicitly to the %Function.prototype% of the realm whose version
  * reads it. A call of a built-in needs none: it calls the function its object holds, which is its realm's.
  */
 const ROUTED_ROLES = ["getPrototypeOf"] as const;
+/**
+ * (#9218) What runs in the realm of the built-in object in its parameter 0 where that object does not store all of its
+ * own keys, since that realm's bodies alone tell the others; in its caller's realm for any other object.
+ */
+const PARTIAL_OBJECT_ROLES = ["findOwn"] as const;
+const PARTIAL_OBJECT_FEATURE = "js.object.own-names";
 
 /**
  * The slots of a program that makes `count` realms, from its realm's reservations and its entry; `routed` are the
@@ -55,21 +65,25 @@ const ROUTED_ROLES = ["getPrototypeOf"] as const;
  */
 export function realmCopySlots(
   tx: PhysicalModuleReservations,
-  { kernel, sourceObjects, arrayCheckedKeys, proxies }: RealmReservations,
+  reservations: RealmReservations,
   entry: FunctionReservation,
   count: number,
   routed: RealmCopySlots["routed"],
+  installedCaller: GlobalReservation | undefined,
 ): RealmCopySlots {
+  const { kernel, sourceObjects, arrayCheckedKeys, proxies } = reservations;
   const globalKeys = nativeRealmCopyGlobalKeys(tx, kernel);
   const globals = [
     ...nativeBuiltinFunctionReservationInventory(tx, kernel).globals,
     ...(arrayCheckedKeys ? [arrayCheckedKeys] : []),
   ];
+  const isPartial = (id: string) => id === GLOBAL_OBJECT_ID || kernel.unmodelled?.rows.some((row) => row.id === id);
   return {
     count,
     globals: globals.map((global) => tx.physicalIndex(global)),
     realm: tx.physicalIndex(kernel.globals.realm),
     state: tx.physicalIndex(kernel.globals.state),
+    closures: closureSlots(tx, reservations),
     builtins: kernel.entries.map(({ type }) => tx.physicalIndex(type)),
     entry: entry.handle,
     realmOfType: kernel.functions.match.object.typeIdx,
@@ -81,8 +95,16 @@ export function realmCopySlots(
       },
     }),
     routed: [...ROUTED_ROLES.map((role) => ({ handle: kernel.functions[role].handle, callee: 0 })), ...routed],
+    partialObjects: {
+      globals: kernel.objects.filter(({ id }) => isPartial(id)).map(({ global }) => tx.physicalIndex(global)),
+      routed: [
+        ...PARTIAL_OBJECT_ROLES.map((role) => kernel.functions[role].handle),
+        ...sourceObjects.filter(({ feature }) => feature === PARTIAL_OBJECT_FEATURE).map(({ token }) => token.handle),
+      ],
+    },
     refusals: nativePartialReceiverRefusals(tx, kernel, sourceObjects),
     ...(globalKeys && { globalKeys }),
+    ...(installedCaller && { installedCaller: tx.physicalIndex(installedCaller) }),
     ...(proxies && { proxies: tx.physicalIndex(proxies) }),
   };
 }
@@ -104,6 +126,7 @@ interface Realm {
   readonly routes: ReadonlyMap<number, number>;
   readonly identity: number;
   readonly state: number;
+  readonly partialObjects: readonly number[];
   /** A body of the module's own realm, as the copy's. */
   readonly rename: (body: NeutralInstr[]) => NeutralInstr[];
 }
@@ -121,8 +144,6 @@ const withoutFinalStop = (body: NeutralInstr[]): NeutralInstr[] => {
   return body.slice(0, -1);
 };
 const I32_GT: NeutralInstr = { op: "i32.gt_s" };
-/** `realm-of`'s answer for a proxy, whose routed function runs in its caller's realm. */
-const CALLERS_REALM = -1;
 /**
  * The function an instruction calls or takes as a value. Not `record.new`'s `sourceClosure.target`: metadata of the
  * closure's method (`guarded-prototype-methods.ts` reads its `method`), which no body calls, so a copy keeps it.
@@ -133,6 +154,20 @@ const globalOf = (op: NeutralInstr): number | undefined =>
   op.op === "global.get" || op.op === "global.set" ? op.index : undefined;
 const imported = (mod: Module, kind: "func" | "global"): number =>
   mod.imports.filter(({ desc }) => desc.kind === kind).length;
+/** The slots of what names a source function's realm: its bag, which `inits` create. */
+function closureSlots(
+  tx: PhysicalModuleReservations,
+  { kernel, sourceObjects }: RealmReservations,
+): RealmCopySlots["closures"] {
+  const { rootTypeIdx: root, objectTypeIdx: object } = nativeBuiltinFunctionOperands(tx, kernel);
+  const inits = sourceObjects.filter(({ feature }) => functionInitializers.has(feature));
+  return { root, object, inits: inits.map(({ token }) => token.handle) };
+}
+
+const routedHandles = ({ routed, partialObjects }: RealmCopySlots): readonly FuncHandle[] => [
+  ...routed.map(({ handle }) => handle),
+  ...partialObjects.routed,
+];
 
 /** The module with a copy of its realm for each realm its program makes; a module without the slots unchanged. */
 export function copyRealms<M extends RealmModule>(mod: M): M {
@@ -147,15 +182,25 @@ export function copyRealms<M extends RealmModule>(mod: M): M {
       space.position,
     ),
   );
-  const routes = slots.routed.map(({ handle }) => space.position(handle)).filter((f) => holds.has(f));
+  const routes = routedHandles(slots)
+    .map(space.position)
+    .filter((f) => holds.has(f));
   const realms = Array.from({ length: slots.count }, (_, index) =>
     copyRealm(space, slots, held, routes, keeps, index + 1),
   );
   const dispatch = dispatcher(space, held, realms);
   dispatch.share(slots.match);
   if (slots.unmodelled !== undefined) dispatch.shareStop(slots.unmodelled.dispatch);
-  const realmOf = space.add(realmOfFunction(mod, slots, realms));
-  for (const { handle, callee } of slots.routed) dispatch.route(handle, [get(callee), call(realmOf)]);
+  markSourceFunctions(space, realms, slots.closures);
+  const identityType = mod.globals[slots.realm - imported(mod, "global")]!.type;
+  const realmOf = space.add(realmOfFunction(slots, identityType, realms));
+  const closures = closureFunctions(space);
+  const running = nameCallersRealm(space, held, realms, slots.installedCaller);
+  for (const { handle, callee } of slots.routed)
+    dispatch.route(handle, [get(callee), call(realmOf)], closures.has(space.position(handle)) ? running : undefined);
+  const objects = [slots.partialObjects.globals, ...realms.map(({ partialObjects }) => partialObjects)];
+  const realmOfObject = space.add(realmOfPartialObject(slots, objects, realmOf));
+  for (const handle of slots.partialObjects.routed) dispatch.route(handle, [get(0), call(realmOfObject)]);
   dispatch.count(slots.entry);
   refuseEveryRealm(space, realms, slots.refusals);
   const { functions, globals, declaredFuncRefs } = space;
@@ -197,7 +242,8 @@ function moduleSpace(mod: Module) {
     declaredFuncRefs: [...mod.declaredFuncRefs],
     /** A function's position among the module's own. */
     position: (handle: number): number => physicalFunctionIndex(mod, handle) - offset,
-    /** A function's absolute index. */
+    /** The absolute index of the function at `position`, and of `handle`. */
+    at: (position: number): number => offset + position,
     index: (handle: number): number => physicalFunctionIndex(mod, handle),
     nextFunction: (): number => offset + functions.length,
     nextGlobal: (): number => globalOffset + globals.length,
@@ -249,7 +295,14 @@ function copyRealm(
     const copy = routed.get(f) ?? functions.get(f);
     if (copy !== undefined) space.declaredFuncRefs.push(copy);
   }
-  return { functions, routes: routed, identity: globals.get(slots.realm)!, state: globals.get(slots.state)!, rename };
+  return {
+    functions,
+    routes: routed,
+    identity: globals.get(slots.realm)!,
+    state: globals.get(slots.state)!,
+    partialObjects: slots.partialObjects.globals.map((global) => globals.get(global)!),
+    rename,
+  };
 }
 
 /**
@@ -288,6 +341,49 @@ function refuseEveryRealm(
         space.rewrite(index, (body) => [...refusals.filter((_, realm) => realm !== own).flat(), ...body]);
     });
   }
+}
+
+/** Has each copy's version of what makes a source function's bag name the copy in it (`realm-of.ts`). */
+function markSourceFunctions(space: ModuleSpace, realms: readonly Realm[], closures: RealmCopySlots["closures"]) {
+  for (const init of closures.inits)
+    realms.forEach(({ functions }, at) => {
+      const index = functions.get(space.position(init));
+      if (index !== undefined) space.rewrite(index, (body) => [...body, ...markSourceFunctionRealm(closures, at + 1)]);
+    });
+}
+
+/** The positions of the functions the module makes closures of. */
+function closureFunctions({ mod, position }: ModuleSpace): ReadonlySet<number> {
+  const taken = new Set<number>();
+  for (const { body } of mod.functions)
+    walkInstructionDag(body, (op) => void (op.op === "function.value" && taken.add(position(op.function))));
+  return taken;
+}
+
+/**
+ * (#9218) The global in which each function that calls the built-in caller through its closure, the global
+ * `installedCaller`, names its own realm first: the closure is one, whichever realm's function calls it.
+ */
+function nameCallersRealm(
+  space: ModuleSpace,
+  held: readonly number[],
+  realms: readonly Realm[],
+  installedCaller: number | undefined,
+): number {
+  const running = space.nextGlobal();
+  space.globals.push({ name: "realm:running", type: { kind: "i32" }, mutable: true, init: [i32(0)] });
+  const calls = held.filter((f) => {
+    let reads = false;
+    walkInstructionDag(space.mod.functions[f]!.body, (op) => {
+      reads ||= op.op === "global.get" && op.index === installedCaller;
+    });
+    return reads;
+  });
+  for (const f of calls)
+    [space.at(f), ...realms.map(({ functions }) => functions.get(f)!)].forEach((index, realm) =>
+      space.rewrite(index, (body) => [i32(realm), { op: "global.set", index: running }, ...body]),
+    );
+  return running;
 }
 
 /** The bodies of the functions that keep their index and answer for every realm. */
@@ -346,24 +442,32 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
       for (const index of [own, ...realms.map(({ functions }) => functions.get(position(handle))!)])
         space.rewrite(index, withoutFinalStop);
     },
-    /** The answer of the realm `realmOf` names: the handle's for the module's own realm, each route's for its copy's. */
-    route(handle: number, realmOf: NeutralInstr[]): void {
+    /**
+     * The answer of the realm `realmOf` names: the handle's for the module's own realm, each route's for its copy's. A
+     * call through the function's closure is one of the handle's, whose caller's realm the global `running` holds.
+     */
+    route(handle: number, realmOf: NeutralInstr[], running?: number): void {
       const local = typeOf(handle).params.length;
       const locals = [i32Local("realm")];
       const inRealmOf =
-        (caller: number) =>
+        (caller: NeutralInstr[] | undefined) =>
         (own: NeutralInstr[]): NeutralInstr[] => [
           ...realmOf,
           set(local),
-          ...(caller === 0 ? [] : [...equals(local, CALLERS_REALM), when([i32(caller), set(local)])]),
+          ...(caller === undefined ? [] : [...equals(local, CALLERS_REALM), when([...caller, set(local)])]),
           ...byRealm(get(local), handle),
           ...own,
         ];
-      const own = answerForEveryRealm(handle, locals, inRealmOf(0));
+      const own = answerForEveryRealm(
+        handle,
+        locals,
+        inRealmOf(running === undefined ? undefined : [{ op: "global.get", index: running }]),
+      );
       if (own === undefined) return;
       realms.forEach((realm, at) => {
         const route = realm.routes.get(position(handle));
-        if (route !== undefined) space.rewrite(route, () => inRealmOf(at + 1)([...forward(handle), call(own)]), locals);
+        if (route !== undefined)
+          space.rewrite(route, () => inRealmOf([i32(at + 1)])([...forward(handle), call(own)]), locals);
       });
     },
     /** The k-th call answers copy k; a call past the copies stops, in a function named for it. */
@@ -412,7 +516,7 @@ function heldFunctions(mod: Module, slots: RealmCopySlots, position: (handle: nu
     }),
   );
   for (const f of reaches) for (const caller of callers[f]!) reaches.add(caller);
-  const roots = [slots.entry, ...slots.routed.map(({ handle }) => handle)].map(position);
+  const roots = [slots.entry, ...routedHandles(slots)].map(position);
   const held = new Set(roots.filter((f) => reaches.has(f)));
   for (const f of held) for (const callee of callees[f]!) if (reaches.has(callee)) held.add(callee);
   return [...held].sort((a, b) => a - b);
@@ -457,55 +561,4 @@ function voidType(mod: Module): number {
   });
   if (!fn) throw new Error("realm copies: a module without a function of no parameter and no result");
   return fn.typeIdx;
-}
-
-/**
- * `(value) -> realm`: 1 to n for a built-in function of a copy, by its [[Realm]]; {@link CALLERS_REALM} for a proxy;
- * else 0, the module's own realm.
- */
-function realmOfFunction(mod: Module, slots: RealmCopySlots, realms: readonly Realm[]): WasmFunction<NeutralInstr> {
-  const realm = mod.globals[slots.realm - imported(mod, "global")]!.type;
-  return {
-    name: "realm-copies:realm-of",
-    typeIdx: slots.realmOfType,
-    exported: false,
-    locals: [
-      { name: "value", type: { kind: "anyref" } },
-      { name: "realm", type: realm },
-    ],
-    body: [
-      get(0),
-      { op: "value.to_object" },
-      { op: "local.set", index: 1 },
-      ...(slots.proxies === undefined
-        ? []
-        : [get(1), { op: "object.is", type: slots.proxies } as const, when([i32(CALLERS_REALM), RETURN])]),
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: slots.builtins.flatMap((type): NeutralInstr[] => [
-          get(1),
-          { op: "object.is", type },
-          when([
-            get(1),
-            { op: "object.as", type },
-            { op: "record.get", type, field: BUILTIN_FUNCTION_REALM_FIELD },
-            { op: "local.set", index: 2 },
-            { op: "br", depth: 1 },
-          ]),
-        ]),
-      },
-      // A value that is no built-in function: a copy not yet initialized has a null identity too.
-      get(2),
-      { op: "object.is_null" },
-      when([i32(0), RETURN]),
-      ...realms.flatMap(({ identity }, at): NeutralInstr[] => [
-        get(2),
-        { op: "global.get", index: identity },
-        { op: "object.same" },
-        when([i32(at + 1), RETURN]),
-      ]),
-      i32(0),
-    ],
-  };
 }

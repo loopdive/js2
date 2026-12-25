@@ -388,6 +388,7 @@
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/realm-copies.ts",
+        "src/backend/wasmgc/program/realm-of.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/tail-frames.ts",
@@ -3265,6 +3266,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-copies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/realm-of.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -23106,6 +23112,29 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "The realm's built-in caller lifted into module-init (#7557): it names the ir-program helper its body is legalized from, so it cannot be ir-core; clean once builder.ts and identity.ts are, moving with module-init-chunk-lowering's frontend half."
+    },
+    {
+      "path": "src/ir/realm/realm-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "The code a program gives another realm as text (#9218): it reads the entry's TS source and writes source text, so it is the front end's; the call target it answers moves with it once planning-identity.ts is clean."
+    },
+    {
+      "path": "src/ir/program/dynamic-realm-code.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/default-prototype-family.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-default-prototype.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/realm/realm-entry.ts",

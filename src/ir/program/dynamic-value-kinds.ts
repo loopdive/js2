@@ -15,6 +15,7 @@ import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
 import type { IrFuncRef } from "../core/value-references.js";
+import type { RealmCode } from "./dynamic-realm-code.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -449,6 +450,8 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#8781) The function of the texts it gives other realms as code (`realm/realm-code.ts`). */
+  readonly realmCode?: RealmCode;
 }
 
 /** A program that builds no ordinary object. */

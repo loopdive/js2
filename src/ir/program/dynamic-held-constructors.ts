@@ -12,6 +12,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
+import { realmFunctionConstructors, realmFunctionTest } from "./dynamic-realm-code.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { passedArgument } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -81,5 +82,11 @@ export function constructHeldThroughValue(b: ObjectStaticBuilders, instr: Constr
         dynamicRealmConstruction(b, { ...instr, result: r }, ctor, instr.args),
       ),
   );
-  return builtinMethodChain(b, tests, otherwise, CARRIER)(instr.result!);
+  const { callee, args } = instr;
+  const ofFunctions = realmFunctionConstructors(b.program).map(
+    ({ id }) =>
+      () =>
+        realmFunctionTest(b, { instr, callee, args }, id),
+  );
+  return builtinMethodChain(b, [...tests, ...ofFunctions], otherwise, CARRIER)(instr.result!);
 }

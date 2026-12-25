@@ -17,6 +17,7 @@ import {
   IR_CLOSURE_PUBLISH_CONSTRUCT,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
+import { defaultPrototype } from "./default-prototype-family.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -34,12 +35,13 @@ import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuild
 import {
   IS_OBJECT,
   article,
+  crossesRealms,
   isOrdinaryObject,
   readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { HAS_INSTANCE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
+import { HAS_INSTANCE_ID, OBJECT_PROTOTYPE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
@@ -259,6 +261,15 @@ export function ordinaryConstruct(
         ? [realmCall("js.object.create-with-prototype", [prototype], s)]
         : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     const isObject = b.holds(instr, answer, b.objects);
+    // (#8781) The running realm is the callee's, which newTarget's need not be.
+    const whereDefault: Arm = (s) => {
+      if (newTarget === callee || !crossesRealms(b.program)) return [realmCall("js.object.create-default", [], s)];
+      const byDefault = b.fresh();
+      return [
+        defaultPrototype(instr, OBJECT_PROTOTYPE_ID, newTarget, byDefault),
+        realmCall("js.object.create-with-prototype", [byDefault], s),
+      ];
+    };
     return [
       ...readPrototype(prototype),
       // A primitive prototype always allocates with the realm default. Split
@@ -267,7 +278,7 @@ export function ordinaryConstruct(
         instr,
         prototype,
         (kind) => !IS_OBJECT[kind],
-        (s) => [realmCall("js.object.create-default", [], s)],
+        whereDefault,
         (objects) => (s) => b.kindChain(instr, prototype, s, link, objects, CARRIER),
         object,
         CARRIER,
@@ -352,27 +363,6 @@ const constructorBit =
       b.branch(isProxy, (s) => b.abort(instr, "[[Construct]] of a bound proxy", s), bit, r, CARRIER),
     ];
   };
-
-/**
- * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
- * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and `construct`, the
- * [[Construct]] of the target over that list ({@link constructList}). A bound constructor substitutes its target only for a matching newTarget.
- */
-export function reflectConstruct(
-  b: Builders,
-  instr: IrInstr,
-  target: IrValueId,
-  newTarget: IrValueId | undefined,
-  withList: (then: (list: IrValueId) => Arm) => Arm,
-  construct: ListConstruct,
-  result: IrValueId,
-): IrInstr[] {
-  b.kinds.learn(result, b.objects);
-  const typeError = notConstructor(b, instr);
-  const constructed = withList((list) => construct(target, list, newTarget ?? target));
-  const checked = newTarget === undefined ? constructed : whereConstructor(b, instr, newTarget, constructed, typeError);
-  return whereConstructor(b, instr, target, checked, typeError)(result);
-}
 
 /** Construct(target, list, newTarget) over operands that passed their checks. */
 export type ListConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;

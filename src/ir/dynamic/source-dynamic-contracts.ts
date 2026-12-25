@@ -55,6 +55,7 @@ import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
+import type { RealmCode } from "../program/dynamic-realm-code.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
@@ -742,6 +743,7 @@ export function programDynamicContracts(
     sharedFunctionFallback,
     identity,
     propertyReadBase,
+    realmCode,
     moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
@@ -751,6 +753,8 @@ export function programDynamicContracts(
     readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
+    /** (#8781) `LegalizationProgram.realmCode`. */
+    readonly realmCode?: RealmCode;
     readonly moduleExports: ModuleExports;
   },
 ): ProgramDynamicContracts {
@@ -904,6 +908,7 @@ export function programDynamicContracts(
       observesNewTarget: costs.observesNewTarget,
       omitsFunctionSource: input.omitsFunctionSource,
       makesRealms: makesRealms(sourceFiles),
+      realmCode,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });

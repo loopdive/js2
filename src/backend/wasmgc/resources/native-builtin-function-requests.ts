@@ -116,6 +116,8 @@ export interface NativeBuiltinFunctionRequirements {
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
   readonly forInKeys?: true;
+  /** (#9218) The program makes further realms, whose functions this realm's lookups can meet. */
+  readonly makesRealms?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -208,7 +210,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects", "forInKeys"] as const;
+  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects", "forInKeys", "makesRealms"] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalKeys", ...flags].includes(key)))
     fail("unknown requirement field");
   for (const flag of flags) if (input[flag] !== undefined && input[flag] !== true) fail("invalid " + flag + " request");

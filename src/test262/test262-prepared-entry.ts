@@ -16,7 +16,9 @@ import {
   normalizeMultiFileName,
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
+import { parseSloppyScript } from "../frontend/eval/script.js";
 import { ts } from "../ts-api.js";
+import { withRealmCode } from "../ir/realm/realm-code.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
@@ -590,13 +592,18 @@ function present(
     analyze,
     options,
   );
-  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
-  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
+  const elidedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
-  const entryKey = Object.keys(analyzedFiles).find(
+  const entryKey = Object.keys(elidedFiles).find(
     (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
   )!;
+  // (#8781) The texts the Script gives other realms join it at its end, where no place of its own moves.
+  const elidedEntry = elidedFiles[entryKey]!;
+  const entryText =
+    standalone && scriptGoal && options.allowJs === true ? withRealmCode(entryKey, elidedEntry, parseSloppyScript) : elidedEntry;
+  const analyzedFiles = entryText === elidedEntry ? elidedFiles : { ...elidedFiles, [entryKey]: entryText };
+  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;

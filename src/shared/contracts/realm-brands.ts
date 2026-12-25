@@ -12,9 +12,10 @@ export type BrandBit = number & { readonly [KIND]: "bit" };
 export type NumberedBrand = number & { readonly [KIND]: "number" };
 export type RealmBrand = BrandBit | NumberedBrand;
 
-const NUMBER_SHIFT = 25;
+/** The lowest bit of a numbered brand's number. */
+export const BRAND_NUMBER_SHIFT = 25;
 /** The bits of the flags word that hold the number of a numbered brand, or 0. */
-export const BRAND_NUMBER_BITS = -1 << NUMBER_SHIFT;
+export const BRAND_NUMBER_BITS = -1 << BRAND_NUMBER_SHIFT;
 
 const LOWEST_BIT = 11;
 const LARGEST_NUMBER = 127;
@@ -24,9 +25,9 @@ const inRange = (value: number, from: number, to: number): number => {
     throw new RangeError(`A realm brand's bit or number is ${value}, not ${from} to ${to}`);
   return value;
 };
-export const bit = (index: number): BrandBit => (1 << inRange(index, LOWEST_BIT, NUMBER_SHIFT - 1)) as BrandBit;
+export const bit = (index: number): BrandBit => (1 << inRange(index, LOWEST_BIT, BRAND_NUMBER_SHIFT - 1)) as BrandBit;
 export const numbered = (number: number): NumberedBrand =>
-  (inRange(number, 1, LARGEST_NUMBER) << NUMBER_SHIFT) as NumberedBrand;
+  (inRange(number, 1, LARGEST_NUMBER) << BRAND_NUMBER_SHIFT) as NumberedBrand;
 
 export const REALM_BRAND = {
   /** (#7354 G1) [[ErrorData]]. */
@@ -78,6 +79,13 @@ export const REALM_BRAND = {
   /** (#8898) An AsyncDisposableStack's [[AsyncDisposableState]] and [[DisposeCapability]], in the same carrier. */
   asyncDisposableStack: numbered(18),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
+
+const FIRST_FUNCTION_REALM = 64;
+/** The bits of a brand's number that hold the copy {@link functionRealm} names, 0 for a function of the module's realm. */
+export const FUNCTION_REALM_MASK = FIRST_FUNCTION_REALM - 1;
+/** (#8781) The [[Realm]] of a source function whose bag it brands: copy `copy`, from 1, of the module's realm. */
+export const functionRealm = (copy: number): NumberedBrand =>
+  numbered(FIRST_FUNCTION_REALM + inRange(copy, 1, FUNCTION_REALM_MASK));
 
 /** The brand an object has where it has any of `brands`. Only bits can be tested together. */
 export const anyBrand = (...brands: readonly BrandBit[]): BrandBit =>

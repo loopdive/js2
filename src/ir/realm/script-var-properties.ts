@@ -4,6 +4,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import {
+  directlyWrittenIdentifier,
   identifierValueSymbol,
   isExpandoSymbol,
   isNonReferenceName,
@@ -23,6 +24,7 @@ import { moduleInitBindings } from "../modules/module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { memberWrites } from "./realm-member-writes.js";
+import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
@@ -144,9 +146,9 @@ export function scriptVarProperties({
           } else if (scriptReceiverWrites) otherMemberUses.add(key);
         }
       } else if (storesToName(node)) {
-        const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
+        const name = ts.isIdentifier(node) ? node : directlyWrittenIdentifier(node);
         if (
-          ts.isIdentifier(name) &&
+          name &&
           !isRealmGlobalKey(name.text) &&
           startup.includes(name.getSourceFile()) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
@@ -349,10 +351,15 @@ const isRealmGlobalKey = (name: string): boolean =>
 
 /** A key that code in a function may not name as a global: the realm's, or `arguments`, which the function binds. */
 export const excludedGlobalKey = (name: string): boolean => name === "arguments" || isRealmGlobalKey(name);
-/** `x = v`, or (#8403) a `for (p in o)` or pattern target: its PutValue creates the property as an assignment does. */
-const storesToName = (node: ts.Node): node is ts.BinaryExpression | ts.Identifier =>
-  (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-  (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)));
+/**
+ * `x = v`, or (#8403) a `for (p in o)` or pattern target: its PutValue creates the property as an assignment does.
+ * (#9218) In a text given to another realm also `x += v` and `x++`: the Script may have created the property.
+ */
+const storesToName = (node: ts.Node): boolean =>
+  ts.isIdentifier(node)
+    ? isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)
+    : (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
+      (directlyWrittenIdentifier(node) !== undefined && ts.findAncestor(node, isRealmCode) !== undefined);
 
 /** Whether `text` may spell the global object: `this`, `globalThis` or an escape. */
 const mayUseGlobalObject = (text: string, scriptReceiverWrites: boolean): boolean =>

@@ -862,6 +862,7 @@ function operands(
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
+    ...(pack.requests.requirements.makesRealms && { makesRealms: true as const }),
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {

@@ -54,6 +54,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../modules/module-requests.js";
 import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
+import { realmCodeOf } from "../realm/realm-code.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
@@ -1427,6 +1428,7 @@ function prepareInitializedSources(
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
       propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
+      realmCode: realmCodeOf(identity, input.entrySource),
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);

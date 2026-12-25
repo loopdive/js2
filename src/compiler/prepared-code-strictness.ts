@@ -9,6 +9,7 @@ import type { CompileOptions } from "../index.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { evalBodyHasUseStrictDirective } from "../shared/use-strict-directive.js";
+import { isRealmCode } from "../ir/realm/realm-code.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
 
@@ -25,6 +26,8 @@ export function preparedCodeStrictness(
   return (node) => {
     for (let scope: ts.Node | undefined = node; scope; scope = scope.parent) {
       if (ts.isClassDeclaration(scope) || ts.isClassExpression(scope)) return true;
+      // (#8781) A text given to another realm is code of its own, whatever the Script it is written into.
+      if (isRealmCode(scope)) return false;
       if (ts.isSourceFile(scope))
         return (
           isLibrarySource(scope) ||

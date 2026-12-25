@@ -166,7 +166,10 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
     },
   ],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
-  [CONSTRUCT_LIST_HELPER, { name: "__construct_list", parameters: ["target", "args", "newTarget"] }],
+  [
+    CONSTRUCT_LIST_HELPER,
+    { name: "__construct_list", parameters: ["target", "args", "newTarget"], realmOfParameter: 0 },
+  ],
   [ITERABLE_LIST_HELPER, { name: "__iterable_list", parameters: VALUE }],
   [BIND_THIS_HELPER, { name: "__bind_this", parameters: VALUE }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: OPERANDS }],

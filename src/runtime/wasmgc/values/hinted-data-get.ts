@@ -162,7 +162,7 @@ export function buildHintedDataGet(
   };
   const body: NeutralInstr[] = sourceClosurePrototypeOnly ? [] : [ordinary];
   const parent = d.entries[0];
-  if (parent?.behavior === "function-prototype") {
+  if (parent?.behavior === "function-prototype" && !d.makesRealms) {
     // Source closures store own properties in a bag. Its null prototype is not
     // the closure's implicit Function.prototype, whose bag must be read live.
     const bag = (typeIdx: number, readOwn: boolean): NeutralInstr[] => [

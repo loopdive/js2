@@ -461,6 +461,7 @@ function beginRealm(
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...(uses("js.object.create-realm") ? { makesRealms: true as const } : {}),
     },
     {
       arguments: substrate.arguments,

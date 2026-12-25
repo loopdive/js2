@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
+import { defaultPrototypeOfHelper } from "./default-prototype-family.js";
+import { defaultPrototypeFunction } from "./dynamic-default-prototype.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { throughProxies } from "./proxy-target-checks.js";
@@ -671,6 +673,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
+        const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
+        if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
         // (#8894) Its function is made of the program's sources, not written here (`import-call-lowering.ts`).
         if (symbol !== undefined && dynamicImportHelper(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);

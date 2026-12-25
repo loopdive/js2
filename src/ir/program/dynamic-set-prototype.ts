@@ -63,20 +63,20 @@ export const unsupportedChange =
     b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
 
 /** How the realm changes the [[Prototype]] of one kind of target. */
-interface PrototypeLink {
+export interface PrototypeLink {
   /** Whether a new prototype inherits from the target, which would close a cycle. */
   readonly inherits: "js.object.inherits" | "js.object.function-inherits";
   readonly store: "js.object.set-prototype-link" | "js.object.link-constructor-heritage";
   /** Whether the link can hold a function. */
   readonly holdsFunction: boolean;
 }
-const OBJECT_LINK: PrototypeLink = {
+export const OBJECT_LINK: PrototypeLink = {
   inherits: "js.object.inherits",
   store: "js.object.set-prototype-link",
   holdsFunction: false,
 };
 /** (#9020) A source function's link: the bag that a derived class's constructor keeps its heritage in. */
-const FUNCTION_LINK: PrototypeLink = {
+export const FUNCTION_LINK: PrototypeLink = {
   inherits: "js.object.function-inherits",
   store: "js.object.link-constructor-heritage",
   holdsFunction: true,

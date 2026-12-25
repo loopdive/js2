@@ -1183,6 +1183,7 @@ function realmCopies(
   requirements: NativeRealmRequirements | undefined,
   functions: readonly IrFunction[],
   slots: ReadonlyMap<IrUnitId, FunctionReservation>,
+  installedCaller: GlobalReservation | undefined,
 ): RealmCopySlots | undefined {
   if (!inventory || !requirements) return undefined;
   const entry = inventory.sourceObjects.find(({ feature }) => feature === "js.object.create-realm");
@@ -1198,7 +1199,7 @@ function realmCopies(
   const routed = functions.flatMap(({ unitId, realmOfParameter: callee }) =>
     callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
   );
-  return realmCopySlots(reservations, inventory, entry.token, count, routed);
+  return realmCopySlots(reservations, inventory, entry.token, count, routed, installedCaller);
 }
 
 function materializePhysicalProgram(
@@ -1397,7 +1398,14 @@ function materializePhysicalProgram(
       module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
 
-  const copies = realmCopies(reservations, realmInventory, record.nativeRealm, runtime.prepared.functions, slots);
+  const copies = realmCopies(
+    reservations,
+    realmInventory,
+    record.nativeRealm,
+    runtime.prepared.functions,
+    slots,
+    invocationPack?.builtinCaller?.global,
+  );
   if (copies) module.realmCopies = copies;
 
   // 4. Lower every physical body into its reserved slot.

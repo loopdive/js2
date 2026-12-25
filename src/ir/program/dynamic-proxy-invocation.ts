@@ -53,7 +53,7 @@ export function proxyCall(
  * Get(`newTarget`, "prototype") where `newTarget` may be a proxy (§10.1.14 GetPrototypeFromConstructor). The realm of
  * the default prototype is the last target's (GetFunctionRealm), so a proxy the read revoked throws.
  */
-const prototypeReader =
+export const prototypeReader =
   (b: ObjectStaticBuilders, instr: IrInstr) =>
   (newTarget: IrValueId): Arm => {
     const throughGet =

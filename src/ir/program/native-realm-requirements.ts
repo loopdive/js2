@@ -1189,6 +1189,8 @@ function globalObjectKeys(
   const readsUnstored =
     readsNames ||
     bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
+    // (#9218) Another realm's global object is read like any object, by keys no plan of the Script knows.
+    uses.some(({ feature }) => feature === "js.object.create-realm") ||
     startup.some((plan) => plan.readsUnstoredGlobalKey);
   if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;

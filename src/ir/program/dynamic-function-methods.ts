@@ -390,7 +390,9 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
  * tests them).
  */
 export function functionMethodRungs(program: LegalizationProgram): CallerRung[] {
-  const spelled = (name: FunctionPrototypeMethod) => program.objects.prototypeMethodNames.has(name);
+  // A conversion calls another realm's `toString` through its value (#9218).
+  const spelled = (name: FunctionPrototypeMethod) =>
+    program.objects.prototypeMethodNames.has(name) || (name === "toString" && crossesRealms(program));
   const method = (
     name: FunctionPrototypeMethod,
     algorithm: (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[],
