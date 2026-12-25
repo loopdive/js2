@@ -95,7 +95,7 @@ describe("#8980 compile(source, { ir: true })", () => {
   });
 
   it("warns about what stops the program or is left out", async () => {
-    const source = "export function tag(s: string) { return String.raw`a${s}`; }\nexport const five = 5;";
+    const source = "export function tag(s: string) { return String(/a{10001}/) + s; }\nexport const five = 5;";
     const result = await compile(source, { ir: true });
     const warnings = result.errors.filter(({ severity }) => severity === "warning").map(({ message }) => message);
     expect(warnings).toEqual([

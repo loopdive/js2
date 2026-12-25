@@ -140,8 +140,8 @@ try { n(); } catch (e) { console.log(e instanceof Error); }`);
   it(
     "an operation that only some values reach",
     async () => {
-      const reason = "member read 'normalize' of a string needs String.prototype's properties";
-      const { printed, report } = await run(`var f = function (v) { return v.normalize(); };
+      const reason = "RegExp pattern outside the run-time compiler";
+      const { printed, report } = await run(`var f = function (v) { return new RegExp(v + "{10001}"); };
 try { f("a"); } catch (e) { console.log(e instanceof Error, e.message); }`);
       expect(printed).toEqual([`true ${UNSUPPORTED_PREFIX}${reason} (test.js:1:9)`]);
       expect(report).toContainEqual(expect.objectContaining({ kind: "operation", line: 1, column: 9, reason }));
