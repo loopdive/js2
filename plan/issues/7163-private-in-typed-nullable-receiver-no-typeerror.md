@@ -1,10 +1,11 @@
 ---
 id: 7163
 title: "Native-first and standalone: `#x in o` with o typed `C | null` returns false for null instead of throwing TypeError"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-25
-updated: 2026-11-01
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -57,3 +58,7 @@ TypeError on real non-`C` objects passed through `any`, because the shared
 guarded cast has already turned them into null. No correct local fix exists.
 Blocked on #7222 (the shared-cast change), which needs session A's agreement
 under the #6583 constraint. PR #7013 stays on `hold`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7163.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

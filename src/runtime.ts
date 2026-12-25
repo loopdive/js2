@@ -2418,13 +2418,13 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
   }
 }
 
-/** (#7491) An exception escaping a module export, as JS sees it: tag removed, native error struct → JS Error. */
+/** (#7491) An exception escaping a module export, as JS sees it: tag removed, native error struct (linear memory: an i64) → JS Error. */
 export function moduleExceptionToHost(error: unknown, exports: Record<string, Function>): unknown {
   const payload = normalizeModuleCallbackException(error, { getExports: () => exports }, "module-tag-payload");
   const translated = _nativeErrorToHost(payload, exports);
   if (translated !== _MISS) return translated;
-  const isOwnObject = payload !== error && _isWasmStruct(payload);
-  return (isOwnObject ? readThrownValue(payload, exports) : undefined) ?? payload;
+  const isOwnValue = payload !== error && (_isWasmStruct(payload) || typeof payload === "bigint");
+  return (isOwnValue ? readThrownValue(payload, exports) : undefined) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {

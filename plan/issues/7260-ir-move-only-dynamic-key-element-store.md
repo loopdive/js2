@@ -1,10 +1,11 @@
 ---
 id: 7260
 title: "IR move-only scan: statement-position element store on a dynamic local receiver (#7250 rule a)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -238,3 +239,7 @@ In strict code (Acorn's module code) nothing changes.
 
 Nit: the #3797 receiver test is bound once (`stableThisStore`) instead of
 being re-evaluated for the guard flag.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `83bcf7e54c` (2026-11-06).

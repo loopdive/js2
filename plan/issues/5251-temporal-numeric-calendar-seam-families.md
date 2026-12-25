@@ -1,7 +1,8 @@
 ---
 id: 5251
 title: "Temporal residual numeric/calendar seam families: 'invalid number value' (43), HebrewHelper illegal cast (29), JSBI toNumber seam (11), year/eraYear-required (10) — sampled census"
-status: in-review
+status: ready
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -321,3 +322,7 @@ byte-identical to the node control.
   `LOC_GATE_BASE=$(git rev-parse origin/main)`), func-budget (same),
   coercion-sites, oracle-ratchet, dead-exports, host-import-policy,
   `update-issues.mjs --check`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-06. The open points above are unchanged.
