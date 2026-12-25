@@ -822,7 +822,7 @@ export const OBJECT_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Object.prototype%")
 /**
  * (#7354 G1, #7489) The accessor keys `Function.prototype` adds on a function's chain, `caller` and `arguments`, whose
  * getter and setter are %ThrowTypeError% (§10.2.4, AddRestrictedFunctionProperties). The realm's Function.prototype
- * holds both, and a sloppy plain function owns a `caller` (`null`, `js.object.init-function`).
+ * holds both, and a sloppy plain function owns a `caller` (`undefined`, `js.object.init-function`).
  */
 const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
 
