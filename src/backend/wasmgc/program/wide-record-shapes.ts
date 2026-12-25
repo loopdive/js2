@@ -18,11 +18,12 @@ import {
   recordSet,
   whileLoopInstrs,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { childShape, hashOf, rootShape, SHAPE, tableSize, type WideLayout } from "./wide-record-layout.js";
+import { LEVELS } from "./record-shadowing.js";
+import { childShape, hashKeys, hashOf, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 /** What {@link wideSlot} answers for a key the shape does not have, and where only a comparison of texts can tell. */
 export const ABSENT = -1;
@@ -32,8 +33,8 @@ export const UNCERTAIN = -2;
 const MAX_KEYS = 64;
 const MAX_CHILDREN = 64;
 const MAX_SHAPES = 1 << 14;
-/** Prototypes with a root of their own. The objects of any further one share a root that knows no prototype. */
-const MAX_ROOTS = 64;
+/** Prototypes with a root. The objects of any further one, and those with a long chain, start as ordinary objects. */
+const MAX_ROOTS = 32;
 
 const ret = { op: "return" } as const;
 const isNull = { op: "object.is_null" } as const;
@@ -45,27 +46,21 @@ const shapeField = (d: WideLayout, shape: number, field: keyof typeof SHAPE): Ne
   recordGet(d.shape, SHAPE[field]),
 ];
 
-/** The globals of the shapes, by their places after `first`. */
-export const shapeGlobals = (first: number) => ({
-  shared: first,
-  left: first + 1,
-  roots: first + 2,
-  lastRoot: first + 3,
-});
-type ShapeGlobals = ReturnType<typeof shapeGlobals>;
-
-export function shapeGlobalDefs(d: WideLayout): GlobalDef<NeutralInstr>[] {
-  const none = objectNull(d.shape);
+/** The globals of the shapes: how many may still be made, the roots, and the last answers of {@link wideRoot}. */
+export function installShapeGlobals(d: WideLayout, globals: GlobalDef<NeutralInstr>[]) {
+  const add = (name: string, type: ValType, init: NeutralInstr): number =>
+    globals.push({ name, type, mutable: true, init: [init] }) - 1;
   const shape = nullableRef(d.shape);
-  return [
-    { name: "sharedWideRoot", type: shape, mutable: false, init: rootShape(d, none, objectNull(d.object)) },
-    { name: "wideShapesLeft", type: { kind: "i32" }, mutable: true, init: [n(MAX_SHAPES)] },
-    { name: "wideRoots", type: shape, mutable: true, init: [none] },
-    { name: "lastWideRoot", type: shape, mutable: true, init: [none] },
-  ];
+  return {
+    left: add("wideShapesLeft", { kind: "i32" }, n(MAX_SHAPES)),
+    roots: add("wideRoots", shape, objectNull(d.shape)),
+    lastRoot: add("lastWideRoot", shape, objectNull(d.shape)),
+    lastRootless: add("lastRootlessPrototype", nullableRef(d.object), objectNull(d.object)),
+  };
 }
+type ShapeGlobals = ReturnType<typeof installShapeGlobals>;
 
-/** (shape): the keys of the shape by their hashes, with open addressing. */
+/** (shape): the keys of the shape by their hashes. */
 export function wideTable(d: WideLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(1, {
     table: { name: "table", type: nullableRef(d.shapes) },
@@ -79,33 +74,7 @@ export function wideTable(d: WideLayout, typeIdx: number): WasmFunction<NeutralI
     exported: false,
     locals,
     body: [
-      ...tableSize(at.mask, shapeField(d, 0, "count")),
-      get(at.mask),
-      { op: "sequence.new_default", type: d.shapes },
-      set(at.table),
-      get(at.mask),
-      n(1),
-      { op: "i32.sub" },
-      set(at.mask),
-      get(0),
-      set(at.cursor),
-      ...whileLoopInstrs<NeutralInstr>([
-        ...shapeField(d, at.cursor, "count"),
-        { op: "i32.eqz" },
-        brIf(1),
-        ...shapeField(d, at.cursor, "key"),
-        hashOf(d),
-        get(at.mask),
-        and,
-        set(at.probe),
-        ...findVacantPropertySlot(d.shapes, at.table, at.probe, get(at.mask)),
-        get(at.table),
-        get(at.probe),
-        get(at.cursor),
-        { op: "sequence.set", type: d.shapes },
-        ...shapeField(d, at.cursor, "parent"),
-        set(at.cursor),
-      ]),
+      ...hashKeys(d, [get(0)], d.shapes, at, [get(at.cursor)]),
       get(0),
       get(at.table),
       recordSet(d.shape, SHAPE.table),
@@ -217,11 +186,13 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
   };
 }
 
-/** (prototype): the shape without keys that its objects start with. */
+/** (prototype): the shape without keys that its objects start with, null for a prototype without a root. */
 export function wideRoot(d: WideLayout, typeIdx: number, globals: ShapeGlobals): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(1, {
     root: { name: "root", type: nullableRef(d.shape) },
-    count: i32Local("count"),
+    roots: i32Local("roots"),
+    parent: { name: "parent", type: nullableRef(d.object) },
+    parents: i32Local("parents"),
   });
   const found = (then: NeutralInstr[]): NeutralInstr[] => [
     ...shapeField(d, at.root, "proto"),
@@ -230,16 +201,25 @@ export function wideRoot(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
     ifEmpty<NeutralInstr>([...then, get(at.root), ret]),
   ];
   const remember: NeutralInstr[] = [get(at.root), globalSet(globals.lastRoot)];
+  const rootless: NeutralInstr[] = [objectNull(d.shape), ret];
   return {
     name: "__wide_root",
     typeIdx,
     exported: false,
     locals,
     body: [
+      // Without shapes left, a record would become an ordinary object at its next key.
+      globalGet(globals.left),
+      { op: "i32.eqz" },
+      ifEmpty<NeutralInstr>(rootless),
       globalGet(globals.lastRoot),
       tee(at.root),
       isNull,
       ifEmpty<NeutralInstr>([], found([])),
+      get(0),
+      globalGet(globals.lastRootless),
+      same,
+      ifEmpty<NeutralInstr>(rootless),
       globalGet(globals.roots),
       set(at.root),
       ...whileLoopInstrs<NeutralInstr>([
@@ -247,14 +227,29 @@ export function wideRoot(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
         isNull,
         brIf(1),
         ...found(remember),
-        ...increment(at.count),
+        ...increment(at.roots),
         ...shapeField(d, at.root, "sibling"),
         set(at.root),
       ]),
-      get(at.count),
+      get(0),
+      set(at.parent),
+      ...whileLoopInstrs<NeutralInstr>([
+        get(at.parent),
+        isNull,
+        brIf(1),
+        ...increment(at.parents),
+        get(at.parent),
+        recordGet(d.object, O.proto),
+        set(at.parent),
+      ]),
+      get(at.roots),
       n(MAX_ROOTS),
       { op: "i32.ge_u" },
-      ifEmpty<NeutralInstr>([globalGet(globals.shared), ret]),
+      get(at.parents),
+      n(LEVELS),
+      { op: "i32.gt_u" },
+      { op: "i32.or" },
+      ifEmpty<NeutralInstr>([get(0), globalSet(globals.lastRootless), ...rootless]),
       ...rootShape(d, globalGet(globals.roots), get(0)),
       tee(at.root),
       globalSet(globals.roots),

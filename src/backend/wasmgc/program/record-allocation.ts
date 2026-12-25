@@ -1,17 +1,37 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { i32Const as n, localGet as get, recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n, localGet as get, objectNull, recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { emptyOptionalFields } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
+/** The fields every kind of object starts with: the prototype in this local, no table, and `count` properties. */
+export const objectHeader = (
+  d: Pick<NativeReceiverSlots, "object" | "propMap">,
+  prototype: number,
+  fields: number,
+  count = 0,
+): NeutralInstr[] => [
+  get(prototype),
+  { op: "object.as", type: d.object },
+  objectNull(d.propMap),
+  n(count),
+  n(0),
+  n(0),
+  n(count),
+  ...emptyOptionalFields(fields),
+];
+
 export interface OrdinaryAllocation {
   /** What the operation does before it allocates. */
   readonly prefix: readonly NeutralInstr[];
   /** Allocate `row` instead of the ordinary object, unless the prototype in this local has a receiver layout. */
   readonly choose: (prototype: number, row: readonly NeutralInstr[]) => NeutralInstr[];
+  /** Allocate the ordinary object. */
+  readonly plain: readonly NeutralInstr[];
 }
 
 /**
@@ -36,6 +56,7 @@ export function ordinaryAllocation(
     return;
   return {
     prefix: fn.body.slice(0, -3),
+    plain: [base, cast, create],
     choose: (prototype, row) => [
       get(prototype),
       cast,

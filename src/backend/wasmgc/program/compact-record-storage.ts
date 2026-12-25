@@ -12,12 +12,12 @@ import {
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { emptyOptionalFields } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { objectHeader } from "./record-allocation.js";
 
 // Nine logical fields keep a record compact past the initial table capacity.
 // A table with twice the initial capacity still has room below the growth threshold.
@@ -155,14 +155,7 @@ export function allocateRecord(
   initial?: { readonly shape: number; readonly values: readonly NeutralInstr[][] },
 ): NeutralInstr[] {
   return [
-    get(prototype),
-    { op: "object.as", type: d.object },
-    objectNull(d.propMap),
-    n(initial?.values.length ?? 0),
-    n(0),
-    n(0),
-    n(initial?.values.length ?? 0),
-    ...emptyOptionalFields(d.offset),
+    ...objectHeader(d, prototype, d.offset, initial?.values.length),
     ...(initial
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),

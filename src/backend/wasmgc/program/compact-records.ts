@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O, OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
@@ -9,19 +9,26 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ordinaryAllocation } from "./record-allocation.js";
-import { exposeMap, leaveRecord, mapReaders, type RewriteChildren } from "./record-table-reads.js";
+import {
+  type Block,
+  distinctTypes,
+  exposeMap,
+  leaveRecord,
+  mapReaders,
+  profileProbe,
+  type RewriteChildren,
+} from "./record-table-reads.js";
 import { registerRecordFactory } from "./realm-state.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
-import { shadowsData } from "./record-shadowing.js";
+import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { specializeRecordSites } from "./record-site-access.js";
 import { compactReadPositions, groupRecordReads, specializeSingleRecordReads } from "./compact-record-reads.js";
 import { specializeSingleRecordWrites } from "./compact-record-writes.js";
 import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
 import { specializeCompactRecordAppends } from "./compact-record-appends.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
-import { absentOnParents, recordAccess } from "./compact-record-access.js";
+import { recordAccess } from "./compact-record-access.js";
 import { inlineCompactRecordSites } from "./compact-record-inline.js";
 import { installParentAbsence } from "./compact-record-parents.js";
 import {
@@ -37,26 +44,6 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 // The code of records costs a module 9 KB. One that has only constructors of a single field, such as an error class,
 // has no use for it.
 const MIN_KNOWN_FIELDS = 2;
-
-type Block = Extract<NeutralInstr, { op: "block" }>;
-
-// The training probe copies a pure prefix of the original getter. Skip only a missing
-// table. Once materialized, the same object can hit at this very site again.
-function profileProbe(fast: Block, object: number): Block | undefined {
-  const i = fast.body.findIndex((op) => op.op === "record.get" && op.type === object && op.field === O.props);
-  const save = fast.body[i + 1];
-  if (i < 0 || save?.op !== "local.set") return;
-  return {
-    ...fast,
-    body: [
-      ...fast.body.slice(0, i + 2),
-      get(save.index),
-      { op: "object.is_null" },
-      { op: "br_if", depth: 0 },
-      ...fast.body.slice(i + 2),
-    ],
-  };
-}
 
 /** Only the closed GC projection reaches this pass. Sites predict cost. All accesses still check the actual object. */
 export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -133,10 +120,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
       results: [{ kind: "i32" }],
     },
   );
-  const ids = canonicalTypes(types, new Map(), { id: 0 });
-  for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
-    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
-  }
+  if (!distinctTypes(types, [shape, record, d.object, d.propMap, d.propEntry, d.hashedString])) return old;
   for (const i of readers) {
     const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;

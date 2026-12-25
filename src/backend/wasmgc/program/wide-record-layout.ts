@@ -6,6 +6,7 @@ import {
   i32Const as n,
   i32Local,
   ifEmpty,
+  increment,
   localGet as get,
   localSet as set,
   localSlotTable,
@@ -19,11 +20,11 @@ import {
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { emptyOptionalFields } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { objectHeader } from "./record-allocation.js";
 
 const i32 = { kind: "i32" } as const;
 const anyref = { kind: "anyref" } as const;
@@ -61,6 +62,8 @@ export const SHAPE = {
 } as const;
 
 const FIRST_ROOM = 4;
+// One object with many keys must not make every later one large.
+const MAX_ROOM = 24;
 const NOT_ASKED = -1;
 
 export const hashOf = (d: WideLayout) => recordGet(d.hashedString, HASHED_STRING_HASH_FIELD);
@@ -70,7 +73,7 @@ export const shapeOf = (d: WideLayout, owner: number): NeutralInstr[] => [
 ];
 const valuesOf = (d: WideLayout, owner: number): NeutralInstr[] => [get(owner), recordGet(d.record, d.valuesField)];
 
-/** `shape`, its array, the values and the record, in the order {@link WideLayout} numbers them. */
+/** The shape, its array, the values and the record, whose indices the pass gives in this order. */
 export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
   const field = (name: string, type: StructTypeDef["fields"][number]["type"], mutable = false) => ({
     name,
@@ -152,43 +155,75 @@ function newShape(
   ];
 }
 
-/** `size` becomes the power of two, at least 16, that leaves a table of `count` keys half empty. */
-export function tableSize(size: number, count: readonly NeutralInstr[]): NeutralInstr[] {
+interface HashedKeys {
+  readonly table: number;
+  readonly cursor: number;
+  readonly mask: number;
+  readonly probe: number;
+}
+
+/**
+ * Makes a table of `type` in `at.table`, at most half full, with one entry for each key of the shape at the place its hash
+ * gives. `entry` makes the entry of the key in `at.cursor`.
+ */
+export function hashKeys(
+  d: WideLayout,
+  shape: readonly NeutralInstr[],
+  type: number,
+  at: HashedKeys,
+  entry: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const count: NeutralInstr[] = [get(at.cursor), recordGet(d.shape, SHAPE.count)];
   return [
+    ...shape,
+    set(at.cursor),
     n(16),
-    set(size),
+    set(at.mask),
     ...whileLoopInstrs<NeutralInstr>([
-      get(size),
+      get(at.mask),
       ...count,
       n(1),
       { op: "i32.shl" },
       { op: "i32.ge_u" },
       { op: "br_if", depth: 1 },
-      get(size),
+      get(at.mask),
       n(1),
       { op: "i32.shl" },
-      set(size),
+      set(at.mask),
+    ]),
+    get(at.mask),
+    { op: "sequence.new_default", type },
+    set(at.table),
+    ...increment(at.mask, -1),
+    ...whileLoopInstrs<NeutralInstr>([
+      ...count,
+      { op: "i32.eqz" },
+      { op: "br_if", depth: 1 },
+      get(at.cursor),
+      recordGet(d.shape, SHAPE.key),
+      hashOf(d),
+      get(at.mask),
+      { op: "i32.and" },
+      set(at.probe),
+      ...findVacantPropertySlot(type, at.table, at.probe, get(at.mask)),
+      get(at.table),
+      get(at.probe),
+      ...entry,
+      { op: "sequence.set", type },
+      get(at.cursor),
+      recordGet(d.shape, SHAPE.parent),
+      set(at.cursor),
     ]),
   ];
 }
 
-/** An object without properties, whose prototype is in this local. */
-export function allocateWideRecord(d: WideLayout, prototype: number, root: number): NeutralInstr[] {
-  const proto: NeutralInstr[] = [get(prototype), { op: "object.as", type: d.object }];
-  return [
-    ...proto,
-    objectNull(d.propMap),
-    n(0),
-    n(0),
-    n(0),
-    n(0),
-    ...emptyOptionalFields(d.shapeField),
-    ...proto,
-    { op: "call", funcIdx: root },
-    objectNull(d.values),
-    { op: "record.new", type: d.record },
-  ];
-}
+/** An object without properties that starts at the shape in `root`. */
+export const allocateWideRecord = (d: WideLayout, prototype: number, root: number): NeutralInstr[] => [
+  ...objectHeader(d, prototype, d.shapeField),
+  get(root),
+  objectNull(d.values),
+  { op: "record.new", type: d.record },
+];
 
 export const loadWideValue = (d: WideLayout, owner: number, slot: number): NeutralInstr[] => [
   ...valuesOf(d, owner),
@@ -206,59 +241,34 @@ export const storeWideValue = (d: WideLayout, owner: number, slot: number, value
 /** The record becomes an ordinary object for good. The table is published last. */
 export function wideMaterializer(d: WideLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(1, {
-    map: { name: "map", type: nullableRef(d.propMap) },
+    table: { name: "table", type: nullableRef(d.propMap) },
     cursor: { name: "cursor", type: nullableRef(d.shape) },
     mask: i32Local("mask"),
-    slot: i32Local("slot"),
     probe: i32Local("probe"),
+    slot: i32Local("slot"),
   });
-  const key: NeutralInstr[] = [get(at.cursor), recordGet(d.shape, SHAPE.key)];
+  const entry: NeutralInstr[] = [
+    get(at.cursor),
+    recordGet(d.shape, SHAPE.count),
+    n(1),
+    { op: "i32.sub" },
+    set(at.slot),
+    get(at.cursor),
+    recordGet(d.shape, SHAPE.key),
+    ...loadWideValue(d, 0, at.slot),
+    n(data),
+    get(at.slot),
+    objectNull(ANY_OBJECT),
+    objectNull(ANY_OBJECT),
+    { op: "record.new", type: d.propEntry },
+  ];
   return {
     name: "__materialize_wide_record",
     typeIdx,
     exported: false,
     locals,
     body: [
-      ...tableSize(at.mask, [get(0), recordGet(d.object, O.count)]),
-      get(at.mask),
-      { op: "sequence.new_default", type: d.propMap },
-      set(at.map),
-      get(at.mask),
-      n(1),
-      { op: "i32.sub" },
-      set(at.mask),
-      ...shapeOf(d, 0),
-      set(at.cursor),
-      ...whileLoopInstrs<NeutralInstr>([
-        get(at.cursor),
-        recordGet(d.shape, SHAPE.count),
-        tee(at.slot),
-        { op: "i32.eqz" },
-        { op: "br_if", depth: 1 },
-        get(at.slot),
-        n(1),
-        { op: "i32.sub" },
-        set(at.slot),
-        ...key,
-        hashOf(d),
-        get(at.mask),
-        { op: "i32.and" },
-        set(at.probe),
-        ...findVacantPropertySlot(d.propMap, at.map, at.probe, get(at.mask)),
-        get(at.map),
-        get(at.probe),
-        ...key,
-        ...loadWideValue(d, 0, at.slot),
-        n(data),
-        get(at.slot),
-        objectNull(ANY_OBJECT),
-        objectNull(ANY_OBJECT),
-        { op: "record.new", type: d.propEntry },
-        { op: "sequence.set", type: d.propMap },
-        get(at.cursor),
-        recordGet(d.shape, SHAPE.parent),
-        set(at.cursor),
-      ]),
+      ...hashKeys(d, shapeOf(d, 0), d.propMap, at, entry),
       get(0),
       objectNull(d.shape),
       recordSet(d.record, d.shapeField),
@@ -266,9 +276,9 @@ export function wideMaterializer(d: WideLayout, typeIdx: number): WasmFunction<N
       objectNull(d.values),
       recordSet(d.record, d.valuesField),
       get(0),
-      get(at.map),
+      get(at.table),
       recordSet(d.object, O.props),
-      get(at.map),
+      get(at.table),
     ],
   };
 }
@@ -302,6 +312,10 @@ export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<Neutral
     get(at.start),
     recordGet(d.shape, SHAPE.room),
     { op: "i32.gt_u" },
+    get(at.room),
+    n(MAX_ROOM),
+    { op: "i32.le_u" },
+    { op: "i32.and" },
     ifEmpty<NeutralInstr>([get(at.start), get(at.room), recordSet(d.shape, SHAPE.room)]),
   ];
   const grow: NeutralInstr[] = [

@@ -4,6 +4,9 @@
 // constructors are wide records: a shape and an array of values. Every row does something a shape cannot say, or that a
 // remembered shape must not miss, and is checked against node.
 import { describe, expect, it } from "vitest";
+import { collectPropertyReadProfile } from "../src/backend/wasmgc/program/property-read-profile.js";
+import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watFunctionNames } from "./helpers/wat-functions.js";
@@ -98,10 +101,22 @@ t[2] = "two"; t[1] = "one"; t.z = 1; show(t); put(t[1] + t["2"]);
 var sym = Symbol("s"), u = make("node", 1, 2, 3); u[sym] = 5; put(u[sym]); put(u[Symbol.iterator]); show(u); put(Object.getOwnPropertySymbols(u).length);`,
   ],
   [
-    "one object gets a hundred keys, and one place makes a hundred shapes",
+    "one object gets ninety keys, and one shape gets ninety children",
+    `var setters = [${Array.from({ length: 90 }, (_, i) => `function (o, v) { o.s${i} = v; return o.s${i}; }`).join(", ")}];
+for (var i = 0; i < 90; i++) put(setters[i](n, i)); put(Object.keys(n).length); put(n.pos); show(n);
+for (var i = 0; i < 90; i++) { var o = make("token", i, i, i); put(setters[i](o, i)); put(setters[89 - i](o, "z")); o.pos++; put(o.pos + Object.keys(o).length); }`,
+  ],
+  [
+    "one object gets a hundred computed keys",
     `for (var i = 0; i < 100; i++) n["k" + i] = i;
-var sum = 0; for (var i = 0; i < 100; i++) sum += n["k" + i]; put(sum); put(Object.keys(n).length); put(n.pos); show(n);
-for (var i = 0; i < 100; i++) { var o = make("token", i, i, i); o["only" + i] = i; put(o["only" + i] + o.kind + Object.keys(o).length); }`,
+var sum = 0; for (var i = 0; i < 100; i++) sum += n["k" + i]; put(sum); put(Object.keys(n).length); put(n.pos); show(n);`,
+  ],
+  [
+    "a chain of seven prototypes",
+    `var chain = [Node];
+function level(Up, i) { function L() { Up.call(this, i, i, i + 1); this["l" + i] = i; this.last = i; } L.prototype = Object.create(Up.prototype); return L; }
+for (var i = 0; i < 6; i++) chain.push(level(chain[i], i));
+for (var i = 0; i < 14; i++) { var o = new chain[i % 7](1, 2, 3); o.more = i; o.last = "x"; put(o.width()); show(o); }`,
   ],
   [
     "a hundred prototypes",
@@ -151,6 +166,28 @@ put(A.made);`;
       };
       expect(await holds(PROGRAM)).toBe(true);
       expect(await holds(PROGRAM.replace(names, ""))).toBe(false);
+    },
+    SLOW,
+  );
+
+  it(
+    "the build that counts property reads meets records at a site that it saw ordinary objects at",
+    async () => {
+      const source = `${PROGRAM}
+var readPos = held(function (o) { return o.pos; }), sum = 0, list = [n, t], plain = { pos: 1 };
+for (var i = 0; i < 600; i++) sum += readPos(plain);
+for (var i = 0; i < 600; i++) sum += readPos(list[i % 2]);
+if (sum !== 600 + 300 * 9) throw 1;`;
+      const run = async (propertyReadProfiling: Test262CompileOptions["propertyReadProfiling"]) => {
+        const result = await compileAfterRpc(source, { ...runnerOptions(), propertyReadProfiling, emitWat: true });
+        expect(watFunctionNames(result.wat!)).toContain("__create_wide_record");
+        const { instance } = instantiatePreparedArtifact(result);
+        (instance.exports.__module_init as () => void)();
+        return instance;
+      };
+      const profile = collectPropertyReadProfile(await run({ mode: "instrument" }));
+      expect(profile.sites.length).toBeGreaterThan(0);
+      await run({ mode: "use", profile });
     },
     SLOW,
   );

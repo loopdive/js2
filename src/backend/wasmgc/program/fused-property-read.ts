@@ -345,12 +345,12 @@ export function fusePropertyReads<
         specializeReads: undefined,
         inlineSites: undefined,
       };
-  // Compact records leave the module as it is where they know none of its constructors.
+  // Where compact records leave the module as it is, objects of constructors can be wide records.
   const recorded =
     result.module === fused && layout?.records && !layout.recordsOnly
-      ? wideRecords(fused, layout, { get: slots.get, fused: helper })
-      : result.module;
-  const bound = receivers ? receivers.bindFields(recorded, identity) : recorded;
+      ? wideRecords(fused, layout, { get: slots.get, fused: helper }, fast)
+      : result;
+  const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
   const fields =
@@ -514,7 +514,7 @@ export function fusePropertyReads<
   const profiled = profileOwnDataReads(
     withSlots,
     { ...training, fingerprint: (baseline) => training.fingerprint(projectKeys(baseline)) },
-    { fast: result.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
+    { fast: recorded.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
   );
   return projectKeys(profiled);
 }
