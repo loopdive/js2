@@ -47,10 +47,44 @@ What follows from it:
 2. **Running numbers travel far.** With them, a new field in richards makes 105
    of 326 functions differ instead of 1, and a new helper 32 instead of 1. They
    belong in a link step.
-3. **The final passes over the finished module spread an edit most**, because
-   they number the helpers and property sites they add across the program. The
-   415 functions for one new helper are not yet split into numbering and real
-   change.
+3. **The final passes over the finished module spread an edit most**, and that
+   is numbering too. See the next section.
+
+## Measured: what the final passes really change
+
+2026-12-25, Acorn, `3ca647914`. The table compares functions of the finished
+module again, but now those that the final passes add (1,415 of 2,819) are
+counted as well, matched by their content. Each column takes one more kind of
+running number out of the comparison.
+
+| Edit | Types, functions, globals | and places in `$ReceiverFields` | and the same places as constants | and site numbers |
+| --- | --- | --- | --- | --- |
+| New helper | 177 | 75 | 17 | 17 |
+| New field | 26 | 26 | 26 | 9 |
+| Release 8.14.0 to 8.14.1 | 308 | 259 | 218 | 46 |
+
+- `$ReceiverFields` is one record for the whole program, with a field for each
+  receiver and property pair (more than 380 in Acorn). Code names a pair by its
+  place in the record, as the immediate of a field access and as the constant
+  handed to `__bind_layout`, `__lookup_known_own` and `__set_layout_own_slot_N`.
+- Site numbers are the constants handed to `__bind_module_field` and
+  `__append_compact_record_N`, and the numbers in the names of initial shapes.
+- What is left is the edited functions, the functions that take them in, and
+  code that lists the program: the start function and the three
+  `__receiver_fields_*` functions.
+
+One step has to run as a whole-program analysis: `inlineGuardedMethods` shares
+one size budget over all functions, so one function can use up what another
+needs.
+
+The link step needs two kinds of
+relocation beside types, functions and globals: a place in `$ReceiverFields` and
+a site number. Both are plain constants in the code today, so the passes have to
+say which constants they are.
+
+The comparison takes such constants out by their value range and by the function
+that receives them. It shows the size of the effect; it is not a proof that a
+linked module would be equal.
 
 ## Measured: where a build spends its time
 
@@ -116,8 +150,8 @@ otherwise a removed call leaves a fact too wide and the bytes differ.
 1. #9376: running numbers and positions leave the stored functions.
 2. Error messages that say their own line (about 85 functions of Acorn) take the
    place from a field instead of spelling it in the text.
-3. The final passes: which of them need the whole module, and names for what
-   they add that do not count across the program.
+3. The final passes mark the constants that are places in `$ReceiverFields` or
+   site numbers, so that a link step can set them.
 4. Function summaries (their own issue), then look-up over them.
 5. Neutral code from the store (#9188, next step 1), then code after the final
    passes.
