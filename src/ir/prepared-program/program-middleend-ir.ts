@@ -15,6 +15,10 @@ import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { guessParameters } from "../passes/guess-parameters.js";
+import { constantSlots } from "../passes/constant-slots.js";
+import { unwrapNumbers } from "../passes/unwrap-numbers.js";
+import { mapPreparedValues } from "../program/prepared-value-flow.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
@@ -67,7 +71,7 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
+  const { optimizes, jamsLoops, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
     functionPasses(
@@ -119,28 +123,35 @@ export function optimizePreparedIrProgramIr(
     },
     allocations,
   );
+  const foldTests = (functions: readonly IrFunction[]) =>
+    specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native");
+  const simplify = (functions: readonly IrFunction[]) =>
+    mapPreparedValues(functions, unwrapNumbers).map((fn) => hygiene(forwardBoxedNumbers(constantSlots(fn))));
+  const guessed =
+    nativeNumbers && guessesParameters
+      ? guessParameters(mono.module.functions, { simplify, foldTests }, allocations)
+      : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
   const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
-  for (const [unitId, record] of mono.cloneUnitProvenance) {
+  for (const [unitId, record] of mono.cloneUnitProvenance)
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
+  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) {
     const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
     if (!owner)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
-        `monomorphization clone ${unitId} has no original owner`,
+        `the version ${record.id} of a function has no original owner`,
       );
-    cloneOwners.set(unitId, owner);
+    cloneOwners.set(record.id, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
-  const tagged = withCheckedUnions({ ...inlined, ...mono.module });
-  const planned = standalone
-    ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
-    : tagged.functions;
+  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
+  const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
   const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
   const foldedRanges = new ProgramRanges(folded);

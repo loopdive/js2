@@ -622,12 +622,17 @@ function checkAbiExports(
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
+  // (#9569) Only bodies call the versions of a function, so one gets whatever the function holds: a closure's captures.
+  const versions = new Set<IrUnitId | undefined>(
+    program.derivedUnits.filter(({ role }) => role === "parameter-guess").map(({ id }) => id),
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
+      const isCarried = versions.has(unitId) || callableCarried(program, contract, inCall, closureBodies.has(unitId));
+      if (contract.promise || !isCarried)
         gap(
           "abi.callable",
           "non-numeric-contract",

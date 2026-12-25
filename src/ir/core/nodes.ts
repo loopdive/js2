@@ -385,6 +385,8 @@ export type IrBinop =
   | "js.shl"
   | "js.shr_s"
   | "js.shr_u"
+  // (#9569) `Math.imul`, as `math-operators.ts` writes it.
+  | "js.imul"
   // (#9151) Whether two references to structs are the same one, or both null.
   | "ref.eq";
 

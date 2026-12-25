@@ -57,7 +57,8 @@ export type IrSyntheticUnitRole =
   | "runtime-support:property-read-base"
   | "ir-async-state"
   | IrLiftedBodyRole
-  | "monomorphization-clone";
+  | "monomorphization-clone"
+  | "parameter-guess";
 export interface CreateDerivedIrUnitIdInput {
   readonly parentId: IrSourceId | IrLexicalOwnerId;
   readonly role: IrSyntheticUnitRole;

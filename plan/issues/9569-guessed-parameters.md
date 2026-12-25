@@ -1,0 +1,91 @@
+---
+id: 9569
+title: "Guess the kinds of parameters from the body of a function, and test them once at its entry"
+status: done
+sprint: current
+created: 2026-12-25
+updated: 2026-12-25
+completed: 2026-12-25
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: performance
+area: ir, compiler
+language_feature: functions
+goal: performance
+related: [9513, 9476, 9048, 9114, 9381, 1167]
+origin: "Project lead, 2026-12-25: where a module cannot prove its types because the values come from outside, guess from the structure inside which types could come in, specialize for them, and fall back only where the assumption is wrong. The tests should lie as far out as possible."
+---
+
+# #9569 — Guessed parameters
+
+## Problem
+
+A parameter whose callers are out of sight has an unknown type. Its function
+tests it at every use, also in its loops, and so does every call of itself.
+
+Per call in ns, WasmGC in Node 25, 2026-12-25, best of 25 rounds. "By hand" is
+the same program with `typeof` at the entry and two copies of the function.
+
+| | before | by hand | V8 |
+| --- | --- | --- | --- |
+| `sum(1000, 3)` | 2,800 | 692 | 908 |
+| `fib(20)` | 232,000 | 17,000 | 50,000 |
+| words of a text of 70 characters | 544 | 174 | 144 |
+
+## Implementation Plan
+
+```js
+function f(n) { …n… }
+// becomes
+function f(n) { return isNumber(n) ? box(f$guessed(unbox(n))) : f$general(n); }
+```
+
+1. `analysis/parameter-guesses.ts` counts, weighted by loops and recursion,
+   which kind the body tests each parameter for. A parameter that is only handed
+   on is guessed like the parameter that gets it. Eight tests are worth a version.
+2. `passes/function-versions.ts` makes the three functions. A closure reads its
+   captures at the entry and hands them to its versions as parameters.
+3. `passes/guess-parameters.ts` sends calls whose arguments are known to have the
+   kinds to the guessed version directly, so the test moves out to the caller. It
+   takes every version's result for a number and checks that afterwards; where it
+   is none, all versions are made again without that assumption.
+4. `passes/unwrap-numbers.ts` and `passes/constant-slots.ts` drop the boxes and
+   the kind flags that the versions no longer need.
+5. The kind analysis learns that a value of type `string` is a string.
+6. `Math.imul` becomes the word operator `js.imul`, so hashes compute in i32.
+
+Reused: the kind analysis of `prepared-value-flow.ts`, the copying of
+`monomorphize.ts` (now `copy-function.ts`, one copy of it), `NewValues`,
+`slotAccesses`. `specializePreparedKindTests` and the new pass share
+`rewriteByPath`, which was a walk of its own before.
+
+`prefer: "compact"` makes no versions.
+
+## Acceptance criteria
+
+- The three programs are as fast as the version written by hand.
+- Functions called with every pair of 22 values of all kinds answer as V8 does, on
+  both backends, also conversions, exceptions and their order.
+- Octane and Acorn get no slower.
+- Quality: one concern per module, no second copier and no second path walk.
+
+## Result
+
+| ns per call | before | after | V8 |
+| --- | --- | --- | --- |
+| `sum(1000, 3)` | 2,800 | 670 | 908 |
+| `fib(20)` | 232,000 | 17,000 | 50,000 |
+| words of a text | 544 | 170 | 144 |
+| hash with `Math.imul`, seed 7 | 647 | 148 | 101 |
+| hash with `Math.imul`, seed from outside | 961 | 416 | 79 |
+| greatest common divisor | 361 | 344 | 95 |
+
+Little changes for Octane, Acorn and the npm packages: their unknown values come
+from object fields and calls, not from parameters that are tested in loops.
+
+## Not done
+
+- Whole numbers are not guessed: `gcd` and the seed of the hash stay f64.
+- Lookups on objects and arrays behind a parameter are not specialized.

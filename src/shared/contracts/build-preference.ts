@@ -14,6 +14,8 @@ export interface BuildLimits {
   readonly jamsLoops: boolean;
   /** How many levels of its calls of itself a small function takes into its own body (#9381). */
   readonly recursionLevels: number;
+  /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
+  readonly guessesParameters: boolean;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
@@ -29,6 +31,7 @@ const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
   jamsLoops: true,
   recursionLevels: 3,
+  guessesParameters: true,
   shrinks: false,
   copiedCallee: 20,
   hintsBranches: true,
@@ -41,6 +44,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
     ...BALANCED,
     jamsLoops: false,
     recursionLevels: 0,
+    guessesParameters: false,
     shrinks: true,
     hintsBranches: false,
     fillsInliningBudget: false,

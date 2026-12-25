@@ -92,6 +92,7 @@ const BITWISE: ReadonlyMap<IrBinop, (left: Range, right: Range) => IntegerRange>
   ],
   ["js.bitor", withoutNewBits],
   ["js.bitxor", withoutNewBits],
+  ["js.imul", (left, right) => (left && right && int32Range(multiplyRanges(left, right))) || INT32],
   [
     "js.shl",
     (left, right) => {

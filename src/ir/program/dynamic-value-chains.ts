@@ -6,9 +6,16 @@
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
-import { mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { mapPreparedValues, preparedCarrier, preparedTagProbe, type KnownKinds } from "./prepared-value-flow.js";
+import {
+  mapPreparedValues,
+  preparedCarrier,
+  preparedTagProbe,
+  rewriteByPath,
+  type KnownKinds,
+  type PreparedPath,
+} from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
@@ -114,76 +121,62 @@ export function specializePreparedKindTests(
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
 ): readonly IrFunction[] {
-  return mapPreparedValues(functions, ({ fn, types, path, boundsOf }) => {
-    let next = fn.valueCount;
-    let changed = false;
-    function rewrite(buffer: readonly IrInstr[], scope: ReturnType<typeof path>): IrInstr[] {
-      return buffer.flatMap((i): IrInstr[] => {
-        if (i.kind === "if" || i.kind === "if.stmt") {
+  return mapPreparedValues(functions, (values) => {
+    const { types, boundsOf } = values;
+    let next = values.fn.valueCount;
+    const replacementOf = (i: IrInstr, scope: PreparedPath): readonly IrInstr[] | undefined => {
+      if (i.kind !== "intrinsic" && i.kind !== "unary") return;
+      const probe = preparedTagProbe(i);
+      let constant: boolean | undefined;
+      if (probe && preparedCarrier(types.get(probe.value))) {
+        const held = scope.kindsOf(probe.value);
+        if (!held.includes(probe.tag)) constant = false;
+        else if (held.length === 1) constant = true;
+      } else if (i.kind === "intrinsic" && !i.provider && i.id === "js.value.strict_eq" && i.args.length === 2) {
+        constant = scope.strictEqual(i.args[0]!, i.args[1]!);
+      } else if (
+        i.kind === "intrinsic" &&
+        !i.provider &&
+        i.id === "js.value.to_boolean" &&
+        i.args.length === 1 &&
+        preparedCarrier(types.get(i.args[0]!))
+      ) {
+        const held = scope.kindsOf(i.args[0]!);
+        const knownTruth = scope.truthOf(i.args[0]!);
+        if (knownTruth !== undefined) constant = knownTruth;
+        else if (held.every((kind) => kind === "undefined" || kind === "null")) constant = false;
+        else if (held.length === 1 && held[0] === "function") constant = true;
+        else if (held.length === 1 && (held[0] === "string" || held[0] === "number")) {
+          const bounds = boundsOf(i.args[0]!);
+          if (bounds?.min === 0 && bounds.max === 0) constant = false;
+          else if (bounds && (bounds.min > 0 || bounds.max < 0)) constant = true;
+        } else if (unboxBoolean && held.length === 1 && held[0] === "boolean") {
+          const value = next++ as IrValueId;
           return [
+            { ...i, id: "js.boolean.unbox", result: value, resultType: BOOLEAN },
+            { kind: "unary", op: "i32.eqz", rand: value, result: next++ as IrValueId, resultType: I32 },
             {
-              ...i,
-              then: i.then.length ? rewrite(i.then, scope.branch(i.cond, true)) : i.then,
-              else: i.else.length ? rewrite(i.else, scope.branch(i.cond, false)) : i.else,
+              kind: "unary",
+              op: "i32.eqz",
+              rand: (next - 1) as IrValueId,
+              result: i.result,
+              resultType: i.resultType,
             },
           ];
         }
-        if (i.kind !== "intrinsic" && i.kind !== "unary")
-          return [mapNestedBuffers(i, (nested) => rewrite(nested, scope))];
-        const probe = preparedTagProbe(i);
-        let constant: boolean | undefined;
-        if (probe && preparedCarrier(types.get(probe.value))) {
-          const held = scope.kindsOf(probe.value);
-          if (!held.includes(probe.tag)) constant = false;
-          else if (held.length === 1) constant = true;
-        } else if (i.kind === "intrinsic" && !i.provider && i.id === "js.value.strict_eq" && i.args.length === 2) {
-          constant = scope.strictEqual(i.args[0]!, i.args[1]!);
-        } else if (
-          i.kind === "intrinsic" &&
-          !i.provider &&
-          i.id === "js.value.to_boolean" &&
-          i.args.length === 1 &&
-          preparedCarrier(types.get(i.args[0]!))
-        ) {
-          const held = scope.kindsOf(i.args[0]!);
-          const knownTruth = scope.truthOf(i.args[0]!);
-          if (knownTruth !== undefined) constant = knownTruth;
-          else if (held.every((kind) => kind === "undefined" || kind === "null")) constant = false;
-          else if (held.length === 1 && held[0] === "function") constant = true;
-          else if (held.length === 1 && (held[0] === "string" || held[0] === "number")) {
-            const bounds = boundsOf(i.args[0]!);
-            if (bounds?.min === 0 && bounds.max === 0) constant = false;
-            else if (bounds && (bounds.min > 0 || bounds.max < 0)) constant = true;
-          } else if (unboxBoolean && held.length === 1 && held[0] === "boolean") {
-            const value = next++ as IrValueId;
-            changed = true;
-            return [
-              { ...i, id: "js.boolean.unbox", result: value, resultType: BOOLEAN },
-              { kind: "unary", op: "i32.eqz", rand: value, result: next++ as IrValueId, resultType: I32 },
-              {
-                kind: "unary",
-                op: "i32.eqz",
-                rand: (next - 1) as IrValueId,
-                result: i.result,
-                resultType: i.resultType,
-              },
-            ];
-          }
-        }
-        if (constant === undefined) return [i];
-        changed = true;
-        return [
-          {
-            kind: "const",
-            value: { kind: "i32", value: Number(constant) },
-            result: i.result,
-            resultType: i.resultType,
-          },
-        ];
-      });
-    }
-    const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs, path(block.id)) }));
-    return changed ? { ...fn, blocks, valueCount: next } : fn;
+      }
+      return constant === undefined
+        ? undefined
+        : [
+            {
+              kind: "const",
+              value: { kind: "i32", value: Number(constant) },
+              result: i.result,
+              resultType: i.resultType,
+            },
+          ];
+    };
+    return rewriteByPath(values, replacementOf, () => next);
   });
 }
 
