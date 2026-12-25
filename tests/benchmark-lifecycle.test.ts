@@ -18,6 +18,7 @@ import {
   BENCHMARK_PROVENANCE,
   compareSnapshots,
   packageSnapshot,
+  publishedAt,
   runCli,
   validateInternalHistory,
   validateInternalSuite,
@@ -295,6 +296,17 @@ describe("benchmark artifact lifecycle", () => {
       document.programs[0].coldWasmUs = undefined;
     });
     expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
+  });
+
+  it("gives a published set no age while a file is missing, so that a new series is published at once", () => {
+    const root = fixtureRoot();
+    write(
+      resolve(root, "benchmarks/results/benchmark-manifest.json"),
+      JSON.stringify({ generatedAt: "2026-12-25T12:22:02.000Z" }),
+    );
+    expect(publishedAt(root)).toBe("2026-12-25T12:22:02.000Z");
+    rmSync(resolve(root, "benchmarks/results/octane.json"));
+    expect(publishedAt(root)).toBe("");
   });
 
   it("rejects missing, stale, and unsafe compiled loadtime asset sets", () => {

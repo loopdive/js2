@@ -5,9 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { type TypedEntryExport, typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
-import { ModuleResolver } from "../../src/index.ts";
-import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
+import { resolvedProgram } from "../lib/resolved-program.mjs";
 import { PACKAGES } from "./packages.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -40,12 +38,6 @@ export function installProblem(): string | undefined {
   return current ? undefined : `the packages of ${LOCK} are not installed in ${INSTALL}`;
 }
 
-/** What the program of a row exports, besides `textOf` for Node. */
-export const CORPUS_EXPORTS: readonly TypedEntryExport[] = [
-  { name: "prepare", arity: 1 },
-  { name: "at", arity: 1 },
-];
-
 /** The calls of `name`, and the file of its program, which exports `textOf(index)` for them. */
 export function writeProgram(name: string): { calls: readonly string[]; path: string } {
   const [, clause, calls, specifier = name] = ROWS.get(name)!;
@@ -75,14 +67,10 @@ process.stdout.write(JSON.stringify(Array.from({ length: ${calls.length} }, (_, 
   return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], options));
 }
 
-/** The module graph of the program at `path`, behind a typed entry with its numeric `exports`. */
-export function compileInput(path: string, exports: readonly TypedEntryExport[]) {
-  const resolver = new ModuleResolver(INSTALL, { allowJs: true, target: "standalone" });
-  const entry = resolver.canonicalize(path);
-  const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, dirname(entry), resolver);
-  const [unresolved] = resolver.getDiagnostics();
-  if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
-  const key = fileKeys.get(entry)!;
-  const typed = typedEntryProgram(files[key]!, exports, key);
-  return { files: { ...files, ...typed.files }, entry: typed.entry, projectResolutions };
-}
+/** The module graph of the program, behind a typed entry that exports `prepare` and `at`. */
+export const compileInput = (path: string) =>
+  resolvedProgram(
+    INSTALL,
+    path,
+    ["prepare", "at"].map((name) => ({ name, arity: 1 })),
+  );

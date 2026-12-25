@@ -14,7 +14,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import { compilePreparedBenchmark } from "../../src/benchmarks/prepared-compile.ts";
-import { compileInput, corpusVersion, INSTALL, installProblem } from "../npm-corpus/program.mts";
+import { resolvedProgram } from "../lib/resolved-program.mjs";
+import { corpusVersion, INSTALL, installProblem } from "../npm-corpus/program.mts";
 import { PACKAGES } from "./packages.mjs";
 import { loaderSource, type PackageModule, PROGRAM_EXPORTS, programSource } from "./program.mts";
 
@@ -62,7 +63,7 @@ function outcomeOf(call: () => unknown): Outcome {
 async function build(pkg: PackageModule): Promise<IndexRow> {
   const program = join(INSTALL, `module-${pkg.name}.mjs`);
   writeFileSync(program, programSource(pkg));
-  const input = compileInput(program, PROGRAM_EXPORTS);
+  const input = await resolvedProgram(INSTALL, program, PROGRAM_EXPORTS);
   const built = await compilePreparedBenchmark(input, { target: "standalone", prefer: "compact", optimizeLevel: 3 });
   if (!built.ok) throw new Error(`${built.stage}: ${built.error}`);
 

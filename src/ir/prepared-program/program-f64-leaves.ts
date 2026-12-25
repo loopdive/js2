@@ -8,7 +8,7 @@ import type { IrType } from "../core/types.js";
 import {
   f64LeafCallable,
   f64LeafClosure,
-  f64LeafStorage,
+  f64LeafGlobals,
   f64LeafSymbol,
   isF64LeafRef,
   type F64LeafCallable,
@@ -31,11 +31,11 @@ import type {
   PhysicalModuleReservations,
 } from "../../wasm/physical/module-reservations.js";
 import {
-  fillTrigStorage,
-  reserveTrigStorage,
-  type TrigStorage,
-  type TrigStorageReservations,
-} from "../../wasm/physical/trig-storage.js";
+  fillMathStorage,
+  reserveMathStorage,
+  type MathStorage,
+  type MathStorageReservations,
+} from "../../wasm/physical/math-storage.js";
 
 /** One demanded pure f64 leaf callable: its ABI entry and the signature of the function that owns it. */
 export interface PhysicalF64Leaf {
@@ -107,23 +107,23 @@ export function planF64Leaves(
   return leaves;
 }
 
-/** The storage the planned leaves address, if one of them is a trig accessor. */
+/** The storage the planned leaves address, if one of them is an accessor. */
 export function reserveF64LeafStorage(
   leaves: readonly PhysicalF64Leaf[],
   reservations: PhysicalModuleReservations,
-): TrigStorageReservations | undefined {
-  const contents = f64LeafStorage(leaves.map((leaf) => leaf.symbol));
-  return contents && reserveTrigStorage(reservations, contents);
+): MathStorageReservations | undefined {
+  const globals = f64LeafGlobals(leaves.map((leaf) => leaf.symbol));
+  return globals.length > 0 ? reserveMathStorage(reservations, globals) : undefined;
 }
 
 /**
  * The body of a pure f64 leaf in a module that reserved its callees: `calleeHandle` answers the function of a
- * callee by name, `storage` is the module's trig storage when a leaf addresses it.
+ * callee by name, `storage` is the module's Math storage when a leaf addresses it.
  */
 function f64LeafBody(
   { body }: F64LeafCallable,
   calleeHandle: (name: string) => number,
-  storage: TrigStorage | undefined,
+  storage: MathStorage | undefined,
 ): PhysicalFunctionDefinition {
   if (typeof body === "function") return body();
   if ("build" in body) return body.build();
@@ -139,12 +139,12 @@ export function fillF64Leaves(
   leaves: readonly PhysicalF64Leaf[],
   reservations: PhysicalModuleReservations,
   reserved: (leaf: PhysicalF64Leaf) => FunctionReservation,
-  storage: TrigStorageReservations | undefined,
+  storage: MathStorageReservations | undefined,
 ): void {
-  const trig = storage && fillTrigStorage(reservations, storage);
+  const filled = storage && fillMathStorage(reservations, storage);
   const tokens = new Map(leaves.map((leaf) => [leaf.symbol, reserved(leaf)]));
   for (const [symbol, token] of tokens) {
-    const body = f64LeafBody(f64LeafCallable(symbol)!, (callee) => tokens.get(callee)!.handle, trig);
+    const body = f64LeafBody(f64LeafCallable(symbol)!, (callee) => tokens.get(callee)!.handle, filled);
     reservations.fillFunction(token, body);
   }
 }

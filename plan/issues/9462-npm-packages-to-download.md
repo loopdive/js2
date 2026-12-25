@@ -39,9 +39,8 @@ cannot get one: no module to download, nothing to try.
 4. `website/public/packages/` holds the committed modules and the page. The page
    runs the same two files that it offers for download.
 
-Reused: installation, resolution and versions of `scripts/npm-corpus`,
-`compilePreparedBenchmark`. `compileInput` takes the exports of the program
-instead of naming those of the corpus.
+Reused: installation and versions of `scripts/npm-corpus`,
+`scripts/lib/resolved-program.mjs`, `compilePreparedBenchmark`.
 
 Acceptance: every example gives Node's result in Node and in a browser; no
 module has an import; no duplicate of the corpus' resolution.
