@@ -29,10 +29,12 @@ class Numbering<T> {
 export class FunctionSymbols {
   readonly identities = new Numbering<string | number>();
   readonly sites = new Numbering<AllocSiteId>();
+  /** Places in the source, as JSON: every line added above a function moves all of them. */
+  readonly places = new Numbering<string>();
 
   /** A later text over this table may only name what the table has. */
   close(): void {
-    this.identities.closed = this.sites.closed = true;
+    this.identities.closed = this.sites.closed = this.places.closed = true;
   }
 }
 
@@ -85,12 +87,13 @@ function spelled(key: string, value: unknown): unknown {
 }
 
 /** Undefined for a function that holds something no text can say. */
-export function relocatableText(fn: IrFunction, { identities, sites }: FunctionSymbols): string | undefined {
+export function relocatableText(fn: IrFunction, { identities, sites, places }: FunctionSymbols): string | undefined {
   try {
     return JSON.stringify(fn, function (this: object, key, value: unknown) {
       const isScalar = typeof value === "string" || typeof value === "number";
       if (isScalar && (IDENTITY_FIELDS.has(key) || isLabel(fn, this, key))) return `$i${identities.numberOf(value)}`;
       if (key === "alloc" && typeof value === "number") return `$a${sites.numberOf(value as AllocSiteId)}`;
+      if (key === "site" && typeof value === "object") return `$p${places.numberOf(JSON.stringify(value))}`;
       return spelled(key, value);
     });
   } catch (error) {
@@ -100,7 +103,9 @@ export function relocatableText(fn: IrFunction, { identities, sites }: FunctionS
 }
 
 /** The function `text` says, in the program `symbols` is of. Frozen from the leaves up, so that sealing needs no copy. */
-export function relocated(text: string, { identities, sites }: FunctionSymbols): IrFunction {
+export function relocated(text: string, { identities, sites, places }: FunctionSymbols): IrFunction {
+  // The instructions of one expression share their place.
+  const placeAt = places.values.map((place) => JSON.parse(place, (_, part: unknown) => Object.freeze(part)) as unknown);
   const meaning = (word: string): unknown => {
     const rest = word.slice(2);
     switch (word[1]) {
@@ -110,6 +115,8 @@ export function relocated(text: string, { identities, sites }: FunctionSymbols):
         return identities.values[Number(rest)];
       case "a":
         return sites.values[Number(rest)];
+      case "p":
+        return placeAt[Number(rest)];
       case "f":
         return numberOf(rest);
       case "n":

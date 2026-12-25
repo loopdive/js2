@@ -1357,6 +1357,14 @@ const isOneOfSymbols =
       (r) => [booleanConst(false, r)],
     )(result);
 
+/** `test` where `condition` holds, else false. */
+const onlyFor =
+  (b: MemberAccessBuilders, condition: Arm, test: Arm): Arm =>
+  (result) => {
+    const holds = b.fresh();
+    return [...condition(holds), b.branch(holds, test, (r) => [booleanConst(false, r)], result, BOOLEAN)];
+  };
+
 /**
  * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
  * `owners` before an own `key`, where the realm left out the property `spelled` names.
@@ -1373,14 +1381,15 @@ function unheldOwnersGuard(
   return owners.reduceRight<Arm>(
     (otherwise, { id, omits }) =>
       (s) => {
-        const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
+        const reaches: Arm = (out) => keyPathReaches(b, recv, id, key, out);
         const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
         const unheld = (out: IrValueId) => {
           if (mode.kind !== "write") return missing(out);
           // A writable inherited iterator permits a new own property. If a projected property above
           // the missing descriptor would intercept [[Set]], the ordinary kernel cannot perform that write.
-          const [same, found] = [b.fresh(), b.fresh()];
+          const [proto, same, found] = [b.fresh(), b.fresh(), b.fresh()];
           return [
+            ...b.realmIntrinsic(id, proto),
             b.intrinsic(instr, "js.value.strict_eq", [recv, proto], same),
             b.branch(
               same,
@@ -1394,13 +1403,10 @@ function unheldOwnersGuard(
             ),
           ];
         };
-        if (omits === undefined) return [...instrs, b.branch(precedes, unheld, otherwise, s, resultType)];
         const answers = b.fresh();
-        return [
-          ...instrs,
-          b.branch(precedes, isOneOfSymbols(b, instr, key, omits), (r) => [booleanConst(false, r)], answers, BOOLEAN),
-          b.branch(answers, unheld, otherwise, s, resultType),
-        ];
+        // Few keys are one of these symbols, and to compare costs less than the walk.
+        const left = omits === undefined ? reaches : onlyFor(b, isOneOfSymbols(b, instr, key, omits), reaches);
+        return [...left(answers), b.branch(answers, unheld, otherwise, s, resultType)];
       },
     ordinary,
   );

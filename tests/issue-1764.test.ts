@@ -83,12 +83,12 @@ describe("#1764 — edge-serverless benchmark methodology", () => {
     }
   });
 
-  it("benchmark charts fetch fresh payloads for cold auxiliary lanes", () => {
-    const chart = readRepo("website/components/perf-benchmark-chart.js");
+  it("the benchmark page fetches fresh payloads and shows the auxiliary lanes", () => {
+    const programs = readRepo("website/components/benchmark-programs.js");
 
-    expect(chart).toContain('fetch(src, { cache: "no-store" })');
-    expect(chart).toContain('{ key: "javyUs", label: "Interpreter" }');
-    expect(chart).toContain('{ key: "starlingMonkeyUs", label: "Engine" }');
+    expect(programs).toContain('fetch(RESULTS + file, { cache: "no-store" })');
+    expect(programs).toContain('["Interpreter", "javyUs", "Interpreter"]');
+    expect(programs).toContain('["Engine", "starlingMonkeyUs", "Engine"]');
   });
 
   it("keeps benchmark framing company-agnostic", () => {
