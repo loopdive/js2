@@ -61,6 +61,7 @@ import {
   nativeDelayCombinatorReservationInventory,
   reserveNativeDelayCombinatorResources,
 } from "../src/backend/wasmgc/resources/native-delay-combinator.js";
+import { bufferPathSteps } from "./helpers/buffer-path.js";
 
 const policy = {
   backend: "wasmgc",
@@ -130,7 +131,7 @@ for (const replay of [false, true])
             rootKind: buffer.root.kind,
             rootIndex: buffer.root.index,
             rootId: buffer.root.id,
-            path: buffer.path.map((row) => ({ ...row })),
+            path: bufferPathSteps(buffer.path),
           };
         };
         const views = ["program", "projection"] as const;

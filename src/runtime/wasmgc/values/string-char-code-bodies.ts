@@ -2,6 +2,7 @@
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 
 /** Convert the f64 on the stack to a UTF-16 code unit. Use a scratch f64 local for the truncated input. */
 export function toUint16Body(scratch: number): NeutralInstr[] {
@@ -37,8 +38,11 @@ export function stringFromCharCodeBody(
 
 type FlatStringLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
 
-/** Allocate the unpublished flat string at its final length. */
-export function buildStringBuffer(layout: FlatStringLayout): { locals: LocalDef[]; body: NeutralInstr[] } {
+/** Allocate the unpublished flat string at its final length. It keeps its hash, as it may become a property's name. */
+export function buildStringBuffer(layout: FlatStringLayout & Pick<NativeStringLayout, "hashedStrTypeIdx">): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   return {
     locals: [{ name: "length", type: { kind: "i32" } }],
     body: [
@@ -48,21 +52,26 @@ export function buildStringBuffer(layout: FlatStringLayout): { locals: LocalDef[
       { op: "i32.const", value: 0 },
       { op: "local.get", index: 1 },
       { op: "sequence.new_default", type: layout.nativeStrDataTypeIdx },
-      { op: "record.new", type: layout.nativeStrTypeIdx },
+      ...wrapNativeWtf16String(layout, 0),
       { op: "value.from_object" },
     ],
   };
 }
+
+/** The array of code units of the flat string that is param 0. */
+export const flatStringUnits = ({ nativeStrTypeIdx: type }: FlatStringLayout): NeutralInstr[] => [
+  { op: "local.get", index: 0 },
+  { op: "value.to_object" },
+  { op: "object.as", type },
+  { op: "record.get", type, field: 2 },
+];
 
 /** Store ToUint16(number) using an index into that unpublished string. */
 export function buildStringBufferPut(layout: FlatStringLayout): { locals: LocalDef[]; body: NeutralInstr[] } {
   return {
     locals: [{ name: "truncated", type: { kind: "f64" } }],
     body: [
-      { op: "local.get", index: 0 },
-      { op: "value.to_object" },
-      { op: "object.as", type: layout.nativeStrTypeIdx },
-      { op: "record.get", type: layout.nativeStrTypeIdx, field: 2 },
+      ...flatStringUnits(layout),
       { op: "local.get", index: 1 },
       { op: "i32.trunc_sat_f64_s" },
       { op: "local.get", index: 2 },

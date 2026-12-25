@@ -61,14 +61,14 @@ describe("complete formatter resource ownership", () => {
       recipe.declarations.map(({ key, space }) => ({ key, space })),
     );
     expect(rows.filter((row) => row.space === "function")).toHaveLength(13);
-    expect(rows.filter((row) => row.space === "global")).toHaveLength(2);
-    expect(rows.filter((row) => row.space === "type")).toHaveLength(1);
-    expect(rows[8]!.reservation).toBe(pack.ryu.mulShift);
-    expect(rows[9]!.reservation).toBe(pack.ryu.tableType);
-    expect(rows[10]!.reservation).toBe(pack.ryu.inverse);
-    expect(rows[11]!.reservation).toBe(pack.ryu.powers);
-    expect(rows[12]!.reservation).toBe(pack.ryu.digits);
-    expect(rows[13]!.reservation).toBe(pack.ryu.toBuffer);
+    expect(rows.filter((row) => row.space === "global")).toHaveLength(3);
+    expect(rows.filter((row) => row.space === "type")).toHaveLength(2);
+    expect(rows[7]!.reservation).toBe(pack.ryu.mulShift);
+    expect(rows[8]!.reservation).toBe(pack.ryu.tableType);
+    expect(rows[9]!.reservation).toBe(pack.ryu.inverse);
+    expect(rows[10]!.reservation).toBe(pack.ryu.powers);
+    expect(rows[11]!.reservation).toBe(pack.ryu.digits);
+    expect(rows[12]!.reservation).toBe(pack.ryu.toBuffer);
     expect(module.functions.map((fn) => fn.name)).toEqual(
       recipe.declarations.filter((row) => row.space === "function").map((row) => row.name),
     );
@@ -135,7 +135,7 @@ describe("complete formatter resource ownership", () => {
       (mutation) => {
         const { tx, strings } = fixture();
         const pack = reserveNativeNumberFormatResources(tx, input, strings);
-        expect(nativeNumberFormatReservationInventory(tx, pack)).toHaveLength(16);
+        expect(nativeNumberFormatReservationInventory(tx, pack)).toHaveLength(18);
         if (mutation === "name") pack.functions.new.object.name = "changed";
         if (mutation === "signature") pack.functions.get.object.typeIdx = pack.functions.set.object.typeIdx;
         if (mutation === "table") Reflect.set(pack.ryu.tableType.object, "mutable", true);
@@ -327,9 +327,8 @@ describe("genuine D1 support resource execution", () => {
           expect(read(api.decimal(value))).toBe(String(value));
         }
         for (let radix = 2; radix <= 36; radix++) {
-          for (const value of [0, -0, 1, -1, 255, 70, 3e9])
+          for (const value of [0, -0, 1, -1, 255, 70, 3e9, 2 ** 53])
             expect(read(api.radix(value, radix))).toBe(value.toString(radix));
-          expect(() => api.radix(Number.MAX_SAFE_INTEGER + 1, radix)).toThrow(WebAssembly.RuntimeError);
         }
         // The unchanged issue3305 exact matrix, separate from inherited fraction debt.
         const radixCases = [

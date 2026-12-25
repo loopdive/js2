@@ -19,13 +19,11 @@ const DYNAMIC = irDynamic();
 /** The caller's closure, installed into the realm. */
 export function emitRealmBuiltinCaller(cx: FunctionValueHost): void {
   const signature: IrClosureSignature = { params: BUILTIN_CALL_PARAMETERS.map(() => DYNAMIC), returnType: DYNAMIC };
-  const caller = liftHelperFunction(
-    cx,
-    "__realm_builtin_caller",
-    REALM_BUILTIN_CALL_HELPER,
-    BUILTIN_CALL_PARAMETERS,
-    signature,
-  );
+  // (#8781) A program that makes realms runs it in the realm of the built-in it calls.
+  const caller = liftHelperFunction(cx, "__realm_builtin_caller", REALM_BUILTIN_CALL_HELPER, BUILTIN_CALL_PARAMETERS, {
+    closure: signature,
+    realmOfParameter: BUILTIN_CALL_PARAMETERS.indexOf("callee"),
+  });
   const closure = cx.builder.emitClosureNew(caller, signature, [], []);
   const callable = cx.builder.emitCoerceToExternref(cx.builder.emitCallablePack(closure, signature));
   cx.builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_INSTALL_BUILTIN_CALLER), [callable], null);

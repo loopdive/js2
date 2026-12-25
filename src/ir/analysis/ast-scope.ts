@@ -443,9 +443,12 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
  * Whether a scope strictly inside `boundary` binds `identifier`: a `let`, `const`, class or catch parameter of a block
  * between the two. A `with` body's reference consults the statement's object Environment Record only past those.
  */
-export function bindsBelow(identifier: ts.Identifier, boundary: ts.Node): boolean {
-  for (let scope = identifier.parent; scope !== boundary; scope = scope.parent)
-    if (scopeNames(scope).has(identifier.text)) return true;
+export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolean =>
+  nameBoundBelow(identifier, identifier.text, boundary);
+
+/** {@link bindsBelow} of a name that code at `node` would use. */
+export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
+  for (let scope = node.parent; scope !== boundary; scope = scope.parent) if (scopeNames(scope).has(name)) return true;
   return false;
 }
 
@@ -587,7 +590,7 @@ function collectScopeNames(scope: ts.Node): ReadonlySet<string> {
   if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) names.add(scope.name.text);
   if (ts.isSourceFile(scope))
     for (const statement of scope.statements) collectVarAndTopLevelDecls(statement, names, true);
-  for (const declaration of lexicalDeclarations(scope)) addLexicalNames(declaration, names);
+  for (const name of lexicalNamesOf(scope)) names.add(name);
   if (opensVarScope(scope) || ts.isSourceFile(scope))
     declaredFunctionNames(scope, names, ts.isSourceFile(scope) ? scope : undefined);
   return names;
@@ -602,6 +605,13 @@ function lexicalDeclarations(scope: ts.Node): readonly ts.Node[] {
   }
   if (ts.isCatchClause(scope)) return scope.variableDeclaration ? [scope.variableDeclaration] : [];
   return [];
+}
+
+/** The names of the declarations in `scope` itself, a `var` list's left out, that `counts` accepts. */
+export function lexicalNamesOf(scope: ts.Node, counts: (declaration: ts.Node) => boolean = () => true): Set<string> {
+  const names = new Set<string>();
+  for (const declaration of lexicalDeclarations(scope)) if (counts(declaration)) addLexicalNames(declaration, names);
+  return names;
 }
 
 /** The names a lexical declaration binds; a `var` list binds none here: its names belong to the enclosing var scope. */

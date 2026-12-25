@@ -79,24 +79,24 @@ All of it is within the [limits of Workers](https://developers.cloudflare.com/wo
 | Function | Output | Module kB | Million instructions, 10 lines | 200 lines | Largest cart |
 | --- | --- | --- | --- | --- | --- |
 | volume-discount | Javy | 2.4 | 1.23 | 19.8 | 109 lines |
-| | WasmGC | 126 | 1.92 | 29.9 | 71 lines |
-| | linear memory | 179 | 2.79 | 49.6 | 42 lines, but too much memory |
+| | WasmGC | 126 | 1.73 | 26.3 | 81 lines |
+| | linear memory | 179 | 2.47 | 43.4 | 49 lines, but too much memory |
 | cart-validation | Javy | 2.4 | 0.77 | 11.7 | 187 lines |
-| | WasmGC | 154 | 1.36 | 18.5 | 113 lines |
-| | linear memory | 218 | 1.64 | 28.0 | 75 lines, but too much memory |
+| | WasmGC | 154 | 1.17 | 14.8 | 144 lines |
+| | linear memory | 219 | 1.31 | 21.7 | 94 lines, but too much memory |
 
 - "Largest cart" is what fits in 11 million instructions. A cart of 200 lines
   exceeds that in every output, also with Javy.
 - Javy's modules are small because Shopify keeps the interpreter on its side.
 - Shopify's runner counts instructions; every run is a cold start. Time does not count.
-- Most of our instructions copy the input into objects of the program. A property
-  set by a name that is only known at run time costs about 3,900 instructions.
+- Most of our instructions copy the input into objects of the program, one call for
+  each value and each piece of a name.
 - The linear memory output takes 16.5 MB, because it grows its memory in steps of
   16 MB. Shopify allows 10 MiB.
 
 [Shopify's limits](https://shopify.dev/docs/api/functions/latest): 256 kB for a
 module, 10 MiB of memory, 11 million instructions for carts of up to 200 lines.
-The largest function here takes 218 kB, so there is room for small functions, not
+The largest function here takes 219 kB, so there is room for small functions, not
 for libraries.
 
 `shopify/adapter.wat` joins a compiled program to Shopify's import interface
