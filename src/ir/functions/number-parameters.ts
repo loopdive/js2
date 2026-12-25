@@ -41,6 +41,7 @@ import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type CallsInSight, type NamedFunction, calledFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { missingShown } from "./missing-element-uses.js";
+import type { TypedArrayFlow } from "./typed-array-flow.js";
 
 /**
  * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
@@ -72,6 +73,7 @@ export function numberParameters(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   calls: CallsInSight,
+  typedArrays: Pick<TypedArrayFlow, "groupOf">,
 ): readonly ts.ParameterDeclaration[] {
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
   const isBuiltinConstructor = pristineBuiltinGlobal(checker, sources);
@@ -107,10 +109,13 @@ export function numberParameters(
    * missing key names the property a store under a missing key made.
    */
   const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) => {
-    const array = questionDotToken ? undefined : typedArrayOf(expression);
-    if (!array) return false;
-    return isNumber(argumentExpression) || (isNumberOrMissing(argumentExpression) && !propertyMayBeMore(array));
+    if (questionDotToken) return false;
+    if (isNumber(argumentExpression)) return isTypedArray(expression);
+    const array = typedArrayOf(expression);
+    return array !== undefined && isNumberOrMissing(argumentExpression) && !propertyMayBeMore(array);
   };
+  const isTypedArray = (array: ts.Expression): boolean =>
+    typedArrayOf(array) !== undefined || typedArrays.groupOf(skipOuterExpressions(array)) !== undefined;
   /** The property "undefined" of the array may hold something else than a number. */
   const propertyMayBeMore = solved(
     (array: ts.VariableDeclaration): boolean =>
@@ -192,6 +197,8 @@ export function numberParameters(
     declarationOf,
     isMathCall,
     isNumberOrMissing,
+    storesNumber: (target) =>
+      ts.isElementAccessExpression(target) && isTypedArray(target.expression) && isNumber(target.argumentExpression),
     lacksUndefinedProperty: (expression) => {
       const array = typedArrayOf(expression);
       return array !== undefined && !mayHaveProperty(array);

@@ -7,10 +7,26 @@
 import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
 import { ts } from "../ts-api.js";
 
-const KEYWORDS: Readonly<Record<ProvenType, ts.KeywordTypeSyntaxKind>> = {
+const KEYWORDS: Readonly<Record<Extract<ProvenType, string>, ts.KeywordTypeSyntaxKind>> = {
   number: ts.SyntaxKind.NumberKeyword,
   string: ts.SyntaxKind.StringKeyword,
 };
+
+/** The type's node behind `end`, where it has no text. */
+function typeNodeAt(type: ProvenType, end: number, parent: ts.Node): ts.TypeNode {
+  const node =
+    typeof type === "string"
+      ? ts.factory.createKeywordTypeNode(KEYWORDS[type])
+      : ts.factory.createTypeReferenceNode(type.typedArray);
+  // The checker takes a name without text for a missing one.
+  if (ts.isTypeReferenceNode(node)) placed(node.typeName, node, end - 1, end);
+  return placed(node, parent, end, end);
+}
+
+function placed<T extends ts.Node>(node: T, parent: ts.Node, pos: number, end: number): T {
+  (node as { parent: ts.Node }).parent = parent;
+  return ts.setTextRange(node, { pos, end });
+}
 
 /** `program` with the declarations of its own files typed as `proven`. The files are the same objects. */
 export function withDeclaredTypes(
@@ -21,9 +37,7 @@ export function withDeclaredTypes(
   if (proven.length === 0) return program;
   for (const { declaration, type } of proven) {
     const end = ts.isParameter(declaration) ? declaration.name.end : declaration.parameters.end;
-    const keyword = ts.setTextRange(ts.factory.createKeywordTypeNode(KEYWORDS[type]), { pos: end, end });
-    (keyword as { parent: ts.Node }).parent = declaration;
-    (declaration as { type?: ts.TypeNode }).type = keyword;
+    (declaration as { type?: ts.TypeNode }).type = typeNodeAt(type, end, declaration);
   }
   return ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), {
     ...host,
