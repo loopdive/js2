@@ -642,6 +642,13 @@ const VERDICTS = {
     why: "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
     evidence: [{ file: NODES, quote: "Store an i32, of which a packed element keeps the low bits" }],
   },
+  "buffer.matches": {
+    verdict: "neutral",
+    why: "Counts how many of the next int32 elements, which all lie in the buffer, are in an ordered relation to an i32. The surrounding IR proves that they do and that the loop asks for nothing else.",
+    evidence: [
+      { file: NODES, quote: "How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`" },
+    ],
+  },
   "vec.new_fixed": {
     verdict: "neutral",
     why: "Builds a dense vector from statically-known elements. Sparse literals are explicitly out of scope and fall back to legacy, so no hole can reach this node.",
