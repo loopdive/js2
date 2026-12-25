@@ -195,6 +195,9 @@ What it does not do yet:
 - It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
 - Exported values that are no functions are left out, with a warning.
+- A function whose result you declare as `number` or `boolean`, or that is called
+  without `wrapCompiledExports`, answers a number even where it returns something
+  else: `NaN` for a string.
 - The module can be larger and slower. TypeScript types do not speed it up: code
   with typed arrays took 9 times as long as on the default path in our test, and a
   recursive number function 8 times.
