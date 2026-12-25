@@ -22,7 +22,12 @@ import { globalObjectEscapesAt, globalFunctionThisBinder, KEYED_OBJECT_STATICS }
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
-import { BUILTIN_RUNG_NAMES, REALM_GLOBAL_NAMES, realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
+import {
+  BUILTIN_RUNG_NAMES,
+  inheritedGlobalKey,
+  REALM_GLOBAL_NAMES,
+  realmGlobalMayHold,
+} from "../program/builtin-prototype-keys.js";
 import { liveGlobalFunctionNames } from "./global-function-values.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { memberWrites } from "./realm-member-writes.js";
@@ -226,8 +231,7 @@ export function scriptVarProperties({
         }
         if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
         if (
-          realmGlobalMayHold(name.text) ||
-          name.text === "globalThis" ||
+          realmGlobalMayOwn(name.text) ||
           !ts.isVariableDeclaration(declaration) ||
           !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
           !ts.isVariableStatement(declaration.parent.parent) ||
@@ -359,6 +363,13 @@ const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
 const isInWithBody = (node: ts.Node): boolean =>
   ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
   undefined;
+
+/**
+ * Whether the global object may have `name` before any code runs as a property of its own. A `var` of a key it only
+ * inherits (`toString`) makes one.
+ */
+const realmGlobalMayOwn = (name: string): boolean =>
+  name === "globalThis" || (realmGlobalMayHold(name) && !inheritedGlobalKey(name));
 
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */
 const isRealmGlobalKey = (name: string): boolean => realmGlobalMayHold(name) || !name.length;

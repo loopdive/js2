@@ -52,3 +52,6 @@ several texts is too large to be inlined now, so four calls per example hand it 
 the flat text to its declared supertype, which needs no cast. Arguments now follow the rule that assignments to locals already followed
 (`isDeclaredRefSubtypeAssignable`), and the counter falls to 300. The walk over the arguments
 loses 34 lines that computed `argOffset += delta` in three branches.
+
+Main compiled no realm library any more since #8781: a library serves every entry of the runtime, also `js.object.create-realm`, which it never
+calls. It needs no copies of the realm then (`tests/issue-8635-program-on-compiled-library.test.ts`).
