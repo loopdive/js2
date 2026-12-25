@@ -4,18 +4,11 @@
 // (§20.2.3.5 step 3). Its name part is the implementation's choice, so the programs read the text around the name.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE_FUNCTION_SOURCE } from "../src/shared/contracts/native-function-source.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const FRAME = "function frame(s) { return s.slice(0, 9) + s.slice(-19); }\n";
-const UNKNOWN_TEXT = "+ of a function: its source text, which the closure does not carry";
 
 describe("#8631 — the source text of a built-in function", () => {
   it.each([
@@ -74,9 +67,8 @@ describe("#8631 — the source text of a built-in function", () => {
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   });
 
-  // (#8327, #8950) Every function of a JavaScript source and a bound one keep a text; TypeScript's types are erased.
-  it("keeps the abort of a function of a TypeScript source", async () => {
+  it("is the written text of a function of a TypeScript source", async () => {
     const options = { ...runnerOptions(), fileName: "test.ts" };
-    await abortsAtRunTime(`var f = function () {}; var out = "" + f;`, options, UNKNOWN_TEXT);
+    await agreesWithNode(`var f = function () {}; var out = "" + f;`, true, options);
   });
 });

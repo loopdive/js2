@@ -39,3 +39,6 @@ only removes code from `src/`.
 
 The file passes (2026-12-25). Of the 805 programs of `scripts/prepared-byte-identity.mts`, 804 keep
 the bytes of PR 9029 (head aba8c0727c); the last, which turns functions into text, loses the question before the read.
+
+The test row for a TypeScript function expected a stop that main no longer has (it fails on main aa831868f5 too): such a
+function becomes its written text now, and the row says so.
