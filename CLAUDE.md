@@ -356,7 +356,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   else.** Re-verify in the runner before editing this list:
   - `_FIXTURE.js` helper files
   - `HANGING_TESTS` (an explicit per-path set, empty today)
-  - `language/import/import-defer/`
+  - `language/import/import-defer/`, off the IR path only
   - anything `classifyTestScope` calls a **proposal**, unless
     `TEST262_INCLUDE_PROPOSALS=1`
   - one feature: `IsHTMLDDA`
@@ -371,6 +371,9 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   adding an `exceptions` row or clearing `completed` is a reviewed hand edit
   with a reason. A partial run is never banked.
   `pnpm run check:edition-ratchet -- --results <run.jsonl> [--compare <baseline.jsonl>]`.
+- **The full IR run measures every test file of test262 (#9306)**, `staging/` and
+  `intl402/` included. These two and the proposals are groups of their own: never
+  part of an edition, of the official total or of the merge queue's gate.
 - Baselines are fetched, not committed: `node scripts/fetch-baseline-jsonl.mjs`
   (reports the age of what it served; a failed download that falls back to the
   cache is not a confirmation). Do not hand-commit

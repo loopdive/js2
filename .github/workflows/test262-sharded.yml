@@ -1770,7 +1770,7 @@ jobs:
           node --experimental-strip-types scripts/generate-editions.ts \
             --results ir-measurement/results.jsonl \
             --output ir-editions-raw/test262-editions.json \
-            --host-free --no-feature-examples \
+            --host-free --feature-examples-out ir-editions-raw/feature-examples-standalone.json \
             && node scripts/append-run-history.mjs --runs-dir ir-editions-raw/runs \
               --standalone-editions ir-editions-raw/test262-editions.json --sha "${{ github.sha }}" \
             || echo "::warning::IR edition buckets failed; the IR view will show editions as unmeasured"
@@ -1818,6 +1818,8 @@ jobs:
                 const data = raw(map);
                 if (data) writeFileSync(`ir-measurement/ir/${map}`, JSON.stringify({ ...run, data }));
               }
+              const features = raw('feature-examples-standalone.json')?.features;
+              if (features) writeFileSync('ir-measurement/ir/feature-examples-standalone.json', JSON.stringify({ ...run, features }));
             }
           }
           // IR_MEASUREMENT_ARTIFACTS_END

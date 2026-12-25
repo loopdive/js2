@@ -2,6 +2,7 @@
 
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 
 /** Already resolved index spaces, not resource-admission authority. */
 export interface StringConcatLayout {
@@ -9,6 +10,8 @@ export interface StringConcatLayout {
   readonly strDataTypeIdx: TypeHandle;
   readonly anyStrTypeIdx: TypeHandle;
   readonly consStrTypeIdx: TypeHandle;
+  /** (#9153) A short result of two parts keeps its hash, so a property found by it hashes it once; -1 where none does. */
+  readonly hashedStrTypeIdx: TypeHandle;
 }
 
 export interface StringConcatResources {
@@ -146,7 +149,7 @@ export function buildStringConcatDefinition(
         { op: "i32.const", value: 0 }, // off = 0
         { op: "local.get", index: 5 }, // data = newArr
         { op: "object.non_null" },
-        { op: "record.new", type: strTypeIdx },
+        ...wrapNativeWtf16String({ nativeStrTypeIdx: strTypeIdx, hashedStrTypeIdx: layout.hashedStrTypeIdx }, 0),
       ],
     },
   ];

@@ -29,6 +29,10 @@ export const declaresMemberOf =
     return declarations.length > 0 && !declarations.some(isLibDeclaration);
   };
 
+/** Whether one of `declarations` is a member of an interface in `names`. */
+const declaredByInterface = (declarations: readonly ts.Declaration[], names: ReadonlySet<string>): boolean =>
+  declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && names.has(parent.name.text));
+
 /** The interfaces that declare the members of an iterator and of %Iterator%. */
 const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorObject", "IteratorConstructor"]);
 /**
@@ -41,10 +45,7 @@ const mayReadIteratorMember =
   (checker: ts.TypeChecker) =>
   (name: ts.Node): boolean => {
     const declarations = memberDeclarations(checker, name);
-    return (
-      declarations.length === 0 ||
-      declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && ITERATOR_INTERFACES.has(parent.name.text))
-    );
+    return declarations.length === 0 || declaredByInterface(declarations, ITERATOR_INTERFACES);
   };
 
 /**
@@ -65,7 +66,7 @@ const PRIMITIVE_FLAGS: Readonly<Record<NativeWrapperConstructor, ts.TypeFlags>> 
   Boolean: ts.TypeFlags.BooleanLike,
 };
 /** The types whose values may be primitives of any kind. */
-const ANY_PRIMITIVE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable;
+const ANY_PRIMITIVE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable | ts.TypeFlags.Intersection;
 
 /**
  * (#9167) The wrappers of the primitives `value` may be: `programObjects`' `wrappersOf`. An assertion around the value

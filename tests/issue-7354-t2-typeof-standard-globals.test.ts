@@ -1,24 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7354 slice T — `typeof` of a standard global on the Prepared path. A global the language defines but this path does
-// not provide yet (`Iterator`, once `parseInt`, `Math`, …) answered "undefined" (node: "object" / "function"): the rule took
+// #7354 slice T — `typeof` of a standard global on the Prepared path. A global the language defines but this path did
+// not provide yet (once `Iterator`, `parseInt`, `Math`, …) answered "undefined" (node: "object" / "function"): the rule took
 // every lib global for an absent one. Now only a name nothing declares — neither the program nor the standard
 // library — is absent; a standard global's `typeof` refuses by name (the abort body inside a function), the values
 // `undefined` / `NaN` / `Infinity` and a program's own binding of a standard name give node's answer.
 import { describe, expect, it } from "vitest";
-import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
 describe("#7354 T — typeof of a standard global", () => {
-  it("refuses typeof of an unprovided standard global by name at top level", async () => {
-    expect(await refusal("var t = typeof Iterator;\n")).toContain(
-      'identifier "Iterator" is not in scope in <module-init>',
-    );
-  });
-
-  it("aborts a function that takes typeof of an unprovided standard global", async () => {
-    expect(await abortBodies('function f() { return typeof Iterator === "undefined"; }\nvar out = f();')).toEqual([
-      'f: ir/from-ast: identifier "Iterator" is not in scope in f',
-    ]);
+  it("answers typeof of a constructor nothing else names, at top level and in a function", async () => {
+    await agreesWithNode('function f() { return typeof Iterator === "undefined"; }\nvar out = typeof Iterator + f();');
   });
 
   // (#8213) The realm holds these global functions.
@@ -44,6 +36,11 @@ describe("#7354 T — typeof of a standard global", () => {
         ' + (typeof Number === "function");\n' +
         "function f() { return typeof Boolean; }\nout = out + f();",
     );
+  });
+
+  // (#8928) The realm provides the number parsers.
+  it("answers typeof of parseInt and parseFloat as node does", async () => {
+    await agreesWithNode('var out = typeof parseInt + typeof Number.parseFloat + (typeof parseFloat === "function");');
   });
 
   // (#7709) The realm provides its plain objects, (#7608) the global object and (#8572) the URI functions.

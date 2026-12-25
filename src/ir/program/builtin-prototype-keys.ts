@@ -23,6 +23,7 @@ import {
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { ARRAY_NAMED_HELPERS, HELPER_OBJECT_KINDS, ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 import {
   DISPOSABLE_STACKS,
   DISPOSABLE_STACK_FAMILIES,
@@ -43,6 +44,7 @@ import {
   ARRAY_BUFFER_IS_VIEW,
   ERROR_IS_ERROR,
   ERROR_CAPTURE_STACK_TRACE,
+  ERROR_PREPARE_STACK_TRACE,
   ERROR_STACK,
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
@@ -137,7 +139,7 @@ import {
   type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
 import { unlistedProperties } from "../../runtime/contracts/realm-unlisted-members.js";
-import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
@@ -226,12 +228,12 @@ export const REGEXP_TO_STRING_ID = realmMethodId("RegExp.prototype", "toString")
 /** (#8927) V8's keys of the Error constructor that a realm holds as V8 does, where the program names one of them. */
 export const HELD_V8_ERROR_KEYS: ReadonlySet<string> = stringKeys(unlistedProperties(ERROR_ID));
 /**
- * (#7354 G1) The keys V8 gives the Error constructor that the specification does not. An access that reaches one there
- * which the realm does not hold refuses by name or (#7692) aborts at run time: the realm answers the specification
- * (absent), the engine the test runs beside answers V8's, and neither answer may pass for the other. (#8827) Any other
- * object lacks them in both.
+ * (#7354 G1) The keys V8 knows on the Error constructor that the specification does not: the held ones, which (#7692) a
+ * computed key may reach in a realm without them, where it aborts at run time, since the realm answers the
+ * specification (absent) and V8 its own; and (#9105) its hook, absent in V8 too until a program sets it. (#8827) Any
+ * other object lacks them.
  */
-export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([...HELD_V8_ERROR_KEYS, "prepareStackTrace"]);
+export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([...HELD_V8_ERROR_KEYS, ERROR_PREPARE_STACK_TRACE]);
 /** (#7609) The catalog id of the global object. */
 export {
   BIGINT_ID,
@@ -303,7 +305,7 @@ export const rowsHeldWith = (id: string): readonly string[] =>
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** (#8572) The catalog id of the global function `name`, if the realm holds it as a value. */
 export const heldGlobalFunction = (name: string): string | undefined =>
-  HELD_STRING_FUNCTION_NAMES.some((held) => held === name) ? intrinsicId(name) : undefined;
+  REALM_STRING_FUNCTION_NAMES.some((held) => held === name) ? intrinsicId(name) : undefined;
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
 /**
@@ -798,7 +800,7 @@ export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject> =
 export const GLOBAL_NAME_PROPERTIES: readonly NativeRealmProperty[] = [
   ...REALM_CONSTRUCTORS.values(),
   ...REALM_OBJECT_ROWS,
-  ...HELD_STRING_FUNCTION_NAMES.map((name) => ({ name, id: intrinsicId(name) })),
+  ...REALM_STRING_FUNCTION_NAMES.map((name) => ({ name, id: intrinsicId(name) })),
   { name: "globalThis", id: GLOBAL_OBJECT_ID },
 ]
   .filter(({ name }) => !realmStringKeys(GLOBAL_OBJECT_ID).has(name))
@@ -830,7 +832,7 @@ export const OBJECT_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Object.prototype%")
 /**
  * (#7354 G1, #7489) The accessor keys `Function.prototype` adds on a function's chain, `caller` and `arguments`, whose
  * getter and setter are %ThrowTypeError% (§10.2.4, AddRestrictedFunctionProperties). The realm's Function.prototype
- * holds both, and a sloppy plain function owns a `caller` (`null`, `js.object.init-function`).
+ * holds both, and a sloppy plain function owns a `caller` (`undefined`, `js.object.init-function`).
  */
 const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
 
@@ -901,8 +903,8 @@ const ITERATOR_HELPER_NAMES = ITERATOR_HELPERS.map(([name]) => name);
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
- * `resolve`) are as common; (#8154) Date.prototype's field methods; (#8423) RegExp.prototype's; (#8254) Proxy.revocable; (#8571)
- * the buffers' prototypes' members held by name, the getters too, which a descriptor's `get` reads as values.
+ * `resolve`) are as common; (#8154) Date.prototype's field methods and (#9258) `Date.parse`, which is JSON's name too;
+ * (#8423) RegExp.prototype's; (#8254) Proxy.revocable; (#8571) the buffers' prototypes' members held by name, the getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", [...GENERATOR_METHODS, ...ITERATOR_HELPER_NAMES]],
@@ -914,15 +916,21 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["weakHolder", WEAK_HOLDERS.flatMap(({ methods }) => methods.map(([name]) => name))],
   ["symbol", SYMBOL_STATICS],
   ["bigint", BIGINT_STATICS],
-  ["date", DATE_FIELD_METHODS],
+  ["date", [...DATE_FIELD_METHODS, DATE_PARSE_METHOD]],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD, REGEXP_ESCAPE_METHOD]],
   ["proxy", PROXY_STATICS.map(([name]) => name)],
-  ["globalFunction", HELD_STRING_FUNCTION_NAMES],
+  ["globalFunction", REALM_STRING_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["sharedBuffer", [BUFFER_RESIZE_METHODS.SharedArrayBuffer, ...NAMED_BUFFER_ACCESSORS.SharedArrayBuffer]],
   ...DISPOSABLE_STACK_FAMILIES.map((family) => [family, DISPOSABLE_STACKS[family].methods] as const),
   ["iterator", ITERATOR_HELPER_NAMES],
 ];
+/** (#8686, #8927, #9105) The names whose functions the realm runs for an error's `stack`. */
+export const ERROR_FUNCTION_NAMES: ReadonlySet<string> = new Set([
+  ERROR_STACK,
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_PREPARE_STACK_TRACE,
+]);
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
  * object's method (`log` is the console's, and would be Math's too) is held only with its object, (#7933) a keyed
@@ -936,7 +944,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
-        ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
+        ...(ERROR_FUNCTION_NAMES.has(name) ? (["error"] as const) : []),
       ];
 /** The names of the keyed collections' methods and statics. */
 export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(

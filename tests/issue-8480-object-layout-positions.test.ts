@@ -16,7 +16,7 @@ import * as promises from "../src/runtime/wasmgc/values/realm-promise-bodies.js"
 import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
-import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
+import { REALM_BRAND } from "../src/shared/contracts/realm-brands.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { NO_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
@@ -74,20 +74,6 @@ const BODIES: Readonly<Record<string, Body>> = {
       firstSlot: slot,
       initialCapacity: 8,
     }).body,
-  "string own keys": (slot) =>
-    buildStringOwnKeysDefinition({
-      propEntryType: 0,
-      symbolType: 1,
-      arrayIndex: 2,
-      objectType: 3,
-      stringType: CARRIER,
-      firstSlot: slot,
-      propMapType: 4,
-      anyStringType: 5,
-      listType: 6,
-      indexKey: 7,
-      entryBefore: 8,
-    }).body,
   ...ofCarrier<iterators.IteratorOperands>("iteratorTypeIdx", {
     "iterator object": (d) => iterators.buildIteratorField(d, "object"),
     "iterator index": (d) => iterators.buildIteratorField(d, "index"),
@@ -113,11 +99,11 @@ const BODIES: Readonly<Record<string, Body>> = {
     "collection clear": collections.buildCollectionClear,
     "collection size": (d) => collections.buildCollectionSize(d, 1, 1 as never, []),
   }),
-  ...ofCarrier<disposables.DisposableOperands>("stackTypeIdx", {
+  ...ofCarrier<disposables.DisposableOperands & { readonly objectTypeIdx: number }>("stackTypeIdx", {
     "stack disposed": (d) => disposables.buildDisposableSlot(d, "disposed"),
     "stack capability": (d) => disposables.buildDisposableSlot(d, "capability"),
     "stack take": disposables.buildDisposableTake,
-    "stack disposed getter": (d) => disposables.buildDisposedGetter(d, 1, []),
+    "stack disposed getter": (d) => disposables.buildDisposedGetter(d, REALM_BRAND.disposableStack, 1, []),
   }),
   ...ofCarrier<buffers.RealmBufferOperands>("bufferTypeIdx", {
     "buffer detach": buffers.buildArrayBufferDetachDefinition,
