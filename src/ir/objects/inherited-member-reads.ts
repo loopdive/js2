@@ -25,26 +25,25 @@ const isOffThisOrPrototype = ({ expression }: MemberAccess): boolean =>
   expression.kind === ts.SyntaxKind.ThisKeyword ||
   (ts.isPropertyAccessExpression(expression) && expression.name.text === "prototype");
 
-/** (#8600) Whether `access` may read the member `name` of Object.prototype, also after `delete` of an own one. */
+/** (#8600) Whether `access`, no store, may read the member `name` of Object.prototype, also after `delete` of an own one. */
 export function readsRootMember(access: MemberAccess, name: MemberKey, mayReadRoot?: (name: MemberKey) => boolean) {
-  if (!isInheritedByAll(name.text) || isStoreOnlyTarget(access)) return false;
+  if (!isInheritedByAll(name.text)) return false;
   if (name.text === "constructor" && isOffThisOrPrototype(access)) return false;
   return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
 }
 
 /**
- * (#9147) The wrapper constructors from whose prototype `access` may read a member that all values inherit, or (#9149)
- * one that no `name` spells, where its receiver is a primitive; `ownersOf` narrows them by the types of the access. A
- * read off a primitive `this` stays the run-time abort. `toLocaleString`, which the realm answers without a number's
- * digit grouping, holds none by itself.
+ * (#9167) The wrappers whose prototype `access` may read the member `name` on, one that every value inherits, or
+ * (#9149) one that no `name` spells. Such a read off a primitive `this` stays the run-time abort.
  */
-export function wrappersReadFrom(
+export function wrappersRead(
   access: MemberAccess,
   name: MemberKey | undefined,
-  ownersOf: (access: MemberAccess) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
+  wrappersOf: (access: MemberAccess) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
 ): readonly NativeWrapperConstructor[] {
-  if (name && (!isInheritedByAll(name.text) || name.text === "toLocaleString")) return [];
-  return isOffThisOrPrototype(access) || isSuperProperty(access) || isStoreOnlyTarget(access) ? [] : ownersOf(access);
+  if (isDeleteOperand(access) || isStoreOnlyTarget(access)) return [];
+  const reads = name ? isInheritedByAll(name.text) : !isOffThisOrPrototype(access) && !isSuperProperty(access);
+  return reads ? wrappersOf(access) : [];
 }
 
 /** (#9147) Whether `access` reads a `constructor` to call, construct or hand on, not to compare it or read its member. */
@@ -54,7 +53,7 @@ export function takesConstructorValue(access: MemberAccess, name: MemberKey): bo
   const user = use.parent;
   const ofMember =
     (ts.isPropertyAccessExpression(user) || ts.isElementAccessExpression(user)) && user.expression === use;
-  return !ofMember && !isStoreOnlyTarget(access);
+  return !ofMember;
 }
 
 /** The spelled key by which `node`, an element of an object pattern, takes a member: `{ at }`, `{ ["at"]: f }`. */

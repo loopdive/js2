@@ -4,12 +4,13 @@
  * it, so a receiver that is no Number has thrown its TypeError before the radix is read. A constant radix is read at
  * compile time: its ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError; 10 is ToString; any other
  * is the native formatter's radix body, whose digits are V8's (#7653). (#7557) A radix known only at run time (the
- * built-in caller's argument) is `undefined` or 10 (ToString), or an integer 2–36; any other is the run-time abort (a
- * shared helper that converts it is #7655).
+ * built-in caller's argument) converts there.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { constantOperandOf } from "./dynamic-member-access.js";
+import { truncatedNumber } from "./dynamic-number-steps.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
@@ -19,8 +20,9 @@ import { CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic
 /** A call's radix argument: the ToNumber of a constant (`undefined` read as 10), or a value known only at run time. */
 export type RadixArgument = number | { readonly value: IrValueId };
 
+type RadixBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "toNumber">;
+
 const RANGE_MESSAGE = "toString() radix argument must be between 2 and 36";
-const nonConstant = (method: string) => `${method} with a run-time radix that is no integer from 2 to 36`;
 
 /** The value `definition` holds where it is a number, null or Boolean constant (ToNumber of it), or its negation. */
 function constantNumber(
@@ -52,18 +54,16 @@ export function radixArgument(definitions: ReadonlyMap<IrValueId, IrInstr>, valu
 /**
  * (#7732) The radix classification `<method>(radix)` shares (Number.prototype.toString, BigInt.prototype.toString): a
  * constant's ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError, 10 is `decimal`, any other is
- * `format`; a radix known only at run time is `undefined` or 10 (`decimal`), an integer 2–36 (`format`), or the
- * run-time abort.
+ * `format`; (#8994) a radix known only at run time is classified the same way there.
  */
 export function radixToString(
-  b: ChainBuilders,
+  b: RadixBuilders,
   instr: IrInstr,
   radix: RadixArgument,
-  method: string,
   decimal: Arm,
   format: (radix: RadixArgument) => Arm,
 ): Arm {
-  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, method, decimal, format, r);
+  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, decimal, format, r);
   const radixMV = Math.trunc(radix);
   if (!(radixMV >= 2 && radixMV <= 36)) return (r) => rangeErrorAnswer(b, instr, RANGE_MESSAGE, r);
   return radixMV === 10 ? decimal : format(radixMV);
@@ -74,59 +74,53 @@ export function radixToString(
  * program's radix body.
  */
 export function numberToStringRadix(
-  b: ChainBuilders,
+  b: RadixBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
   x: IrValueId,
   radix: RadixArgument,
   decimal: Arm,
 ): Arm {
-  return radixToString(b, instr, radix, "Number.prototype.toString", decimal, (formatRadix) => {
+  return radixToString(b, instr, radix, decimal, (formatRadix) => {
     const body = program.numberFormatRadix ?? gap("Number.prototype.toString(radix) outside a source program");
     return (r) => radixBody(b, instr, x, formatRadix, body, r);
   });
 }
 
-/** The answer for the carrier value `radix`, by the kind it holds. */
+/** The answer for the carrier value `radix`: `undefined` is 10, any other value its ToIntegerOrInfinity. */
 function runTimeRadix(
-  b: ChainBuilders,
+  b: RadixBuilders,
   instr: IrInstr,
   radix: IrValueId,
-  method: string,
   decimal: Arm,
   format: (radix: RadixArgument) => Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const number = (r: IrValueId): IrInstr[] => {
-    const [value, ten, isTen, low, high, floor, atLeast, atMost, whole, ranged, integer] = Array.from(
-      { length: 11 },
-      b.fresh,
-    );
-    const other = (s: IrValueId): IrInstr[] => [
+  const converted: Arm = (r) => {
+    const [value, ten, isTen, low, high, atLeast, atMost, ranged] = Array.from({ length: 8 }, b.fresh);
+    const outOfRange: Arm = (s) => rangeErrorAnswer(b, instr, RANGE_MESSAGE, s);
+    const other: Arm = (s) => [
       numberConst(2, low),
       numberConst(36, high),
-      { kind: "unary", op: "f64.floor", rand: value, result: floor, resultType: F64 },
       booleanOf("f64.le", low, value, atLeast),
       booleanOf("f64.le", value, high, atMost),
-      booleanOf("f64.eq", value, floor, whole),
       booleanOf("i32.and", atLeast, atMost, ranged),
-      booleanOf("i32.and", ranged, whole, integer),
-      b.branch(integer, format({ value }), (t) => b.abort(instr, nonConstant(method), t), s, CARRIER),
+      b.branch(ranged, format({ value }), outOfRange, s, CARRIER),
     ];
     return [
-      b.intrinsic(instr, "js.number.unbox", [radix], value),
+      ...truncatedNumber(b, instr, radix, value),
       numberConst(10, ten),
       booleanOf("f64.eq", value, ten, isTen),
       b.branch(isTen, decimal, other, r, CARRIER),
     ];
   };
-  return b.kindChain(
+  return b.splitKinds(
     instr,
     radix,
+    (kind) => kind === "undefined",
+    decimal,
+    () => converted,
     result,
-    (kind, r) =>
-      kind === "undefined" ? decimal(r) : kind === "number" ? number(r) : b.abort(instr, nonConstant(method), r),
-    b.kinds.kindsOf(radix),
     CARRIER,
   );
 }

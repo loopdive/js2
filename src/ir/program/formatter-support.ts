@@ -9,13 +9,18 @@ import { irSupportRef, type IrType } from "../core/types.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import {
   NATIVE_ASYNC_CALLABLE_DECLARATIONS,
+  NUMBER_TO_STRING_RUNTIME_FEATURE,
   irNativeAsyncCallableDeclaration,
 } from "../runtime/native-async-callables.js";
+import { irRuntimeCallableDeclaration, type IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { freezePreparedIrValue } from "./data.js";
 import { F64, STRING } from "./dynamic-value-types.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "./runtime-abi-identity.js";
-import type { PreparedIrProgram } from "./prepared-contracts.js";
 import type { IrFormatterKernelRole, IrNumberFormatRadixSupport, IrRuntimeSupportCallable } from "./runtime-support.js";
+
+const NUMBER_TO_STRING = NATIVE_ASYNC_CALLABLE_DECLARATIONS.find(
+  (row) => row.feature === NUMBER_TO_STRING_RUNTIME_FEATURE,
+)!;
 
 /** One signature authority shared by the frontend producer and program validation. */
 export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
@@ -66,16 +71,13 @@ export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
  * (#7354 Str2) The formatter setup functions bound to a canonical callable rather than a setup-derived binding, by
  * setup role: the batch's kernels and radix body (support callables), and the native adapter (intrinsic). One table
  * for the physical plan, which binds them, and the Prepared provider census, which authenticates those bindings.
- * (#9129) The adapter is one of them only where the program plans it, that is, calls it.
  */
-export function numberFormatSetupAssociations({ inventory, abi }: Pick<PreparedIrProgram, "inventory" | "abi">) {
+export function numberFormatSetupAssociations(inventory: IrUnitInventory) {
   const canonical = numberFormatRadixSupportDeclarations(preparedIrRuntimeAbiAnchor(inventory).id);
-  const adapter = NATIVE_ASYNC_CALLABLE_DECLARATIONS.find((row) => row.feature === "async.native.number-to-string")!;
-  const planned = new Set(abi.entries.map(({ plan }) => plan.id));
-  const associations = [
+  return [
     ...canonical.kernels.map((row) => ({ ...row, origin: "support" as const })),
     { ...canonical.implementation, role: "radix-body", origin: "support" as const },
-    { ...adapter, role: "native-to-string", origin: "intrinsic" as const },
+    { ...NUMBER_TO_STRING, role: "native-to-string", origin: "intrinsic" as const },
   ].map((row) => ({
     ...row,
     role: ["number-format", row.role] as const,
@@ -84,7 +86,6 @@ export function numberFormatSetupAssociations({ inventory, abi }: Pick<PreparedI
         ? row.ref.binding.bindingId
         : preparedIrRuntimeCallableBindingId(inventory, row.ref),
   }));
-  return associations.filter(({ origin, bindingId }) => origin === "support" || planned.has(bindingId));
 }
 
 /** The canonical declaration of a formatter entry a call reaches. */
@@ -100,7 +101,7 @@ export function numberFormatEntries(inventory: IrUnitInventory): (ref: IrFuncRef
   let radix: { readonly body: NumberFormatEntry; readonly key: string } | undefined;
   return (ref) => {
     const adapter = irNativeAsyncCallableDeclaration(ref);
-    if (adapter?.feature === "async.native.number-to-string") return adapter;
+    if (adapter?.feature === NUMBER_TO_STRING_RUNTIME_FEATURE) return adapter;
     if (ref.binding.kind !== "support") return undefined;
     if (radix === undefined) {
       const body = numberFormatRadixSupportDeclarations(preparedIrRuntimeAbiAnchor(inventory).id).implementation;
@@ -108,4 +109,15 @@ export function numberFormatEntries(inventory: IrUnitInventory): (ref: IrFuncRef
     }
     return irCallableBindingKey(ref.binding) === radix.key ? radix.body : undefined;
   };
+}
+
+/**
+ * (#9159) The runtime callable a call of `ref` needs in the program, if any: the one it names, or for the radix body
+ * the native ToString, since one formatter provides both.
+ */
+export function programRuntimeCallables(
+  inventory: IrUnitInventory,
+): (ref: IrFuncRef) => IrRuntimeCallableDeclaration | undefined {
+  const formatterEntryOf = numberFormatEntries(inventory);
+  return (ref) => irRuntimeCallableDeclaration(ref) ?? (formatterEntryOf(ref) ? NUMBER_TO_STRING : undefined);
 }

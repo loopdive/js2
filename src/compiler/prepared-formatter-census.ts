@@ -68,7 +68,7 @@ function derivedFormatterSetup(
   const recipe = declareNativeNumberFormatResources(input);
   const planOf = (id: string) => program.abi.entries.find((row) => row.plan.id === id)?.plan;
   const keyOf = (role: readonly string[]) => recipe.declarations.find((row) => same(row.role, role))?.key;
-  const associated = numberFormatSetupAssociations(program).map((row) => ({
+  const associated = numberFormatSetupAssociations(program.inventory).map((row) => ({
     resourceKey: keyOf(row.role),
     entry: planOf(row.bindingId),
     reference: row.ref,
@@ -201,8 +201,8 @@ function ryuTablesJoin(emission: EmittedPreparedIrProgram, slots: readonly Forma
 /**
  * The formatter joins its demand: a program with a direct formatter call has the formatter setup (which the census
  * joined to the derived one, `formatterSetupJoins`; its Ryu tables join only setup slots, so a missing setup joins
- * nothing) and its batch, one without has no batch. The setup's adapter, where the program calls it, answers the
- * adapter's canonical provider, which the census then requires selected exactly once (none without demand, none twice). Answers the provider
+ * nothing) and its batch, one without has no batch. The setup's adapter answers the adapter's canonical provider,
+ * which the census then requires selected exactly once (no provider without demand, none twice). Answers the provider
  * implementations the formatter answers, or undefined when anything joins nothing.
  */
 export function formatterJoins(
@@ -214,7 +214,5 @@ export function formatterJoins(
   // second binding, and a formatter setup's functions no support receipt, so the census refuses each of them.
   if (irNumberFormatDemandOwners(program.ir.functions, program.inventory).length === 0)
     return program.runtimeSupport?.batches.length ? undefined : [];
-  if (!batchJoins(program) || !ryuTablesJoin(emission, slots)) return undefined;
-  const callsAdapter = numberFormatSetupAssociations(program).some(({ origin }) => origin === "intrinsic");
-  return callsAdapter ? [ADAPTER_PROVIDER.implementation] : [];
+  return batchJoins(program) && ryuTablesJoin(emission, slots) ? [ADAPTER_PROVIDER.implementation] : undefined;
 }

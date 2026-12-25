@@ -36,16 +36,14 @@ elsewhere. date-fns copies dates with `new date.constructor(value)`.
 ## Implementation Plan
 
 - `src/ir/objects/source-plain-objects.ts` (`programObjects`, which decides what a program holds):
-  - a read of a member that all values inherit holds the prototypes of the primitives its receiver may be;
   - a `constructor` that is called, constructed or handed on holds, as callable values, the constructors whose names the
     source spells and whose families it holds. `constructorsReadByName` (#8983) shares that search.
-- `src/ir/dynamic/source-member-owners.ts`: `primitiveOwnersOf`, by the receiver's type where the value is sure to have
-  it, beside `mayReadRootOf`.
+- The prototypes of the primitives a receiver may be: #9167 on main (`wrappersOf`), whose rule replaces the one this
+  issue had.
 - `src/ir/objects/inherited-member-reads.ts` (new, split out of `source-plain-objects.ts`): the syntax questions, which
   reads of `constructor` and the conversion methods hand on what the realm holds.
-- Not counted, so that a primitive there still aborts by name: a read off `this` or `X.prototype`, which is the
-  program's own class; a member taken by a pattern (`({ toString }) => …`); and `toLocaleString`, which the realm answers
-  without grouping a number's digits.
+- Not counted: a `constructor` read off `this` or `X.prototype`, which is the program's own class; a member taken by a
+  pattern (`({ toString }) => …`).
 
 Cost: about 10 KB before optimization for a program that reads such a member and held no wrapper prototype.
 

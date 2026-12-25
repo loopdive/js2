@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
+  small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
+  and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
+
+### Changed
+
+- The command line refuses a program that needs a Node module js2 does not have, such as
+  `node:crypto`, and names the module. It wrote a module that could not start.
+  `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
+- For other imports that something has to provide, the command line lists them.
+- The folder of `-o` is created if it does not exist.
+
 ### Fixed: wrong results
 
+- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).
@@ -14,6 +29,9 @@
   are still shortened on the default path.
 - Under WASI, `console.log("caught: " + e.message)` and other text that is known only
   at run time print the text instead of `[object]`.
+- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
+  waits, and an unhandled rejection prints its error and ends the program with exit
+  code 1. The program went on or ended silently.
 
 ## v0.72.0 - 2026-12-24
 

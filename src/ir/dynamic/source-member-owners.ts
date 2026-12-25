@@ -5,15 +5,12 @@
 // answer that leaves a prototype out needs a receiver whose value has the type.
 
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import {
-  NATIVE_WRAPPER_CONSTRUCTORS,
-  type NativeWrapperConstructor,
-} from "../../runtime/contracts/native-realm-catalog.js";
+import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { ts } from "../../ts-api.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import type { MemberAccess } from "../objects/inherited-member-reads.js";
-import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { NATIVE_WRAPPER_CONSTRUCTORS, realmConstructorId } from "../program/builtin-prototype-keys.js";
 
 const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
 
@@ -64,40 +61,37 @@ export const mayReadRootOf =
     return !holdsItsType(checker, expression) || !hasOwnMember(checker, expression, name);
   };
 
-/** The primitive values each wrapper constructor's prototype answers for, by the flags of their types. */
 const PRIMITIVE_FLAGS: Readonly<Record<NativeWrapperConstructor, ts.TypeFlags>> = {
   String: ts.TypeFlags.StringLike,
   Number: ts.TypeFlags.NumberLike,
   Boolean: ts.TypeFlags.BooleanLike,
 };
-/** The types whose value may be each primitive: a type parameter, also as `x!`, is one. */
-const ANY_VALUE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable | ts.TypeFlags.Intersection;
+/** The types whose values may be primitives of any kind. */
+const ANY_PRIMITIVE = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable | ts.TypeFlags.Intersection;
 
 /**
- * (#9147) The wrapper constructors whose prototype a member read may reach from a primitive: `programObjects`'
- * `primitiveOwners`. All where the receiver's value may not have its checked type; (#9149) none where the
- * key's type is a number, on trust: a primitive's member under a key of another type is the run-time abort by name.
+ * (#9167) The wrappers of the primitives the receiver of `access` may be: `programObjects`' `wrappersOf`. An assertion
+ * around the receiver says nothing about it. (#9149) None where the key's type is a number, on trust: a primitive's
+ * member under a key of another type is the run-time abort by name.
  */
-export const primitiveOwnersOf =
+const wrappersOf =
   (checker: ts.TypeChecker) =>
   (access: MemberAccess): readonly NativeWrapperConstructor[] => {
-    const { expression } = access;
     const key = ts.isElementAccessExpression(access) && checker.getTypeAtLocation(access.argumentExpression);
     if (key && (key.flags & ts.TypeFlags.NumberLike) !== 0) return [];
-    if (!holdsItsType(checker, expression)) return NATIVE_WRAPPER_CONSTRUCTORS;
-    const type = checker.getTypeAtLocation(expression);
-    const parts = type.isUnion() ? type.types : [type];
-    return NATIVE_WRAPPER_CONSTRUCTORS.filter((owner) =>
-      parts.some(({ flags }) => (flags & (ANY_VALUE | PRIMITIVE_FLAGS[owner])) !== 0),
-    );
+    const value = access.expression;
+    if (!holdsItsType(checker, value)) return NATIVE_WRAPPER_CONSTRUCTORS;
+    const type = checker.getTypeAtLocation(skipOuterExpressions(value));
+    const flags = (type.isUnion() ? type.types : [type]).reduce((all, member) => all | member.flags, 0);
+    return NATIVE_WRAPPER_CONSTRUCTORS.filter((name) => (flags & (PRIMITIVE_FLAGS[name] | ANY_PRIMITIVE)) !== 0);
   };
 
-/** What `programObjects` asks `checker` of a member name. */
+/** What `programObjects` asks `checker` of a member name and its receiver. */
 export const memberOwnersOf = (checker: ts.TypeChecker) => ({
   declaresMember: declaresMemberOf(checker),
   mayReadRoot: mayReadRootOf(checker),
-  primitiveOwners: primitiveOwnersOf(checker),
   mayReadIteratorMember: mayReadIteratorMember(checker),
+  wrappersOf: wrappersOf(checker),
 });
 
 /** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */

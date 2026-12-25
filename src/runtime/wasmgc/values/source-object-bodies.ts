@@ -136,9 +136,13 @@ export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreat
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
  * (`create-default`, `create-with-prototype`, `set-prototype-link`) and the last one is null, so the walk meets no
  * other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
- * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
+ * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]]. So does (#9020) the chain of
+ * a function (`fromFunction`), `js.object.function-inherits`.
  */
-export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+export function buildSourceObjectInheritsDefinition(
+  d: BuiltinFunctionPrototypeOperands,
+  fromFunction = false,
+): SourceObjectDefinition {
   const cursor = 2;
   const ordinaryLink: NeutralInstr[] = [
     { op: "local.get", index: cursor },
@@ -148,7 +152,7 @@ export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeO
     { op: "value.from_object" },
   ];
   const link: NeutralInstr[] =
-    entryLinkedObjects(d).length === 0
+    entryLinkedObjects(d).length === 0 && !fromFunction
       ? ordinaryLink
       : [
           { op: "local.get", index: cursor },
