@@ -135,6 +135,7 @@ export function wideSlot(d: WideLayout, typeIdx: number, table: number): WasmFun
 export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(2, {
     child: { name: "child", type: nullableRef(d.shape) },
+    keys: { name: "keys", type: nullableRef(d.keys) },
     count: i32Local("count"),
   });
   const remember = (field: "last" | "first"): NeutralInstr[] => [
@@ -177,7 +178,7 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
       n(1),
       { op: "i32.sub" },
       globalSet(globals.left),
-      ...childShape(d, 0, 1),
+      ...childShape(d, 0, 1, at.keys),
       set(at.child),
       ...remember("first"),
       ...remember("last"),
