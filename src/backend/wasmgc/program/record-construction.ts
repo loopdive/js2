@@ -332,6 +332,7 @@ function knownKindBranch(
       const predicate = ops[++i],
         id = target(predicate);
       if (id === checks.isUndefined) stack.push(kind === "undefined");
+      else if (id !== undefined && id === checks.isOrdinary) stack.push(kind === "object");
       else if (
         predicate?.op === "object.is_null" ||
         id === checks.isFunction ||
