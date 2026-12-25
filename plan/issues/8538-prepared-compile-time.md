@@ -105,3 +105,4 @@ through `settledChecks` (`src/shared/contracts/settled-verdict.ts`).
   `nativeAsyncCallableValueTypes` that skips the async state bodies, and its private map in `nativeStringsReachCarrier`
 - [ ] 5: `runtimeCensus`
 - [x] 6: #9187, Unicode class ranges in one pass
+- [x] After js2 itself: #9368, the optimizer as a native program on all cores
