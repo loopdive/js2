@@ -6,6 +6,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
 import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
 import { storeWhereMissing } from "./store-where-missing.js";
+import { testsOf, testsOfClauses } from "./tag-tests.js";
 
 /** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
 function enumerated(value: Known): Set<string> | undefined {
@@ -56,6 +57,7 @@ export class Statements {
     } else if (api.isReturnStatement(node))
       this.evaluation.place.fn?.result.add(node.expression ? this.evaluation.expression(node.expression) : UNDEFINED);
     else if (api.isIfStatement(node)) this.#if(node);
+    else if (api.isSwitchStatement(node)) this.#switch(node);
     else if (api.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
     else if (api.isForInStatement(node)) this.#forIn(node);
     else if (api.isForOfStatement(node)) {
@@ -82,8 +84,22 @@ export class Statements {
     const holds = this.evaluation.decided(node.expression);
     const store = storeWhereMissing(node);
     if (holds !== false && (!store || store.canRun(this.evaluation.valueOf(store.tested))))
-      this.statement(node.thenStatement);
-    if (holds !== true && node.elseStatement) this.statement(node.elseStatement);
+      this.#where(node.expression, true, node.thenStatement);
+    if (holds !== true && node.elseStatement) this.#where(node.expression, false, node.elseStatement);
+  }
+
+  /** Walks `node`, which only runs where `condition` is true, or false. */
+  #where(condition: ts.Expression, holds: boolean, node: ts.Statement): void {
+    this.evaluation.where(testsOf(condition, holds), node, () => this.statement(node));
+  }
+
+  #switch(node: ts.SwitchStatement): void {
+    this.evaluation.expression(node.expression);
+    const tests = testsOfClauses(node);
+    node.caseBlock.clauses.forEach((clause, index) => {
+      if (api.isCaseClause(clause)) this.evaluation.expression(clause.expression);
+      this.evaluation.where(tests[index]!, node, () => clause.statements.forEach(this.statement));
+    });
   }
 
   #exports(node: ts.ExportDeclaration): void {

@@ -229,7 +229,7 @@ export class ProgramFlow implements Machine {
     );
   }
 
-  store(into: Known, key: Key, value: Known): void {
+  store(into: Known, key: Key, value: Known, constant?: string): void {
     if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
@@ -242,7 +242,7 @@ export class ProgramFlow implements Machine {
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (key !== "__proto__")
-        object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
+        object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source), constant);
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
     }

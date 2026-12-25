@@ -149,6 +149,8 @@ export class AbstractObject {
   readonly #always = new Set<string>();
   #start?: Fields;
   readonly #removed = new Set<Key>();
+  /** The literal that all stores of a property have in common. */
+  readonly #constants = new Map<string, string>();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
@@ -200,12 +202,31 @@ export class AbstractObject {
     return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
   }
 
-  store(key: Key, value: Known, run: Run): void {
+  /** `constant`: the text of the literal that is stored. */
+  store(key: Key, value: Known, run: Run, constant?: string): void {
+    if (typeof key === "string") this.#keepConstant(key, constant);
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === INDEX ? this.elements : this.#others).add(value);
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
+  }
+
+  #keepConstant(name: string, constant: string | undefined): void {
+    const before = this.#constants.get(name);
+    if (before === undefined && this.#properties.get(name)) return;
+    if (before === constant) return;
+    if (before === undefined) this.#constants.set(name, constant!);
+    else {
+      this.#constants.delete(name);
+      this.progress.growth.count++;
+    }
+  }
+
+  /** (#9627) The text of the literal that every such object has under `name`, from the start and for good. */
+  constantOf(name: string): string | undefined {
+    const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined && this.isAlways(name);
+    return isPlain ? this.#constants.get(name) : undefined;
   }
 
   /** Holds `value` at `index` from the start, which leaves no hole. */

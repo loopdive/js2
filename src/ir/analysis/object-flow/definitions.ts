@@ -26,7 +26,10 @@ export class Definitions {
 
   /** The place of the code around a function or class is kept for its body. */
   #enclosed(node: ts.Node): void {
-    this.#places.set(this.evaluation.flow.contexts.copy(node, node), this.evaluation.place);
+    // Code can call a function declaration of its block before control comes to it, as from another `case`.
+    const { place } = this.evaluation;
+    const known = api.isFunctionDeclaration(node) ? { ...place, tagged: undefined } : place;
+    this.#places.set(this.evaluation.flow.contexts.copy(node, node), known);
   }
 
   body(fn: FunctionNode): void {
@@ -128,8 +131,8 @@ export class Definitions {
   }
 
   /** Creates a property with its object; `isAlways` where nothing can see the object without it. */
-  define(target: Known, keys: readonly Key[], value: Known, isAlways: boolean): void {
-    for (const key of keys) this.evaluation.flow.store(target, key, value);
+  define(target: Known, keys: readonly Key[], value: Known, isAlways: boolean, constant?: string): void {
+    for (const key of keys) this.evaluation.flow.store(target, key, value, constant);
     const [name] = keys;
     if (isAlways && keys.length === 1 && typeof name === "string")
       for (const object of objectsOf(target)) object.always(name);

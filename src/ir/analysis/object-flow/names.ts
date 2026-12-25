@@ -19,6 +19,10 @@ import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
+const isVarInLoop = (declaration: ts.Declaration): boolean =>
+  (api.getCombinedNodeFlags(declaration) & api.NodeFlags.BlockScoped) === 0 &&
+  api.findAncestor(declaration.parent, (at) => (runsApart(at) ? "quit" : api.isIterationStatement(at, false))) !==
+    undefined;
 const isConstant = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isConstantDeclarationList(parent);
 const isTopLevelLexical = (node: ts.Declaration): boolean =>
@@ -153,6 +157,17 @@ export class Names {
     if (api.isVariableDeclaration(declaration)) return isConstant(declaration);
     const isCode = api.isClassDeclaration(declaration) || api.isFunctionDeclaration(declaration);
     return isCode && !this.#hidden.has(symbol) && !this.index.stores.has(symbol);
+  }
+
+  /** (#9627) The name holds one value while `code` runs: only its declaration, which stands elsewhere, stores in it. */
+  keepsValueIn(symbol: ts.Symbol, code: ts.Node): boolean {
+    const { valueDeclaration: declaration } = symbol;
+    if (!declaration || !isBinding(declaration) || this.#hidden.has(symbol) || this.isDynamic) return false;
+    if (api.isParameter(declaration) && this.isAliased(declaration.parent)) return false;
+    // A loop gives a `var` its next value while functions that `code` made still run.
+    if (isVarInLoop(declaration)) return false;
+    const stores = this.index.stores.get(symbol) ?? [];
+    return stores.every(({ target }) => target === declaration.name) && !isInside(declaration, code);
   }
 
   /** Nothing in the loop around `step`, or in another function, stores in the name. */

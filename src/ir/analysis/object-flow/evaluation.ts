@@ -39,6 +39,7 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
+import { constantText, passing, type Tagged, taggedBy, type TagTest, testsOf } from "./tag-tests.js";
 import { keysOfType, spelledKeys } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -58,6 +59,8 @@ export interface Place {
   readonly inClass?: ts.ClassLikeDeclaration;
   /** The object whose prototype `super` means. */
   readonly home?: AbstractObject;
+  /** (#9627) What is known of names here, and in the functions that are made here. */
+  readonly tagged?: Tagged;
 }
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -128,6 +131,15 @@ export class Evaluation {
     const result = walk();
     this.place = outer;
     return result;
+  }
+
+  /** Walks `code`, which only runs where the tests hold. */
+  where<T>(tests: readonly TagTest[], code: ts.Node, walk: () => T): T {
+    const tagged = taggedBy(tests, this.place.tagged, ({ subject }) => {
+      const symbol = this.symbolOf(subject);
+      return symbol && this.names.keepsValueIn(symbol, code) ? symbol : undefined;
+    });
+    return this.within({ ...this.place, tagged }, walk);
   }
 
   readonly symbolOf = (node: ts.Identifier): ts.Symbol | undefined => {
@@ -203,6 +215,11 @@ export class Evaluation {
     return value;
   }
 
+  /** The value of `node`, which only runs where `condition` is true, or false. */
+  expressionWhere(condition: ts.Expression, holds: boolean, node: ts.Expression): Known {
+    return this.where(testsOf(condition, holds), node, () => this.expression(node));
+  }
+
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
     for (const key of new Set([node, this.flow.contexts.copy(node, node)])) {
@@ -221,8 +238,8 @@ export class Evaluation {
       this.expression(node.condition);
       const holds = this.decided(node.condition);
       return join(
-        holds === false ? NONE : this.expression(node.whenTrue),
-        holds === true ? NONE : this.expression(node.whenFalse),
+        holds === false ? NONE : this.expressionWhere(node.condition, true, node.whenTrue),
+        holds === true ? NONE : this.expressionWhere(node.condition, false, node.whenFalse),
       );
     }
     if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
@@ -316,7 +333,9 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.read(symbol, node);
+      const tests = this.place.tagged?.get(symbol);
+      const held = this.names.read(symbol, node);
+      const value = tests ? passing(tests, held) : held;
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -357,9 +376,10 @@ export class Evaluation {
     }
     const a = this.expression(left);
     const isAnd = kind === api.SyntaxKind.AmpersandAmpersandToken;
-    const holds = isAnd || kind === api.SyntaxKind.BarBarToken ? this.decided(left) : undefined;
+    const isShort = isAnd || kind === api.SyntaxKind.BarBarToken;
+    const holds = isShort ? this.decided(left) : undefined;
     if (holds !== undefined && holds !== isAnd) return a;
-    const b = this.expression(right);
+    const b = isShort ? this.expressionWhere(left, isAnd, right) : this.expression(right);
     if (holds !== undefined) return b;
     if (kind === api.SyntaxKind.CommaToken) return b;
     if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
@@ -484,10 +504,9 @@ export class Evaluation {
         this.within({ ...this.place, home }, () => this.definitions.member(made, keys, property));
       } else if (api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property)) {
         const keys = this.nameKeys(property.name);
-        const value = api.isPropertyAssignment(property)
-          ? this.expression(property.initializer)
-          : this.#identifier(property.name);
-        this.definitions.define(made, keys, value, true);
+        const given = api.isPropertyAssignment(property) ? property.initializer : undefined;
+        const value = given ? this.expression(given) : this.#identifier(property.name as ts.Identifier);
+        this.definitions.define(made, keys, value, true, given && constantText(given));
       }
     }
     return made;
