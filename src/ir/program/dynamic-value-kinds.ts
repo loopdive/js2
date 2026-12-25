@@ -354,7 +354,10 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
-  /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
+  /**
+   * (#8211) Object's or Reflect's `setPrototypeOf`, or (#9372) a write of `__proto__`, may run: an object's [[Prototype]]
+   * may not be the one it was made with.
+   */
   readonly setsPrototypeOf: boolean;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;

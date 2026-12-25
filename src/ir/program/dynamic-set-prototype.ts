@@ -12,15 +12,27 @@ import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
 
-/** Validate the new prototype before dispatch, including on a proxy and for primitive Object targets. */
-export function withPrototype(b: ObjectStaticBuilders, instr: IrInstr, proto: IrValueId, valid: Arm): Arm {
+/** The TypeError of a [[SetPrototypeOf]] that answers false. */
+export const CANNOT_CHANGE = "Cannot change prototype";
+
+/**
+ * Validate the new prototype before dispatch, including on a proxy and for primitive Object targets: `invalid` for one
+ * that is neither an object nor null, by default the TypeError.
+ */
+export function withPrototype(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proto: IrValueId,
+  valid: Arm,
+  invalid: Arm = (s) => typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, s),
+): Arm {
   return (r) =>
     b.answeringProxies.splitKinds(
       instr,
       proto,
       (k) => IS_OBJECT[k] || k === "null",
       valid,
-      () => (s) => typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, s),
+      () => invalid,
       r,
       CARRIER,
     );
@@ -174,7 +186,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set = orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
+  const set = orThrow(b, instr, CANNOT_CHANGE, target, ordinarySetPrototype(b, instr, target, proto));
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,

@@ -867,6 +867,8 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
+      // (#9372) A write of `__proto__` runs the root's setter, [[SetPrototypeOf]].
+      setsPrototypeOf ||= member === "__proto__" && occurrenceIsWriteTarget(memberRead);
       if (isGatedIteratorName(member) && lane.mayReadIteratorMember?.(memberKey) !== false)
         lazyIteratorNames.add(member);
       replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
