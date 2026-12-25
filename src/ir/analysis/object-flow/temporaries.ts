@@ -3,12 +3,13 @@
 // (#9205) The instances that nothing keeps: once the function that ran `new` has ended, no code can reach them. Each
 // expression that can have such an instance as its value uses it in one of the ways below; any other one keeps it.
 import type ts from "typescript";
-import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isNonReferenceName, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { findConstructorImplementation } from "../../../shared/class-syntax.js";
+import { outermostTransparent } from "../../../shared/transparent-expressions.js";
 import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import type { KnownTypes } from "./known-types.js";
-import { type Known, objectsOf } from "./known.js";
+import { join, type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { type Binding, isBinding, isFunction } from "./source-index.js";
 import { runsApart } from "./start-up.js";
@@ -32,7 +33,19 @@ const STORING_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
-/** Which of the `instances` are temporary. */
+/** What only looks at the value or drops it, or, as `? :`, has it as its own value. */
+const HARMLESS_USES: ReadonlySet<ts.SyntaxKind> = new Set([
+  SyntaxKind.ConditionalExpression,
+  SyntaxKind.TypeOfExpression,
+  SyntaxKind.VoidExpression,
+  SyntaxKind.ExpressionStatement,
+  SyntaxKind.IfStatement,
+  SyntaxKind.WhileStatement,
+  SyntaxKind.DoStatement,
+  SyntaxKind.ForStatement,
+]);
+
+/** Which of the `instances`, all with a sealed layout (`sealed-layouts.ts`), are temporary. */
 export function temporaries(known: KnownTypes, instances: Iterable<AbstractObject>): ReadonlySet<AbstractObject> {
   const { flow } = known;
   const found = new Set([...instances].filter((instance) => !instance.isHandedOut));
@@ -41,13 +54,15 @@ export function temporaries(known: KnownTypes, instances: Iterable<AbstractObjec
   };
   keep(flow.thrown);
   for (const object of flow.objects()) {
-    // Only code that spells `arguments` gets such an object, and `isTaken` refuses it.
-    if (flow.madeWith(object, "arguments") === object) continue;
-    for (const values of [object.held(), object.iterated, object.prototypes]) keep(values);
+    // The analysis has one for every function, but only code that spells `arguments` gets it.
+    const isUnused = flow.madeWith(object, "arguments") === object && !mentionsArguments(object.origin.at as ts.Node);
+    if (!isUnused) for (const values of [object.held(), object.iterated, object.prototypes]) keep(values);
   }
   const uses = new Uses(known);
   const visit = (node: ts.Node): void => {
     if (found.size === 0) return;
+    // `super.x` uses `this` without an expression for it.
+    if (node.kind === SyntaxKind.SuperKeyword && !api.isCallExpression(node.parent)) keep(selfAt(node, known));
     if (api.isExpression(node) && skipOuterExpressions(node) === node)
       for (const object of objectsOf(known.expression(node)))
         if (found.has(object) && !uses.isPassing(node, object)) found.delete(object);
@@ -55,6 +70,13 @@ export function temporaries(known: KnownTypes, instances: Iterable<AbstractObjec
   };
   for (const source of known.sources) visit(source);
   return found;
+}
+
+/** What `this` is at `node`, over all calls. The fields of a class get theirs from the class. */
+function selfAt(node: ts.Node, { flow }: KnownTypes): Known {
+  const code = api.findAncestor(node, (at) => runsApart(at) && !api.isArrowFunction(at))!;
+  const owner = api.isFunctionLike(code) ? code : code.parent;
+  return join(...flow.contexts.each(owner, () => flow.functions.activation(owner).self));
 }
 
 class Uses {
@@ -68,24 +90,14 @@ class Uses {
     if (!own || !isFunction(own) || suspends(own)) return false;
     // The `this` of an arrow function stays with it.
     if (node.kind === SyntaxKind.ThisKeyword && api.isArrowFunction(own)) return false;
-    let use: ts.Node = node;
-    while (api.isExpression(use.parent) && skipOuterExpressions(use.parent) === node) use = use.parent;
+    const use = outermostTransparent(node);
     const { parent } = use;
     if (api.isPropertyAccessExpression(parent)) return this.#isPlainAccess(parent, instance);
     if (api.isCallExpression(parent) || api.isNewExpression(parent)) return this.#isPlainArgument(use, parent);
     if (api.isVariableDeclaration(parent)) return this.#isConfined(parent);
     if (api.isBinaryExpression(parent)) return this.#isPlainOperand(use, parent);
     if (api.isPrefixUnaryExpression(parent)) return parent.operator === SyntaxKind.ExclamationToken;
-    return (
-      api.isConditionalExpression(parent) ||
-      api.isTypeOfExpression(parent) ||
-      api.isVoidExpression(parent) ||
-      api.isExpressionStatement(parent) ||
-      api.isIfStatement(parent) ||
-      api.isWhileStatement(parent) ||
-      api.isDoStatement(parent) ||
-      api.isForStatement(parent)
-    );
+    return HARMLESS_USES.has(parent.kind);
   }
 
   #isPlainOperand(use: ts.Node, { left, operatorToken: { kind } }: ts.BinaryExpression): boolean {
@@ -101,8 +113,7 @@ class Uses {
   #isPlainAccess(access: ts.PropertyAccessExpression, instance: AbstractObject): boolean {
     const name = access.name.text;
     if (instance.runsCode(name)) return false;
-    let use: ts.Node = access;
-    while (api.isExpression(use.parent) && skipOuterExpressions(use.parent) === access) use = use.parent;
+    const use = outermostTransparent(access);
     const { parent } = use;
     if (api.isDeleteExpression(parent) || api.isTaggedTemplateExpression(parent)) return false;
     if (api.isCallExpression(parent) && parent.expression === use)
@@ -135,14 +146,16 @@ class Uses {
 
   /** The function gets argument `index` as a local of its own and in no other way. */
   #isTaken(fn: ts.FunctionLikeDeclaration, index: number): boolean {
-    if (suspends(fn) || mentions(fn, (name) => name.text === "arguments")) return false;
     const last = fn.parameters.at(-1);
     const parameter = fn.parameters[index] ?? (last?.dotDotDotToken && last);
     if (!parameter) return true;
     return !parameter.dotDotDotToken && !parameter.modifiers?.length && this.#isConfined(parameter);
   }
 
-  /** The binding is a name in a function that runs in one go, and no code inside that runs at another time has it. */
+  /**
+   * The binding is a name in a function that runs in one go, and no code inside that runs at another time has it. In
+   * sloppy code `arguments` has what a parameter holds.
+   */
   #isConfined(declaration: Binding): boolean {
     const known = this.#confined.get(declaration);
     if (known !== undefined) return known;
@@ -151,7 +164,12 @@ class Uses {
     const isElsewhere = (each: ts.Identifier): boolean =>
       each.text === (name as ts.Identifier).text && codeAround(each) !== own;
     const isConfined =
-      own !== undefined && isFunction(own) && !suspends(own) && api.isIdentifier(name) && !mentions(own, isElsewhere);
+      own !== undefined &&
+      isFunction(own) &&
+      !suspends(own) &&
+      api.isIdentifier(name) &&
+      !mentionsArguments(own) &&
+      !mentions(own, isElsewhere);
     this.#confined.set(declaration, isConfined);
     return isConfined;
   }
@@ -160,9 +178,11 @@ class Uses {
 /** The function, or the initializer in a class, that `node` runs in. */
 const codeAround = (node: ts.Node): ts.Node | undefined => api.findAncestor(node.parent, runsApart);
 
-/** Whether an identifier anywhere in the code is such a one. */
+const mentionsArguments = (code: ts.Node): boolean => mentions(code, ({ text }) => text === "arguments");
+
+/** Whether a name that is read or stored anywhere in the code is such a one. */
 function mentions(code: ts.Node, isSuch: (name: ts.Identifier) => boolean): boolean {
   const visit = (node: ts.Node): boolean =>
-    (api.isIdentifier(node) && isSuch(node)) || api.forEachChild(node, visit) === true;
+    (api.isIdentifier(node) && !isNonReferenceName(node) && isSuch(node)) || api.forEachChild(node, visit) === true;
   return visit(code);
 }

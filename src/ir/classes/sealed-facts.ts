@@ -110,7 +110,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
 
-  const temporary = temporaries(known, layouts.ofInstance.keys());
+  const temporary = temporaries(known, layouts.sealed);
 
   const accessAt = (node: Access): SealedAccess | undefined => {
     const { types, open } = known.expression(node.expression);

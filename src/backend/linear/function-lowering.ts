@@ -109,15 +109,22 @@ class FunctionLowering implements FunctionLocals {
     this.#temporaries.push({ type, local });
     return local;
   }
-  #giveBack(): Instr[] {
-    return this.#temporaries.flatMap(({ type, local }) => this.#module.heap.giveBack(type, local));
+  /** Every way out that is no exception and no tail call leads behind the block. */
+  #givingBack(body: Instr[]): Instr[] {
+    const { heap } = this.#module;
+    const typeIdx = this.#module.signature({ kind: "func", params: [], results: this.#fn.signature.results });
+    return [
+      { op: "block", blockType: { kind: "type", typeIdx }, body },
+      ...this.#temporaries.flatMap(({ type, local }) => heap.giveBack(type, local)),
+    ];
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {
     const { types } = this.#module;
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
-    const body = [...this.#sequence(this.#fn.body, signature.results), ...this.#giveBack()];
+    const code = this.#sequence(this.#fn.body, signature.results);
+    const body = this.#temporaries.length > 0 ? this.#givingBack(code) : code;
     // A variable starts as null, and the null `JSValue` is not zero.
     const nulls = locals.flatMap(({ type }, index) =>
       types.isValue(type) ? [i64(JS_NULL), set(parameters + index)] : [],
@@ -377,8 +384,10 @@ class FunctionLowering implements FunctionLocals {
         break;
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
-        stack.emit([...this.#leave(this.#labels.length), ...this.#giveBack()]);
-        break;
+        stack.emit(this.#leave(this.#labels.length));
+        if (this.#temporaries.length === 0) break;
+        stack.emit([{ op: "br", depth: this.#labels.length - 1 }]);
+        return false;
       case "return_call": {
         const { index, signature } = this.#module.callee(instr.funcIdx);
         this.#popAll(stack, signature.params);

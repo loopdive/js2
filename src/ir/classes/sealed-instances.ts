@@ -125,10 +125,10 @@ export function allocateSealedInstance(
   readPrototype: () => IrValueId,
 ): IrValueId {
   const { shape, slots, prototypeHome } = site;
-  if (!prototypeHome) return firstInstance(builder, site, readPrototype(), site.isTemporary);
+  if (!prototypeHome) return firstInstance(builder, site, readPrototype());
   if (![...slots.values()].some(({ field }) => field.isInherited))
-    return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype), site.isTemporary);
-  const make = () => firstInstance(builder, site, readPrototype());
+    return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype));
+  const make = () => firstInstance(builder, { ...site, isTemporary: false }, readPrototype());
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const contents = shape.fields.map(({ name, type }) => builder.emitClassGet(model, name, type));
@@ -138,9 +138,8 @@ export function allocateSealedInstance(
 /** An instance with what it finds on `prototype`. */
 function firstInstance(
   builder: IrFunctionBuilder,
-  { shape, slots }: SealedShape,
+  { shape, slots, isTemporary }: SealedConstructionSite,
   prototype: IrValueId,
-  isTemporary = false,
 ): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots.values()].map((slot) => initialContent(builder, slot, inherited));

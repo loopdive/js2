@@ -9,6 +9,7 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
 import { sealedLayouts } from "../src/ir/analysis/object-flow/sealed-layouts.js";
 import { temporaries } from "../src/ir/analysis/object-flow/temporaries.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 
 /** `D` with two fields, and what the program does with one. `run` sums up what it finds. */
 const program = (code: string): string => `
@@ -22,13 +23,15 @@ export function run() { var found = test(); other(); other(); return found; }`;
 function temporaryIn(source: string): string[] {
   const { entryFile, checker } = analyzeMultiSource({ "./a.js": source }, "./a.js", undefined, { allowJs: true });
   const known = knownTypes(entryFile, checker, { isCompiled: true });
-  return [...temporaries(known, sealedLayouts(known).ofInstance.keys())].map(({ name }) => name).sort();
+  return [...temporaries(known, sealedLayouts(known).sealed)].map(({ name }) => name).sort();
 }
 
 const engineAnswer = (source: string): number => new Function(`${source.replace("export ", "")}\nreturn run();`)();
 
 /** Runs the program twice: the second call from the host starts with the memory of the first one. */
-async function answers(source: string): Promise<{ answers: number[]; reuses: boolean; megabytes: number }> {
+async function answers(
+  source: string,
+): Promise<{ answers: number[]; reuses: boolean; megabytes: number; bytes: number }> {
   const options = { target: "linear", optimizeLevel: 0 } as never;
   const built = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), options);
   if (!built.ok) throw new Error(`${built.stage}: ${built.error}`);
@@ -39,7 +42,12 @@ async function answers(source: string): Promise<{ answers: number[]; reuses: boo
   const { run, memory } = instance.exports as { run(): number; memory: WebAssembly.Memory };
   const found = [run(), run()];
   const names = new TextDecoder("latin1").decode(built.binary);
-  return { answers: found, reuses: names.includes("__new_temporary_"), megabytes: memory.buffer.byteLength / 2 ** 20 };
+  return {
+    answers: found,
+    reuses: names.includes("__new_temporary_"),
+    megabytes: memory.buffer.byteLength / 2 ** 20,
+    bytes: built.binary.length,
+  };
 }
 
 async function check(source: string, isTemporary: boolean): Promise<void> {
@@ -51,6 +59,11 @@ async function check(source: string, isTemporary: boolean): Promise<void> {
 describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
   it.each([
     ["handed to a function and read", "function test() { var d = new D(1, 2); return sum(d); }"],
+    [
+      "next to properties with the names of a local and of `arguments`",
+      `function f(o, d) { o.arguments = o.d; return function () { return { d: o.arguments }.d; }; }
+       function test() { var d = new D(1, 2), o = { d: 5 }; return f(o, d)() + sum(d) + o.arguments; }`,
+    ],
     ["never given a name", "function test() { return sum(new D(1, 2)) + sum(new D(3, 4)); }"],
     [
       "written by a callee",
@@ -169,6 +182,46 @@ describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
     ],
   ])("kept as %s", (_, code) => check(program(code), false));
 
+  /** `test` checks the answer itself, because the host cannot call a function of a script. */
+  it.each([
+    [
+      "read later",
+      "function make(d) { var all = arguments; d = new D(1, 2); return function () { return all[0].a; }; }",
+    ],
+    [
+      "handed on",
+      "function read(all) { return function () { return all[0].a; }; } function make(d) { d = new D(1, 2); return read(arguments); }",
+    ],
+    [
+      "applied",
+      "function read(d) { return function () { return d.a; }; } function make(d) { d = new D(1, 2); return read.apply(null, arguments); }",
+    ],
+  ])("kept by the `arguments` that show what a sloppy parameter holds, %s", async (_, code) => {
+    const source = `
+      function D(a, b) { this.a = a; this.b = b; } function other() { var d = new D(1000, 2000); return d.a + d.b; }
+      ${code}
+      var kept = make(null); other(); other(); if (kept() !== 1) throw new Error("reused");`;
+    expect(temporaryIn(source)).toEqual([]);
+    const options = {
+      allowJs: true,
+      target: "linear",
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+    };
+    const built = await compileMulti({ "a.js": source }, "a.js", options as never);
+    expect(built.success).toBe(true);
+    await WebAssembly.instantiate(built.binary as BufferSource, {});
+  });
+
+  it.each([
+    ["a method", "class B extends A { later() { return () => super.get(); } }"],
+    ["a field", "class B extends A { later = () => super.get(); }"],
+  ])("kept by an arrow function in %s that uses `super`", (_, code) =>
+    expect(
+      temporaryIn(`class A { constructor() { this.a = 1; } get() { return this.a; } } ${code}
+        function make() { return new B().later(); } export function run() { return make()(); }`),
+    ).toEqual([]),
+  );
+
   /** Generators are refused on linear memory, so only the analysis has a say. */
   it.each([
     [
@@ -206,5 +259,20 @@ describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
     const answer = engineAnswer(source);
     expect(found).toEqual([answer, answer]);
     expect(megabytes).toBeLessThan(most);
+  });
+
+  it("does not repeat the code that gives memory back at each `return`", async () => {
+    const steps = (count: number): string =>
+      Array.from({ length: count }, (_, i) => `var d${i} = new D(n, ${i}); if (sum(d${i}) === n) return ${i};`).join(
+        " ",
+      );
+    const size = async (count: number): Promise<number> => {
+      const { bytes } = await answers(
+        program(`function f(n) { ${steps(count)} return n; } function test() { return f(5); }`),
+      );
+      return bytes;
+    };
+    const [none, some, more] = [await size(1), await size(41), await size(81)];
+    expect((more - some) / (some - none)).toBeLessThan(1.2);
   });
 });

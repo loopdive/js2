@@ -36,8 +36,8 @@ its proven constructors are records ([8948](8948-sealed-instances-as-structs.md)
   steps (generators, async functions) keeps what it touches.
 - **Mark**: `SealedConstruction.isTemporary` goes with `class.new` to a mark on the neutral `record.new`. WasmGC drops
   it, so its output does not change.
-- **Reuse**, linear only: a function gives each such record that it made outside loops to a list per type when it
-  returns, and the next marked `record.new` of the type takes it from there. The list link lies in the unused count word
+- **Reuse**, linear only: a function gives each such record that it made outside loops to a list per type at its one
+  exit, and the next marked `record.new` of the type takes it from there. The list link lies in the unused count word
   of the block, so a dead block still reads as a record.
 - **Regions**: what is allocated since a region began must lie behind its start. The lists are emptied whenever a start
   moves up or memory is given back, so no reused block is older than the innermost region.
@@ -55,6 +55,20 @@ unchanged; WasmGC output byte-identical; memory and time measured before and aft
   that is saved but for the few that are in use at once.
 - A recursion of two million calls that each make one instance: 64 MB instead of 400 MB.
 - WasmGC: 805 programs and Acorn byte-identical.
-- 8,500 random programs in which each object that the analysis calls temporary is destroyed when the function that made
+- One function with 120 instances and 120 returns: 42.8 to 45.9 kB.
+- A recursion like Fibonacci's with one instance per call: 335 to 311 ms, 224 MB to one page.
+- 11,000 random programs in which each object that the analysis calls temporary is destroyed when the function that made
   it ends (on a JavaScript engine): no answer changes. Destroying all instances changes 41 of 1,255 answers.
 - 100 random programs on linear memory answer as the engine does. Without emptying the lists one of 67 traps.
+
+## Review
+
+An agent with fresh context found, all fixed:
+
+- A wrong answer. In sloppy code `arguments` shows what a parameter holds, so `d = new D()` on a parameter outlives the
+  function where its `arguments` do. The proof looked only at the values that calls pass. Three tests.
+- A wrong proof that nothing could reach yet: `super.x` in an arrow function keeps `this` without spelling it.
+- Each `return` had the whole code that gives memory back: 181 instead of 43 kB for 120 instances and 120 returns. Now
+  all of them lead to one place.
+
+`f.arguments`, the property of a sloppy function, is not followed; linear memory traps on it with and without this.
