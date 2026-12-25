@@ -3,7 +3,12 @@
  * (#9007) Whether a program may make an object whose prototype is a function: it needs the proxy carrier, which links one
  * (`prototype-chain-links.ts`). The creation of one that this misses aborts by name.
  */
-import { assignedValue, isAssignmentOperator, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  assignedValue,
+  isAssignmentOperator,
+  isStoreOnlyTarget,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { literalFieldName } from "./literal-field-name.js";
 
@@ -54,7 +59,10 @@ export function functionPrototypeSurvey() {
       if (isFunction && node.name && ts.isIdentifier(node.name)) functionNames.add(node.name.text);
       const member = memberName(node);
       readsPrototypes ||= member === "getPrototypeOf";
-      createIsValue ||= member === "create" && !(ts.isCallExpression(node.parent) && node.parent.expression === node);
+      createIsValue ||=
+        member === "create" &&
+        !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
+        !(ts.isExpression(node) && isStoreOnlyTarget(node));
     },
     /** Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. */
     mayLinkFunction: (): boolean =>
