@@ -3,11 +3,12 @@
 // #8154 — on the Prepared path Date.prototype's component getters (local time is UTC: no realm holds a time-zone
 // capability) and Annex B's getYear / setYear answer through the realm's `js.object.date-component`, at a method call
 // and through a value; `new Date()` and `Date.now()` read the native program's frozen clock (+0, #8062); `Date.parse`
-// is a held value. Node runs the same source with TZ=UTC. Each compile takes seconds, so the sub-checks are batched.
+// is a value here, its call in #9258. Node runs the same source with TZ=UTC. Each compile takes seconds, so the
+// sub-checks are batched.
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
 const utcOut = (body: string): string =>
@@ -55,7 +56,7 @@ var out = parts.join(",");`),
 );
 
 it(
-  "new Date() and Date.now() read the frozen clock; Date.parse is held as a value",
+  "new Date() and Date.now() read the frozen clock; Date.parse is a value",
   async () =>
     agreesWithNode(
       `var parts = [typeof Date.now(), new Date().getTime() === new Date().getTime(), typeof Date.parse,
@@ -65,17 +66,6 @@ var out = parts.join(",");`,
       true,
       runnerOptions(),
     ),
-  SLOW,
-);
-
-it(
-  "a call of Date.parse stays an abort",
-  async () => {
-    // Its call is not modelled, so it traps. Since #8150 pins %Date%'s statics as values, the trap is in the
-    // method-call dispatcher rather than at %Date%'s identity row; either way it never answers. (#8297) Date called
-    // as a function answers its string (`issue-8297-prepared-date-strings.test.ts`).
-    await abortsAtRunTime("var t = (function () { return Date.parse('2000'); })();", runnerOptions());
-  },
   SLOW,
 );
 

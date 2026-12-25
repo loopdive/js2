@@ -587,11 +587,12 @@ function checkAbiExports(
   if (entries.size !== program.abi.entries.length)
     gap("abi", "duplicate-binding", "prepared ABI binding identities are not unique");
   const joinedExports = new Set<string>(nativePublishedExportNames(emittedPhysicalSetupPlan(emission).nativeStrings));
-  // (#7354 D1, H, Str) Internal callables and unexported globals may carry the dynamic externref; callables a string.
+  // (#7354 D1, H, Str) Internal callables and unexported globals may carry the dynamic externref; callables a string,
+  // and (#9091) a typed array.
   const native = nativeDynamicLane(capture.backend);
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
-  const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  const inCall = (type: IrType) => type.kind === "string" || (native && type.kind === "vec") || carried(type);
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );

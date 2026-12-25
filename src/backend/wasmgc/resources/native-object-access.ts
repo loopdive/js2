@@ -172,7 +172,7 @@ export function ordinaryObjectKeyOperands(d: NativeObjectLookupDependencies) {
  * The canonical key hash, key equality and own-property find bodies. The fill and every auditor of a completed lookup
  * (the mixed object access) build them here, so an optimisation of one body leaves no stale copy behind (#7823).
  */
-export function ordinaryObjectKeyDefinitions(
+function ordinaryObjectKeyDefinitions(
   d: NativeObjectLookupDependencies,
   pack: Pick<NativeObjectLookupReservations, "hash" | "keyEquals">,
 ) {

@@ -105,8 +105,9 @@ describe("#8584 resource keys from content", () => {
   });
 
   it("gives two regular expressions two keys, whatever their position", async () => {
-    const letters = "if (!/a+/.test('caa')) throw new Error('letters');";
-    const classes = "if (/[xyz]b/.test('caa')) throw new Error('classes');";
+    // The look-ahead keeps both with the interpreter, which reads their words (#8988).
+    const letters = "if (!/a+(?=a)/.test('caa')) throw new Error('letters');";
+    const classes = "if (/[xyz]b(?=a)/.test('caa')) throw new Error('classes');";
     const one = await ledger("one.js", letters);
     const other = await ledger("other.js", classes);
     const both = await ledger("both.js", `${classes}\n${letters}`);
@@ -116,6 +117,18 @@ describe("#8584 resource keys from content", () => {
     expect(words(both.keys())).toEqual([...new Set([...words(one.keys()), ...words(other.keys())])].sort());
     for (const single of [one, other])
       for (const key of words(single.keys())) expect(both.get(key)).toBe(single.get(key));
+  });
+
+  it("(#8988) gives the search function of a literal a key that names its pattern", async () => {
+    const [a, b] = ["/a+/.test('caa');", "/b+/.test('caa');"];
+    const direct = (keys: Iterable<string>) => [...keys].filter((key) => /:direct:\[/.test(key)).sort();
+    const search = (keys: Iterable<string>) => [...keys].filter((key) => key.includes(":search"));
+    const one = await ledger("one.js", a!);
+    const other = await ledger("other.js", b!);
+    const both = await ledger("both.js", b! + a!);
+    expect(direct(one.keys())).toHaveLength(1);
+    expect(direct(both.keys())).toEqual([...direct(one.keys()), ...direct(other.keys())]);
+    expect(new Set([one, other, both].flatMap((keys) => search(keys.keys()))).size).toBe(3);
   });
 
   it("(#8640) gives the functions that take a literal's number one key per table, and the rest one key", async () => {
