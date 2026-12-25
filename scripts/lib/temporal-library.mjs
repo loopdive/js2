@@ -15,6 +15,7 @@ export const SHARED_MODULES = [
   "shared/ascii",
   "shared/get-option",
   "shared/mathematical",
+  "shared/table",
 ];
 
 export const TEMPORAL_MODULES = [
@@ -52,6 +53,8 @@ export const TEMPORAL_MODULES = [
   "temporal/iso-parse",
   "temporal/calendar-id",
   "temporal/epoch",
+  "temporal/time-zone-data",
+  "temporal/named-time-zone",
   "temporal/time-zone",
   "temporal/to-temporal-time",
   "temporal/zoned-format",

@@ -6,6 +6,7 @@
 const apply = Reflect.apply;
 const dateGetTime = Date.prototype.getTime;
 const rangeErrorClass = RangeError;
+const stringIndexOf = String.prototype.indexOf;
 const stringSlice = String.prototype.slice;
 const typeErrorClass = TypeError;
 const weakMapGet = WeakMap.prototype.get;
@@ -20,6 +21,11 @@ export function call(target: Function, thisValue: unknown, argumentsList: readon
 /** The part of `text` from `start` up to `end`. */
 export function sliceText(text: string, start: number, end: number): string {
   return apply(stringSlice, text, [start, end]);
+}
+
+/** The first position of `part` in `text` from `start` on, or -1. */
+export function positionOf(text: string, part: string, start: number): number {
+  return apply(stringIndexOf, text, [part, start]);
 }
 
 /** The internal slots of one type, by object. */
@@ -61,6 +67,17 @@ export const dateNow = Date.now;
 export const datePrototype: object = Date.prototype;
 export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const TO_STRING_TAG: typeof Symbol.toStringTag = Symbol.toStringTag;
+
+/** The attributes of an element that {@link append} creates. Without a prototype, so that the program can add none. */
+const element = createObject(null);
+element.writable = element.enumerable = element.configurable = true;
+
+/** CreateDataProperty at the end of `list`. An assignment would run a setter of `Array.prototype`. */
+export function append<T>(list: T[], value: T): void {
+  element.value = value;
+  defineProperty(list, list.length, element);
+  element.value = undefined;
+}
 
 export function rangeError(message: string): RangeError {
   return new rangeErrorClass(message);

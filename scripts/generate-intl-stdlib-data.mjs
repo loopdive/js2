@@ -5,7 +5,7 @@
  * `src/stdlib/intl/locale-data.ts` for tags and `locale-info-data.ts` for what a region uses (#9517). With `--check` it
  * only compares.
  *
- * Every table is one text. Keys with the same value share a group: `,key,key,=value;` (`src/stdlib/intl/table.ts`).
+ * Every table is one text. Keys with the same value share a group: `,key,key,=value;` (`src/stdlib/shared/table.ts`).
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
