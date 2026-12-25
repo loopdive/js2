@@ -26,8 +26,9 @@
  * `mut`, so the guard practically never declines a tuple against a user shape;
  * it exists for the compiler's immutable runtime records.
  */
-import type { FieldDef, StructTypeDef } from "../../ir/types.js";
+import type { FieldDef, Instr, StructTypeDef } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
+import { buildVecNumericKeyGetArm, buildVecNumericKeyHasArm } from "../vec-numeric-key-presence.js";
 
 /**
  * Fields of a compiler tuple struct (`_0`, `_1`, …), or null for any other carrier. A registered empty tuple has no
@@ -62,4 +63,34 @@ export function collectTupleArrayCarrierTypeIdxs(ctx: CodegenContext): number[] 
     out.push(typeIdx);
   }
   return out.sort((a, b) => a - b);
+}
+
+/**
+ * (#7172) `tuple[k]` and `k in tuple` where neither side has a static type: `__extern_get` and `__extern_has` hand a
+ * numeric key to the index readers, which know tuples (`Object.entries(object)[0][1]` read through `any`).
+ */
+export function fillTupleIndexKeyArms(ctx: CodegenContext): void {
+  const getIdxIdx = ctx.funcMap.get("__extern_get_idx");
+  const hasIdxIdx = ctx.funcMap.get("__extern_has_idx");
+  const tuples = collectTupleArrayCarrierTypeIdxs(ctx);
+  if (getIdxIdx === undefined || hasIdxIdx === undefined || tuples.length === 0) return;
+  const prepend = (name: string, arm: (numLocal: number) => Instr[]): void => {
+    const fn = ctx.mod.functions.find((candidate) => candidate.name === name);
+    if (fn === undefined) return;
+    const numLocal = 2 + fn.locals.length;
+    fn.locals.push({ name: "__tuple_n", type: { kind: "f64" } });
+    const isTuple = tuples.flatMap((typeIdx, i): Instr[] => [
+      { op: "local.get", index: 0 },
+      { op: "any.convert_extern" },
+      { op: "ref.test", typeIdx },
+      ...(i > 0 ? [{ op: "i32.or" } satisfies Instr] : []),
+    ]);
+    fn.body.unshift(...isTuple, { op: "if", blockType: { kind: "empty" }, then: arm(numLocal) });
+  };
+  prepend("__extern_get", (numLocal) =>
+    buildVecNumericKeyGetArm(ctx, { objParam: 0, keyParam: 1, numLocal, getIdxIdx }),
+  );
+  prepend("__extern_has", (numLocal) =>
+    buildVecNumericKeyHasArm(ctx, { objParam: 0, keyParam: 1, numLocal, hasIdxIdx }),
+  );
 }

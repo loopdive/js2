@@ -178,7 +178,7 @@ const ADMITTED_SHAPES: readonly Shape[] = [
   {
     name: "h1-harness-print",
     source:
-      `var print = function (value: any) { console.log(value); };\n` +
+      `var print = function (value: any) { console.log("" + value); };\n` +
       `var __consolePrintHandle__ = function (msg: any) { print(msg); };\n` +
       `function $DONE(err?: any) { if (err) __consolePrintHandle__("F"); else __consolePrintHandle__("C"); }\n` +
       `export function read(): number { $DONE(); return 1; }\n`,
