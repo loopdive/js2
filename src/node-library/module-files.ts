@@ -98,9 +98,9 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeIm
 }
 
 function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
-  const members = MEMBERS[id]!.flatMap((name) => {
-    if (names.has(name)) return [[name, `nodeModule.${name}`] as const];
-    return whole ? [[name, `memberOf("${name}")`] as const] : [];
+  const members = MEMBERS[id]!.flatMap((name): [string, string][] => {
+    if (names.has(name)) return [[name, `nodeModule.${name}`]];
+    return whole ? [[name, `memberOf("${name}")`]] : [];
   });
   return [
     "// @ts-nocheck",
