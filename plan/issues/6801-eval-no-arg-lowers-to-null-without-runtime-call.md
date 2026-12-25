@@ -1,10 +1,11 @@
 ---
 id: 6801
 title: "codegen: a no-argument `eval()` lowers to `ref.null extern` (JS `null`) with no runtime import — JS returns `undefined`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-01
-updated: 2026-10-01
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: easy
@@ -55,3 +56,7 @@ not `ref.null`. No runtime import is needed: the spec result is a constant.
 - The probe returns `[true,"undefined",null]` on the JS-host lane and on
   `target: "standalone"`.
 - `tests/issue-1006.test.ts` passes in full (its seventh case is this bug).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6801.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 6817
 title: "codegen (gc): reading past the end of a `number[]` gives 0 — `a[5] === undefined` is false and `typeof a[5]` is number"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -69,3 +70,7 @@ through a variable, with `const a = [5];`:
 | `const x = a[7]; x === x` | true | **false** | **false** | true |
 
 The first two are right on the legacy path, so the IR path made them worse. With strings in `a` all is right.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6817.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

@@ -1,10 +1,11 @@
 ---
 id: 7476
 title: "A call with a string spread argument (`o.f(...s)`, `o?.f?.(...s)`) gives the wrong arguments (legacy)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -43,3 +44,7 @@ o?.f?.(...s); // node: "xy"
   against node, and fails on main.
 - The fix lives in the shared spread expander, so plain and optional calls are
   fixed together. No optional-call-specific branch is added.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7476.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with PR 7437 (`fcecdf4ef0`, 2026-11-27).
