@@ -2,7 +2,7 @@
 /** Which functions of a program run by its own direct calls only, so that every argument they get is in sight (#8963). */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
-import type { IrFuncRef, IrFunction, IrGlobalRef, IrInstr } from "../core/nodes.js";
+import type { IrFuncRef, IrFunction, IrGlobalRef, IrInstr, IrInstrCall } from "../core/nodes.js";
 
 /**
  * `functions` are all of the program. One that no other function calls is not among the answers: it may be a template that
@@ -26,7 +26,11 @@ export function functionsWithKnownCallers(functions: readonly IrFunction[]): Rea
   return new Map(functions.filter(isKnown).map((fn) => [fn.unitId, fn]));
 }
 
-/** What `instr` calls, makes a value of or accesses by its name. */
+/** What `units` has for the function of the program that a call names. */
+export const ofCallee = <T>(units: ReadonlyMap<IrUnitId, T>, { target: { binding } }: IrInstrCall): T | undefined =>
+  binding.kind === "unit" ? units.get(binding.unitId) : undefined;
+
+/** What `instr` names: a function, which it calls or makes a value of, or a global. */
 function namedBy(instr: IrInstr): IrFuncRef | IrGlobalRef | undefined {
   if (instr.kind === "closure.new") return instr.liftedFunc;
   return "target" in instr && typeof instr.target === "object" ? instr.target : undefined;

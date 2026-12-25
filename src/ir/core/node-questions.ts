@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
+import { bufferFields } from "./instruction-fields.js";
 import { forEachInstrDeep, type IrBranch, type IrFunction, type IrInstr, type IrTerminator } from "./nodes.js";
 
 /** The symbol of an intrinsic-bound call. */
 export function calledIntrinsic(instr: IrInstr): string | undefined {
   return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
+}
+
+/** Whether an instruction of its kind runs instructions of its own. */
+export function hasNestedBuffers(instr: IrInstr): boolean {
+  return bufferFields(instr.kind).length > 0;
 }
 
 /** A generator or an async function: it may stop and go on later, and its locals live in its frame. */
@@ -22,4 +28,9 @@ export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrIn
 export function successorsOf(terminator: IrTerminator): readonly IrBranch[] {
   if (terminator.kind === "br") return [terminator.branch];
   return terminator.kind === "br_if" ? [terminator.ifTrue, terminator.ifFalse] : [];
+}
+
+/** Whether the buffers of the instruction can run more than once. */
+export function isLoop({ kind }: IrInstr): boolean {
+  return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
 }

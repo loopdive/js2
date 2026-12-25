@@ -53,16 +53,14 @@ int32, and the engine cannot tell that the index decides the comparison where th
 
 ## Result (2026-12-24)
 
-| Program (wasm.fyi), linear memory | Module before | now | Time compared with V8 before | now |
+| Program (wasm.fyi), linear memory | Module on main `49481f2a5` | now | Time compared with V8 on main | now |
 | --- | --- | --- | --- | --- |
-| btree-index | 8,240 B | 7,634 B | 2.27 | 2.21 |
-| lz77-codec | 30,943 B | 30,934 B | 0.94 | 0.95 |
-| sha256-merkle | 4,732 B | 4,660 B | 0.80 | 0.80 |
-| raytracer | 4,313 B | 4,317 B | 0.69 | 0.69 |
+| btree-index | 7,895 B | 7,314 B | 2.25 | 2.19 |
+| sha256-merkle | 4,565 B | 4,493 B | 0.86 | 0.86 |
 
-Measured in turn on a cloud container with other work on it, median of the ratios; a difference below 0.03 is noise. nbody-sim
-does not change. The gain in btree-index is small, because its elements are still compared as f64 with the arguments of the
-search; #8963 makes those integers.
+Measured in turn on a cloud container with other work on it, median of the ratios; a difference below 0.03 is noise.
+lz77-codec, raytracer and nbody-sim do not change. The gain in btree-index is small, because its elements are still compared as
+f64 with the arguments of the search; #8963 makes those integers.
 
 Compile time does not change: functions of 100, 300 and 600 elements that are each compared once compile as fast as before, and
 so does a chain of 300 sums. Random programs with side effects in the operands, both backends: 576 answers, all as in Node

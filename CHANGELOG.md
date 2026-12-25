@@ -2,8 +2,20 @@
 
 ## Unreleased
 
-Draft of the notes for v0.72.0. Turn this section into `## v0.72.0 - YYYY-MM-DD` **before** running
-`node scripts/release.mjs 0.72.0`: the script refuses to cut a version that has no entry here.
+### Fixed: wrong results
+
+- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works
+  (default path).
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
+  program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
+  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
+  are still shortened on the default path.
+- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
+  at run time print the text instead of `[object]`.
+
+## v0.72.0 - 2026-12-24
 
 **This release has breaking changes.** The compiler now only produces modules
 that run without a JavaScript host. If you compile for the browser or Node.js
@@ -43,6 +55,9 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   programs, its modules are larger, and typed arrays and recursive number
   functions run 8 to 9 times slower than on the default path.
   [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
+- **Code that path cannot compile throws a clear error** with the reason and the
+  place in your source when it is reached, and the compile lists it as a warning.
+  [`docs/cli.md`](docs/cli.md) names the cases where the message does not arrive.
 
 ### Fixed: wrong results
 
@@ -55,22 +70,26 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
 - An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
   some programs it became `NaN`.
-- Parsed JSON read through an `interface` has its values. Arrays of objects
+- Parsed JSON read through an `interface` answers as in JavaScript, also where the
+  type is wrong: a missing member is `undefined`, `null` stays `null`, and
+  `JSON.stringify` keeps members that the type does not name. Arrays of objects
   trapped, and optional numbers were `NaN`.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
 
 ### Test262
 
-| Standalone | v0.71.0 | now | Change |
+| Standalone | v0.71.0 | v0.72.0 | Change |
 | --- | ---: | ---: | ---: |
-| Official tests | 33,687 / 48,232 (69.8 %) | **42,506 / 48,232 (88.1 %)** | **+8,819** |
+| Official tests, default path | 33,687 / 48,232 (69.8 %) | **42,560 / 48,232 (88.2 %)** | **+8,873** |
+| Official tests, `ir: true` | | **45,609 / 48,232 (94.6 %)** | |
 
-ES5 passes completely (8,987 of 8,987), ES2015 11,594 of 11,729 (98.8 %).
+On the default path ES5 passes completely (8,987 of 8,987) and ES2015 passes 11,594 of 11,729
+(98.8 %).
 
-Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figure from the
-full run of 2026-12-24 at `cbb0964c`
-(`benchmarks/results/test262-standalone-current.json`).
+Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figures from the
+[full run of 2026-12-24](https://github.com/loopdive/js2/actions/runs/51630333097) at
+`d554daa4`.
 
 ### New
 

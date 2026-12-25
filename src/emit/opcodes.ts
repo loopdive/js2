@@ -112,6 +112,7 @@ export const OP = {
   i64_ge_s: 0x59,
   i64_ge_u: 0x5a,
   // i64 arithmetic
+  i64_clz: 0x79,
   i64_ctz: 0x7a,
   i64_add: 0x7c,
   i64_sub: 0x7d,
@@ -143,6 +144,7 @@ export const OP = {
   ref_is_null: 0xd1,
   ref_eq: 0xd3,
   ref_as_non_null: 0xd4,
+  br_on_non_null: 0xd6,
   ref_func: 0xd2,
   call_ref: 0x14,
   return_call_ref: 0x15,
@@ -414,6 +416,7 @@ export const GC = {
   array_new: 0x06,
   array_new_default: 0x07,
   array_new_fixed: 0x08,
+  array_new_data: 0x09,
   array_get: 0x0b,
   array_get_s: 0x0c,
   array_get_u: 0x0d,

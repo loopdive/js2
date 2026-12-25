@@ -242,7 +242,7 @@ export function ensureNativeCharCodeAtHelper(ctx: CodegenContext): number | null
   const sigIdx = addFuncType(ctx, [{ kind: "ref", typeIdx: anyStrTypeIdx }, { kind: "i32" }], [{ kind: "f64" }]);
   const funcIdx = mintDefinedFunc(ctx);
 
-  const layout = { anyStrTypeIdx, nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
+  const layout = { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
   const { locals, body } = buildStringCharCodeAtDefinition(layout, flattenIdx);
   const fn: WasmFunction = {
     name: NATIVE_CHARCODEAT_FN,

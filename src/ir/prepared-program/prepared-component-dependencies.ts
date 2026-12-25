@@ -701,6 +701,7 @@ function implicitSupportRequirement(
     case "coerce.to_externref":
     case "coerce.from_externref":
     case "early.return":
+    case "loop.param":
     case "while.loop":
     case "for.loop":
     case "br.label":

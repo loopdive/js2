@@ -83,9 +83,27 @@ Time on linear memory compared with V8 running the same JavaScript, median ratio
 
 The module of btree-index is 6,521 bytes instead of 6,898. A difference of 0.03 is noise.
 
-RESULT64
+In the runs above all modules shared one process, where V8 took longer for the JavaScript of lz77-codec than it does alone. Measured
+again with each module and the JavaScript in processes of their own, behind the fixes of the review, #9055, #9133 and main of that day:
+btree-index 0.99, sha256-merkle 0.73, raytracer 0.70, nbody-sim 0.86 and lz77-codec 1.09. The counters of lz77-codec have no bound that
+this analysis knows, which is #9163.
 
 ## Tests
 
-`tests/issue-8964-integers-past-int32.test.ts`: five loops without an f64, four that keep it, and TESTS64 programs against the JS engine on both
+`tests/issue-8964-integers-past-int32.test.ts`: five loops without an f64, four that keep it, and 33 programs against the JS engine on both
 backends.
+
+## Review
+
+A review with fresh context found programs with a wrong answer and mistakes that no test noticed. What it found is fixed:
+
+- A missing element stored to an integer array was taken as in range, although it becomes 0 there. `storedRange` knows that now.
+- A variable whose read has no range, behind a `switch`, a `try` or a `for-of`, became an i64 where its reader expected an f64. It
+  stays an f64.
+- Finding the writes inside loops visited nested loops once for each loop around them, so the compile time grew with the square of the
+  depth. It is one walk now.
+- Rewriting nested buffers and emitting new values was written four times. It is `rewriting.ts` now.
+- Of the 23 deliberate mistakes tried, three pass the tests. Two change no answer: they take more comparisons as i64, or allow
+  a length below 1. In the third the range of a uint32 result is not read as int32, which no program was found to notice.
+
+1,200 random programs with elements that may be missing, integers past int32 and calls answer as Node does.

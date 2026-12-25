@@ -55,13 +55,7 @@ class IntegerNarrowing {
     const { fn, values } = this;
     const { signature } = values;
     const entry: IrInstr[] = [];
-    const params = mapArray(fn.params, (param, index) => {
-      if (!signature.parameters[index]) return param;
-      const word = this.fresh.next();
-      this.words.set(param.value, word);
-      if (values.isReadAsNumber(param.value)) this.widen(param.value, word, {}, entry);
-      return { ...param, value: word, type: I32 };
-    });
+    const params = this.parameters(entry);
     const blocks = mapArray(fn.blocks, (block, index) => {
       const instrs = rewriteBuffer(block.instrs, this.rewrite);
       const { terminator } = block;
@@ -82,6 +76,18 @@ class IntegerNarrowing {
     return { ...fn, params, resultTypes, blocks, slots, valueCount: this.fresh.count };
   }
 
+  /** The parameters of the function. `entry` gets what computes the f64 of a word. */
+  private parameters(entry: IrInstr[]): IrFunction["params"] {
+    const { fn, values } = this;
+    return mapArray(fn.params, (param, index) => {
+      if (!values.signature.parameters[index]) return param;
+      const word = this.fresh.next();
+      this.words.set(param.value, word);
+      if (values.isReadAsNumber(param.value)) this.widen(param.value, word, {}, entry);
+      return { ...param, value: word, type: I32 };
+    });
+  }
+
   private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
     const { values, rename } = this;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
@@ -96,10 +102,11 @@ class IntegerNarrowing {
       this.defineWord(instr, instr.result, out);
     } else if (instr.kind === "unary" && values.isWordConversion(instr)) {
       this.convertWord(instr, toWord(instr.rand), out);
-    } else if (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) {
+    } else if (
+      (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) ||
+      (instr.kind === "early.return" && values.signature.result)
+    ) {
       out.push(mapDirectUses(instr, toWord));
-    } else if (instr.kind === "early.return" && instr.value !== null && values.signature.result) {
-      out.push({ ...instr, value: toWord(instr.value) });
     } else if (instr.kind === "binary" && values.testedWord(instr) !== undefined) {
       const lhs = toWord(values.testedWord(instr)!);
       out.push({ ...instr, op: "i32.ne", lhs, rhs: this.constant(0, instr, out) });

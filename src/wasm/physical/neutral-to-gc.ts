@@ -116,7 +116,7 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
     case "object.same":
       return { op: "ref.eq" };
     case "object.is":
-      return { op: "ref.test", typeIdx: instr.type };
+      return instr.nullable ? { op: "ref.test_null.eq" } : { op: "ref.test", typeIdx: instr.type };
     case "object.as":
       return { op: instr.nullable ? "ref.cast_null" : "ref.cast", typeIdx: instr.type };
     case "value.null":

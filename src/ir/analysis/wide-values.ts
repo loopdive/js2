@@ -4,10 +4,12 @@
  * index `x * 15 + i` of two int32, and an integer or NaN, such as an element of a typed array that may be missing.
  *
  * NaN is an i64 far below every safe integer. Adding to it leaves it there, and most comparisons answer for it what they
- * answer for NaN. A number that some user takes as an f64 stays one.
+ * answer for NaN. A number that some user takes as an f64 stays one, unless a loop counts it and that user is outside of
+ * every loop (#9163).
  */
 import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import {
+  directUses,
   forEachNestedBuffer,
   type IrBinop,
   type IrFunction,
@@ -16,6 +18,7 @@ import {
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
+import { isLoop } from "../core/node-questions.js";
 import { asVal } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { indexConversionsOf } from "./index-conversions.js";
@@ -44,7 +47,7 @@ const MAX_NAN_STEP = 2 ** 40;
 export class WideValues {
   private readonly uses: FunctionUses;
   private readonly indexes: ReadonlySet<IrInstrUnary>;
-  private readonly loopWrites: ReadonlySet<IrInstr>;
+  private readonly loops: LoopAccesses;
 
   constructor(
     fn: IrFunction,
@@ -52,7 +55,7 @@ export class WideValues {
   ) {
     this.uses = usesOf(fn);
     this.indexes = indexConversionsOf(fn, ranges.defs);
-    this.loopWrites = loopWritesOf(fn);
+    this.loops = loopAccessesOf(fn);
   }
 
   canBeNaN(number: IrValueId): boolean {
@@ -80,18 +83,23 @@ export class WideValues {
     return this.indexes.has(conversion);
   }
 
-  /** The conversion answers the low 32 bits of the number, or 0 for NaN. */
-  private isWordConversion({ op, rand }: IrInstrUnary): boolean {
-    const range = this.ranges.numbersOf(rand);
-    return op === "i32.trunc_sat_f64_s" && range !== undefined && int32Range(integersOf(range)) !== undefined;
+  /** All that counts of the answer are the low 32 bits of the number, or 0 for NaN. */
+  takesLowBits(conversion: IrInstrUnary): boolean {
+    const range = this.ranges.numbersOf(conversion.rand);
+    const isInt32 = range !== undefined && int32Range(integersOf(range)) !== undefined;
+    return (isInt32 && conversion.op === "i32.trunc_sat_f64_s") || this.isIndex(conversion);
   }
 
-  /** A constant, or a number that was widened from an i32: it is there as an f64 and as an i64. */
+  /**
+   * A constant, a parameter that a loop reads, or a number that was widened from an i32: it is there as an f64 and as an
+   * i64. A parameter is converted once, which only the passes of a loop make up for.
+   */
   private isEitherWay(number: IrValueId): boolean {
     const def = this.ranges.defs.get(number);
-    if (def?.kind === "const") return true;
-    if (def?.kind === "unary") return def.op === "f64.convert_i32_s";
-    return def?.kind === "binary" && isWordOperator(def.op);
+    if (!def) return this.loops.operands.has(number) && !this.canBeNaN(number);
+    if (def.kind === "const") return true;
+    if (def.kind === "unary") return def.op === "f64.convert_i32_s";
+    return def.kind === "binary" && isWordOperator(def.op);
   }
 
   // As in `WordValues`, the questions look for a reason against the i64.
@@ -99,10 +107,10 @@ export class WideValues {
 
   private readonly staysNumber = this.solved((number: IrValueId): boolean => {
     const def = this.ranges.defs.get(number);
-    if (!def?.resultType || asVal(def.resultType)?.kind !== "f64") return true;
+    if (def && (!def.resultType || asVal(def.resultType)?.kind !== "f64")) return true;
     if (!isExact(this.ranges.numbersOf(number))) return true;
     if (this.isEitherWay(number)) return false;
-    if (this.isReadAsNumber(number)) return true;
+    if (!def || (!this.isReadOutsideLoops(number) && this.isReadAsNumber(number))) return true;
     switch (def.kind) {
       case "slot.read":
         return this.staysNumberSlot(def.slotIndex);
@@ -119,6 +127,12 @@ export class WideValues {
         return true;
     }
   });
+
+  /** Where a loop moves the variable on, one conversion outside of it costs less than an f64 in each pass. */
+  private isReadOutsideLoops(number: IrValueId): boolean {
+    const def = this.ranges.defs.get(number);
+    return def?.kind === "slot.read" && !this.loops.accesses.has(def) && this.loops.writtenSlots.has(def.slotIndex);
+  }
 
   private readonly isReadAsNumber = this.solved(
     (number: IrValueId): boolean =>
@@ -158,12 +172,13 @@ export class WideValues {
         return this.staysNumber(user.result!);
       case "unary":
         if (isRounding(user)) return this.staysNumber(user.result!);
-        return !this.isIndex(user) && !this.isWordConversion(user);
+        return !this.takesLowBits(user);
       case "binary":
         if (isWordOperator(user.op)) return false;
         if (WIDE_ARITHMETIC.has(user.op)) return this.staysNumber(user.result!);
         return numberComparisonOf(user.op) === undefined || this.staysNumber(user.lhs) || this.staysNumber(user.rhs);
       case "call":
+      case "early.return":
         return false;
       default:
         return true;
@@ -171,7 +186,7 @@ export class WideValues {
   }
 
   private movesNaNInLoop(write: IrInstr & { kind: "slot.write" }): boolean {
-    if (!this.loopWrites.has(write) || this.ranges.defs.get(write.value)?.kind === "slot.read") return false;
+    if (!this.loops.accesses.has(write) || this.ranges.defs.get(write.value)?.kind === "slot.read") return false;
     return this.restsOnVariable(write.value);
   }
 }
@@ -179,16 +194,28 @@ export class WideValues {
 const isExact = (range: NumberRange | undefined): boolean =>
   range !== undefined && (range.min > range.max || safeRange({ min: range.min, max: range.max }) !== undefined);
 
-/** The writes to variables that a loop runs again. */
-function loopWritesOf(fn: IrFunction): ReadonlySet<IrInstr> {
-  const writes = new Set<IrInstr>();
+/** What the loops of a function do. */
+interface LoopAccesses {
+  /** The reads and writes of variables that a loop runs again. */
+  readonly accesses: ReadonlySet<IrInstr>;
+  /** What the instructions that a loop runs again take. */
+  readonly operands: ReadonlySet<IrValueId>;
+  readonly writtenSlots: ReadonlySet<number>;
+}
+
+function loopAccessesOf(fn: IrFunction): LoopAccesses {
+  const accesses = new Set<IrInstr>();
+  const operands = new Set<IrValueId>();
+  const writtenSlots = new Set<number>();
   const visit = (buffer: readonly IrInstr[], inLoop: boolean): void => {
     for (const instr of buffer) {
-      if (inLoop && instr.kind === "slot.write") writes.add(instr);
-      const isLoop = instr.kind === "while.loop" || instr.kind === "for.loop";
-      forEachNestedBuffer(instr, (nested) => visit(nested, inLoop || isLoop));
+      forEachNestedBuffer(instr, (nested) => visit(nested, inLoop || isLoop(instr)));
+      if (!inLoop) continue;
+      for (const use of directUses(instr)) operands.add(use);
+      if (instr.kind === "slot.read" || instr.kind === "slot.write") accesses.add(instr);
+      if (instr.kind === "slot.write") writtenSlots.add(instr.slotIndex);
     }
   };
   for (const { instrs } of fn.blocks) visit(instrs, false);
-  return writes;
+  return { accesses, operands, writtenSlots };
 }
