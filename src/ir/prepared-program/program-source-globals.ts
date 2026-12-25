@@ -52,7 +52,7 @@ export function prepareSourceGlobals(
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
+  globalByDeclaration: Map<ts.Node, IrProgramSourcePreparation["globals"][number]>,
   diagnostic: IrPlanningDiagnosticOwner,
   ownsScriptVarProperty: ((node: ts.Node) => boolean) | undefined,
 ): ReadonlySet<ts.SourceFile> {
@@ -96,7 +96,7 @@ export function prepareSourceGlobals(
 export function prepareDeclarationValueGlobals(
   values: readonly DeclarationValue[],
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
+  globalByDeclaration: Map<ts.Node, IrProgramSourcePreparation["globals"][number]>,
 ): void {
   for (const value of values) {
     globalById.set(value.home.globalRef.binding.bindingId, value.global);
@@ -116,7 +116,7 @@ export function addHiddenHomes(
   contracts: Parameters<typeof scriptBlockFunctionHomes>[3],
   startup: readonly IrModuleInitPlan[],
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
-  globalByDeclaration: ReadonlyMap<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
+  globalByDeclaration: ReadonlyMap<ts.Node, IrProgramSourcePreparation["globals"][number]>,
 ): Pick<SourceUnitLowering, "blockFunctionHomes" | "templateHomes"> {
   const blockFunctionHomes = scriptBlockFunctionHomes(checker, own, identity, contracts, globalByDeclaration);
   const templateHomes = templateObjectHomes(startup, identity);

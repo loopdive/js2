@@ -188,7 +188,7 @@ it.each([
   "refuses an iterable with %s, never a wrong answer",
   async (_, fn) => {
     expect(await abortBodies(`${fn}\nvar out = String(g([1, 2]));`)).toEqual([
-      "g: ir/from-ast: for-of over a dynamic value with an iterable that reads the head name in g",
+      "g: ir/from-ast: the right-hand side of a loop uses the name its head declares in g",
     ]);
   },
   SLOW,

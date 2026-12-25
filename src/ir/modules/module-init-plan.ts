@@ -312,8 +312,10 @@ function exportedValueHomes(
 ): ValueHomes {
   const homes = new Map<ts.FunctionDeclaration | ts.ClassDeclaration, IrBindingId>();
   declarationValues.forEach((declaration, index) => {
-    if (ts.isExportAssignment(declaration) || ts.isSourceFile(declaration)) return;
-    if (ts.isClassDeclaration(declaration) || exportsAsValue(checker, declaration, carrierExports))
+    if (
+      ts.isClassDeclaration(declaration) ||
+      (ts.isFunctionDeclaration(declaration) && exportsAsValue(checker, declaration, carrierExports))
+    )
       homes.set(declaration, valueBindings[index]!.globalBindingId!);
   });
   return homes;

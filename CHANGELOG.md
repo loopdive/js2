@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
+  small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
+  and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
+
+### Fixed: wrong results
+
+- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
+- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works
+  (default path).
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
+  program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
+  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
+  are still shortened on the default path.
+- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
+  at run time print the text instead of `[object]`.
+
 ## v0.72.0 - 2026-12-24
 
 **This release has breaking changes.** The compiler now only produces modules

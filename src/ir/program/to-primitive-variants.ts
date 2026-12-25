@@ -9,17 +9,19 @@
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
  * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in, (#8829) the rare receivers of a sloppy
- * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations and (#8863) the member accesses with a computed
- * key.
+ * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations, (#8863) the member accesses with a computed
+ * key and (#9122) the steps of an iteration.
  */
 import {
   IR_DYN_ADD_FN,
   NUMERIC_OPERATORS,
+  RELATIONAL_OPERATORS,
   UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
 import { SHARED_ELEMENT_OPERATION } from "./typed-array-element-keys.js";
 import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
+import { SHARED_ITERATION } from "./dynamic-shared-iteration.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64 } from "./dynamic-value-types.js";
@@ -30,12 +32,12 @@ import type { SharedFunction } from "./shared-function-family.js";
  * `+`). Without a symbol protocol or (#8297) a Date, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
  * relational operators and ToBigInt ask with hint `number` too, but read the text itself, so `order` is their
- * function's variant.
+ * function's variant. (#9103) A proxy has none: what it is a proxy of answers its text.
  */
 export type ToPrimitiveHint = "string" | "number" | "default" | "order";
 
 export interface ToPrimitiveVariant {
-  readonly receiver: "object" | "function";
+  readonly receiver: "object" | "function" | "proxy";
   readonly hint: ToPrimitiveHint;
 }
 
@@ -47,6 +49,9 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
   { receiver: "function", hint: "number" },
   { receiver: "function", hint: "default" },
   { receiver: "function", hint: "order" },
+  { receiver: "proxy", hint: "string" },
+  { receiver: "proxy", hint: "number" },
+  { receiver: "proxy", hint: "default" },
 ];
 
 /** The hint a program's own conversion method is asked with under `hint`. */
@@ -59,7 +64,8 @@ export const askedHint = (hint: ToPrimitiveHint) => (hint === "order" ? "number"
 export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, hintsDefault = false): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
   const asked = askedHint(hint);
-  return { receiver: "object", hint: !hintsDefault && asked === "default" ? "number" : asked };
+  const receiver = kind === "proxy" ? "proxy" : "object";
+  return { receiver, hint: !hintsDefault && asked === "default" ? "number" : asked };
 }
 
 /** The name of a variant's function. */
@@ -88,6 +94,8 @@ export const REGEXP_TO_STRING_HELPER = "__ir_regexp_to_string";
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 /** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
 export const JSON_FORMAT_HELPER = "__ir_json_format";
+/** (#9137) InternalizeJSONProperty of JSON.parse's reviver (`dynamic-json-parse.ts`): a nested member re-enters it. */
+export const JSON_REVIVE_HELPER = "__ir_json_revive";
 /** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls where an operand is no Number. */
 export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
 export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
@@ -123,11 +131,16 @@ export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant |
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
 const OPERANDS: readonly string[] = ["left", "right"];
-/** (#8378) The rows of the numeric operators of one arity. */
-const operatorRows = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
+/** (#8378) The rows of the operators of one arity. Without a `result` type they answer a carrier value. */
+const operatorRows = (
+  operators: object,
+  parameters: readonly string[],
+  family = "__numeric_",
+  result?: SharedFunction["result"],
+): [string, SharedFunction][] =>
   Object.values(operators).map(({ helper }: { readonly helper: string }) => [
     sharedOperatorHelper(helper),
-    { name: helper.replace("__ir_dyn_", "__numeric_"), parameters },
+    { name: helper.replace("__ir_dyn_", family), parameters, result },
   ]);
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [SHARED_LOOSE_EQUALITY_HELPER, { name: "__loose_equals", parameters: ["left", "right"], result: BOOLEAN }],
@@ -140,6 +153,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
     JSON_FORMAT_HELPER,
     { name: "__json_format", parameters: ["value", "key", "stack", "holder", "replacer", "names", "gap", "indent"] },
   ],
+  [JSON_REVIVE_HELPER, { name: "__json_revive", parameters: ["holder", "key", "record", "reviver"] }],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [
@@ -162,10 +176,12 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ]),
   ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
   ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
+  ...operatorRows(RELATIONAL_OPERATORS, OPERANDS, "__compare_", BOOLEAN),
   ...SHARED_OBJECT_OPERATION.functions,
   ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,
   ...SHARED_COLLECTION_FILL.functions,
+  ...SHARED_ITERATION.functions,
 ]);
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */

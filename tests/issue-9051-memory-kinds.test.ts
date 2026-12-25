@@ -1,0 +1,234 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9051) Effects name the kinds of memory they touch, and value numbering reuses a read as long as nothing on the way
+// wrote its kind.
+import { describe, expect, it } from "vitest";
+import { asBlockId, asLabelId, asValueId, irVal, irVec, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { effectsConflict, effectsOf, ownEffectsOf, writesMemory } from "../src/ir/effects.js";
+import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
+import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
+import { f64, identityFunction } from "./helpers/typed-middleend-fixtures.js";
+
+const i32 = irVal({ kind: "i32" });
+const id = asValueId;
+const VEC = 0;
+const INDEX = 1;
+const VALUE = 2;
+const target = (name: string) =>
+  ({
+    kind: "global",
+    name,
+    binding: { kind: "support", bindingId: `ir-binding:v1:global:${name}` },
+  }) as unknown as Extract<IrInstr, { kind: "global.get" }>["target"];
+
+const none = { result: null, resultType: null } as const;
+const getGlobal = (name: string, result: number): IrInstr => ({
+  kind: "global.get",
+  target: target(name),
+  result: id(result),
+  resultType: f64,
+});
+const setGlobal = (name: string, value = VALUE): IrInstr => ({
+  kind: "global.set",
+  target: target(name),
+  value: id(value),
+  ...none,
+});
+const element = (result: number): IrInstr => ({
+  kind: "vec.get",
+  vec: id(VEC),
+  index: id(INDEX),
+  result: id(result),
+  resultType: f64,
+});
+const setElement: IrInstr = { kind: "vec.set", vec: id(VEC), index: id(INDEX), newValue: id(VALUE), ...none };
+const setLength: IrInstr = { kind: "vec.set_length", vec: id(VEC), length: id(INDEX), ...none };
+const call: IrInstr = {
+  kind: "call",
+  target: { kind: "func", name: "f", binding: { kind: "intrinsic", symbol: "f" } },
+  args: [],
+  ...none,
+};
+const thrown = { kind: "throw", value: id(VALUE), ...none } as unknown as IrInstr;
+const when = (then: readonly IrInstr[]): IrInstr => ({ kind: "if.stmt", cond: id(INDEX), then, else: [], ...none });
+const loop = (body: readonly IrInstr[]): IrInstr =>
+  ({ kind: "while.loop", cond: [], condValue: id(INDEX), body, ...none }) as unknown as IrInstr;
+const block = (body: readonly IrInstr[]): IrInstr =>
+  ({ kind: "labeled.block", label: asLabelId(0), body, ...none }) as unknown as IrInstr;
+
+function program(instrs: readonly IrInstr[], over: Partial<IrFunction> = {}): IrFunction {
+  const fn = identityFunction();
+  return {
+    ...fn,
+    params: [
+      { name: "vec", value: id(VEC), type: irVec(f64, false) },
+      { name: "index", value: id(INDEX), type: i32 },
+      { name: "value", value: id(VALUE), type: f64 },
+    ],
+    valueCount: 20,
+    blocks: [{ ...fn.blocks[0]!, instrs, terminator: { kind: "return", values: [id(11)] } }],
+    ...over,
+  };
+}
+
+/** What the function returns once values are numbered: 11 is its own read. */
+function answer(instrs: readonly IrInstr[], over?: Partial<IrFunction>): number {
+  const [{ terminator }] = gvnCore(program(instrs, over), {}, createGvnCounters()).blocks as [IrFunction["blocks"][0]];
+  if (terminator.kind !== "return") throw new Error(terminator.kind);
+  return terminator.values[0]!;
+}
+
+describe("#9051 — the kinds of memory an instruction touches", () => {
+  const conflict = (a: IrInstr, b: IrInstr) => effectsConflict(effectsOf(a), effectsOf(b));
+
+  it("only the same kind conflicts, and a call conflicts with all", () => {
+    expect(conflict(getGlobal("a", 10), setGlobal("a"))).toBe(true);
+    expect(conflict(getGlobal("a", 10), setGlobal("b"))).toBe(false);
+    expect(conflict(setGlobal("a"), setGlobal("b"))).toBe(false);
+    expect(conflict(element(10), setElement)).toBe(true);
+    expect(conflict(element(10), setLength)).toBe(false);
+    expect(conflict(element(10), setGlobal("a"))).toBe(false);
+    for (const access of [getGlobal("a", 10), element(10), setElement, setLength])
+      expect(conflict(access, call)).toBe(true);
+  });
+
+  it("tells a throw from a write, and an instruction from what its buffers do", () => {
+    expect(writesMemory(effectsOf(thrown))).toBe(false);
+    expect(conflict(thrown, element(10))).toBe(true);
+    expect(writesMemory(effectsOf(when([setElement])))).toBe(true);
+    expect(writesMemory(ownEffectsOf(when([setElement])))).toBe(false);
+    expect(writesMemory(effectsOf(call))).toBe(true);
+  });
+});
+
+describe("#9051 — a read is reused until its kind of memory is written", () => {
+  it.each<[string, readonly IrInstr[]]>([
+    ["nothing between", []],
+    ["a write of another kind", [setGlobal("a"), setLength]],
+    ["a write of another kind in an arm", [when([setGlobal("a")])]],
+    ["a loop that writes another kind", [loop([setGlobal("a")])]],
+    ["a throw in an arm", [when([thrown])]],
+  ])("%s", (_, between) => {
+    expect(answer([element(10), ...between, element(11)])).toBe(10);
+  });
+
+  it.each<[string, readonly IrInstr[]]>([
+    ["a write", [setElement, call]],
+    ["a call", [call]],
+    ["a write in an arm", [when([setElement])]],
+    ["a write in a loop", [loop([setElement])]],
+    ["a write in a labeled block", [block([setElement])]],
+    ["a call two buffers deep", [block([when([call])])]],
+  ])("not across %s", (_, between) => {
+    expect(answer([element(10), ...between, element(11)])).toBe(11);
+  });
+
+  it("a read behind a write of the same location is the written value, and a call ends that", () => {
+    expect(answer([setElement, element(11)])).toBe(VALUE);
+    expect(answer([setGlobal("a"), getGlobal("a", 11)])).toBe(VALUE);
+    expect(answer([setGlobal("a"), getGlobal("b", 11)])).toBe(11);
+    expect(answer([setGlobal("a"), call, getGlobal("a", 11)])).toBe(11);
+    expect(answer([setGlobal("a"), setGlobal("a", 3), getGlobal("a", 11)], { params: [] })).toBe(11);
+  });
+
+  it("a read in a loop does not see one in front of it if the loop writes further down", () => {
+    const inLoop = (rest: readonly IrInstr[]) => {
+      const fn = gvnCore(
+        program([element(10), loop([element(11), setGlobal("a", 11), ...rest])]),
+        {},
+        createGvnCounters(),
+      );
+      const [, repeated] = fn.blocks[0]!.instrs;
+      if (repeated?.kind !== "while.loop") throw new Error("no loop");
+      return (repeated.body[1] as Extract<IrInstr, { kind: "global.set" }>).value;
+    };
+    expect(inLoop([])).toBe(10);
+    expect(inLoop([setElement])).toBe(11);
+  });
+
+  it("a block with two predecessors forgets what may have been written on the way", () => {
+    const branch = (to: number) => ({ target: asBlockId(to), args: [] });
+    const blockOf = (at: number, instrs: readonly IrInstr[], terminator: IrFunction["blocks"][0]["terminator"]) => ({
+      id: asBlockId(at),
+      blockArgs: [],
+      blockArgTypes: [],
+      instrs,
+      terminator,
+    });
+    const fn = program([], {
+      blocks: [
+        blockOf(0, [element(10)], { kind: "br_if", condition: id(INDEX), ifTrue: branch(1), ifFalse: branch(2) }),
+        blockOf(1, [element(11)], { kind: "return", values: [id(11)] }),
+        blockOf(2, [], { kind: "br_if", condition: id(INDEX), ifTrue: branch(3), ifFalse: branch(4) }),
+        blockOf(3, [element(12)], { kind: "return", values: [id(12)] }),
+        blockOf(4, [setElement], { kind: "br", branch: branch(3) }),
+      ],
+    });
+    const returned = gvnCore(fn, {}, createGvnCounters()).blocks.map(({ terminator }) =>
+      terminator.kind === "return" ? terminator.values[0] : undefined,
+    );
+    expect([returned[1], returned[3]]).toEqual([10, 12]);
+  });
+
+  it("tells the numbers apart that JSON writes alike", () => {
+    const number = (value: number, result: number): IrInstr => ({
+      kind: "const",
+      value: { kind: "f64", value },
+      result: id(result),
+      resultType: f64,
+    });
+    expect(answer([number(0, 10), number(0, 11)])).toBe(10);
+    expect(answer([number(0, 10), number(-0, 11)])).toBe(11);
+    expect(answer([number(Infinity, 10), number(-Infinity, 11)])).toBe(11);
+    expect(answer([number(Infinity, 10), number(NaN, 11)])).toBe(11);
+  });
+
+  it("a repeated value that nothing uses is no change, so it asks for no further round", () => {
+    const fn = program([element(10), element(11)]);
+    const unused = { ...fn, blocks: [{ ...fn.blocks[0]!, terminator: { kind: "return" as const, values: [id(10)] } }] };
+    expect(gvnCore(unused, {}, createGvnCounters())).toBe(unused);
+  });
+
+  it("no read is reused in a function that suspends, and no new object stands for another", () => {
+    expect(answer([element(10), element(11)], { funcKind: "generator" })).toBe(11);
+    const fresh = (result: number): IrInstr =>
+      ({
+        kind: "refcell.new",
+        value: id(VALUE),
+        result: id(result),
+        resultType: { kind: "boxed", inner: { kind: "f64" } },
+      }) as IrInstr;
+    expect(answer([fresh(10), fresh(11)])).toBe(11);
+  });
+});
+
+describe("#9051 — compiled programs answer what JavaScript answers", () => {
+  itAnswersLikeJavaScript({
+    "a global that a called function changes": `
+      let g = 1; let h = 2;
+      function bump(n) { g = g + n; return g; }
+      export function run(n) { let s = g; h = h + 1; s = s * 10 + g; bump(n); s = s * 10 + g; g = 7; return s * 10 + g + h; }`,
+    "elements read again after stores through another name": `
+      export function run(n) {
+        const a = [n, n + 1, n + 2]; const b = n > 2 ? a : [9, 9, 9];
+        let s = a[0] + a[0]; b[0] = 50; s = s * 100 + a[0]; a[1] = a[1] + a[0]; return s * 100 + a[1] + b[1];
+      }`,
+    "a sort, which reads what it has just compared": `
+      export function run(n) {
+        const a = []; for (let i = 0; i < 12; i++) a[i] = (i * 7 + n) % 11;
+        for (let i = 0; i < a.length; i++) for (let j = 0; j + 1 < a.length; j++)
+          if (a[j] > a[j + 1]) { const t = a[j]; a[j] = a[j + 1]; a[j + 1] = t; }
+        let s = 0; for (let i = 0; i < a.length; i++) s = s * 3 + a[i]; return s;
+      }`,
+    "a captured variable written by a closure": `
+      export function run(n) {
+        let c = n; const add = () => { c = c + 5; }; let s = c + c; add(); s = s * 100 + c; c = 1; add(); return s * 100 + c;
+      }`,
+    "a store that a throw skips": `
+      let g = 3;
+      export function run(n) { const before = g; try { if (n > 2) throw 1; g = 9; } catch (e) { g = g + 20; } return before * 100 + g; }`,
+    "a getter between two reads": `
+      let g = 1;
+      export function run(n) { const o = { get x() { g = g + n; return 1; } }; let s = g; s = s * 100 + o.x; return s * 100 + g; }`,
+  });
+});
