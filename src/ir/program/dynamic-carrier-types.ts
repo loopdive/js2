@@ -9,22 +9,29 @@
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
+import { REALM_DRAIN_JOBS_HELPER } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-chains.js";
 
 /** Walk the data structurally: IR constants may hold bigints, which JSON cannot. */
-function containsKind(value: unknown, matches: (kind: unknown) => boolean): boolean {
+function containsNode(value: unknown, matches: (node: { kind?: unknown; symbol?: unknown }) => boolean): boolean {
   if (value === null || typeof value !== "object") return false;
-  return (
-    matches((value as { kind?: unknown }).kind) || Object.values(value).some((child) => containsKind(child, matches))
-  );
+  return matches(value) || Object.values(value).some((child) => containsNode(child, matches));
 }
 
-const isDynamicType = (kind: unknown): boolean => kind === "dynamic";
-export const containsDynamic = (value: unknown): boolean => containsKind(value, isDynamicType);
+export const containsDynamic = (value: unknown): boolean => containsNode(value, ({ kind }) => kind === "dynamic");
 
-/** The JS dialect may appear in purely scalar bodies, for example when a direct call publishes its argument count. */
+/**
+ * The JS dialect may appear in purely scalar bodies, for example when a direct call publishes its argument count, and
+ * (#9181) so may the run of the realm's promise jobs, which only the legalization writes.
+ */
 export const needsDynamicLegalization = (fn: IrFunction): boolean =>
-  containsKind(fn, (kind) => isDynamicType(kind) || (typeof kind === "string" && kind.startsWith("dyn.")));
+  containsNode(
+    fn,
+    ({ kind, symbol }) =>
+      kind === "dynamic" ||
+      (typeof kind === "string" && kind.startsWith("dyn.")) ||
+      (kind === "runtime" && symbol === REALM_DRAIN_JOBS_HELPER),
+  );
 
 export function carrierOf(type: IrType): IrType {
   if (type.kind === "dynamic") return CARRIER;
