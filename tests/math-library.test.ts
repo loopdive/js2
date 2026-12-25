@@ -147,8 +147,8 @@ function trigInputs(): number[] {
 function pairInputs(): Pair[] {
   const { next, unit } = seededRandom();
   const signed = (values: readonly number[]): number[] => [...values.flatMap((v) => [v, -v]), NaN];
-  // Every special value of ES5 15.8.2.13, the interval boundaries of the reference's
-  // logarithm (sqrt(3/2), sqrt(3)), and bases one ulp and 2^-20 either side of 1.
+  // Every special value of ES5 15.8.2.13, the interval boundaries of ieee754.cc's
+  // logarithm (sqrt(3/2), sqrt(3)) and of today's (#9446), and bases one ulp and 2^-20 either side of 1.
   const bases = signed([
     0,
     1,
@@ -162,6 +162,10 @@ function pairInputs(): Pair[] {
     Math.SQRT1_2,
     1.224744871391589,
     1.7320508075688772,
+    fromWords(0x3fe69555, 0),
+    neighbour(fromWords(0x3fe69555, 0), -1),
+    fromWords(0x3ff69555, 0),
+    neighbour(fromWords(0x3ff69555, 0), -1),
     neighbour(1, 1),
     neighbour(1, -1),
     1 + 2 ** -20,
@@ -172,7 +176,7 @@ function pairInputs(): Pair[] {
     Number.MAX_VALUE,
     Infinity,
   ]);
-  // Odd, even and fractional exponents, and the reference's thresholds: 2^31, 2^53, 2^64, +-1024, -1075.
+  // Odd, even and fractional exponents, and the thresholds of both algorithms: 2^31, 2^53, 2^63, 2^64, +-1024, -1075.
   const exponents = signed([
     0,
     1,
@@ -197,6 +201,7 @@ function pairInputs(): Pair[] {
     2 ** 53 - 1,
     2 ** 53,
     2 ** 53 + 2,
+    2 ** 63,
     2 ** 64,
     2 ** 65,
     1e300,
@@ -216,6 +221,16 @@ function pairInputs(): Pair[] {
     pairs.push([1 + (unit() - 0.5) * 2 ** -Math.floor(unit() * 40), (unit() - 0.5) * 2 ** Math.floor(unit() * 70)]);
   }
   for (let i = 0; i < 500; i++) pairs.push([unit() * 4, (unit() - 0.5) * 2200]);
+  // Results on both sides of 2^1021, 2^-1021, the overflow and the last subnormal (#9446).
+  for (const [from, to] of [
+    [1019, 1025],
+    [-1077, -1019],
+  ] as const) {
+    for (let i = 0; i < 1000; i++) {
+      const base = 1.5 + unit() * 100;
+      pairs.push([base, (from + unit() * (to - from)) / Math.log2(base)]);
+    }
+  }
   for (let i = 0; i < 300; i++) pairs.push([fromWords(next() >>> 12, next()), unit() - 0.5]);
   for (let i = 0; i < 500; i++) pairs.push([fromWords(next(), next()), fromWords(next(), next())]);
   return pairs;

@@ -78,6 +78,7 @@ import {
 import {
   IR_DYNAMIC_IN,
   PREPARED_WITH_BINDING,
+  PREPARED_FOR_IN_OBJECT,
   PREPARED_WITH_OBJECT,
 } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
@@ -167,7 +168,7 @@ import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
-import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { dynamicForInObject, dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
 import { iterableListFunction } from "./dynamic-iterable-list.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
@@ -341,6 +342,7 @@ const PROBED_KINDS: ReadonlyMap<TagId | undefined, CarrierKind> = new Map([
 /** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
 const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
   [PREPARED_WITH_OBJECT, dynamicWithObject],
+  [PREPARED_FOR_IN_OBJECT, dynamicForInObject],
   [IR_DYNAMIC_IN, dynamicHasProperty],
   [PREPARED_WITH_BINDING, dynamicWithBinding],
   [ARRAY_APPEND_HELPER, appendArrayElement],
@@ -560,6 +562,7 @@ export function legalizeDynamicValues(
     program,
     objects: objectKinds(admitted),
     nonConstructors: heldNonConstructors(program),
+    proxies: memberAccess.proxies,
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350

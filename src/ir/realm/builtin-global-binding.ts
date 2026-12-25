@@ -13,6 +13,7 @@
  */
 import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
+import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
@@ -277,8 +278,8 @@ function builtinGlobalFacts(
   // (#8762) A built-in the program replaces by a write is an ordinary property too. A declared one has its own home.
   const isReplaced = (name: string): boolean =>
     HELD_GLOBALS.has(name) && ![...declarations.values()].some((names) => names.has(name));
-  const stored = new Set([...globalNamesByKey(sourceFiles), ...[...rebound].filter(isReplaced)]);
-  const live = new Set<string>();
+  const live = new Set([...rebound].filter(isReplaced));
+  const stored = new Set([...globalNamesByKey(sourceFiles), ...live]);
   const escaped = new Set([...found.escaped, ...stored]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
@@ -327,6 +328,8 @@ function builtinGlobalFacts(
       !symbol.declarations?.length ||
       !symbol.declarations.every(
         (d) =>
+          // A lib's `process` beside the program's `globalThis.process = …`: neither binds the name.
+          d.getSourceFile().isDeclarationFile ||
           isGlobalPropertyWrite(d, id.text) ||
           (ts.isFunctionDeclaration(d) &&
             !!d.name &&
@@ -477,22 +480,54 @@ export function mayWriteGlobalKey(
 
 /**
  * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
- * no script binds the name in the global scope and no code may write the key; `isGlobalObject` answers for the object of the access.
+ * no script binds the name in the global scope and (#9345) no source writes the key beside that object. A write no source
+ * spells there (`o[k] = v`) cannot change the answer: the object does not store the key, so replacing it aborts.
+ * The global object is a Script's top-level `this` (`isScriptThis`) or `globalThis`.
+ *
+ * (#9419) A table of built-ins (`{ Map: globalThis.Map, … }`, as the test262 runner's `createRealm` returns) would hold
+ * each of them with its methods in every program that may never read the table: 400 KB and twice the compile time. There
+ * a write no source spells still leaves the read without an answer.
  */
 export function unchangedGlobalMember(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
-  isGlobalObject: (object: ts.Expression) => boolean,
+  isScriptThis: (node: ts.Node) => boolean,
+  isPristineGlobal: (id: ts.Identifier) => boolean,
 ): (expr: ts.Expression) => string | undefined {
-  const { rebinds, mayWriteKey } = builtinGlobalFacts(checker, sourceFiles);
+  const { rebinds, globalNames, mayWriteKey } = builtinGlobalFacts(checker, sourceFiles);
   return (expr) => {
     if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return undefined;
     const name = literalFieldName(expr);
-    if (name === undefined || !isGlobalObject(skipOuterExpressions(expr.expression))) return undefined;
+    if (name === undefined) return undefined;
+    const object = skipOuterExpressions(expr.expression);
+    if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
     const id = (realmConstructorId(name) ?? realmObjectOf(name))?.id;
-    return id === undefined || rebinds(name) || mayWriteKey(name, closedSites) ? undefined : id;
+    if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
+    return isTableEntry(expr) && mayWriteKey(name, closedSites) ? undefined : id;
   };
+}
+
+const isTableEntry = (value: ts.Expression): boolean => ts.isPropertyAssignment(outermostParenthesized(value).parent);
+
+/** (#9345) The built-ins, by name, whose value `sourceFiles` read as a member that `unchangedMember` answers for. */
+export function globalMemberValues(
+  sourceFiles: readonly ts.SourceFile[],
+  unchangedMember: (expr: ts.Expression) => string | undefined,
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      unchangedMember(node) !== undefined &&
+      !ts.isTypeOfExpression(outermostParenthesized(node).parent) &&
+      !asksOnlyTruth(node)
+    )
+      names.add(literalFieldName(node)!);
+    ts.forEachChild(node, visit);
+  };
+  for (const file of sourceFiles) if (sourceNamesGlobalObject(file)) visit(file);
+  return names;
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */

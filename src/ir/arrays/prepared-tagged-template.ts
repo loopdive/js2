@@ -7,45 +7,64 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
 import { isLiteralDynamicCodeFile } from "../eval/literal-dynamic-code.js";
 import {
-  callNativeMemberWithValues,
   functionObjectDynamicValue,
   callFunctionObject,
+  dynamicMemberRead,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
+import { demoteToLegacy } from "../outcomes.js";
 import { irDynamic, irVal, type IrGlobalRef, type IrValueId } from "../nodes.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 
-/** (#8955) Call the tag with the site's template object, which `home` holds from the site's first run on. */
+/**
+ * §13.3.11 a tagged template whose tag is no Reference with a lowering of its own (`reference-forms.ts`): the tag, a
+ * member's object its `this`, and {@link callTemplateTag}.
+ */
 export function lowerPreparedTemplate(
   expr: ts.TaggedTemplateExpression,
   home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
-): IrValueId | undefined {
-  // Each run of an eval's text is a site of its own, which one home cannot hold.
-  if (home === undefined || isLiteralDynamicCodeFile(expr.getSourceFile())) return;
+): IrValueId {
   const tag = skipTransparentExpressions(expr.tag);
-  const member = ts.isPropertyAccessExpression(tag);
-  if (member && (tag.expression.kind === ts.SyntaxKind.SuperKeyword || !ts.isIdentifier(tag.name))) return;
-  if (ts.isElementAccessExpression(tag)) return;
+  const boxed = (e: ts.Expression) => functionObjectDynamicValue(host.lowerExpression(e), e, host);
+  if (!ts.isPropertyAccessExpression(tag) && !ts.isElementAccessExpression(tag))
+    return callTemplateTag(expr, boxed(tag), host.builder.emitDynUndefined(), home, host);
+  const receiver = boxed(tag.expression);
+  return callTemplateTag(expr, dynamicMemberRead(tag, receiver, host), receiver, home, host);
+}
+
+/**
+ * The call of the function value `callee`, the tag's, with the site's template object, which (#8955) `home` holds from
+ * the site's first run on, and the substitutions. The text of an `eval` or `Function` call and a module only `import()` loads
+ * have none.
+ */
+export function callTemplateTag(
+  expr: ts.TaggedTemplateExpression,
+  callee: IrValueId,
+  receiver: IrValueId,
+  home: IrGlobalRef | undefined,
+  host: FunctionObjectLoweringHost,
+): IrValueId {
+  // Each run of an eval's text is a site of its own, which one home cannot hold.
+  if (home === undefined || isLiteralDynamicCodeFile(expr.getSourceFile()))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in code run on demand (${host.funcName})`);
   const b = host.builder;
   const texts = templateTexts(expr.template);
-  const boxed = (e: ts.Expression) => functionObjectDynamicValue(host.lowerExpression(e), e, host);
-  const args = () => {
-    const object = b.emitIfElseValue(
-      b.emitDynTruthy(b.emitGlobalGet(home, irDynamic())),
-      () => b.emitGlobalGet(home, irDynamic()),
-      () => {
-        const made = templateObject(b, texts);
-        b.emitGlobalSet(home, made);
-        return made;
-      },
-      irDynamic(),
-    );
-    return [object, ...texts.substitutions.map((source) => b.emitCoerceToExternref(boxed(source)))];
-  };
-  if (member) return callNativeMemberWithValues(b, boxed(tag.expression), tag, args);
-  return callFunctionObject(b, boxed(tag), b.emitDynUndefined(), args());
+  const object = b.emitIfElseValue(
+    b.emitDynTruthy(b.emitGlobalGet(home, irDynamic())),
+    () => b.emitGlobalGet(home, irDynamic()),
+    () => {
+      const made = templateObject(b, texts);
+      b.emitGlobalSet(home, made);
+      return made;
+    },
+    irDynamic(),
+  );
+  const values = texts.substitutions.map((source) =>
+    b.emitCoerceToExternref(functionObjectDynamicValue(host.lowerExpression(source), source, host)),
+  );
+  return callFunctionObject(b, callee, receiver, [object, ...values]);
 }
 
 /** The frozen array of the cooked texts, whose `raw` is the frozen array of the raw ones (§13.2.8.4 steps 5-16). */
