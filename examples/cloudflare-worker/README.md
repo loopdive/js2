@@ -10,7 +10,7 @@ No Cloudflare account is needed: `workerd` is the open source runtime of Workers
 
 ```bash
 cd examples/cloudflare-worker
-npx js2wasm handler.ts --target wasi --no-wat --no-dts
+npx js2wasm handler.ts --no-ir --target wasi --no-wat --no-dts
 npx workerd serve config.capnp
 ```
 
