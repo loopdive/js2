@@ -4,7 +4,7 @@
 // declared name, recorded while a tool asks for it (`record`). Unlike the
 // source-map capture (`IrSourceMapCaptureRequest`), which refuses a program with one unmapped instruction, this takes
 // any program: an instruction outside every traced node simply has no position. (#9194) A compile turns it on for a
-// source map only.
+// source map and (#9476) for its performance report.
 
 import type { IrSiteId, IrType } from "../core/nodes.js";
 

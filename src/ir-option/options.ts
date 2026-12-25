@@ -88,6 +88,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   prefer: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
+  performanceReport: "read",
   omitFunctionSource: "forwarded",
   utf8Storage: refused(undefined, false),
   sourceMap: "forwarded",

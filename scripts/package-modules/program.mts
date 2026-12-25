@@ -28,6 +28,18 @@ export const PROGRAM_EXPORTS: readonly TypedEntryExport[] = [
   { name: "read", arity: 1 },
 ];
 
+/** The file of the typed entry in front of the program. */
+export const ENTRY = "entry.ts";
+
+export type ModuleExports = Readonly<Record<"write" | "call" | "read", (value?: number) => number>>;
+
+/** Sends a call as JSON through the exports of a module, and answers the JSON that comes back. */
+export function callModule(exports: ModuleExports, request: string): string {
+  for (let index = 0; index < request.length; index++) exports.write(request.charCodeAt(index));
+  const length = exports.call();
+  return Array.from({ length }, (_, index) => String.fromCharCode(exports.read(index))).join("");
+}
+
 export function programSource({ name, imports, from = name, replacer, functions }: PackageModule): string {
   const table = Object.entries(functions).map(([key, { is }]) => `  ${key}: ${is},`);
   return `import ${imports} from ${JSON.stringify(from)};
