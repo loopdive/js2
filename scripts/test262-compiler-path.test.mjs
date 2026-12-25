@@ -322,6 +322,7 @@ test("actual worker admission refuses missing strict APIs before any compiler ca
     "requiredPreparedEmission",
     "requiredPreparedFrontendFailure",
     "requiredPreparedAbortBodies",
+    "requiredPreparedAbortSites",
     "setPreparedValidation",
   ];
   const complete = Object.fromEntries(names.map((name) => [name, () => {}]));
