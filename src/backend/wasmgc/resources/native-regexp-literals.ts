@@ -102,6 +102,7 @@ export function declareNativeRegExpLiteralResources(
         declarations.push({
           key: readerKey(slot),
           role: ["regexp-literals", String(index), table, "reader"],
+          owner: "program",
           space: "function",
           name: `__regexp_read_${table}_${index}`,
           signature: { params: [], results: [{ kind: "ref", typeKey: wordsKey }] },

@@ -19,8 +19,11 @@ import {
   F_RP,
   F_SLEN,
   F_UMODE,
+  F_WIDE,
   K_CHAR,
+  K_CLASS,
   K_CPCLASS,
+  MAX_PROGRAM_LENGTH,
   N_CHILD,
   NODE_W,
   arrRef,
@@ -41,8 +44,8 @@ import {
   I32,
   add,
   allOf,
+  and,
   andThen,
-  anyOf,
   between,
   brk,
   c,
@@ -70,21 +73,6 @@ import {
 
 /** Largest code point / code unit, by mode. */
 const maxUnit = (E: RxEnv): X => sel(I32, sg(E, F_UMODE), c(0x10ffff), c(0xffff));
-
-/**
- * Code points whose case mapping the runtime compiler does NOT model. Under
- * the `i` flag a literal or range touching one of these refuses (poisoned
- * value → catchable TypeError) instead of matching with the wrong folding. The
- * rest of the BMP above U+3000 (CJK, Hangul, surrogates, private use, …) has
- * no case mapping; ASCII letters are folded exactly.
- */
-export const unsafeForFold = (lo: X, hi: X): X =>
-  anyOf(
-    allOf(le(lo, c(0x2fff)), ge(hi, c(0x80))),
-    allOf(le(lo, c(0xabff)), ge(hi, c(0xa640))),
-    allOf(le(lo, c(0xffef)), ge(hi, c(0xff00))),
-    ge(hi, c(0x10000)),
-  );
 
 export function defineCoreHelpers(E: RxEnv): void {
   const { fn } = E;
@@ -146,6 +134,7 @@ export function defineCoreHelpers(E: RxEnv): void {
     const slot = (k: number, v: X): X => as(E, sg(E, F_PROG), add(mul(get(PC), c(3)), c(k)), v);
     return [
       ...set(PC, sg(E, F_PC)),
+      ...if_(eq(get(PC), c(MAX_PROGRAM_LENGTH)), unsupported(E)),
       ...ss(E, F_PROG, call(fn.grow, sg(E, F_PROG), mul(add(get(PC), c(1)), c(3)))),
       ...slot(0, get(1)),
       ...slot(1, get(2)),
@@ -262,44 +251,35 @@ export function defineCoreHelpers(E: RxEnv): void {
     ];
   });
 
-  // uChar(st, cp) -> node for one u-mode literal code point. A lone
-  // surrogate is a one-code-point class so the VM's pair guard applies.
-  defineRxFn(E, "uChar", [I32], [I32], (L) => {
-    const S = L.add("s");
+  // literal(st, cp) -> node of one literal character: a class where the `i` flag makes others equal to it. A lone
+  // surrogate of u mode is a class of one, so the VM's pair guard applies. The VM itself folds the ASCII letters, which
+  // are equal to no other character without `u`.
+  defineRxFn(E, "literal", [I32], [I32], (L) => {
+    const CP = 1;
+    const START = L.add("start");
+    const U = sg(E, F_UMODE);
     return [
-      ...if_(between(get(1), 0xd800, 0xdfff), [
-        ...set(S, sg(E, F_RLEN)),
-        ...call(fn.range, ST, get(1), get(1)),
-        ...ret(call(fn.classNode, ST, c(K_CPCLASS), get(S), c(0))),
+      ...if_(or(U, ge(get(CP), c(0x80))), [
+        ...set(START, sg(E, F_RLEN)),
+        ...call(fn.foldRange, ST, get(CP), get(CP)),
+        ...if_(
+          or(gt(sg(E, F_RLEN), add(get(START), c(2))), and(U, between(get(CP), 0xd800, 0xdfff))),
+          ret(call(fn.classNode, ST, sel(I32, U, c(K_CPCLASS), c(K_CLASS)), get(START), c(0))),
+        ),
+        ...ss(E, F_RLEN, get(START)),
       ]),
-      ...call(fn.node, ST, c(K_CHAR), get(1), c(0), c(0)),
+      ...call(fn.node, ST, c(K_CHAR), get(CP), c(0), c(0)),
     ];
   });
 
-  // foldRange(st, lo, hi): append [lo, hi] plus its case images under the
-  // parse-time `i` state (ASCII exact; u mode adds U+212A/U+017F for k/s).
-  defineRxFn(E, "foldRange", [I32, I32], [], (L) => {
-    const LO = 1;
-    const HI = 2;
-    const A = L.add("a");
-    const B = L.add("b");
-    const contains = (cp: number): X => allOf(le(get(LO), c(cp)), ge(get(HI), c(cp)));
-    return [
-      ...call(fn.range, ST, get(LO), get(HI)),
-      ...if_(eqz(sg(E, F_PCI)), ret()),
-      ...if_(unsafeForFold(get(LO), get(HI)), bail(E, ERR_UNSUPPORTED)),
-      ...set(A, sel(I32, gt(get(LO), c(0x41)), get(LO), c(0x41))),
-      ...set(B, sel(I32, lt(get(HI), c(0x5a)), get(HI), c(0x5a))),
-      ...if_(le(get(A), get(B)), call(fn.range, ST, add(get(A), c(0x20)), add(get(B), c(0x20)))),
-      ...set(A, sel(I32, gt(get(LO), c(0x61)), get(LO), c(0x61))),
-      ...set(B, sel(I32, lt(get(HI), c(0x7a)), get(HI), c(0x7a))),
-      ...if_(le(get(A), get(B)), call(fn.range, ST, sub(get(A), c(0x20)), sub(get(B), c(0x20)))),
-      ...if_(sg(E, F_UMODE), [
-        ...if_(or(contains(0x4b), contains(0x6b)), call(fn.range, ST, c(0x212a), c(0x212a))),
-        ...if_(or(contains(0x53), contains(0x73)), call(fn.range, ST, c(0x17f), c(0x17f))),
-      ]),
-    ];
-  });
+  // foldRange(st, lo, hi): append [lo, hi] plus its case images under the parse-time `i` state.
+  defineRxFn(E, "foldRange", [I32, I32], [], () => [
+    ...call(fn.range, ST, get(1), get(2)),
+    ...if_(sg(E, F_PCI), [
+      ...if_(ge(get(2), c(0x80)), ss(E, F_WIDE, c(1))),
+      ...call(fn.caseImages, ST, get(1), get(2)),
+    ]),
+  ]);
 
   // classOffset(st, start, count) -> class-table offset of a copy of the
   // `count` pool pairs at `start` (layout: [count, lo0, hi0, …]).

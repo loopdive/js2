@@ -5,14 +5,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { runProgram } from "../src/run/run-program.js";
+import { runProgram, type RunRequest } from "../src/run/run-program.js";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const directory = mkdtempSync(join(tmpdir(), "js2-run-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 let programs = 0;
-async function run(files: Record<string, string>, module = false) {
+async function run(files: Record<string, string>, module = false, options: Partial<RunRequest> = {}) {
   await yieldToRpc();
   const root = join(directory, String(programs++));
   for (const [name, text] of Object.entries(files)) {
@@ -21,7 +21,7 @@ async function run(files: Record<string, string>, module = false) {
   }
   let out = "";
   let err = "";
-  const request = { file: join(root, Object.keys(files)[0]!), module, libraries: [] };
+  const request = { file: join(root, Object.keys(files)[0]!), module, libraries: [], ...options };
   const code = await runProgram(request, { out: (text) => (out += text), err: (text) => (err += text) });
   return { out, err, code };
 }
@@ -43,6 +43,12 @@ describe("#9316 a script", () => {
     expect(await script(own)).toMatchObject({ err: "Uncaught Own\n", code: 1 });
   });
 
+  it("(#9354) says how long it took after what a quick build printed", async () => {
+    const { out, err } = await run({ "main.js": `console.log("a");` }, false, { prefer: "quick-build", times: true });
+    expect(out).toBe("a\n");
+    expect(err).toMatch(/^js2: compiled in \d+\.\d ms, ran in \d+\.\d ms\n$/);
+  });
+
   it("is sloppy code", async () => {
     expect(await script(`undeclared = 1; console.log("" + undeclared);`)).toMatchObject({ out: "1\n", code: 0 });
   });
@@ -54,7 +60,7 @@ describe("#9316 a script", () => {
   });
 
   it("says that the compiler lacks something, and calls it no error of the program", async () => {
-    const { err, code } = await script(`console.log(/a{1001}/.test("a"));`);
+    const { err, code } = await script(`console.log(/a{10001}/.test("a"));`);
     expect(code).toBe(1);
     expect(err).toMatch(/^js2: not supported yet: /);
   });

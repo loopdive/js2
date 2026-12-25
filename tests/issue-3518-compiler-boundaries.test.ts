@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setImmediate } from "node:timers/promises";
+import { classify } from "../scripts/check-compiler-boundaries.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const checker = resolve(repository, "scripts/check-compiler-boundaries.mjs");
@@ -140,14 +141,14 @@ it("records exactly the existing frontend debt affected by contracts-only activa
   ];
   expect(changed).toHaveLength(17);
   for (const path of changed)
-    expect(policy.files.find((row: { path: string }) => row.path === path)).toMatchObject({
+    expect(classify(policy, path)).toMatchObject({
       state: "unmigrated",
       layer: "mixed-needs-split",
       destination: "frontend-ts",
       owner: "3518-coordinator",
     });
   for (const path of ["src/checker/divergence-classifier.ts", "src/checker/node-capability-map.ts", "src/ts-api.ts"])
-    expect(policy.files.find((row: { path: string }) => row.path === path)).toEqual({
+    expect(classify(policy, path)).toEqual({
       path,
       state: "unmigrated",
       layer: "frontend-ts",
@@ -258,7 +259,7 @@ it("keeps formatter support contracts and the canonical type factory mandatory",
     );
     if (layerId === "ir-program") expect(layer.minModules).toBeGreaterThanOrEqual(19);
     for (const path of paths) {
-      expect(policy.files.find((item: { path: string }) => item.path === path)).toEqual({
+      expect(classify(policy, path)).toEqual({
         path,
         state: "clean",
         layer: layerId,
@@ -617,6 +618,47 @@ describe("#3518 real compiler boundary detector", () => {
       }
     },
   );
+
+  it("classifies a file without a row by the rule of its nearest folder (#9285)", () => {
+    const f = fixture({ "src/frontend/debt/old.ts": "export {};", "src/frontend/debt/deep/new.ts": "export {};" });
+    const debt = { state: "unmigrated", layer: "mixed-needs-split", owner: "1", nextBoundary: "split" };
+    f.policy.layers[1].roots = ["src/frontend/parser.ts"];
+    f.policy.layers.push({ id: "mixed-needs-split", status: "debt", roots: [] });
+    f.policy.allowedEdges["mixed-needs-split"] = [];
+    f.policy.files = f.policy.files.filter(({ path }: { path: string }) => path === "src/foundation/value.ts");
+    f.policy.folders = [
+      { path: "src/frontend", state: "clean", layer: "frontend-ts" },
+      { path: "src/frontend/debt", ...debt, destination: "frontend-ts" },
+    ];
+    const layerOf = (report: any) => Object.fromEntries(report.modules.map((row: any) => [row.path, row.layer]));
+    const inherited = f.run("inventory");
+    expect(inherited.exit).toBe(0);
+    expect(layerOf(inherited.report)).toEqual({
+      "src/foundation/value.ts": "foundation",
+      "src/frontend/debt/deep/new.ts": "mixed-needs-split",
+      "src/frontend/debt/old.ts": "mixed-needs-split",
+      "src/frontend/parser.ts": "frontend-ts",
+    });
+
+    // A row of its own wins over the folder's rule.
+    f.policy.files.push({ path: "src/frontend/debt/old.ts", ...debt, destination: "foundation" });
+    const old = f.run("inventory").report.modules.find((row: any) => row.path === "src/frontend/debt/old.ts");
+    expect(old.destination).toBe("foundation");
+  });
+
+  it.each([
+    ["unclassified-module", "src/other/new.ts", { path: "src/frontend", state: "clean", layer: "frontend-ts" }],
+    ["stale-classification", undefined, { path: "src/gone", state: "clean", layer: "frontend-ts" }],
+    ["invalid-classification", undefined, { path: "src/frontend", state: "clean", layer: "nowhere" }],
+    ["mixed-owner-required", undefined, { path: "src/frontend", state: "unmigrated", layer: "mixed-needs-split" }],
+    ["clean-outside-active-layer", "src/other/new.ts", { path: "src/other", state: "clean", layer: "frontend-ts" }],
+  ])("a folder rule keeps the check %s (#9285)", (code, extra, rule) => {
+    const f = fixture(extra ? { [extra]: "export {};" } : {});
+    f.policy.layers.push({ id: "mixed-needs-split", status: "debt", roots: [] });
+    f.policy.files = f.policy.files.filter(({ path }: { path: string }) => path !== extra);
+    f.policy.folders = [rule];
+    expect(codes(f.run("inventory"))).toContain(code);
+  });
 
   it("stays silent on stderr when the inventory is valid (#6418)", () => {
     const f = fixture();

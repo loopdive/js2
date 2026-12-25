@@ -2,6 +2,7 @@
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <!-- Prevent ReferenceError when public/node_modules/vite/dist/client/env.mjs is served
          as a static file (no Vite __DEFINES__ substitution applied to publicDir assets). -->
@@ -122,6 +123,31 @@
         display: inline-flex;
         align-items: center;
         gap: 8px;
+      }
+      .backend-switch {
+        display: inline-flex;
+        flex-shrink: 0;
+        height: 26px;
+        border-radius: 6px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.04);
+      }
+      .backend-switch button {
+        padding: 0 10px;
+        border: none;
+        background: none;
+        color: #8a8a8a;
+        font: inherit;
+        font-size: 11px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .backend-switch button:hover {
+        color: #cfcfcf;
+      }
+      .backend-switch button[aria-pressed="true"] {
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
       }
       .panel-tab-controls > .toolbar-logo {
         display: inline-flex;
@@ -1428,6 +1454,12 @@
       </a>
       <span class="timing" id="timing"></span>
       <div class="panel-tab-controls" id="panel-tab-controls">
+        <div
+          class="backend-switch"
+          id="backend-switch"
+          role="group"
+          aria-label="Memory model of the compiled program"
+        ></div>
         <button
           class="panel-tab-toggle"
           id="panel-sidebar-toggle"

@@ -2,6 +2,7 @@
 import { ts } from "../../ts-api.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { neverCompletes } from "../control-flow/endless-loops.js";
+import { alwaysEndsIn } from "../control-flow/jumps.js";
 import { everyReturn, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 
 /**
@@ -52,22 +53,8 @@ export function irFunctionBodyReturnsValue(body: ts.Block): boolean {
  * after a true-branch side effect (#1979). Under #2138 IR-first a disagreement
  * would be a live `unreachable` trap, not a silent demote.
  */
-export function thenArmTerminates(stmt: ts.Statement): boolean {
-  if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) {
-    return true;
-  }
-  if (ts.isBlock(stmt)) {
-    const last = stmt.statements[stmt.statements.length - 1];
-    return last !== undefined && thenArmTerminates(last);
-  }
-  if (ts.isIfStatement(stmt)) {
-    // An `if` terminates only when it has an else and BOTH arms terminate.
-    return (
-      stmt.elseStatement !== undefined && thenArmTerminates(stmt.thenStatement) && thenArmTerminates(stmt.elseStatement)
-    );
-  }
-  return false;
-}
+export const thenArmTerminates = (stmt: ts.Statement): boolean =>
+  alwaysEndsIn(stmt, (last) => ts.isReturnStatement(last) || ts.isThrowStatement(last));
 
 /** A terminal finally can replace the completion from either protected arm. */
 export function tryAllPathsTerminate(stmt: ts.TryStatement): boolean {

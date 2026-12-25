@@ -18,9 +18,12 @@ export const isFrameScalar = (type: IrType): type is Extract<IrType, { kind: "va
 export const isNativeFrameValue = (type: IrType): type is Extract<IrType, { kind: "val" }> =>
   isFrameScalar(type) || irTypeIsBoolean(type);
 
-/** The references a native frame holds as their `externref` view: (#8348) a captured cell and a closure, a string. */
-const VIEWED: ReadonlySet<IrType["kind"]> = new Set(["boxed", "closure", "string"]);
-export const isFrameViewed = (type: IrType): boolean => VIEWED.has(type.kind);
+/** (#8948) A sealed instance or its nullable reference, which a dynamic value holds as its `externref` view. */
+export const isInstanceViewed = (type: IrType): boolean =>
+  type.kind === "class" || (type.kind === "val" && type.typeRef?.binding.kind === "class");
+/** What a native frame holds as its `externref` view: (#8348) a captured cell, a closure, a string, (#9115) a vector or an instance. */
+const VIEWED: ReadonlySet<IrType["kind"]> = new Set(["boxed", "closure", "string", "vec"]);
+export const isFrameViewed = (type: IrType): boolean => VIEWED.has(type.kind) || isInstanceViewed(type);
 
 /** The type of the frame's field for a value of `type`, or undefined where the frame holds no such value. */
 export const frameFieldType = (type: IrType): IrType | undefined =>

@@ -30,6 +30,7 @@ export const isVectorCallableElement = (kind: string): kind is VectorCallableEle
 export type VectorCallable =
   | "elem-set.f64"
   | "elem-set.externref"
+  | "fill.externref"
   | `${IrVectorOperation}.f64`
   | `new-typed.${TypedArrayStorage}`;
 
@@ -80,6 +81,12 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
   "slice.f64": declaration("slice.f64", irVecOperationSymbol("slice", F64), [vectorOf(F64), I32, I32], [vectorOf(F64)]),
   "fill.f64": declaration("fill.f64", irVecOperationSymbol("fill", F64), [vectorOf(F64), F64, I32, I32]),
   "reverse.f64": declaration("reverse.f64", irVecOperationSymbol("reverse", F64), [vectorOf(F64)]),
+  "fill.externref": declaration("fill.externref", irVecOperationSymbol("fill", EXTERNREF), [
+    vectorOf(EXTERNREF),
+    EXTERNREF,
+    I32,
+    I32,
+  ]),
   "new-typed.i8": newTyped("i8"),
   "new-typed.i16": newTyped("i16"),
   "new-typed.i32": newTyped("i32"),
@@ -97,6 +104,7 @@ export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCall
   "slice.f64": "f64",
   "fill.f64": "f64",
   "reverse.f64": "f64",
+  "fill.externref": "externref",
   "new-typed.i8": "i8",
   "new-typed.i16": "i16",
   "new-typed.i32": "i32",

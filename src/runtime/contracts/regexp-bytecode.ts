@@ -14,6 +14,9 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
+/** (#9409) The largest `n` and `m` of `{n,m}`, which both pattern compilers expand into copies. */
+export const RE_MAX_REPEAT = 10_000;
+
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;
 export const RE_FLAG_I = 2;
@@ -70,6 +73,8 @@ export interface NativeRegExpLiteralProgram {
   readonly captureNames?: readonly number[];
   readonly prog: readonly number[];
   readonly classTable: readonly number[];
+  /** (#8635) Its pattern gets no function of its own (#8988): a stored library's search knows no literal of a program. */
+  readonly isInterpreted?: true;
 }
 
 /** (#8640) What tells one literal from another in the key of a resource that is made for it. */

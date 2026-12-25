@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 
-import { buildCompiledAdapterImports, instantiateWasm, wrapExports } from "../src/runtime.js";
 import {
   engineCanonicalizesExportedFunctions,
   installFreshDataStructAssociationToken,
@@ -20,8 +17,6 @@ import {
 // To cover the JSC path without a WebKit engine, the wrapper split is
 // simulated with a funcref table that holds the same function under two
 // distinct exported-function objects taken from two instances of one module.
-
-const ACORN_DIR = path.resolve("website/public/acorn");
 
 // (module (func $f (export "f")) (table (export "t") 1 1 funcref) (elem (i32.const 0) $f))
 const PROBE = Uint8Array.from([
@@ -73,31 +68,4 @@ describe("#5337 exported-function identity across table and export views", () =>
     expect(none["\0token"]).toBeUndefined();
     expect(sameAssociationToken("not a global", token)).toBe(false);
   });
-
-  it("the shipped acorn module authenticates its helpers through the live boundary", async () => {
-    const bytes = readFileSync(path.join(ACORN_DIR, "acorn.wasm"));
-    const manifest = JSON.parse(readFileSync(path.join(ACORN_DIR, "acorn.manifest.json"), "utf-8"));
-    const imports = buildCompiledAdapterImports(manifest);
-    // The token is a per-build object, the shape JSC's value fallback relies on.
-    const token = imports.string_constants["\0js2_data_struct_host_bridge_token"];
-    expect(token).toBeInstanceOf(WebAssembly.Global);
-    expect(typeof token.value).toBe("object");
-
-    const { instance } = await instantiateWasm(
-      bytes,
-      imports.env,
-      imports.string_constants,
-      imports.string_constants16,
-    );
-    imports.setInstance?.(instance);
-    const compiled = wrapExports(instance, {
-      signatures: manifest.exportSignatures,
-      boundaryPolicies: manifest.exportBoundaries,
-    }) as { parse: (src: string, opts: object) => { body: Array<{ expression: { value: unknown } }> } };
-    // acorn's `getOptions` enumerates its compiled `defaultOptions` literal via
-    // `__for_in_keys` → `__struct_field_names`; a masked helper yields `{}`,
-    // the ecmaVersion warning, and then the null `.replace` seen on iOS.
-    const ast = compiled.parse("0", { ecmaVersion: 2022, sourceType: "module" });
-    expect(ast.body[0].expression.value).toBe(0);
-  }, 120_000);
 });

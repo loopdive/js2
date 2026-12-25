@@ -12,6 +12,7 @@ import {
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -328,7 +329,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
         ),
       );
     }
-    replacements.set(site, { op: "call", funcIdx: helper, sourcePos: site.sourcePos });
+    replacements.set(site, atPosition<NeutralInstr>({ op: "call", funcIdx: helper }, site[SOURCE_POS]));
   }
   if (!replacements.size) return mod;
   const arrays = new Map<NeutralInstr[], NeutralInstr[]>();

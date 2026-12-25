@@ -14,6 +14,7 @@ import type {
 } from "../../wasm/physical/module-reservations.js";
 import type { IrUnitId } from "../identity.js";
 import { emissionFailed } from "../program/errors.js";
+import { opensAtStart } from "../program/startup.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
 
@@ -78,7 +79,9 @@ export function reserveProgramStart(
     ? plan.exports.flatMap((row) => {
         if (row.space !== "function") return [];
         const fn = declared.get(row.canonicalBindingId) ?? emissionFailed(`export ${row.externalName} has no unit`);
-        return [{ unit: slot(fn.unitId), signature: physicalSignature(fn) }];
+        return [
+          { unit: slot(fn.unitId), signature: physicalSignature(fn), opensAtStart: opensAtStart(row.externalName) },
+        ];
       })
     : undefined;
   const invocation = adapter === "none" ? "wasm-start" : adapter;

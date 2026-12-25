@@ -77,12 +77,8 @@ function ambientConversionCalls(
     ts.forEachChild(node, collect);
   };
   if (!invalidated) roots.forEach(collect);
-  return (call) => {
-    if (invalidated || !canonical() || !calls.has(call) || !shape(call) || !pristine(call.expression as ts.Identifier))
-      return false;
-    const signature = checker.getResolvedSignature(call);
-    return !!signature?.declaration && isCurrentCompilerLibrarySourceFile(signature.declaration.getSourceFile());
-  };
+  // An admitted call stays one while the library's files are current: preloading may replace them.
+  return (call) => calls.has(call) && canonical() && pristine(call.expression as ts.Identifier);
 }
 
 /** Source binding evidence only; native Number semantics require their own provider. */

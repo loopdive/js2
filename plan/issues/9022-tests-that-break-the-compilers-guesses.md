@@ -85,8 +85,7 @@ Measured on 2026-12-24 on main `d2dfee8af`, Node 22:
 
 ## Not covered
 
-- The other WasmGC record checks (field tests, cursors, method receivers): PR 8393 rewrites those files. They get the
-  switch after it lands.
+- The other WasmGC record checks (field tests, methods, receivers): #9252 connects 15 of them.
 - The random programs reach remainder, new objects, the property groups, `push`, `pop` and `shift`. The property caches
   have one forced program in `tests/issue-8857-sloppy-record-sites.test.ts`. The other three rows need code shaped like
   a parser's, and no test forces them yet.
