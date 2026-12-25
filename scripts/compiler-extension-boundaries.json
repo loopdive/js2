@@ -8,7 +8,7 @@
       "anchor": "globalThis-alias-nullish-binaryen-specifier-v1",
       "loadPolicy": "runtime-configurable",
       "defaultSpecifier": "binaryen",
-      "reviewedSourceRevision": "82056b445662402b32e9e25625344c6bad6c96ac",
+      "reviewedSourceRevision": "b6d68b33ff6db5c1d79d69b2072255fae3a54130",
       "contentHash": "4216b3ef0f7a486ffab58aa43ab80c7dc0aa4458",
       "digestAlgorithm": "git-blob-sha1",
       "importer": "src/optimize.ts",
