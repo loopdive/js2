@@ -12,7 +12,6 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isProvidedGlobalName, STANDALONE_ABSENT_GLOBAL_NAMES } from "../../shared/contracts/provided-global-name.js";
 import {
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
@@ -29,7 +28,7 @@ import { moduleInitBindings } from "../modules/module-init-vars.js";
 import {
   BUILTIN_RUNG_NAMES,
   inheritedGlobalKey,
-  REALM_GLOBAL_NAMES,
+  realmOwnsGlobal,
   realmGlobalMayHold,
 } from "../program/builtin-prototype-keys.js";
 import { liveGlobalFunctionNames } from "./global-function-values.js";
@@ -305,11 +304,7 @@ export function scriptVarProperties({
       globalEscapes ||
       implicit.size > 0 ||
       [...receiverProperties.values()].includes(true) ||
-      [...spelled].some((key) =>
-        tested.has(key)
-          ? !names.has(key)
-          : !declaredKeys.has(key) && !isProvidedGlobalName(key) && !REALM_GLOBAL_NAMES.has(key),
-      );
+      [...spelled].some((key) => (tested.has(key) ? !names.has(key) : !declaredKeys.has(key) && !realmOwnsGlobal(key)));
   }
   const resolvesImplicit = (node: ts.Identifier) => {
     if (implicit.has(node.text)) {
