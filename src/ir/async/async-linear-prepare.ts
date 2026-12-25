@@ -17,12 +17,12 @@ import { ASYNC_RUNTIME_FEATURES } from "../async-runtime-providers.js";
 import { asAsyncHandlerId, asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../analysis/async-plan.js";
 import { asyncPlanLiveIn, handlerLiveValues, suspendLiveValues } from "../analysis/async-plan-graph.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { effectsArePure, effectsOf } from "../analysis/effects.js";
 import { generatorAbi, generatorRuntimeIntents } from "../analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "../analysis/promise-plan-abi.js";
 import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncPlan } from "../core/async-plan.js";
 import { frameFieldType, isNativeFrameValue } from "../core/frame-forms.js";
 import { overFrameFields } from "../core/frame-held-values.js";
+import { withOwnNumbers } from "../core/own-numbers.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { forkAllocInInstr } from "../passes/alloc-discipline.js";
 import { inCarrierTypes } from "../program/dynamic-carrier-types.js";
@@ -33,6 +33,7 @@ import {
   type StateBodyEmitter,
   type SuspendCause,
 } from "./suspending-state-graph.js";
+import { HelperGroups } from "./suspending-helper-groups.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import {
@@ -83,7 +84,7 @@ export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["
    * Whether the producer takes the shapes only the native generator frame needs: (#8038) an `if` that does not suspend
    * is one ordinary instruction ({@link rewriteSuspendFreeIf}), and (#8125) so is a `throw` inside it, which leaves
    * through its helper's call; (#8137) any other `throw` ends its state in the reject of its value. A value that is no
-   * frame scalar moves into its one reader's helper where that can run it ({@link fuseInstructions}), and any other
+   * frame scalar moves into its one reader's helper where that can run it (`suspending-helper-groups.ts`), and any other
    * one crosses in the form its field has (`core/frame-forms.ts`). A string constant is rematerialized in each helper
    * that reads it ({@link inlinedPrefix}), and is a plan value only where the plan reads it. (#8128) Every other
    * constant is rematerialized too and also stays a plan value for the plan's own reads: a helper that reads a
@@ -261,10 +262,10 @@ function isResumeCarrier(type: IrType): boolean {
 }
 
 /**
- * The instructions of `inlined` that `instr`'s helper runs before it, in block order, so that the helper defines their
- * values instead of receiving them ({@link SuspensionProfile}).
+ * The instructions of `inlined` that the helper of `run` runs before it, in block order, so that the helper defines
+ * their values instead of receiving them ({@link SuspensionProfile}).
  */
-function inlinedPrefix(instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): IrInstr[] {
+function inlinedPrefix(run: readonly IrInstr[], inlined: ReadonlyMap<IrValueId, IrInstr>): IrInstr[] {
   const reached = new Set<IrInstr>();
   const visit = (value: IrValueId): void => {
     const source = inlined.get(value);
@@ -272,31 +273,21 @@ function inlinedPrefix(instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>)
     reached.add(source);
     freeUses(source).forEach(visit);
   };
-  freeUses(instr).forEach(visit);
+  run.flatMap(freeUses).forEach(visit);
   return [...inlined.values()].filter((source) => reached.has(source));
 }
 
-/**
- * (#8137) Whether `instr` is the externref view of a rematerialized value (a string constant's `extern.convert_any`),
- * which each helper that reads it then holds as well: an access to a global binding requires its key's string constant
- * in the helper's own body (`native-object-access-requirements.ts`), as a RegExp literal requires its selector.
- */
-const rematerializes = (instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): boolean =>
-  // A fused producer can call user code such as a property key's toString.
-  // Only conversions rooted in a constant can safely run again in another helper.
-  instr.kind === "coerce.to_externref" &&
-  (inlined.get(instr.value)?.kind === "string.const" || inlined.get(instr.value)?.kind === "const");
-
+/** The helper of `owner` that runs `instrs` and answers `answer`, and its call. */
 function makeHelper(
   owner: IrFunction,
   ordinal: number,
-  prefix: readonly IrInstr[],
-  instr: IrInstr,
+  instrs: readonly IrInstr[],
+  answer: IrValueId | null,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
   fieldType: FieldType,
 ): DerivedHelper | null {
-  const defined = new Set(prefix.map(({ result }) => result));
-  const uses = [...new Set([...prefix, instr].flatMap(freeUses))].filter((value) => !defined.has(value));
+  const defined = new Set(instrs.map(({ result }) => result));
+  const uses = [...new Set(instrs.flatMap(freeUses))].filter((value) => !defined.has(value));
   const params = uses.map((value, index) => {
     const type = valueTypes.get(value);
     if (!type) return null;
@@ -306,9 +297,9 @@ function makeHelper(
   const role = "ir-async-state" as const;
   const unitId = createDerivedIrUnitId({ parentId: owner.unitId, role, ordinal });
   const name = `${owner.name}__ir_async_state_${ordinal}`;
-  const resultType = instr.result === null ? null : instr.resultType;
-  if (instr.result !== null && resultType === null) return null;
-  const fn: IrFunction = {
+  const resultType = answer === null ? null : valueTypes.get(answer);
+  if (resultType === undefined) return null;
+  const fn: IrFunction = withOwnNumbers({
     unitId,
     name,
     params: params as { name: string; type: IrType; value: IrValueId }[],
@@ -318,24 +309,21 @@ function makeHelper(
         id: asBlockId(0),
         blockArgs: [],
         blockArgTypes: [],
-        instrs: [...prefix, instr],
-        terminator: {
-          kind: "return",
-          values: instr.result === null ? [] : [instr.result],
-        },
+        instrs,
+        terminator: { kind: "return", values: answer === null ? [] : [answer] },
       },
     ],
     exported: false,
-    valueCount: owner.valueCount,
     funcKind: "regular",
-  };
+  });
+  const { site } = instrs.at(-1)!;
   const call: Extract<IrInstr, { readonly kind: "call" }> = {
     kind: "call",
     target: irUnitFuncRef({ unitId, name }),
     args: uses,
-    result: instr.result,
+    result: answer,
     resultType: resultType && fieldType(resultType),
-    ...(instr.site ? { site: instr.site } : {}),
+    ...(site ? { site } : {}),
   };
   return {
     fn,
@@ -345,55 +333,9 @@ function makeHelper(
 }
 
 /**
- * Add to `fused` the instructions of `instrs` (one buffer the state graph walks, whose tail reads `tailUses`) whose
- * value the native frame does not hold as it is ({@link SuspensionProfile}) and whose one reader runs it in its own
- * helper ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, and (#8128)
- * the state graph takes a decomposed instruction apart, so none of those is such a reader.
- *
- * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
- * the reader's helper too (it is fused, a string constant, or (#8348) a reference derived from its frame view), or
- * it has no observable effect (`effectsOf`) and a value the frame holds, so that it keeps its own helper or plan
- * entry and the moved instruction cannot be observed crossing it. A suspension is never pure, so no fused
- * instruction crosses one.
- */
-function fuseInstructions(
-  instrs: readonly IrInstr[],
-  tailUses: readonly IrValueId[],
-  ordinary: (instr: IrInstr) => boolean,
-  fused: Set<IrInstr>,
-): void {
-  const readers = new Map<IrValueId, number[]>();
-  const read = (value: IrValueId, index: number): void => {
-    const indices = readers.get(value);
-    if (indices) indices.push(index);
-    else readers.set(value, [index]);
-  };
-  instrs.forEach((instr, index) => new Set(collectUses(instr, { deep: true })).forEach((value) => read(value, index)));
-  tailUses.forEach((value) => read(value, instrs.length));
-  // A slot read emits nothing: the state graph binds its result to the slot's value.
-  const deferrable = (instr: IrInstr): boolean =>
-    fused.has(instr) ||
-    instr.kind === "slot.read" ||
-    (ordinary(instr) &&
-      instr.resultType !== null &&
-      frameFieldType(instr.resultType) !== undefined &&
-      effectsArePure(effectsOf(instr))) ||
-    instr.kind === "string.const" ||
-    instr.kind === "coerce.from_externref";
-  for (let index = instrs.length - 1; index >= 0; index--) {
-    const { result, resultType } = instrs[index]!;
-    const reading = result === null ? undefined : readers.get(result);
-    if (!resultType || isNativeFrameValue(resultType) || reading?.length !== 1) continue;
-    const reader = instrs[reading[0]!];
-    if (!reader || reader.kind === "slot.write" || reader.kind === "throw" || !ordinary(reader)) continue;
-    if (instrs.slice(index + 1, reading[0]).every(deferrable)) fused.add(instrs[index]!);
-  }
-}
-
-/**
  * The producer's half of the state graph ({@link StateBodyEmitter}): `profile`'s suspensions, and each ordinary
- * instruction lifted into a derived helper of `fn` (`helpers`), a plan constant, or (native frame shapes) a value
- * rematerialized or fused into its reader's helper.
+ * instruction lifted into a derived helper of `fn` (`helpers`), a plan constant, or (native frame shapes) one of the
+ * run that a helper shares ({@link HelperGroups}) or a value rematerialized or fused into its reader's helper.
  */
 function helperEmitter(
   fn: IrFunction,
@@ -411,7 +353,6 @@ function helperEmitter(
     placed.add(source);
     return source;
   };
-  const fused = new Set<IrInstr>();
   /** (#8595) The values a buffer's end passes on: the plan reads them, so each has a definition of its own. */
   const tails = new Set<IrValueId>();
   const decomposes = (instr: IrInstr): boolean =>
@@ -419,13 +360,16 @@ function helperEmitter(
     STATE_GRAPH_CONTROL.has(instr.kind) &&
     (instr.kind === "throw" || rewriteSuspendFreeIf(instr, (value) => value) === null);
   const ordinary = (instr: IrInstr): boolean => !profile.suspension(instr, (value) => value) && !decomposes(instr);
+  const groups = profile.nativeFrameShapes ? new HelperGroups(fn, ordinary) : undefined;
+  /** The instructions of the current run so far. A constant between two of them has a helper of its own. */
+  let started: IrInstr[] = [];
   return {
     helpers,
     suspension: profile.suspension,
     resumes: profile.resumeCarrier,
     decomposes,
     buffer(instrs, tailUses) {
-      if (profile.nativeFrameShapes) fuseInstructions(instrs, tailUses, ordinary, fused);
+      groups?.buffer(instrs, tailUses);
       tailUses.forEach((value) => tails.add(value));
     },
     instruction(sourceInstr, resolve, body) {
@@ -434,19 +378,29 @@ function helperEmitter(
         (profile.nativeFrameShapes ? rewriteNativeControl(sourceInstr, resolve) : null);
       if (!rewritten || rewritten.kind === "slot.read" || rewritten.kind === "slot.write") return false;
       if (rewritten.result !== null && rewritten.resultType === null) return false;
-      if (profile.nativeFrameShapes && rewritten.result !== null) {
+      const run = groups?.runs.get(sourceInstr);
+      if (groups && !run && rewritten.result !== null) {
         const derived = rewritten.kind === "string.const" || rewritten.kind === "coerce.from_externref";
-        const joined = fused.has(sourceInstr);
-        if (derived || joined || rewritten.kind === "const" || rematerializes(rewritten, inlined))
-          inlined.set(rewritten.result, rewritten);
-        if (joined || (derived && !tails.has(rewritten.result))) return true;
+        const joined = groups.fused.has(sourceInstr);
+        if (derived || joined || groups.isConstant(rewritten)) inlined.set(rewritten.result, rewritten);
+        if (joined || groups.helperOnly.has(sourceInstr) || (derived && !tails.has(rewritten.result))) return true;
       }
       if (rewritten.kind === "const" && isPlanData(rewritten.value)) {
         body.push(rewritten);
         return true;
       }
-      const prefix = inlinedPrefix(rewritten, inlined).map(place);
-      const helper = makeHelper(fn, helperOrdinal++, prefix, place(rewritten), valueTypes, fieldType);
+      const members = run ? [...started, rewritten] : [rewritten];
+      if (run) started = run.last === sourceInstr ? [] : members;
+      if (run && run.last !== sourceInstr) return true;
+      const instrs = [...inlinedPrefix(members, inlined), ...members].map(place);
+      const helper = makeHelper(
+        fn,
+        helperOrdinal++,
+        instrs,
+        run ? run.answer : rewritten.result,
+        valueTypes,
+        fieldType,
+      );
       if (!helper) return false;
       helpers.push(helper);
       body.push(helper.call);
@@ -578,9 +532,7 @@ export function prepareLinearSuspendingIrFunction(
       slots: undefined,
       asyncPlan,
     },
-    stateFunctions: emitter.helpers.map((helper) =>
-      overFrameFields({ ...helper.fn, valueCount: graph.valueCount }, fieldType),
-    ),
+    stateFunctions: emitter.helpers.map((helper) => overFrameFields(helper.fn, fieldType)),
     provenance: emitter.helpers.map((helper) => helper.provenance),
   };
 }

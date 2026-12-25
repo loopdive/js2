@@ -13,8 +13,8 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
-import type { Callables, SealedCallable } from "./sealed-callables.js";
-import { parentOf, type SealedConstructor, type SealedConstructors } from "./sealed-constructors.js";
+import { type Callables, parentOf, type SealedCallable } from "./sealed-callables.js";
+import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import { type Access, isAccess } from "./sealed-places.js";
 
