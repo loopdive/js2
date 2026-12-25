@@ -13,6 +13,7 @@ import {
 } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import type { WithBodies } from "./neutral-program.js";
+import { rareArmApart } from "./rare-arms.js";
 
 /** What one conversion has written. A list or an instruction that a body uses twice stays one object in its GC form. */
 interface Written {
@@ -69,6 +70,9 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
     case "loop":
     case "try_table": {
       const body = list(instr.body, written);
+      const last = body.at(-1);
+      if (instr.op === "block" && last?.op === "if" && last.rare)
+        return { ...instr, body: rareArmApart(body.slice(0, -1), last) };
       return body === instr.body ? (instr as Instr) : { ...instr, body };
     }
     case "if": {

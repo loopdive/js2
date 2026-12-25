@@ -19,6 +19,7 @@ import {
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { BlockType, ValType } from "../types.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../try-table.js";
 import type { StringBuilderEmitter } from "./string-contract.js";
@@ -302,8 +303,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "unreachable" });
   }
 
-  emitIf(blockType: BlockType, then: LoweredInstr[], els: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "if", blockType, then, else: els });
+  emitIf(blockType: BlockType, then: LoweredInstr[], els: LoweredInstr[], out: LoweredInstr[], rare?: RareArm): void {
+    out.push({ op: "if", blockType, then, else: els, ...(rare && { rare }) });
   }
 
   emitBr(depth: number, out: LoweredInstr[]): void {
