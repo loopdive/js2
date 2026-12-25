@@ -5,6 +5,7 @@
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { WASI } from "node:wasi";
 import { afterAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -16,6 +17,8 @@ let runs = 0;
 
 /** What the command writes on each stream, and its exit status. */
 async function run(source: string) {
+  // The compiler never waits, and a worker that never does either cannot report to vitest.
+  await setImmediate();
   const result = await compile(source, { target: "wasi", ir: true });
   expect(result.errors).toEqual([]);
   const files = ["out", "err"].map((name) => join(folder, `${runs}.${name}`));

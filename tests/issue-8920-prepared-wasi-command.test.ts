@@ -5,6 +5,7 @@
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { WASI } from "node:wasi";
 import { afterAll, describe, expect, it } from "vitest";
 import { compile as compileOrdinary } from "../src/index.js";
@@ -28,6 +29,8 @@ const compiled = (source: string, backend: keyof typeof BACKENDS, fileName = "pr
   });
 
 async function build(source: string, backend: keyof typeof BACKENDS, fileName?: string) {
+  // The compiler never waits, and a worker that never does either cannot report to vitest.
+  await setImmediate();
   const result = await compiled(source, backend, fileName);
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   return new WebAssembly.Module(result.binary as BufferSource);
