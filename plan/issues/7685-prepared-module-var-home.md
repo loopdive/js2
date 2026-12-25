@@ -1,9 +1,10 @@
 ---
 id: 7685
 title: "Prepared path: ES-module top-level var and function bindings get the script-var home; export ABI for dynamic values"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -324,3 +325,7 @@ directly by the entry still failed at the public export join. Named and star
 forwarding still report the storage refusal. Exporting an imported namespace
 still reports an unsupported local binding. Six module graphs produced
 byte-identical JS-host and direct Standalone outputs.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `745567b055` (2026-12-03).

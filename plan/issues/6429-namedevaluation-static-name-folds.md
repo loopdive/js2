@@ -1,10 +1,11 @@
 ---
 id: 6429
 title: "`.name` on a statically known closure folds to the STORAGE key, not the declaration's name"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-12
-updated: 2026-09-12
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -67,3 +68,7 @@ an array element is never a NamedEvaluation site at all.
 2. An anonymous arrow keeps its NamedEvaluation name at a variable declaration
    and at a property definition, and `""` as an array element.
 3. No suite regresses.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6429.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

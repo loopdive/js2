@@ -1,10 +1,11 @@
 ---
 id: 4265
 title: "`Function.prototype`, ES5 standalone: bucket diagnosis — `ToString` of a callable answers `[object Object]`, an object-literal method call does not bind `this`, and most `toString` residue is a MISSING function value, not a wrong string"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-09
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -541,3 +542,7 @@ nullish AOT receiver cases, and the two `Function.prototype` inheritance cases.
 #4269's completed object-literal receiver work and the completed #4190/#4203/
 #4246 substrates are controls or dependencies, not work to reopen. Create no new
 issue IDs from this implementation pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `348d14d4ca` (2026-08-09).

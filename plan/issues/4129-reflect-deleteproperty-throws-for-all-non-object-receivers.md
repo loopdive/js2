@@ -1,10 +1,11 @@
 ---
 id: 4129
 title: "standalone: Reflect.deleteProperty throws for EVERY non-$Object receiver — including plain success cases; the `delete` operator is fine, only the Reflect spelling"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -55,3 +56,7 @@ uses — at the Reflect dispatch site, not by widening anything general.
 - [ ] `delete` operator behaviour byte-identical before/after (it is correct;
       this fix must not touch its path).
 - [ ] Population sized from the fresh baseline before any flip claims.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4129.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `8aff3cb9ea` (2026-08-03).

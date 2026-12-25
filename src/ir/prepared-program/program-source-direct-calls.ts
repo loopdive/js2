@@ -9,7 +9,7 @@
  * The dispatcher supplies undefined for a bare name call and restores its own call state. (#8532) So does a call whose
  * arguments are counted at run time (`hasCountedArguments`); without a home its lowering refuses in the calling unit.
  */
-import { isInitializerElement } from "../../shared/class-syntax.js";
+import { definitionParts, isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
 import { hasCountedArguments } from "../functions/counted-arguments.js";
@@ -80,7 +80,7 @@ export function prepareSourceDirectCalls(
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
-  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
+  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues" | "declaresGlobalProperty">,
   diagnostic: IrPlanningDiagnosticOwner,
   startupSources: readonly ts.SourceFile[],
   deferred: ReadonlySet<ts.SourceFile>,
@@ -95,6 +95,7 @@ export function prepareSourceDirectCalls(
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
       (callReadsBinding(checker, declaration) ||
+        contracts.declaresGlobalProperty(declaration) ||
         (declarationValues.has(declaration) &&
           (codeStrictness(declaration).ambientThisStrict !== undefined ||
             (ts.isIdentifier(call.expression) && !hasCountedArguments(call)))))
@@ -144,12 +145,12 @@ export function prepareSourceDirectCalls(
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
     // (#7961) The code of a class element that another terminal unit runs, a member (its own), (#8336) a field's
     // initializer or (#8760) a static block, is planned under that unit (below), not the code its class is defined in;
-    // (#8159) its computed key is that code's, which evaluates it.
+    // (#8159) its computed key and (#9161) its decorators are that code's, which evaluates them.
     if (isClassMemberDeclaration(node) || isInitializerElement(node)) {
       const codeUnitId = identity.unitIdByDeclaration.get(node);
       const owner = codeUnitId && identity.unitByUnitId.get(codeUnitId)!.terminalOwnerId;
       if (owner && owner !== ownerUnitId) {
-        if (node.name && ts.isComputedPropertyName(node.name)) visit(ownerUnitId, node.name, inClosure);
+        for (const part of definitionParts(node)) visit(ownerUnitId, part, inClosure);
         return;
       }
     }

@@ -57,7 +57,7 @@ export function toTemporalZonedDateTime(item: unknown, options: unknown): ZonedD
     return slots;
   }
   const calendar = getTemporalCalendarIdentifierWithISODefault(item);
-  const fields = prepareCalendarFields(item, ZONED_DATE_TIME_FIELDS, "timeZone");
+  const fields = prepareCalendarFields(calendar, item, ZONED_DATE_TIME_FIELDS, "timeZone");
   const { offsetOption, overflow } = getZonedDateTimeOptions(options, "reject");
   const { isoDate, time } = interpretTemporalDateTimeFields(calendar, fields, overflow);
   const timeZone = fields.timeZone as string;

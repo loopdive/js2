@@ -1,10 +1,11 @@
 ---
 id: 5156
 title: "ES2015 standalone: function-error-builtins conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -418,3 +419,7 @@ a constrained container.
 - #5107 (done) — Symbol.prototype[@@toPrimitive] descriptor; #5118 (done) — Error ToString(Symbol) TypeError.
 - #2861 — NativeError native-proto glue (brands cluster D relies on); #2984 — builtin static gOPD (cluster B's table home); #4248 — native-proto own-props hybrid ladder (cluster D's own-ness pattern); #2885 — descriptor synthesis identity; #4492 — Function.prototype.toString NativeFunction body (cluster F's base); #2163 — Symbol.for/keyFor registry; #1467 — symbol description accessor; #2175 — standalone builtin-prototype readers.
 - #5139 (class wave) — `derived-return-val.js`; #5140 (proxy wave) — `base-ctor-revoked-proxy.js` / Proxy.revocable; listed there, excluded from this issue's bar.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `3819855d5b` (2026-08-28); 28 of the 35 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.
