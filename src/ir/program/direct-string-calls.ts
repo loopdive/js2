@@ -6,26 +6,19 @@
  * callee is read, decides for both; any other value takes the read and the call of every other program.
  *
  * What the call answers keeps its type: a number leaves both arms unboxed and is followed into the sums and the locals
- * it reaches (`string-answer-flow.ts`), and a Boolean that is only tested is the test.
+ * it reaches (`carrier-kind-flow.ts`), and a Boolean that is only tested is the test.
  */
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import {
-  directUses,
-  forEachInstrDeep,
-  type IrFunction,
-  type IrInstr,
-  type IrSlotDef,
-  type IrValueId,
-} from "../core/nodes.js";
+import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { nativeStringMethod } from "./builtin-prototype-keys.js";
+import type { CallAnswer } from "./carrier-kind-flow.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { methodNameOfCall, uncoerced } from "./dynamic-prototype-methods.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { stringAnswerFlow, type StringCallAnswer } from "./string-answer-flow.js";
 import { answersTruth, stringMethod, stringMethodAnswer } from "./string-method-algorithms.js";
 
 type Expand = (instr: IrInstr) => readonly IrInstr[];
@@ -79,8 +72,8 @@ export interface DirectStringCalls {
   readonly isCallee: (value: IrValueId) => boolean;
   /** The legalization's expansion, but for what a string answers directly. */
   readonly expand: Expand;
-  /** `slots`, of which those that hold nothing but numbers need no carrier. */
-  readonly slotTypes: (slots: readonly IrSlotDef[]) => readonly IrSlotDef[];
+  /** What the kind flow needs to know of these calls, before {@link expand} meets the first. */
+  readonly answerOf: CallAnswer;
 }
 
 export function directStringCalls(
@@ -90,12 +83,13 @@ export function directStringCalls(
   useCounts: ReadonlyMap<IrValueId, number>,
   expand: Expand,
 ): DirectStringCalls {
-  const calls = b.program.stringMethodsArePristine ? stringCallsOf(fn, definitions, useCounts) : undefined;
-  if (!calls?.size) return { isCallee: () => false, expand, slotTypes: (slots) => slots };
+  const calls = b.program.stringMethodsArePristine
+    ? stringCallsOf(fn, definitions, useCounts)
+    : new Map<IrValueId, StringCall>();
   const callees = new Set([...calls.values()].map(({ read }) => read.result!));
   /** Only tests that a call answers itself stay here once the call is met. */
   const tests = answerTests(fn, calls, useCounts);
-  const answerOf: StringCallAnswer = (call, kindsOf) => {
+  const answerOf: CallAnswer = (call, kindsOf) => {
     const { read, name } = calls.get(call.result!) ?? {};
     if (name === undefined) return undefined;
     const receiver = kindsOf(read!.recv);
@@ -103,7 +97,6 @@ export function directStringCalls(
     const answer = isRealms ? stringMethodAnswer(name, receiver) : undefined;
     return answer && (receiver.length === 0 ? [] : [answer]);
   };
-  const numberSlots = stringAnswerFlow(fn, definitions, b.kinds, b.admitted, answerOf);
 
   /** By callee: whether its receiver is a string, `true` where that is known without a test. */
   const receiverIsString = new Map<IrValueId, IrValueId | true>();
@@ -173,25 +166,14 @@ export function directStringCalls(
     ];
   };
 
-  /** A slot of numbers is read and written unboxed; the pairs of boxes this leaves cancel (`forward-boxed-numbers.ts`). */
-  const slotAccess = (instr: IrInstr): readonly IrInstr[] | undefined => {
-    if ((instr.kind !== "slot.read" && instr.kind !== "slot.write") || !numberSlots.has(instr.slotIndex))
-      return undefined;
-    const number = b.fresh();
-    return instr.kind === "slot.read"
-      ? [{ ...instr, result: number, resultType: F64 }, b.intrinsic(instr, "js.number.box", [number])]
-      : [b.intrinsic(instr, "js.number.unbox", [instr.value], number), { ...instr, value: number }];
-  };
-
   return {
     isCallee: (value) => callees.has(value),
-    slotTypes: (slots) =>
-      slots.map((slot) => (numberSlots.has(slot.index) ? { ...slot, type: { kind: "f64" } } : slot)),
+    answerOf,
     expand: (instr) => {
       if (instr.kind === "dyn.member_get" && callees.has(instr.result!)) return readCallee(instr);
       if (instr.kind === "dyn.truthy" && tests.has(instr.value)) return [];
       const stringCall = instr.kind === "call" ? calls.get(instr.result!) : undefined;
-      return stringCall ? call(instr as Call, stringCall) : (slotAccess(instr) ?? expand(instr));
+      return stringCall ? call(instr as Call, stringCall) : expand(instr);
     },
   };
 }

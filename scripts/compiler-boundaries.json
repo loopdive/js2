@@ -23364,7 +23364,12 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/string-answer-flow.ts",
+      "path": "src/ir/program/carrier-kind-flow.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/number-slots.ts",
       "state": "clean",
       "layer": "ir-program"
     },

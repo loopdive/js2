@@ -26,7 +26,7 @@ import {
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { objectFlags } from "./ordinary-object-descriptor-common.js";
-import { asEq } from "./prototype-receiver-bodies.js";
+import { isHeldObject } from "./prototype-receiver-bodies.js";
 import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
@@ -385,9 +385,7 @@ export function regExpGlobalBody(d: {
     : [];
   const prototype: NeutralInstr[] = d.guard
     ? [
-        ...asEq(get(0)),
-        ...asEq({ op: "global.get", index: d.guard.prototype }),
-        { op: "object.same" },
+        ...isHeldObject(0, { op: "global.get", index: d.guard.prototype }),
         {
           op: "if",
           blockType: { kind: "empty" },

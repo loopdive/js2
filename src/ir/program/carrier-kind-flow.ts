@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8624) Where the answers of a function's string calls go. `s.charCodeAt(i)` answers a number, so the sums it enters
- * and the local that collects them hold numbers too. The flow finds, for each dynamic value and slot, the kinds it can
- * hold: it starts from none and only adds, so a local whose store reads it (`sum = sum + …`) is judged by its other
- * stores. What the flow does not model may hold any kind.
+ * (#8624, #9367) The kinds a function's dynamic values and locals can hold. `s.charCodeAt(i)` answers a number, so the
+ * sums it enters and the local that collects them hold numbers too; a sum with a string is a string. The flow starts
+ * from none and only adds, so a local whose store reads it (`text += x`) is judged by its other stores. A read of a
+ * local holds what the stores that reach it left there. What the flow does not model may hold any kind.
  */
 import { IR_DYN_ADD_FN, RELATIONAL_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { effectsOf, stateSlotsOf } from "../analysis/effects.js";
+import { stateSlotsOf } from "../analysis/effects.js";
+import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { Call } from "./builtin-method-algorithms.js";
@@ -15,8 +16,8 @@ import type { KnownKinds } from "./dynamic-value-chains.js";
 import { ADD_ROLE, type CarrierKind } from "./dynamic-value-kinds.js";
 
 type Kinds = readonly CarrierKind[];
-/** What a string call answers, given the kinds of its receiver; `undefined`: anything. */
-export type StringCallAnswer = (call: Call, kindsOf: (value: IrValueId) => Kinds) => Kinds | undefined;
+/** What a call answers, given the kinds of its operands; `undefined`: anything. */
+export type CallAnswer = (call: Call, kindsOf: (value: IrValueId) => Kinds) => Kinds | undefined;
 
 /** The front end's helpers over two carriers that can take a number as it is: `+` and the relational operators. */
 const TAKES_NUMBERS: ReadonlySet<string | undefined> = new Set([
@@ -29,19 +30,20 @@ const helperOf = (instr: IrInstr): string | undefined =>
   instr.kind === "call" && instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
 
 /**
- * Records in `known` the kinds of the values the answers reach. Answers the slots that hold nothing but numbers and
+ * Records in `known` the kinds the flow finds. Answers the slots that hold nothing but numbers and
  * whose readers all take one, so that they need no carrier.
  */
-export function stringAnswerFlow(
+export function carrierKindFlow(
   fn: IrFunction,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
   known: KnownKinds,
   admitted: Kinds,
-  answerOf: StringCallAnswer,
+  answerOf: CallAnswer,
 ): ReadonlySet<number> {
   const instrs: IrInstr[] = [];
   for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, (i) => void instrs.push(i));
-  if (fn.asyncPlan || instrs.some((instr) => effectsOf(instr).allSlots)) return new Set();
+  const reaching = slotSsaOf(fn)?.reaching;
+  if (!reaching) return new Set();
 
   const values = new Map<IrValueId, Kinds>();
   /** The carrier slots that only `slot.read` and `slot.write` touch. */
@@ -58,10 +60,22 @@ export function stringAnswerFlow(
     if (isAll(a, "concat") || isAll(b, "concat")) return ["string"];
     return isAll(a, "numeric") && isAll(b, "numeric") ? ["number"] : admitted;
   };
+  /** What the stores that reach a read as `def` left in the slot. */
+  const reachingKinds = (def: SlotDef): Kinds => {
+    const seen = new Set<SlotDef>([def]);
+    let all: Kinds = [];
+    for (const each of seen) {
+      if (each.kind === "merge") for (const input of each.inputs) seen.add(input);
+      else if (each.kind === "guarded") seen.add(each.def);
+      else if (each.kind === "write") all = either(all, kindsOf(each.write.value));
+      else return admitted;
+    }
+    return all;
+  };
   const answered = (instr: IrInstr): Kinds | undefined => {
     switch (instr.kind) {
       case "slot.read":
-        return slots.get(instr.slotIndex);
+        return slots.has(instr.slotIndex) ? reachingKinds(reaching.get(instr.result!)!) : undefined;
       case "coerce.to_externref":
         return kindsOf(instr.value);
       case "if":

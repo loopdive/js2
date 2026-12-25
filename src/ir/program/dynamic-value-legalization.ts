@@ -159,7 +159,9 @@ import {
 } from "./dynamic-iterator-record.js";
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
+import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
@@ -732,8 +734,13 @@ export function legalizeDynamicValues(
     }
   };
   const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const numbers = numberSlots(
+    objectStatics,
+    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, strings.answerOf),
+    strings.expand,
+  );
   const lower = (instr: IrInstr): IrInstr[] =>
-    [...strings.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
+    [...numbers.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
@@ -745,7 +752,7 @@ export function legalizeDynamicValues(
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
-    ...(slots.length > 0 ? { slots: strings.slotTypes(slots) } : {}),
+    ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { orderedOwnKeys } from "./ordered-own-keys.js";
+import { isHeldObject } from "./prototype-receiver-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import {
@@ -195,14 +196,11 @@ export function abortIfUnmodelled(
 }
 /** The branch out of the block around it where the object in `local` is one of `shapes`. */
 export const branchIfShape = (
-  { sameValue }: Pick<BuiltinFunctionPropertyOperands, "sameValue">,
   local: number,
   shapes: BuiltinFunctionPropertyOperands["partialObjectShapes"],
 ): NeutralInstr[] =>
   shapes.flatMap(({ singleton }): NeutralInstr[] => [
-    get(local),
-    { op: "global.get", index: singleton },
-    call(sameValue),
+    ...isHeldObject(local, { op: "global.get", index: singleton }),
     { op: "br_if", depth: 0 },
   ]);
 export type StorageLookupOperands = Pick<
@@ -319,10 +317,7 @@ export const testEachKey = (
 /** Skip the trap only for a constructor's or a known shape's proven miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
   const proven = d.partialConstructors.flatMap(({ singleton, ...known }): NeutralInstr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    { op: "value.from_object" },
-    call(d.sameValue),
+    ...isHeldObject(0, { op: "global.get", index: singleton }, { op: "value.from_object" }),
     {
       op: "if",
       blockType: empty,
@@ -351,13 +346,11 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         : [],
     );
     return keys.length
-      ? [get(0), { op: "global.get", index: global }, call(d.sameValue), { op: "if", blockType: empty, then: keys }]
+      ? [...isHeldObject(0, { op: "global.get", index: global }), { op: "if", blockType: empty, then: keys }]
       : [];
   });
   const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    call(d.sameValue),
+    ...isHeldObject(0, { op: "global.get", index: singleton }),
     {
       op: "if",
       blockType: empty,
@@ -793,7 +786,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...stored.locals,
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(d, 0, wholeShapes)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(0, wholeShapes)) : []),
       ...(d.arrays && virtual ? exposeFilling(d.arrays, bag(d)) : []),
       ...bag(d),
       { op: "record.get", type: d.objectTypeIdx, field: 1 },

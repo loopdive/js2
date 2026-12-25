@@ -14,7 +14,7 @@ import {
   type ArgumentVectorTypes,
 } from "./argument-vector-bodies.js";
 import { buildArgumentVector } from "./builtin-caller-bodies.js";
-import { asEq } from "./prototype-receiver-bodies.js";
+import { isHeldObject } from "./prototype-receiver-bodies.js";
 
 /** What the kernel knows of a key of the global object without reading the storage. */
 const PRESENT = 1;
@@ -189,9 +189,7 @@ export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralIn
 export function wherePresentGlobalKey(d: TableOperands, state: number, then: NeutralInstr[]): NeutralInstr[] {
   if (!d.globalObject) return [];
   return [
-    ...asEq(get(0)),
-    ...asEq({ op: "global.get", index: d.globalObject.object }),
-    { op: "object.same" },
+    ...isHeldObject(0, { op: "global.get", index: d.globalObject.object }),
     when([
       ...mayHaveUnstoredKey(d.globalObject, 1),
       { op: "local.tee", index: state },
