@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Checks a linked module's bytes: each part names only what it owns and the functions it was given.
+ * Checks a linked module's bytes: each part names only what it owns and the functions it was given, and every part
+ * belongs to exactly one module.
  *
  * An import is a violation, so indices count definitions only. Indices are constants in Wasm, so the result holds for
  * every run. It relies on the ranges the linker reports, not on anything the linked modules say. It has to run before
@@ -9,11 +10,12 @@
 
 import { WasmEncoder } from "../emit/encoder.js";
 import { ByteReader } from "./byte-reader.js";
-import { copyBody, copyConstantExpression, type IndexMap, type IndexSpace } from "./instructions.js";
-import { IMPORT_SPACES, type IndexRange, type ModuleLayout } from "./layout.js";
+import { OP } from "../emit/opcodes.js";
+import { copyBody, copyConstantExpression, copyInstruction, type IndexMap, type IndexSpace } from "./instructions.js";
+import { definitionCounts, IMPORT_SPACES, type IndexRange, type ModuleLayout } from "./layout.js";
 import { parseObject, type ParsedObject } from "./reader.js";
 
-export interface ContainedModule extends Pick<ModuleLayout, "name" | "owned"> {
+export interface ContainedModule extends Pick<ModuleLayout, "name" | "owned" | "start"> {
   /** Functions of other modules that this module may name. */
   mayCall: readonly number[];
 }
@@ -45,15 +47,56 @@ export function checkContainment(
     }
   }
 
-  // Only the start function belongs to no module. It may do nothing but call.
-  linked.code.forEach(({ body }, index) => {
-    if (modules.some(({ owned }) => contains(owned.function, index))) return;
-    if (index !== linked.start) report(`function ${index}`, "no module");
-    visitBody(body, (space, target) => {
-      if (space !== "function") report(`function ${index}`, `${space} ${target}`);
-    });
-  });
+  // The linker adds one function of its own, the last, with a type of its own.
+  const added = linked.start === undefined ? 0 : 1;
+  if (added) checkStart(linked, modules, report);
+  for (const [space, count] of definitionCounts(linked)) {
+    const ownCount = space === "function" || space === "type" ? count - added : count;
+    checkOwners(space, ownCount, modules, report);
+  }
   return violations;
+}
+
+type Report = (where: string, target: string) => void;
+
+/** The start function does nothing but call the start function of each module, and nothing passes between them. */
+function checkStart(linked: ParsedObject, modules: readonly ContainedModule[], report: Report): void {
+  const index = linked.code.length - 1;
+  if (linked.start !== index) {
+    report("start", `function ${linked.start}`);
+    return;
+  }
+  const called: number[] = [];
+  const source = new ByteReader(linked.code[index]!.body);
+  const visit = recording((_, target) => called.push(target));
+  let onlyCalls = true;
+  while (source.remaining > 0) {
+    const expected = source.remaining === 1 ? OP.end : OP.call;
+    onlyCalls = copyInstruction(source, new WasmEncoder(), visit) === expected && onlyCalls;
+  }
+  const starts = modules.flatMap(({ start, owned }) => (start === undefined ? [] : [{ start, owned }]));
+  const isExpected =
+    onlyCalls &&
+    called.length === starts.length &&
+    starts.every(({ start, owned }, i) => called[i] === start && contains(owned.function, start)) &&
+    called.every((target) => {
+      const { params, results } = linked.types[linked.functions[target]!.typeIdx]!;
+      return params.length + results.length === 0;
+    });
+  if (!isExpected) report("start", "more than the start functions of the modules");
+}
+
+/** The ranges of the modules have to fill the space from 0 to `count` without a gap or an overlap. */
+function checkOwners(space: IndexSpace, count: number, modules: readonly ContainedModule[], report: Report): void {
+  const ranges = modules.map(({ owned }) => owned[space]).filter((range) => range.count > 0);
+  let next = 0;
+  for (const { first, count: length } of ranges.sort((a, b) => a.first - b.first)) {
+    if (first > next) report("layout", `${space} ${next} of no module`);
+    if (first < next) report("layout", `${space} ${first} of two modules`);
+    next = first + length;
+  }
+  if (next !== count)
+    report("layout", `${space} ${Math.min(next, count)} of ${next < count ? "no" : "a wrong"} module`);
 }
 
 function checkModule(linked: ParsedObject, { name, owned, mayCall }: ContainedModule): ContainmentViolation[] {
