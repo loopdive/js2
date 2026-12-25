@@ -671,13 +671,8 @@ export function conversionBuilders(
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
   // The shared function converts every kind but a Number, so a site calls it where its value may be any object.
-  // Leave Symbol protocol checks in the converting function.
   const otherKinds = admitted.filter((kind) => kind !== "number");
-  const shareNumber =
-    program.sharedToPrimitive &&
-    !admitted.includes("symbol") &&
-    otherKinds.includes("function") &&
-    otherKinds.includes("object");
+  const shareNumber = program.sharedToPrimitive && otherKinds.includes("function") && otherKinds.includes("object");
   // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
   // a built-in method answers is read as a number).
   const toNumber = (
