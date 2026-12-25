@@ -129,6 +129,7 @@ function recipes(input: NativeNumberFormatResourceInput) {
       shape: {
         kind: "array",
         name: "IndexTexts",
+        role: "cache",
         element: { kind: "ref_null", typeKey: keys.flat },
         mutable: true,
       },
