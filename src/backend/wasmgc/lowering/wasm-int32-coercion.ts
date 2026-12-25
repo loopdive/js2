@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { INTEGER_BIAS } from "../../../shared/contracts/integer-bias.js";
 import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Three reusable i64 locals required by the exact Wasm 32-bit coercion. */
@@ -13,7 +14,10 @@ export interface WasmInt32CoercionScratch {
  * Consume one f64 and leave the exact low-32-bit ECMAScript integer pattern.
  *
  * `ToInt32` and `ToUint32` differ only in how this i32 pattern is interpreted
- * afterwards. Below 2**31 the truncated value fits an i32, which engines convert to
+ * afterwards. The low word of `number + INTEGER_BIAS`, converted back, equals the number exactly where the number is an
+ * int32, and is then the answer: that needs no truncation, whose range an engine has to check (#9412).
+ *
+ * Any other number is truncated. Below 2**31 the truncated value fits an i32, which engines convert to
  * several times faster than to an i64, and below 2**63 an i64, whose low word is the
  * answer. From there on the bits of the IEEE-754 significand are shifted into place;
  * NaN and the infinities have the greatest exponent and give 0.
@@ -21,6 +25,8 @@ export interface WasmInt32CoercionScratch {
 export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32CoercionScratch): void {
   if (replaceInt32Producer(out)) return;
   const { bits, exponent, sign } = scratch;
+  const biased = sign;
+  const word: NeutralInstr[] = [{ op: "local.get", index: biased }, { op: "i32.wrap_i64" }];
   const number: NeutralInstr[] = [{ op: "local.get", index: bits }, { op: "f64.reinterpret_i64" }];
   // ((significand << (exponent - 52)) ^ sign) - sign, with a sign of 0 or -1
   const shifted: NeutralInstr[] = [
@@ -42,16 +48,21 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     { op: "i64.sub" },
     { op: "i32.wrap_i64" },
   ];
+  const either = (then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr => ({
+    op: "if",
+    blockType: { kind: "val", type: { kind: "i32" } },
+    then,
+    else: otherwise,
+  });
   /** The i32 of `below` for a number below 2**power, and that of `others` for any other one. */
   const choice = (power: bigint, below: NeutralInstr[], others: NeutralInstr[]): NeutralInstr[] => [
     { op: "local.get", index: exponent },
     { op: "i64.const", value: 1023n + power },
     { op: "i64.lt_u" },
-    { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: below, else: others },
+    either(below, others),
   ];
-  out.push(
-    { op: "i64.reinterpret_f64" },
-    { op: "local.tee", index: bits },
+  const truncated: NeutralInstr[] = [
+    { op: "local.get", index: bits },
     { op: "i64.const", value: 52n },
     { op: "i64.shr_u" },
     { op: "i64.const", value: 0x7ffn },
@@ -66,6 +77,20 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
         choice(84n, shifted, [{ op: "i32.const", value: 0 }]),
       ),
     ),
+  ];
+  out.push(
+    { op: "i64.reinterpret_f64" },
+    { op: "local.tee", index: bits },
+    { op: "f64.reinterpret_i64" },
+    { op: "f64.const", value: INTEGER_BIAS },
+    { op: "f64.add" },
+    { op: "i64.reinterpret_f64" },
+    { op: "local.set", index: biased },
+    ...word,
+    { op: "f64.convert_i32_s" },
+    ...number,
+    { op: "f64.eq" },
+    either(word, truncated),
   );
 }
 

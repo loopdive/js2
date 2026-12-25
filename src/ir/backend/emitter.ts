@@ -41,6 +41,7 @@
 
 import type { IrBackendKind } from "./legality.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { BlockType, ValType } from "../types.js";
 import type {
@@ -168,8 +169,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   /** (#8731) `properTail`: a call before this return gives up the function's frame (§15.10). */
   emitReturn(out: S, properTail?: true): void;
   emitUnreachable(out: S): void;
-  /** Structured if. then/else are already lowered into their own sink. */
-  emitIf(blockType: BlockType, then: S, els: S, out: S): void;
+  /** Structured if. then/else are already lowered into their own sink. A backend may lay out a `rare` arm apart. */
+  emitIf(blockType: BlockType, then: S, els: S, out: S, rare?: RareArm): void;
   emitBr(depth: number, out: S): void;
   emitBrIf(depth: number, out: S): void;
 

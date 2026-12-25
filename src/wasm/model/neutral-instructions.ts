@@ -8,7 +8,16 @@
 // neutral. A `TypeHandle` names a declared record or sequence type, not a layout. A reference type in a `ValType` is
 // read the same way: `ref` is an object of a declared type, `externref` a JavaScript value, `anyref` any object.
 
-import type { BlockType, FuncHandle, Instr, LocalDef, Positioned, TryTableCatch, TypeHandle } from "./instructions.js";
+import type {
+  BlockType,
+  FuncHandle,
+  Instr,
+  LocalDef,
+  Positioned,
+  RareArm,
+  TryTableCatch,
+  TypeHandle,
+} from "./instructions.js";
 
 type GcOp =
   | `struct.${string}`
@@ -39,6 +48,7 @@ export interface Conditional<I> {
   blockType: BlockType;
   then: I[];
   else?: I[];
+  rare?: RareArm;
 }
 export interface TryTable<I> {
   op: "try_table";
