@@ -8,12 +8,12 @@ import { build, run, type Target } from "./helpers/web-page.js";
 // A compile keeps the worker busy for seconds; its reports need a turn.
 afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
-/** The names are of the page's interfaces, which is all that a program can call; the embedder's functions do their own. */
+/** The names are of one of the page's interfaces that js2 has no library for; the embedder's functions do their own. */
 const PROGRAM = `
   const page = {
-    echo: (value) => crypto.getRandomValues(value),
-    apply: (call, value) => crypto.digest(call, value),
-    fail: (...values) => crypto.decrypt(...values),
+    echo: (value) => indexedDB.open(value),
+    apply: (call, value) => indexedDB.cmp(call, value),
+    fail: (...values) => indexedDB.databases(...values),
   };
   export function echo(kind) {
     const values = {
@@ -58,7 +58,7 @@ const PROGRAM = `
   }
   export function givenAway() {
     try {
-      crypto.encrypt(new Uint8Array(3));
+      indexedDB.deleteDatabase(new Uint8Array(3));
     } catch (error) {
       return error.name + ", " + page.echo("after");
     }
@@ -89,11 +89,11 @@ const PLAIN_PROGRAM = `
   }
 `;
 
-const crypto = {
-  getRandomValues: (value: unknown) => value,
-  digest: (call: (value: unknown) => unknown, value: unknown) => call(value),
-  encrypt: (bytes: Uint8Array) => void structuredClone(bytes, { transfer: [bytes.buffer] }),
-  decrypt: (number: number, text: string) => {
+const indexedDB = {
+  open: (value: unknown) => value,
+  cmp: (call: (value: unknown) => unknown, value: unknown) => call(value),
+  deleteDatabase: (bytes: Uint8Array) => void structuredClone(bytes, { transfer: [bytes.buffer] }),
+  databases: (number: number, text: string) => {
     throw new RangeError(`${number} ${text}`);
   },
 };
@@ -101,7 +101,7 @@ const crypto = {
 describe.each<Target>(["standalone", "linear"])("#9449 the line between a program and its page, %s", (target) => {
   let api: ReturnType<typeof run>["api"];
   beforeAll(async () => {
-    api = run(await build(PROGRAM, target, { allowJs: true, fileName: "program.js" }), { crypto }).api;
+    api = run(await build(PROGRAM, target, { allowJs: true, fileName: "program.js" }), { indexedDB }).api;
   }, 120_000);
 
   it.each(["numbers", "others", "texts"])("carries %s there and back", (kind) => {
