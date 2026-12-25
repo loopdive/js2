@@ -38,7 +38,7 @@ import {
 } from "./realm-typed-array-bodies.js";
 
 /** The entries that link an object to a [[Prototype]], by the parameter it is. */
-const PROTOTYPE_LINK = { "prototype-of-new": 0, "prototype-of-object": 1 } as const;
+export const PROTOTYPE_LINK = { "prototype-of-new": 0, "prototype-of-object": 1 } as const;
 
 /** How a TypedArray changes a kernel entry `(object, key, …)` or `(object, …)`. */
 export type TypedArrayAccess =

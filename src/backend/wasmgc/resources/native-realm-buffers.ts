@@ -12,7 +12,7 @@ import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { asVal, type IrType } from "../../../ir/core/types.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../../../ir/runtime/ordinary-object-callables.js";
-import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
+import { GENERATOR_PROTOTYPE_ID, REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   BUFFER_ACCESSORS,
   BUFFER_BIGINT_CONTRACTS,
@@ -85,11 +85,15 @@ import {
   buildElementIntegrityDefinition,
   buildOwnElementCountDefinition,
   buildOwnElementDefinition,
+  PROTOTYPE_LINK,
   withTypedArrayAccess,
   type TypedArrayAccess,
   type TypedArrayAccessOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
-import { buildElementHolderDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
+import {
+  buildElementHolderDefinition,
+  recordTypedArrayLink,
+} from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
 import {
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
@@ -229,6 +233,7 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.set-integrity": "integrity",
   "js.object.create-with-prototype": "prototype-of-new",
   "js.object.set-prototype-link": "prototype-of-object",
+  "js.object.link-constructor-heritage": "prototype-of-object",
   "js.object.delete": "delete",
   "js.object.delete-index": "delete",
 };
@@ -315,9 +320,12 @@ export function reserveNativeRealmBuffers(
     ),
   ];
   const abort = (name: string) => reserve(name, [], []);
-  const linksPrototypes = ["js.object.create-with-prototype", "js.object.set-prototype-link"].some((contract) =>
-    features.includes(contract),
-  );
+  // A generator function's own `prototype` is its generators' [[Prototype]]: that link is no contract's.
+  const linksPrototypes =
+    holds(GENERATOR_PROTOTYPE_ID) ||
+    Object.entries(TYPED_ARRAY_ACCESS).some(
+      ([contract, access]) => access in PROTOTYPE_LINK && features.includes(contract),
+    );
   return Object.freeze({
     carrier,
     firstSlot: firstSlot(object),
@@ -496,6 +504,7 @@ export function fillNativeRealmBuffers(
       typed.chain.holder,
       buildElementHolderDefinition({
         ...typedOperands,
+        kernel: d,
         key: buffers.contracts["js.object.typed-array-key"]!.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
       }),
@@ -589,6 +598,18 @@ export function withTypedArrayAccessOf(
     { params: declaration(feature).params.length, indexed: takesIndex(feature) },
     definition,
   );
+}
+
+/** (#9247) What a link to the object in the local `prototype` records, where the realm asks for TypedArrays above it. */
+export function typedArrayLinkOf(
+  tx: PhysicalModuleReservations,
+  buffers: NativeRealmBuffers | undefined,
+  prototype: number,
+): NeutralInstr[] {
+  const chain = buffers?.typedArrays?.chain;
+  return chain
+    ? recordTypedArrayLink({ bufferTypeIdx: buffers.carrier.typeIndex }, tx.physicalIndex(chain.linked), prototype)
+    : [];
 }
 
 /** (#8782) How the fast read tells an element key, where the realm holds the TypedArrays. */

@@ -9,17 +9,21 @@
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
 
-/** What the walk's end at a TypedArray reads. */
+/** What the walk's end at a TypedArray reads: the kernel's walk, and what tells an element key of a carrier. */
 export interface ElementHolderOperands extends CarrierOperands {
-  readonly objectTypeIdx: number;
+  readonly kernel: Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx" | "match" | "getPrototypeOf">;
   readonly key: FuncHandle;
   /** The kernel's `(object, key) -> (present, word, value, getter, setter)`. */
   readonly ownDescriptor: FuncHandle;
 }
+
+/** The entries whose walk an element key ends at a TypedArray. */
+export type InheritedAccess = "get" | "has" | "set";
 
 export interface TypedArrayChainOperands {
   /** The global that is 1 from the first link to a TypedArray on. */
@@ -39,45 +43,57 @@ const noHolder: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
  * where there is none, `key` is no element key of it, or an object before it has the property.
  */
 export function buildElementHolderDefinition(d: ElementHolderOperands): Definition {
-  const [cursor, holder] = [2, 3];
-  /** `cursor` goes to its [[Prototype]]; no holder where it is no ordinary object, whose link is elsewhere. */
+  const cursor = 2;
+  const { objectTypeIdx, match, getPrototypeOf } = d.kernel;
+  /**
+   * `cursor` goes to its [[Prototype]]: an ordinary object's link, which most walks read alone, or a function's; a
+   * carrier that is neither (a proxy, null) has no holder, as it answers by itself.
+   */
+  const object: NeutralInstr[] = [get(cursor), { op: "value.to_object" }];
   const step: NeutralInstr[] = [
-    get(cursor),
-    { op: "value.to_object" },
-    { op: "object.is", type: d.objectTypeIdx },
-    { op: "i32.eqz" },
-    ifEmpty(noHolder),
-    get(cursor),
-    { op: "value.to_object" },
-    { op: "object.as", type: d.objectTypeIdx },
-    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
-    { op: "value.from_object" },
+    ...object,
+    { op: "object.is", type: objectTypeIdx },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [
+        ...object,
+        { op: "object.as", type: objectTypeIdx },
+        { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.proto },
+        { op: "value.from_object" },
+      ],
+      else: [
+        get(cursor),
+        { op: "call", funcIdx: match },
+        { op: "i32.eqz" },
+        ifEmpty(noHolder),
+        get(cursor),
+        { op: "call", funcIdx: getPrototypeOf },
+      ],
+    },
     set(cursor),
   ];
-  const loop = (body: readonly NeutralInstr[]): NeutralInstr => ({
-    op: "loop",
-    blockType: { kind: "empty" },
-    body: [...body],
-  });
+  /** `cursor` goes from `object` up to the first TypedArray, with `visit` at every object before it. */
+  const walk = (visit: readonly NeutralInstr[]): NeutralInstr[] => [
+    get(OBJECT),
+    set(cursor),
+    {
+      op: "loop",
+      blockType: { kind: "empty" },
+      body: [
+        ...visit,
+        ...step,
+        ...isBranded(d, cursor, REALM_BRAND.typedArray),
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+      ],
+    },
+  ];
   return {
-    locals: [
-      { name: "cursor", type: { kind: "externref" } },
-      { name: "holder", type: { kind: "externref" } },
-    ],
+    locals: [{ name: "cursor", type: { kind: "externref" } }],
     body: [
-      get(OBJECT),
-      set(cursor),
-      loop([...step, ...isBranded(d, cursor, REALM_BRAND.typedArray), { op: "i32.eqz" }, { op: "br_if", depth: 0 }]),
-      get(cursor),
-      { op: "local.tee", index: holder },
-      get(KEY),
-      { op: "call", funcIdx: d.key },
-      f64(-2),
-      { op: "f64.eq" },
-      ifEmpty(noHolder),
-      get(OBJECT),
-      set(cursor),
-      loop([
+      ...walk([]),
+      ...walk([
         get(cursor),
         get(KEY),
         { op: "call", funcIdx: d.ownDescriptor },
@@ -86,18 +102,24 @@ export function buildElementHolderDefinition(d: ElementHolderOperands): Definiti
         { op: "drop" },
         { op: "drop" },
         ifEmpty(noHolder),
-        ...step,
-        ...isBranded(d, cursor, REALM_BRAND.typedArray),
-        { op: "i32.eqz" },
-        { op: "br_if", depth: 0 },
       ]),
-      get(holder),
+      get(cursor),
+      get(KEY),
+      { op: "call", funcIdx: d.key },
+      f64(-2),
+      { op: "f64.eq" },
+      ifEmpty(noHolder),
+      get(cursor),
     ],
   };
 }
 
 /** The link of `prototype`, a parameter, to an object: where it is a TypedArray, the chains below may end at one. */
-export const recordTypedArrayLink = (d: CarrierOperands, linked: number, prototype: number): NeutralInstr[] => [
+export const recordTypedArrayLink = (
+  d: Pick<CarrierOperands, "bufferTypeIdx">,
+  linked: number,
+  prototype: number,
+): NeutralInstr[] => [
   ...isBranded(d, prototype, REALM_BRAND.typedArray),
   ifEmpty([i32(1), { op: "global.set", index: linked }]),
 ];
@@ -105,15 +127,12 @@ export const recordTypedArrayLink = (d: CarrierOperands, linked: number, prototy
 /**
  * The arm of a kernel entry `(object, key, …)` where the walk ends at a TypedArray, which goes to the local `holder`.
  * [[Get]] and [[HasProperty]] answer from it. [[Set]] on the object itself is done where the TypedArray has no such
- * element; else it finds a writable property, and so goes on as below an object that has none.
+ * element; else it finds a writable property, and so goes on with the walk of a fresh object that has none: the write
+ * itself is to the entry's receiver, another parameter.
  */
-export function elementHolderArm(
-  d: TypedArrayChainOperands,
-  access: "get" | "has" | "set",
-  holder: number,
-): NeutralInstr[] {
+export function elementHolderArm(d: TypedArrayChainOperands, access: InheritedAccess, holder: number): NeutralInstr[] {
   const own: NeutralInstr[] = [get(holder), get(KEY), { op: "call", funcIdx: d.ownElement }];
-  const arms: Record<typeof access, NeutralInstr[]> = {
+  const arms: Record<InheritedAccess, NeutralInstr[]> = {
     get: [...own, set(holder), { op: "drop" }, get(holder), { op: "return" }],
     has: [...own, { op: "drop" }, { op: "return" }],
     set: [

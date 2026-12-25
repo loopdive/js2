@@ -53,6 +53,24 @@ describe("#9247 a TypedArray as a prototype", () => {
        try { o.length; } catch (x) { e = x.name; } var out = [k.join("|"), delete o[0], o[0], u[0], u[1], 1 in u, e].join();`,
     ],
     [
+      "a function, a class and a proxy of a function",
+      `Uint8Array.prototype[5] = "never"; var t = new Uint8Array([7, 8]), below = Object.create(t);
+       function read(o) { return [o[0], o[5], 0 in o, 5 in o, Object.getPrototypeOf(o) === t].join(); }
+       var f = Object.setPrototypeOf(function () {}, t), g = Object.setPrototypeOf(() => 1, below), p = new Proxy(function () {}, {});
+       Object.setPrototypeOf(p, below); f[5] = 2; f[0] = 3;
+       var out = [read(f), read(g), read(p), f.hasOwnProperty(5), f.hasOwnProperty(0), t[0]].join("/");`,
+    ],
+    [
+      "a generator object, whose function's prototype it is",
+      `Uint8Array.prototype[5] = "never"; function* g() { yield 1; } g.prototype = new Uint8Array([7, 8]);
+       var o = g(), out = [o[0], o[5], 0 in o, 5 in o].join();`,
+    ],
+    [
+      "a long numeric key that an object below it has",
+      `var o = Object.create(new Uint8Array(1)); Object.defineProperty(o, "123456789012345678", { value: 4 });
+       var out = "" + o["123456789012345678"];`,
+    ],
+    [
       "with, whose object loses the name",
       `var o = Object.create(new Int32Array(10)), out; Object.defineProperty(o, "NaN", { configurable: true, value: 100 });
        with (o) { out = NaN; delete o.NaN; out += "," + NaN; }`,
