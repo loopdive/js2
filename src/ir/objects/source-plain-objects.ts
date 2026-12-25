@@ -57,7 +57,7 @@ import {
   type ProgramObjects,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
-import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import {
   nativeObjectStaticCall,
@@ -718,6 +718,7 @@ const entryFacts = (
     schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
     cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
     tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
+    carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
     yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
   });
 
