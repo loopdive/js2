@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8980) `compile(source, { ir: true })`: the package's way into the Prepared whole-program path.
+ * (#8980) The package's way into the Prepared whole-program path: `compile` without `ir: false`.
  *
  * That path compiles JavaScript and exports number functions. So TypeScript loses its types here, after the checker has
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
@@ -11,14 +11,16 @@ import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../c
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { requestedCompileTarget } from "../target-profile.js";
+import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
-import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
+import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { programNeeds } from "./program-needs.js";
+import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
 
 export interface IrPathProgram {
@@ -28,39 +30,41 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator", "prefer"] as const;
-const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
-
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
   return { message, line: 1, column: 1, severity, file };
 }
 
+const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, "");
+
+/** A place of the checked program for a message, in the file's name as the caller gave it: the checker drops its root. */
+function placeIn(files: IrPathProgram["files"], source: ts.SourceFile, position: number) {
+  const { line, character } = source.getLineAndCharacterOfPosition(position);
+  const file = Object.keys(files).find((name) => withoutRoot(name) === withoutRoot(source.fileName)) ?? source.fileName;
+  return { line: line + 1, column: character + 1, file };
+}
+
 /** What the caller asked for and this path does not have. */
-function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions): CompileError[] {
-  const reasons: string[] = REFUSED.filter((key) => options[key]).map((key) => `the option '${key}'`);
-  if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
+function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
+  const reasons: string[] = [];
+  const target = requestedCompileTarget(options);
+  if (target === "wasi") reasons.push("the target 'wasi'");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  return reasons.map((reason) => entryRow(entry, `The IR path does not support ${reason} yet.`, "error"));
+  return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
-/** The checker's errors in the TypeScript sources, as the default path grades them. */
-function typeErrors(ast: MultiTypedAST): CompileError[] {
+/** The checker's errors in the TypeScript sources, as the legacy compiler grades them. */
+function typeErrors(ast: MultiTypedAST, files: IrPathProgram["files"]): CompileError[] {
   return ast.diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
-    .map((diagnostic) => {
-      const { line, character } = diagnostic.file!.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
-      return {
-        message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
-        line: line + 1,
-        column: character + 1,
-        severity: diagnosticSeverity(diagnostic, ast.checker),
-        code: diagnostic.code,
-        file: diagnostic.file!.fileName,
-      };
-    });
+    .map((diagnostic) => ({
+      ...placeIn(files, diagnostic.file!, diagnostic.start ?? 0),
+      message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+      severity: diagnosticSeverity(diagnostic, ast.checker),
+      code: diagnostic.code,
+    }));
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
@@ -74,18 +78,31 @@ function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, opti
   return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
-function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {
+const declarationOf = (symbol: ts.Symbol, { entryFile }: MultiTypedAST): ts.Node =>
+  symbol.declarations?.[0] ?? entryFile;
+
+function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): ts.Symbol[] {
   const module = checker.getSymbolAtLocation(entryFile);
   const names = new Set(kept.map(({ exportName }) => exportName));
   const isValue = (symbol: ts.Symbol): boolean => {
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     return (target.flags & ts.SymbolFlags.Value) !== 0;
   };
-  return (module ? checker.getExportsOfModule(module) : [])
-    .filter((symbol) => !names.has(symbol.name) && isValue(symbol))
-    .map(({ name }) =>
-      entryRow(entryFile.fileName, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
-    );
+  return (module ? checker.getExportsOfModule(module) : []).filter(
+    (symbol) => !names.has(symbol.name) && isValue(symbol),
+  );
+}
+
+/** What the checked program needs beyond its answers, and its exports that take or return more than data. */
+function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: CompileOptions): Lack[] {
+  const isFunction = (symbol: ts.Symbol): boolean =>
+    ast.checker.getTypeOfSymbolAtLocation(symbol, ast.entryFile).getCallSignatures().length > 0;
+  const functions = options.hostBridge === "off" ? [] : lost.filter(isFunction);
+  const exports = functions.map((symbol) => ({
+    what: `the export '${symbol.name}', which takes or returns more than data,`,
+    at: declarationOf(symbol, ast),
+  }));
+  return [...programNeeds(ast), ...exports];
 }
 
 /** Joins the value bridge to the program and answers the new entry. */
@@ -106,7 +123,7 @@ function unsupportedWarnings(result: CompileResult, entry: string): CompileError
   return (requiredPreparedUnsupportedCode(result) ?? [])
     .filter(({ kind }) => kind === "code")
     .map(({ file = entry, line = 1, column = 1, reason }) => ({
-      message: `This code throws an error when it is reached: the IR path does not support it (${reason}).`,
+      message: `This code throws an error when it is reached: the IR path does not support it (${reason}). ${LEGACY}`,
       line,
       column,
       severity: "warning",
@@ -123,9 +140,22 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
+/**
+ * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
+ * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
+ */
 export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
-  const refused = requestErrors(program, options);
-  if (refused.length > 0) return failResult(refused);
+  rejectRemovedOptions(options);
+  const placeOf = (at: ts.Node) => placeIn(program.files, at.getSourceFile(), at.getStart());
+  const failed = (lacks: readonly Lack[]): CompileResult =>
+    failResult(
+      lacks.map((lack) => ({
+        ...entryRow(program.entry, unsupported(lack), "error"),
+        ...(lack.at && placeOf(lack.at)),
+      })),
+    );
+  const refused = requestLacks(program, options);
+  if (refused.length > 0) return failed(refused);
   const { define } = options;
   const files = Object.fromEntries(
     Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
@@ -134,16 +164,24 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     files,
     program.entry,
     undefined,
-    { allowJs: true, skipSemanticDiagnostics: options.skipSemanticDiagnostics, platform: options.platform },
+    {
+      allowJs: true,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      platform: options.platform,
+      emulateNode: options.emulateNode,
+    },
     program.resolutions,
   );
-  const errors = typeErrors(ast);
+  const errors = typeErrors(ast, files);
   const typeScript = ast.sourceFiles.filter(({ fileName }) => isTypeScriptName(fileName));
   if (typeScript.some((source) => sourceFailsCompileGates(source, ast, options))) {
     return failResult([...errors, ...typeScript.flatMap((source) => sourceEarlyErrors(source, options))]);
   }
 
   const targets = programExports(ast, options);
+  const lost = lostExports(ast, targets);
+  const lacks = options.ir ? [] : programLacks(ast, lost, options);
+  if (lacks.length > 0) return failed(lacks);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
   const result = await compileMulti(
@@ -153,10 +191,11 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       allowJs: true,
       // As on the default path: a program of one file is the user's own, several can hold a package.
       enforceJsEarlyErrors: Object.keys(files).length === 1,
-      ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
+      ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
+      exceptionKindExport: true,
     },
     (place) => (isValueBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
@@ -164,10 +203,20 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     ...result,
     errors: [
       ...errors,
-      ...lostExports(ast, targets),
+      ...lost.map((symbol) => ({
+        ...entryRow(
+          program.entry,
+          `The IR path does not export '${symbol.name}', only functions that carry data. ${LEGACY}`,
+          "warning",
+        ),
+        ...placeOf(declarationOf(symbol, ast)),
+      })),
       ...result.errors.map((error) => javaScript.locate(error)),
       ...unsupportedWarnings(result, program.entry),
     ],
+    // The bridge adds a statement and exports of its own.
+    hasMain: targets.some(({ exportName }) => exportName === "main"),
+    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
   return applyOptimize(own, options, ast.entryFile);
