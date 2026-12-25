@@ -293,6 +293,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.collection-after": declaration("js.object.collection-after", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.collection-entry": declaration("js.object.collection-entry", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
   "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),

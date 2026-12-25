@@ -46,6 +46,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.string-starts-with": CONSTANT,
   "js.object.string-ends-with": CONSTANT,
   "js.object.string-substring": CONSTANT,
+  "js.object.collection-after": READS_OBJECT,
   "js.object.collection-entry": READS_OBJECT,
   "js.object.collection-find": READS_OBJECT,
   "js.object.collection-next": READS_OBJECT,
