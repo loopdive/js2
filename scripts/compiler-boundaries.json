@@ -8885,6 +8885,11 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/shared/contracts/forced-misses.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/numeric-loop-index.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19954,6 +19959,14 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
+    },
+    {
+      "path": "src/resolve/project.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The project graph of compileProject (#9350), taken out of src/index.ts; moves with src/resolve.ts."
     },
     {
       "path": "src/resolve/cjs-loader-graph.ts",
