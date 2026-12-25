@@ -10,16 +10,16 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
+import { partKey, spelledName, takenApart } from "./pattern-parts.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** The key that an access of an instance spells; none for an index, a private name, a computed key or `__proto__`. */
 export function spelledKey(node: Access): string | undefined {
   const key = api.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
-  const isSpelled =
-    api.isStringLiteralLike(key) || (key === (node as ts.PropertyAccessExpression).name && api.isIdentifier(key));
-  return isSpelled && canNameSlot(key.text) ? key.text : undefined;
+  const isName = api.isPropertyAccessExpression(node) || api.isStringLiteralLike(key);
+  return isName ? spelledName(key) : undefined;
 }
 
 /** The function whose `this` and `new.target` the code at `node` means. */
@@ -146,14 +146,10 @@ class Uses {
   }
 
   #pattern(node: ts.BindingPattern): void {
-    const { parent } = node;
-    if (api.isParameter(parent)) {
-      const { contexts, functions } = this.known.flow;
-      const index = parent.parent.parameters.indexOf(parent);
-      contexts.each(parent.parent, () => this.#add(functions.activation(parent.parent).parameters[index]!));
-      this.#addAt(parent.initializer);
-    } else if (api.isVariableDeclaration(parent) && parent.initializer) this.#addAt(parent.initializer);
-    else this.areAll = true;
+    const value = takenApart(node, this.known);
+    if (!value) this.areAll = true;
+    else if (!api.isObjectBindingPattern(node) || node.elements.some((part) => partKey(part) === undefined))
+      this.#add(value);
   }
 
   #call(node: ts.CallExpression | ts.NewExpression): void {

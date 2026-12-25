@@ -3552,7 +3552,8 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
-    bindLocalName(leaf, leaf.name.text, value, isConst, cx);
+    // (#9495) The value of a slot has the type of the slot, and a later store any other.
+    bindLocalName(leaf, leaf.name.text, value, isConst, cx, { widenDynamic: true });
   };
 }
 
@@ -15778,11 +15779,16 @@ function liftSealedBody(
   if (hasTailCall(fn, functionCodeStrict)) builder.setProperTail();
   const scope = new Map<string, ScopeBinding>();
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(fn, { ...cx, functionCodeStrict });
+  const patterns: (readonly [ts.BindingPattern, IrValueId])[] = [];
   const bindInputs = (): void => {
     const { self, parameters } = enterSealedBody(builder, signature, inputs);
     if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
     fn.parameters.forEach((parameter, index) => {
-      const { text } = parameter.name as ts.Identifier;
+      if (!ts.isIdentifier(parameter.name)) {
+        patterns.push([parameter.name, boxed(builder, parameters[index]!)]);
+        return;
+      }
+      const { text } = parameter.name;
       const content = typed(signature.parameters[index]!);
       // A string has neither a slot nor a cell: a reassigned one is a dynamic value, whose next one can be any.
       const isStored = mutatedLets.has(text) || sharedStorageOf(parameter, cx) === "cell";
@@ -15797,7 +15803,7 @@ function liftSealedBody(
   builder.openBlock();
   if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", fn, bindInputs);
   else bindInputs();
-  lowerStatementList(fn.body.statements, {
+  const innerCx: LowerCtx = {
     ...liftedBodyContext(cx, fn),
     ...sourceScope,
     builder,
@@ -15806,7 +15812,9 @@ function liftSealedBody(
     returnType: irDynamic(),
     functionCodeStrict,
     mutatedLets,
-  });
+  };
+  for (const [pattern, value] of patterns) lowerBindingPattern(pattern, value, false, innerCx);
+  lowerStatementList(fn.body.statements, innerCx);
   return builder.finish();
 }
 

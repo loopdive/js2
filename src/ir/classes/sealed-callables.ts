@@ -14,6 +14,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { onlyNamesParts, takenApart } from "./pattern-parts.js";
 import { codeOf, isPlainClass } from "./sealed-classes.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
@@ -60,7 +61,7 @@ export function sealedCallables(
     const uses = ownNodesOf(fn.body, isArguments);
     if (uses.length === 0) return [];
     // In sloppy code a store in a parameter shows in `arguments`.
-    const names = new Set(fn.parameters.map(({ name }) => (name as ts.Identifier).text));
+    const names = new Set(fn.parameters.flatMap(({ name }) => (api.isIdentifier(name) ? name.text : [])));
     if (nodesOf(fn.body, (node) => identifierWritesOf(node).some(({ target }) => names.has(target.text))).length > 0)
       return undefined;
     const calls = uses.map(({ parent }) => (api.isCallExpression(parent) ? callAt(parent) : undefined));
@@ -79,7 +80,9 @@ export function sealedCallables(
     const self = (): Known => join(...contexts.each(fn, () => functions.activation(fn).self));
     const result = known.declared(fn);
     const isNothing = !result.open && result.types.size === 1 && result.types.has("undefined");
-    const named = fn.parameters.map((parameter) => known.declared(parameter));
+    const named = fn.parameters.map((parameter) =>
+      api.isIdentifier(parameter.name) ? known.declared(parameter) : takenApart(parameter.name, known)!,
+    );
     return {
       fn,
       context,
@@ -139,7 +142,8 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
     fn.parameters.every(
-      ({ name, initializer, dotDotDotToken }) => api.isIdentifier(name) && !initializer && !dotDotDotToken,
+      ({ name, initializer, dotDotDotToken }) =>
+        (api.isIdentifier(name) || onlyNamesParts(name)) && !initializer && !dotDotDotToken,
     ) &&
     ownNodesOf(fn.body, looksAtItsCall).length === 0 &&
     nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0

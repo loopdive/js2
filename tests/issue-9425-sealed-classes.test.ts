@@ -196,7 +196,10 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
     ["new.target", `class A { constructor(v) { this.v = v; this.t = new.target === A; } get2() { return this.t; } }`],
     ["arguments", `class A { constructor(v) { this.v = arguments.length; } get2() { return this.v; } }`],
     ["a default value", `class A { constructor(v = 3) { this.v = v; } get2() { return this.v; } }`],
-    ["a pattern", `class A { constructor({ length }) { this.v = length; } get2() { return this.v; } }`],
+    [
+      "a pattern with a default",
+      `class A { constructor({ length = 1 }) { this.v = length; } get2() { return this.v; } }`,
+    ],
     ["a class expression", `var A = class { constructor(v) { this.v = v; } get2() { return this.v; } };`],
     ["no constructor", `class A { get2() { return 2; } }`],
     [
