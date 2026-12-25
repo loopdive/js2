@@ -134,6 +134,11 @@ export class IntegerRanges {
     return withoutNaN(this.found(value));
   }
 
+  /** Whether nothing tells `-0` from 0 in `value`, so that a range with 0 may stand for both. */
+  areZerosAlike(value: IrValueId): boolean {
+    return this.program.areZerosAlike(value);
+  }
+
   /** The integers `value` can be beside NaN, or `undefined` when it may be anything else. */
   numbersOf(value: IrValueId): NumberRange | undefined {
     return this.found(value) ?? undefined;
