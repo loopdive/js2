@@ -17,7 +17,6 @@ import {
 const row = (id: string): NativeRealmIntrinsic => NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!;
 const host = { String, Number, Boolean } as const;
 // The global functions themselves (§21.1.2.12-13): rows once `parseFloat` / `parseInt` are.
-const DEFERRED_STATICS = new Set(["parseFloat", "parseInt"]);
 
 describe("#7350 B3b-0 wrapper catalog rows", () => {
   for (const name of NATIVE_WRAPPER_CONSTRUCTORS) {
@@ -29,7 +28,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
     it(`${name}: the constructor's own properties are the host's`, () => {
       expect(ctor.callable).toMatchObject({ initialName: name, length: 1, implementation: "native" });
       expect(ctor.constructible).toBe(true);
-      const keys = Object.getOwnPropertyNames(hostCtor).filter((key) => !DEFERRED_STATICS.has(key));
+      const keys = Object.getOwnPropertyNames(hostCtor);
       expect([...realmStringKeys(ctor.id)].sort()).toEqual(keys.sort());
       expect(ctor.properties.find(({ key }) => key.value === "prototype")).toMatchObject({
         kind: "data",
@@ -127,7 +126,15 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
             ]
           : []),
         ...(name === "Number"
-          ? ["%Number.isFinite%", "%Number.isInteger%", "%Number.isNaN%", "%Number.isSafeInteger%"]
+          ? [
+              "%Number.isFinite%",
+              "%Number.isInteger%",
+              "%Number.isNaN%",
+              "%Number.isSafeInteger%",
+              // (#8826) the global functions themselves
+              "%parseFloat%",
+              "%parseInt%",
+            ]
           : []),
         // (#7007, #8588) the decimal formats
         ...(name === "Number"
@@ -196,6 +203,8 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "isInteger",
       "isNaN",
       "isSafeInteger",
+      "parseFloat",
+      "parseInt",
       "prototype",
     ]);
     expect(row("%String%").identityOnly).toEqual([

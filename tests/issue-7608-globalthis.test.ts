@@ -8,13 +8,7 @@
 // throw.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,10 +87,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a write of the name by name",
-    async () =>
-      expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
-        'assignment to undeclared identifier "globalThis"',
+    "(#9254) stores a write of the name on the object",
+    () =>
+      agreesWithNode(
+        "var before = globalThis; globalThis = 1; var out = typeof globalThis + typeof before;",
+        true,
+        runnerOptions(),
+        freshRealmOut,
       ),
     SLOW,
   );

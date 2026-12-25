@@ -19,11 +19,18 @@ import { INTRINSIC_SIGNATURE_VERSION } from "../src/ir/core/intrinsics.js";
 import { asBlockId, asValueId, irUnitFuncRef, irVal, type IrFunction, type IrInstr } from "../src/ir/index.js";
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import { abortsAtRunTime, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  ENGINE_REFUSED_REGEXP,
+  runnerOptions,
+  yieldToRpc,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
-// (#8903) Every String.prototype method has its algorithm; a BigInt's `constructor` still needs its prototype.
-const CONSTRUCTOR = "member read 'constructor' of a bigint needs BigInt.prototype's properties";
+// (#8903) Every String.prototype method has its algorithm, (#9167) and a primitive's `constructor` is read; a BigInt's
+// `toLocaleString` still needs its prototype.
+const LOCALE_STRING = "member read 'toLocaleString' of a bigint needs BigInt.prototype's properties";
+const WRAPPER_PROTOTYPE = "Object.getPrototypeOf of a number: the realm lacks its wrapper prototype";
 
 /** `source` compiled through the strict Prepared entry and run to its trap: the site row the trap left, and the trap. */
 async function trapSite(source: string) {
@@ -45,10 +52,11 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "the smallest program: the global names the bigint arm's site and its reason",
     async () => {
-      const source = "function g(v){ return v.constructor(1); } g({ constructor: function(){ return 1; } }); g(1n);";
-      await abortsAtRunTime(source, runnerOptions(), CONSTRUCTOR);
+      const source =
+        "function g(v){ return v.toLocaleString(); } g({ toLocaleString: function(){ return 1; } }); g(1n);";
+      await abortsAtRunTime(source, runnerOptions(), LOCALE_STRING);
       const { sites, error, row, frames } = await trapSite(source);
-      expect(row).toEqual({ name: "g", detail: CONSTRUCTOR });
+      expect(row).toEqual({ name: "g", detail: LOCALE_STRING });
       expect(sites).toContain(row);
       expect(frames.slice(0, 2)).toEqual(["__js_value_unsupported_at", "g"]);
       // The census's rule: the site row wins over an abort body named by the innermost frame.
@@ -62,12 +70,12 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "an inlined copy: the trap's frame is the caller, the global still names the callee's site",
     async () => {
-      const source = "function d(){ return 1n.constructor; } var r = d();";
-      await abortsAtRunTime(source, runnerOptions(), CONSTRUCTOR);
+      const source = "function d(){ return Object.getPrototypeOf(1); } var r = d();";
+      await abortsAtRunTime(source, runnerOptions(), WRAPPER_PROTOTYPE);
       const { row, frames } = await trapSite(source);
       // `inlineSmall` moved d's single-block body into module-init.
       expect(frames.slice(0, 2)).toEqual(["__js_value_unsupported_at", "<module-init>"]);
-      expect(row).toEqual({ name: "d", detail: CONSTRUCTOR });
+      expect(row).toEqual({ name: "d", detail: WRAPPER_PROTOTYPE });
     },
     SLOW,
   );
@@ -75,13 +83,12 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "a retried unit: ids stay dense from 0, and the refused attempt leaves no row",
     async () => {
-      // f is legalized (minting its site) before g's tagged template refuses; g then gets the abort body and the unit is
+      // f is legalized (minting its site) before g's literal refuses; g then gets the abort body and the unit is
       // lowered again, minting f's site anew.
-      const source =
-        "var f = function (v) { return v.constructor(); }; var g = function (x) { return x`a`; }; var t = g; f(1n);";
+      const source = `var f = function (v) { return Object.getPrototypeOf(v); }; var g = function () { return ${ENGINE_REFUSED_REGEXP}; }; var t = g; f(1);`;
       const { result, sites, row } = await trapSite(source);
       expect(requiredPreparedAbortBodies(result)!.map((body) => body.name)).toEqual(["<module-init>__closure_1"]);
-      expect(row).toEqual({ name: "<module-init>__closure_0", detail: CONSTRUCTOR });
+      expect(row).toEqual({ name: "<module-init>__closure_0", detail: WRAPPER_PROTOTYPE });
       expect(new Set(sites.map((site) => site.detail)).size).toBe(sites.length);
       expect(sites).toContain(row);
     },
@@ -92,7 +99,7 @@ describe("#7486 — a run-time abort names its site", () => {
     "several sites, the last taken: the module validates and the global reads the last id",
     async () => {
       // No answer is read: each abort is kept as an effect with its id operand.
-      const source = "var f = function (v) { v.constructor; }; f({});";
+      const source = "var f = function (v) { Object.getPrototypeOf(v); }; f(true);";
       const { result, sites, row } = await trapSite(source);
       expect(WebAssembly.validate(result.binary)).toBe(true);
       expect(sites.length).toBeGreaterThan(1);
@@ -105,7 +112,8 @@ describe("#7486 — a run-time abort names its site", () => {
     "without the record the abort stays nullary: no site global, no export",
     async () => {
       await yieldToRpc();
-      const source = "function g(v){ return v.constructor(1); } g({ constructor: function(){ return 1; } }); g(1n);";
+      const source =
+        "function g(v){ return v.toLocaleString(); } g({ toLocaleString: function(){ return 1; } }); g(1n);";
       const plain = await compile(source, runnerOptions(), undefined, "refuse");
       const exports = WebAssembly.Module.exports(new WebAssembly.Module(plain.binary)).map((row) => row.name);
       expect(exports).not.toContain("__js_value_unsupported_site");

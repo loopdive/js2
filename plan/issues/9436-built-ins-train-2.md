@@ -55,3 +55,13 @@ two sides had solved the same problem:
   share one walk.
 - **`new` of a value** (`new-target-survey.ts`): one survey answers the questions of #9040, #9280, #9097 and #9202.
 - **For-in** (`src/ir/dynamic/for-in-plan.ts`): split out of `source-dynamic-contracts.ts`.
+- **Rows that expected a stop** now agree with Node: a write of `globalThis` (#9254, `tests/issue-7608-globalthis.test.ts`)
+  and the `constructor` of an Object.prototype method (`tests/issue-7354-m-prototype-premise.test.ts`).
+  `tests/issue-7486-kind-abort-sites.test.ts` names stops that still exist. Rows of
+  `tests/issue-7350-b3b0-wrapper-catalog.test.ts` and `tests/issue-7586-inherited-global.test.ts` were red on main already
+  (`Number.parseInt` and the names of the global object have landed since) and are up to date.
+
+## Known gap
+
+After `var before = globalThis; globalThis = 1;`, which main refuses to compile, `typeof before.globalThis` throws in a
+program without `console.log`; `String(before.globalThis)` is right.

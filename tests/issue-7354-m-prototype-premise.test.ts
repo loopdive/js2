@@ -41,17 +41,20 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
 
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.
   it.each([
-    // (#7354 P1) The route a populated Object.prototype method opens: it is a built-in function object, whose
-    // `constructor` aborts; (#7557) its `call` is the realm's Function.prototype.call.
-    ...["({})", "1"].map((receiver): [string, string] => [
-      `a method of ${receiver}'s constructor`,
-      `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.constructor; } f(${receiver});`,
-    ]),
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 
-  // (#9097) A built-in's `constructor` is the realm's Function.
+  // (#9097) A built-in's `constructor` is the realm's Function, (#7354 P1) an Object.prototype method's too.
+  it.each(["({})", "1"])(
+    "answers the constructor of a method of %s with Function",
+    (receiver) =>
+      agreesWithNode(
+        `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.constructor; } var out = String(f(${receiver}) === Function);`,
+      ),
+    180_000,
+  );
+
   it(
     "answers the Error family's TypeError.constructor with Function",
     () =>
