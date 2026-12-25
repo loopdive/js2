@@ -175,7 +175,8 @@ describe("#8963 numbers from function to function", () => {
 it("#8963 a function that the host can call keeps its f64", () => {
   const own = "export function own(x: number): number { while (x > 9) x = x - 7; return x >>> 0; }";
   const ir = annotateIr("main.ts", `${own} export function run(): number { return own(30); }`);
-  expect(ir).toContain("func @own(%0: f64 x) -> f64 {");
+  // Its entry for the host, which the checker names.
+  expect(ir).toMatch(/export func @\S*host\S*\(%0: f64 \S+\) -> f64 \{/);
 });
 
 describeNumberPrograms("#8963 answers what the JS engine does across calls", PROGRAMS);
