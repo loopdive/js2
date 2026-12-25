@@ -41,7 +41,7 @@ import { inheritsFrom } from "./prototype-chain.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyOwnsProperty } from "./proxy-key-lists.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
-import { argumentString } from "./string-operands.js";
+import { argumentNumber, argumentString } from "./string-operands.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -186,8 +186,7 @@ export const heldNumberParser =
     const body = argumentString(b, instr, text, string);
     if (name === "parseInt") {
       const [number, zero, int32] = [b.fresh(), b.fresh(), b.fresh()];
-      body.push(...(radix === undefined ? [numberConst(0, number)] : b.toNumber(instr, radix, number)));
-      body.push(numberConst(0, zero));
+      body.push(...argumentNumber(b, instr, radix, number), numberConst(0, zero));
       body.push({ kind: "binary", op: "js.bitor", lhs: number, rhs: zero, result: int32, resultType: F64 });
       operands.push(int32);
     }
