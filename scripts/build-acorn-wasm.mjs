@@ -7,16 +7,9 @@
 // not with a JS copy of acorn — so the panel is a live demonstration that the
 // compiler handles a real 230 KB parser graph, not just snippets.
 //
-// Emits three files into website/public/acorn/:
-//   acorn.wasm           the compiled module (JS-host/gc target: it has imports)
-//   acorn.manifest.json  the adapter manifest — the import plan AND the export
-//                        metadata `wrapExports` needs to marshal acorn's AST
-//                        back into plain JS objects. Shipped as JSON rather
-//                        than as the generated `.imports.js` helper because the
-//                        playground already has the js2wasm runtime loaded and
-//                        the helper's `from "@loopdive/js2/runtime"` specifier does not
-//                        resolve from a statically-served file.
-//   meta.json            provenance: acorn version, byte sizes, compile time.
+// Emits two files into website/public/acorn/:
+//   acorn.wasm   the compiled module (standalone on the IR path: it needs no imports)
+//   meta.json    provenance: acorn version, byte sizes, compile time.
 //
 // The artifacts are COMMITTED. Compiling acorn needs a multi-GB heap and
 // minutes of CPU — too much for every `vite build`, and far too much for the
@@ -33,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
 import { compile } from "../src/index.ts";
+import { wrapExports } from "../src/runtime.ts";
 import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,13 +42,15 @@ console.log(`[acorn-wasm] compiling acorn@${version} (${source.length} bytes of 
 const t0 = performance.now();
 const result = await compile(source, {
   fileName: "acorn.mjs",
+  ir: true,
+  target: "standalone",
   // acorn is plain pre-strict-mode JS; full semantic checking reports a wall of
   // legitimate-but-irrelevant diagnostics that abort the compile even though
   // codegen succeeds. Same setting every acorn dogfood harness uses (#3717).
   skipSemanticDiagnostics: true,
   // Ship the optimized binary — this is a download in every playground session
-  // that opens the AST tab.
-  optimize: 3,
+  // that opens the AST tab. Level 2 answers a smaller file than level 3, equally fast.
+  optimize: 2,
 });
 const compileMs = Math.round(performance.now() - t0);
 
@@ -70,25 +66,19 @@ if (!result.success || !result.binary?.length) {
 // publish an artifact the browser will reject at instantiation.
 const module = await WebAssembly.compile(result.binary);
 
-// The explorer calls exactly one export. A binary that validates but does not
-// expose it is useless to the panel, and the failure would only show up in the
-// browser.
-const exportNames = WebAssembly.Module.exports(module).map((e) => e.name);
-if (!exportNames.includes("parse")) {
-  console.error(`[acorn-wasm] the compiled module exports no \`parse\` (has: ${exportNames.slice(0, 20).join(", ")})`);
+// The explorer passes no imports and calls exactly one export. A module that breaks either would only fail in the browser.
+const imports = WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`);
+if (imports.length > 0) {
+  console.error(`[acorn-wasm] the explorer passes no imports, but the module needs ${imports.join(", ")}`);
   process.exit(1);
 }
 
-const manifest = result.adapterManifest;
-if (!manifest) {
-  console.error("[acorn-wasm] compile produced no adapter manifest — the explorer cannot build the import object");
+const { parse } = wrapExports(await WebAssembly.instantiate(module));
+const canary = parse?.("0", { ecmaVersion: 2022, sourceType: "module" });
+if (canary?.body[0].expression.value !== 0) {
+  console.error(`[acorn-wasm] the compiled parser answers ${JSON.stringify(canary)} for the program "0"`);
   process.exit(1);
 }
-// Note: `exportSignatures` is legitimately EMPTY for acorn. Its exports are
-// untyped JS, so no param or return gets a classified boundary — `wrapExports`
-// then falls back to its default copy marshalling, which is what walks the AST
-// node graph back into plain JS. An empty map here is not a defect; only a
-// missing manifest is.
 
 const meta = {
   acornVersion: version,
@@ -99,7 +89,6 @@ const meta = {
 };
 
 const wasmPath = join(OUT_DIR, "acorn.wasm");
-const manifestPath = join(OUT_DIR, "acorn.manifest.json");
 const metaPath = join(OUT_DIR, "meta.json");
 
 console.log(
@@ -108,8 +97,7 @@ console.log(
 );
 
 if (CHECK_ONLY) {
-  // Compare the BINARY only. meta.json carries a timestamp, so it always
-  // differs; the manifest is derived from the same compile as the binary.
+  // Compare the BINARY only. meta.json carries a timestamp, so it always differs.
   const stale = !existsSync(wasmPath) || Buffer.compare(readFileSync(wasmPath), Buffer.from(result.binary)) !== 0;
   console.log(
     stale ? "[acorn-wasm] STALE — committed artifact differs from a fresh compile" : "[acorn-wasm] up to date",
@@ -119,9 +107,7 @@ if (CHECK_ONLY) {
 
 mkdirSync(OUT_DIR, { recursive: true });
 writeFileSync(wasmPath, result.binary);
-writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
 
 console.log(`[acorn-wasm] wrote ${wasmPath}`);
-console.log(`[acorn-wasm] wrote ${manifestPath}`);
 console.log(`[acorn-wasm] wrote ${metaPath}`);
