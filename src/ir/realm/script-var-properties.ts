@@ -152,9 +152,7 @@ export function scriptVarProperties({
             site.left === target &&
             site.operatorToken.kind === ts.SyntaxKind.EqualsToken
           ) {
-            const sites = receiverWrites.get(key);
-            if (sites) sites.add(site);
-            else receiverWrites.set(key, new Set([site]));
+            receiverWrites.set(key, (receiverWrites.get(key) ?? new Set()).add(site));
           } else if (scriptReceiverWrites) otherMemberUses.add(key);
         }
       } else if (name) {

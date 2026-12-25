@@ -3651,6 +3651,14 @@
       "nextBoundary": "New #8930 leaf of src/checker/fixed-width-types.ts (puts edits into a parsed file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
+      "path": "src/checker/written-default-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9034 leaf of src/checker/index.ts (edits a parsed file through source-edits.ts); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/ts5-trace.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5171,6 +5179,22 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/modules/early-binding-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9042",
+      "nextBoundary": "Frontend analysis of the bindings that code may read before their module has run (#9042); needs the checker, and moves with the export resolution it reads."
+    },
+    {
+      "path": "src/ir/modules/export-resolution.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9042",
+      "nextBoundary": "What an export name resolves to (#9042); names ts.Declaration, and moves with the export resolution that answers it."
+    },
+    {
       "path": "src/ir/modules/heterogeneous-module-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5427,6 +5451,14 @@
       "nextBoundary": "Context-free half of codegen/stdlib-selfhost.ts (#8176): builds and lowers self-hosted library IR; still reaches the TypeScript frontend through frontend/builtins/build-ir.ts (#7809)."
     },
     {
+      "path": "src/ir/modules/inert-default-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8974",
+      "nextBoundary": "Frontend source-shape predicate that finds the default exports nobody can observe (#8974); moves with prepared-import-refusals.ts when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-binding-string.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5641,6 +5673,22 @@
       "destination": "frontend-ts",
       "owner": "8093",
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/async-module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9209",
+      "nextBoundary": "Order and waits of a module graph with top-level await (#9209), generic over the modules. Pure; moves with module-evaluation-order.ts once that no longer imports ts-api."
+    },
+    {
+      "path": "src/ir/modules/async-module-evaluation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9209",
+      "nextBoundary": "Emits the evaluation of a module graph with top-level await (#9209); pure IR construction without an AST, moves with the other shared functions (src/ir/objects/shared-functions.ts)."
     },
     {
       "path": "src/ir/modules/dynamic-imports.ts",
@@ -7687,6 +7735,46 @@
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
     },
     {
+      "path": "src/test262/deferred-modules-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9336",
+      "nextBoundary": "Text of the module deferred-modules.ts adds (#9336); moves with it."
+    },
+    {
+      "path": "src/test262/deferred-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9336",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: expresses deferred imports through one added module before the program is compiled (#9336)."
+    },
+    {
+      "path": "src/test262/import-attributes-line-break.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9199",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: puts import attributes after a line break where the parser reads them (#9199)."
+    },
+    {
+      "path": "src/test262/prepared-module-linking.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9199",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: says which modules of a program cannot be linked (#9199)."
+    },
+    {
+      "path": "src/test262/source-phase-imports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9365",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: rewrites a declaration TypeScript cannot parse before the program is compiled (#9365)."
+    },
+    {
       "path": "src/test262/prepared-inlined-evals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7829,6 +7917,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "The throwing policy of the abort bodies (#9021): moves with abort-bodies.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/prepared-program/program-module-plans.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9209",
+      "nextBoundary": "The program's modules as its shared evaluation functions read them (#8894, #9209); split out of program-source-units.ts and moves with it."
     },
     {
       "path": "src/ir/prepared-program/program-source-units.ts",
