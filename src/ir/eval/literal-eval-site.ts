@@ -62,16 +62,12 @@ export interface LiteralEvalSite {
 /**
  * The call as a literal eval site: it calls the unshadowed global `eval` with one constant text that holds no
  * HTML-like comment (its TypeScript parse is not the Script the spec parses). A direct eval inherits its caller's
- * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it. `named`
- * answers the string a name holds, as in `constantStringValue`.
+ * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it.
  */
-export function literalEvalSite(
-  call: ts.CallExpression,
-  named?: (name: ts.Identifier) => string | undefined,
-): LiteralEvalSite | undefined {
+export function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | undefined {
   const shape = exactGlobalEvalCall(call);
   if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
-  const text = constantStringValue(shape.source, named);
+  const text = constantStringValue(shape.source);
   const site = text === undefined ? undefined : evalTextSite(call, shape.direct, text);
   return site && { ...site, callee: shape.evalIdentifier, source: shape.source };
 }

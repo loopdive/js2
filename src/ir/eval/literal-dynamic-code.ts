@@ -28,6 +28,7 @@ import {
   literalEvalSite,
   rejectsEvalSite,
 } from "./literal-eval-site.js";
+import { isKnownTextCall } from "./converted-function-call.js";
 import { localEvalVar, type LocalEvalVar } from "./local-eval-var.js";
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
@@ -137,6 +138,8 @@ export interface LiteralDynamicCodeText {
   readonly text: string;
   /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
   readonly pieces?: readonly string[];
+  /** (#9264) The program makes the text at run time: its source spells the parts at most. */
+  readonly isComposed?: true;
 }
 
 interface QualifyingSite extends LiteralDynamicCodeText {
@@ -640,8 +643,9 @@ function qualifyingSites(
     pieces?: readonly string[],
   ) => {
     if (text === undefined) return;
+    const isComposed = pieces !== undefined || isKnownTextCall(site);
     const name = literalDynamicCodeFileName(kind, counts[kind]++, file.fileName);
-    sites.push({ site, kind, name, text, ...(pieces && { pieces }) });
+    sites.push({ site, kind, name, text, ...(pieces && { pieces }), ...(isComposed && { isComposed }) });
   };
   const storesProperty = allowStringBindings ? propertiesBeside(file) : storesNone;
   const addFunctions = (site: QualifyingSite["site"]) => {

@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The %Intl% namespace object and its service constructors on the Prepared path (ECMA-402 §8-§11): Collator,
- * NumberFormat and DateTimeFormat, the services ECMA-402's first edition defines. The catalog's rows
- * (`native-realm-catalog.ts`) and the IR's algorithms read this one table.
+ * NumberFormat and DateTimeFormat, the services ECMA-402's first edition defines.
+ * (#9264) The namespace has no key for a service of a later edition, as in an engine of that edition: programs ask for
+ * one before they use it. The catalog's rows (`native-realm-catalog.ts`) and the IR's algorithms read this one table.
  */
 import type { RealmMethod } from "./realm-method.js";
 
@@ -33,25 +34,6 @@ export const INTL_SERVICES: readonly IntlService[] = Object.freeze([
   { name: "DateTimeFormat", methods: [RESOLVED_OPTIONS], bound: "format", unmodelled: FORMAT_PARTS_AND_RANGES },
 ]);
 export type IntlServiceName = IntlService["name"];
-/**
- * §8.2, §8.3: every string key of %Intl% in the current ECMA-402. The realm models the services of
- * {@link INTL_SERVICES}; a read of another key aborts instead of answering `undefined`.
- */
-export const INTL_KEYS: readonly string[] = [
-  "getCanonicalLocales",
-  "supportedValuesOf",
-  "Collator",
-  "DateTimeFormat",
-  "DisplayNames",
-  "DurationFormat",
-  "ListFormat",
-  "Locale",
-  "NumberFormat",
-  "PluralRules",
-  "RelativeTimeFormat",
-  "Segmenter",
-];
-
 /** A service's path under the global object, as the catalog's ids spell it: `Intl.Collator`. */
 export const intlServicePath = (name: IntlServiceName): `Intl.${IntlServiceName}` => `${INTL_NAMESPACE}.${name}`;
 /** The catalog id of %Intl%, with which every Intl row comes. */

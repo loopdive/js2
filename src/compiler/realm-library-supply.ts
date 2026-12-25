@@ -4,6 +4,7 @@
  * as one Module that startup runs first, and (#8759) a compiled library is what the program is emitted on.
  */
 import type { MultiTypedAST } from "../checker/index.js";
+import type { LiteralDynamicCodeText } from "../ir/eval/literal-dynamic-code.js";
 import { ts } from "../ts-api.js";
 import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
@@ -40,15 +41,19 @@ export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
-  dynamicCodeTexts: readonly string[],
+  dynamicCodeTexts: readonly Pick<LiteralDynamicCodeText, "text" | "isComposed">[],
 ): DemandedLibraries {
-  const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
-  const absent = absentGlobals([...sourceFiles, ...texts]);
-  const demanded = supplies.filter(({ library }) =>
-    sourceFiles.some((source) =>
+  const parsed = dynamicCodeTexts.map(({ text, isComposed }) => ({
+    code: ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true),
+    isComposed,
+  }));
+  const absent = absentGlobals([...sourceFiles, ...parsed.map(({ code }) => code)]);
+  const demanded = supplies.filter(({ library }) => {
+    const texts = parsed.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
+    return sourceFiles.some((source) =>
       namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, absent),
-    ),
-  );
+    );
+  });
   const sources = demanded.filter((supply) => supply.kind === "source");
   const [compiled, ...others] = demanded.filter((supply) => supply.kind === "compiled");
   if (compiled === undefined) return { sources };

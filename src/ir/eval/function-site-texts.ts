@@ -19,6 +19,7 @@ import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
 import { knownFunctionPieces } from "./known-function-texts.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
+import { suspendsCaller } from "./text-at-call.js";
 
 export type FunctionSite = ts.CallExpression | ts.NewExpression;
 
@@ -79,25 +80,46 @@ function functionTextIsValid(text: string, name: string, parameters: string, sto
   return isSeparateScript(sourceFile, leavesOwnScope(own, storesProperty), own);
 }
 
+/** The keyword of the functions that a constructor makes: `function` for `Function`, `function*` for `GeneratorFunction`. */
+export type FunctionKeyword = `${"" | "async "}function${"" | "*"}`;
+
+/**
+ * The declaration of the function that `texts` make (§20.2.1.1.1); "error" where they certainly make none, and
+ * undefined where neither is known.
+ */
+export function declarationOfTexts(
+  texts: readonly string[],
+  keyword: FunctionKeyword,
+): ts.FunctionDeclaration | "error" | undefined {
+  const pieces = functionPieces(texts);
+  if (!pieces) return undefined;
+  const sourceFile = parsedPieces(pieces, keyword);
+  if (sloppyScriptCertainlyThrows(sourceFile)) return "error";
+  if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters, keyword) || hasScriptOnlyEarlyError(sourceFile))
+    return undefined;
+  const declaration = literalFunctionDeclaration(sourceFile);
+  // TypeScript's parse leaves this error (§15.5.1, §15.8.1) to its checker.
+  return declaration.parameters.some(suspendsCaller) ? "error" : declaration;
+}
+
 /**
  * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
  * it reads `eval` or stores into a global.
  */
 export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
-  const pieces = functionPieces(texts);
-  if (!pieces) return undefined;
-  const text = functionSourceText("anonymous", pieces.parameters, pieces.body);
-  const { sourceFile } = parseEvalSource(text, false, false);
-  if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters) || hasScriptOnlyEarlyError(sourceFile))
-    return undefined;
-  const declaration = literalFunctionDeclaration(sourceFile);
-  return leavesOwnScope(declaration, storesNone) ? declaration : undefined;
+  const declaration = declarationOfTexts(texts, "function");
+  return typeof declaration === "object" && leavesOwnScope(declaration, storesNone) ? declaration : undefined;
 }
 
 /** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */
-function holdsFunctionText(sourceFile: ts.SourceFile, name: string, parameters: string): boolean {
+function holdsFunctionText(
+  sourceFile: ts.SourceFile,
+  name: string,
+  parameters: string,
+  keyword?: FunctionKeyword,
+): boolean {
   if (sloppyScriptHasStaticSyntaxError(sourceFile)) return false;
-  // A parse without errors of a text that starts `function <name>(` holds that declaration first; only one with
+  // A parse without errors of a text that starts with the head of the function `name` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
   return fitsFunctionSourceText(
@@ -107,6 +129,7 @@ function holdsFunctionText(sourceFile: ts.SourceFile, name: string, parameters: 
     sourceFile.statements.length,
     body?.getStart(sourceFile) ?? -1,
     body?.end ?? -1,
+    keyword,
   );
 }
 
@@ -175,10 +198,15 @@ export function rejectsLiteralFunctionText(site: FunctionSite, allowStringBindin
   return pieces !== undefined && rejectsFunctionPieces(pieces);
 }
 
-function rejectsFunctionPieces({ parameters, body }: LiteralFunctionPieces): boolean {
-  const text = functionSourceText("anonymous", parameters, body);
-  return sloppyScriptCertainlyThrows(parseEvalSource(text, false, false).sourceFile);
-}
+const rejectsFunctionPieces = (pieces: LiteralFunctionPieces): boolean =>
+  sloppyScriptCertainlyThrows(parsedPieces(pieces, "function"));
+
+const parsedPieces = ({ parameters, body }: LiteralFunctionPieces, keyword: FunctionKeyword): ts.SourceFile =>
+  parseEvalSource(functionSourceText("anonymous", parameters, body, keyword), false, false).sourceFile;
+
+/** The text that a function made of `texts` answers (§20.2.1.1.1 step 17). */
+export const sourceTextOfTexts = (texts: readonly string[], keyword: FunctionKeyword): string =>
+  functionSourceText("anonymous", texts.slice(0, -1).join(","), texts.at(-1) ?? "", keyword);
 
 /** (#8141) The texts a `Function` site's arguments run as code: none where it throws, undefined when unknown. */
 export function literalFunctionSiteTexts(site: FunctionSite): readonly string[] | undefined {

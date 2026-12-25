@@ -234,6 +234,7 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.create-with-prototype": "prototype-of-new",
   "js.object.set-prototype-link": "prototype-of-object",
   "js.object.link-constructor-heritage": "prototype-of-object",
+  "js.object.link-function-prototype": "object-unmodelled",
   "js.object.delete": "delete",
   "js.object.delete-index": "delete",
 };

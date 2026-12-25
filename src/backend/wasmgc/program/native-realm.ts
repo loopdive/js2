@@ -892,6 +892,7 @@ function reserveKernelResources(
     ...(generators ? { generator: generators.carrier } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
+    ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),

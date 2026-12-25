@@ -12,6 +12,8 @@ import { ts } from "../../ts-api.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
 import { type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
+import { functionConstructorCall } from "./function-constructor-calls.js";
+import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript } from "./further-script.js";
 import { guessedTexts } from "./guessed-texts.js";
@@ -41,16 +43,19 @@ import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): readonly TextEdit[] {
   const edits: TextEdit[] = [];
   // The names the rewrite makes are no names of the program.
-  if (!/eval|Function/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
+  if (!/eval|Function|\.constructor\b/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
   const rewrite = newRewrite(file, facts, holders);
   const visit = (node: ts.Node): void => {
+    if (facts.isOnlyScript && ts.isClassLike(node)) edits.push(...functionSubclassEdits(node, rewrite));
     const text = ts.isCallExpression(node) || ts.isNewExpression(node) ? writtenCall(node) : undefined;
     if (text === undefined) ts.forEachChild(node, visit);
     else edits.push(callReplacement(node as ts.CallExpression | ts.NewExpression, text));
   };
   const writtenCall = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
     if (call.arguments?.some(suspendsCaller)) return undefined;
+    const made = facts.isOnlyScript ? functionConstructorCall(call, rewrite) : undefined;
+    if (made !== undefined) return made;
     if (ts.isNewExpression(call)) return madeFunction(call);
     if (facts.isOnlyScript && facts.runsScript(call)) return furtherScript(call, rewrite);
     const isHeld = mayCallHeldEval(call, holders);
@@ -105,7 +110,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
     const guess = call.arguments.map((argument) => constantStringValue(argument)).find((text) => text !== undefined);
     return checkedArgument(`[${call.arguments.map((argument) => argument.getText()).join(", ")}][0]`, guess, run);
   }
-  const held = constantStringValue(source, (name) => heldText(name, call));
+  const held = constantStringValue(source, (node) => (ts.isIdentifier(node) ? heldText(node, call) : undefined));
   if (held !== undefined) return run(held, "eval");
   const partly = partlyKnownRun(source, (text) => run(text, "guess"), asEvalValue);
   return partly ?? checkedArgument(source.getText(), guessedTexts([source], call)?.[0], run);

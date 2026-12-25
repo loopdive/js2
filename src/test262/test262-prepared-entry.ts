@@ -674,7 +674,7 @@ function presentWithTexts(
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts);
   // (#8759) No source library joins a program on a compiled one.
   if (!options.allowJs || demanded.compiled) return compileWith(demanded);
   try {

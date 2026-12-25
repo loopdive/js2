@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { sourceFailsCompileGates } from "../compiler.js";
+import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { isStoredInto } from "../shared/binding-writes.js";
+import { autoAccessorEdits } from "../ir/classes/auto-accessor-text.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
@@ -15,7 +17,7 @@ import {
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, isBroughtIn, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
@@ -47,10 +49,17 @@ function declaresHarnessObject(file: ts.SourceFile): boolean {
 }
 
 /** What an analysis says that the rewrite of its evals needs. */
-const factsOf = ({ checker, sourceFiles }: MultiTypedAST): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
+const factsOf = (
+  { checker, sourceFiles }: MultiTypedAST,
+  options: Test262CompileOptions,
+): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
   isBuiltin: pristineBuiltinGlobal(checker, sourceFiles),
   observesGlobalObject: holdsGlobalObject(sourceFiles, sourceFiles.flatMap(literalFunctionTexts)),
   isOnlyScript: ownSources(sourceFiles).length === 1 && !sourceFiles.some(isModuleSourceFile),
+  isValidScript: (text) => {
+    const source = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    return !sourceEarlyErrors(source, options).some(({ severity }) => severity !== "warning");
+  },
   runsScript,
 });
 
@@ -88,10 +97,17 @@ export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<str
   return { ...ast, diagnostics };
 }
 
-/** The graph with the edits that `facts` allow, analyzed again; undefined where there are none. */
+/** The edits of `source`: its auto-accessors and, where `facts` say how, its eval texts, which take what they replace. */
+function editsOf(source: ts.SourceFile, facts: InlineEvalFacts | undefined): readonly TextEdit[] {
+  const evals = facts ? inlinedEvalEdits(source, facts) : [];
+  const isReplaced = (at: number) => evals.some(({ pos, end }) => pos <= at && at < end);
+  return [...evals, ...autoAccessorEdits(source).filter(({ pos }) => !isReplaced(pos))];
+}
+
+/** The graph with its edits, analyzed again; undefined where there are none. */
 function written(
   { files, ast }: Pick<Graph, "files" | "ast">,
-  facts: InlineEvalFacts,
+  facts: InlineEvalFacts | undefined,
   analyze: (files: Record<string, string>) => MultiTypedAST,
 ): Graph | undefined {
   const inlined = { ...files };
@@ -100,7 +116,7 @@ function written(
     const name = Object.keys(files).find(
       (key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName),
     );
-    const edits = name ? inlinedEvalEdits(source, facts) : [];
+    const edits = name ? editsOf(source, facts) : [];
     if (edits.length === 0) continue;
     inlined[name!] = applyEdits(source.text, edits);
     writtenOver.set(source.fileName, { source: source.text, edits });
@@ -112,7 +128,8 @@ function written(
 /**
  * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`), analyzed again. The texts
  * join the program there, so the result says whether code may replace the global `eval`; then each call asks for it
- * where it runs, if the program is one script. A result that fails the gates of a compile has none written.
+ * where it runs, if the program is one script. A result that fails the gates of a compile has none written. The
+ * auto-accessors are written either way.
  */
 export function withInlinedEvals(
   files: Record<string, string>,
@@ -122,10 +139,11 @@ export function withInlinedEvals(
 ): Graph {
   const passing = (graph: Graph | undefined): Graph | undefined =>
     graph?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, graph.ast, options)) ? undefined : graph;
-  const facts = factsOf(ast);
+  const facts = factsOf(ast, options);
   const asBefore: Graph = { files, ast, writtenOver: new Map() };
   const plain = passing(written(asBefore, { ...facts, mayReplaceEval: false }, analyze));
-  if (!mayReplaceEval((plain ?? asBefore).ast)) return plain ?? asBefore;
-  if (!facts.isOnlyScript) return asBefore;
-  return passing(written(asBefore, { ...facts, mayReplaceEval: true }, analyze)) ?? asBefore;
+  const withoutEvals = () => passing(written(asBefore, undefined, analyze)) ?? asBefore;
+  if (!mayReplaceEval((plain ?? asBefore).ast)) return plain ?? withoutEvals();
+  if (!facts.isOnlyScript) return withoutEvals();
+  return passing(written(asBefore, { ...facts, mayReplaceEval: true }, analyze)) ?? withoutEvals();
 }

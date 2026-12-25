@@ -359,6 +359,22 @@ export interface LiteralDynamicTexts {
   readonly eval: (argument: ts.Expression) => string | undefined;
   /** (#8141) The texts a `Function` site's arguments parse as. */
   readonly function: (site: ts.CallExpression | ts.NewExpression) => readonly string[] | undefined;
+  /** (#9230) The texts that a call of another callee runs where that holds a function constructor. */
+  readonly heldConstructor?: (site: ts.CallExpression | ts.NewExpression) => readonly string[];
+}
+
+/** The texts that a call runs whose callee is no name of `eval` or `Function`. */
+function textsOfOtherCall(
+  site: ts.CallExpression | ts.NewExpression,
+  callee: ts.Expression,
+  literalTexts: LiteralDynamicTexts,
+): readonly string[] {
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "evalScript")
+    return literalTexts.heldConstructor?.(site) ?? [];
+  // (#9193) The test262 host runs the text as a further Script, whose declarations may repeat a program's name.
+  const source = site.arguments?.[0];
+  const text = source && literalTexts.eval(source);
+  return text === undefined ? [] : [text];
 }
 
 const stringLiteralTexts: LiteralDynamicTexts = {
@@ -582,11 +598,9 @@ export function elideDeadTopLevelBindings(
           if (texts === undefined) unknownDynamicCodePositions.push(node.getStart(sf));
           else for (const text of texts) recordLiteralDynamicSource(text, node.getStart(sf));
         }
-      } else if (ts.isPropertyAccessExpression(callee) && callee.name.text === "evalScript") {
-        // (#9193) The test262 host runs the text as a further Script, whose declarations may repeat a program's name.
-        const [sourceArg] = node.arguments ?? [];
-        const value = sourceArg && literalTexts.eval(sourceArg);
-        if (value !== undefined) recordLiteralDynamicSource(value, node.getStart(sf));
+      } else {
+        for (const text of textsOfOtherCall(node, callee, literalTexts))
+          recordLiteralDynamicSource(text, node.getStart(sf));
       }
     }
     if (ts.isIdentifier(node)) {

@@ -42,11 +42,16 @@ export const nameMark = (name: string): string => `/*${NAME_MARK}${name}*/`;
 const NAME_MARK = "__js2wasm_name:";
 const NAME_MARKS = new RegExp(`/\\*${NAME_MARK}([^*]+)\\*/`, "g");
 
-/** A comment after the keyword of a function that an edit brought in, or first in its body: the text it is to answer. */
+/**
+ * A comment after the keyword of a function, a getter or a setter that an edit brought in, or first in a function's body:
+ * the text it is to answer.
+ */
 export const textMark = (text: string): string =>
   `/*${TEXT_MARK}${text.replace(/[^\w ]/g, (unit) => `%${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)}*/`;
 const TEXT_MARK = "__js2wasm_text:";
-const MARKED_TEXT = new RegExp(`^function (?:[^]*?\\{\\n)?/\\*${TEXT_MARK}([^*]*)\\*/`);
+const MARKED_TEXT = new RegExp(
+  `^(?:(?:(?:async )?function\\*?|get|set) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
+);
 
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();
 
@@ -60,12 +65,15 @@ export function markWrittenOver(files: readonly ts.SourceFile[], byName: Readonl
 /** What `[start, end)` of `file` held before it was written over. A range that an edit brought in has the edit's text. */
 export function suppliedText(file: ts.SourceFile, start: number, end: number): string {
   const written = file.text.slice(start, end);
+  // A text that `Function` runs has marks of its own.
+  const marked = markedText(written);
+  if (marked !== undefined) return marked;
   const made = writtenOver.get(file);
   if (!made) return written.replace(NAME_MARKS, "$1");
   const from = placeBefore(made.edits, start);
   const to = placeBefore(made.edits, end);
   if (from !== undefined && to !== undefined) return made.source.slice(from, to);
-  return markedText(written) ?? written.replace(NAME_MARKS, "$1");
+  return written.replace(NAME_MARKS, "$1");
 }
 
 /** The text that the function `written` is to answer, where it has a {@link textMark}. */

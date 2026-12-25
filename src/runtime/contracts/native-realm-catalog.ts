@@ -51,7 +51,6 @@ import {
   INTL_SERVICE_REQUIRES,
   INTL_SERVICE_STATICS,
   INTL_ID,
-  INTL_KEYS,
   intlBoundGetterId,
   intlServicePath,
   type IntlServiceName,
@@ -1410,16 +1409,16 @@ function familyRows(
 /**
  * ECMA-402 §8: %Intl%, holding each service constructor (`intl-services.ts`) in `familyRows`' shape; its bound
  * function's accessor is the service's getter. Every Intl row comes with the namespace. Where the current ECMA-402
- * gives the namespace or a prototype more keys than the realm models, a read of one of them aborts (`regexpRows`).
+ * gives a prototype more keys than the realm models, a read of one of them aborts (`regexpRows`).
  */
 function intlRows(): NativeRealmIntrinsic[] {
-  const modelled = INTL_SERVICES.map(({ name }) => name);
+  const names = INTL_SERVICES.map(({ name }) => name);
   const namespace = plainObjectRows({
     name: INTL_NAMESPACE,
     methods: [],
     constants: INTL_SERVICES.map(({ name }) => reference(name, intrinsicId(intlServicePath(name)))),
-    identityOnly: modelled,
-    initialStringKeys: INTL_KEYS,
+    identityOnly: names,
+    initialStringKeys: names,
     tagged: true,
   });
   const services = INTL_SERVICES.flatMap((service) => {

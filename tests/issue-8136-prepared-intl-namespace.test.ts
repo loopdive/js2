@@ -7,7 +7,7 @@
 // service is not modelled yet: it is the realm's named run-time abort. Each compile takes seconds, so the sub-checks
 // are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 import { INTL_ID } from "../src/shared/contracts/intl-services.js";
 import {
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -94,11 +94,9 @@ var out = [tag.call(Intl), tag.call(Intl.Collator.prototype), tag.call(Intl.Numb
 );
 
 it(
-  "a key of the current ECMA-402 the realm does not model aborts instead of answering undefined",
+  "a key of the current ECMA-402 that a prototype of the realm lacks, or a list of all keys, aborts instead of answering undefined",
   async () => {
     for (const source of [
-      "var r = typeof Intl.PluralRules;",
-      "var r = typeof Intl.getCanonicalLocales;",
       'var r = "formatToParts" in Intl.NumberFormat.prototype;',
       "var r = Object.getOwnPropertyNames(Intl).length;",
     ])
@@ -106,6 +104,14 @@ it(
   },
   SLOW,
 );
+
+it("the namespace has the services the realm models and no key for another one (#9264)", async () => {
+  // Node has the later services.
+  const source = `var error; try { new Intl.PluralRules(); } catch (e) { error = e.name; }
+var out = [typeof Intl.PluralRules, "Segmenter" in Intl, error].join();
+if (out !== "undefined,false,TypeError") throw out;`;
+  expect(await runPrepared(source, runnerOptions())).toBe("returned");
+});
 
 it(
   "calling a service without new stops at the realm's named abort",

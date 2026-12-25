@@ -22,7 +22,7 @@ describe("#8907 — the candidate texts", () => {
   it.each([
     ["no call passes a constant", `function make(b) { return Function("return " + b); } make(other);`],
     ["the text has a syntax error", `function make(b) { return Function("return " + b); } make(")");`],
-    ["an argument is no string addition", `function make(b) { return Function(b.text); } make("1");`],
+    ["an argument is no string addition", `function make(b) { return Function(String(b)); } make("1");`],
     ["the site is in no function declaration", `var make = function (b) { return Function(b); }; make("1");`],
     ["Function is a binding of the program", `function make(Function, b) { return Function(b); } make(f, "1");`],
   ])("are none where %s", (_label, source) => {

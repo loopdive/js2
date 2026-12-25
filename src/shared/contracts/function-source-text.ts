@@ -9,15 +9,16 @@
 /**
  * `function <name>(<params>\n) {\n<body>\n}`. The newlines are intentional: they keep a trailing line comment in the
  * parameter or body text from swallowing the wrapper delimiter. Parameter and body strings have already undergone
- * ToString and comma-flattening at the call site.
+ * ToString and comma-flattening at the call site. The keyword is `function` where none is given: another function
+ * constructor's is `function*`, `async function` or `async function*`.
  */
-export function functionSourceText(name: string, paramString: string, bodyString: string): string {
-  return "function " + name + "(" + paramString + "\n) {\n" + bodyString + "\n}";
+export function functionSourceText(name: string, paramString: string, bodyString: string, keyword?: string): string {
+  return functionSourceHead(name, paramString, keyword) + "{\n" + bodyString + "\n}";
 }
 
-/** The offset of the `{` that `functionSourceText` writes after the parameters. */
-function functionSourceBodyStart(name: string, paramString: string): number {
-  return ("function " + name + "(" + paramString + "\n) ").length;
+/** What `functionSourceText` writes before the body's `{`. */
+function functionSourceHead(name: string, paramString: string, keyword: string | undefined): string {
+  return (keyword || "function") + " " + name + "(" + paramString + "\n) ";
 }
 
 /**
@@ -33,6 +34,9 @@ export function fitsFunctionSourceText(
   statements: number,
   bodyStart: number,
   bodyEnd: number,
+  keyword?: string,
 ): boolean {
-  return statements === 1 && bodyStart === functionSourceBodyStart(name, paramString) && bodyEnd === text.length;
+  return (
+    statements === 1 && bodyStart === functionSourceHead(name, paramString, keyword).length && bodyEnd === text.length
+  );
 }
