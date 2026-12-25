@@ -4,9 +4,9 @@
  * parameters and results of the functions whose callers are all known (#8891, #8963).
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { irModuleGlobalBindingId, parseIrModuleGlobalBindingId } from "../abi-bindings.js";
 import { irSourceGlobalBindingKey } from "../core/binding-key-primitives.js";
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
+import { irModuleGlobalBindingId, parseIrModuleGlobalBindingId } from "../core/module-binding-ids.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import type { IrFunction, IrGlobalRef, IrInstr, IrValueId } from "../core/nodes.js";
 import { ofCallee } from "./known-callers.js";

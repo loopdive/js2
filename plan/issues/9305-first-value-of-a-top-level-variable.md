@@ -36,7 +36,8 @@ remainder, whose result has no range, and everything computed from it stays an f
 ## Implementation Plan
 
 1. `src/ir/analysis/number-places.ts`, `globalsReadOnceWritten`: the globals that have a flag for that test. The flag has a binding of its own,
-   paired with the value by its ID (`abi-bindings.ts`), so nothing new is recorded.
+   paired with the value by its ID, so nothing new is recorded. The functions for these IDs move from `abi-bindings.ts`, which the analyses may
+   not import, to `src/ir/core/module-binding-ids.ts`.
 2. `src/ir/analysis/program-ranges.ts`: such a global starts with nothing, as a parameter does, and holds what is written to it.
    The storage of a `var` keeps its 0.
 3. `src/ir/analysis/operator-ranges.ts`: `i32.eqz` answers what a comparison with 0 does. A remainder by a variable asks for the one quotient that

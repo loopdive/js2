@@ -124,6 +124,7 @@
         "src/ir/core/string-callables.ts",
         "src/ir/core/closure-invocation-callables.ts",
         "src/ir/core/global-binding-keys.ts",
+        "src/ir/core/module-binding-ids.ts",
         "src/ir/core/declared-types.ts",
         "src/ir/core/fnctor-abi.ts",
         "src/ir/core/tag-domain.ts",
@@ -2049,6 +2050,7 @@
       "layer": "ir-core",
       "entries": [
         "src/ir/core/global-binding-keys.ts",
+        "src/ir/core/module-binding-ids.ts",
         "src/ir/core/declared-types.ts",
         "src/ir/core/fnctor-abi.ts",
         "src/ir/core/tag-domain.ts",
@@ -21686,6 +21688,11 @@
     },
     {
       "path": "src/ir/core/global-binding-keys.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/module-binding-ids.ts",
       "state": "clean",
       "layer": "ir-core"
     },
