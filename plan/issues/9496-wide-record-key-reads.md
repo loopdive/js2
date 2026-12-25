@@ -66,4 +66,5 @@ Base main `ed54e933e9`, 2026-12-25, 4-core cloud box, Node 25.9.
 - TypeScript gains nothing: its time is spread over calls, numbers and texts. The difference above is within the spread of
   the runs (1254 to 1307 ms on main, 1261 to 1284 ms here).
 - An inherited method costs a little more, because its key is looked for in the remembered slots first.
-- `pnpm run check:speed` reports "same code" for Acorn (both backends) and all six Octane programs.
+- `pnpm run check:speed` on main `954f8c6c3a`: "same code" for Acorn (both backends) and five of six Octane programs. Crypto
+  has wide records there: it takes the same time and its module grows by 0.5 %.
