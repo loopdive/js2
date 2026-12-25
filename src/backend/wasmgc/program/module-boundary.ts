@@ -10,9 +10,11 @@
 //                    state = STARTED; call each start-up unit in order; state = EVALUATED
 //   entry of f       if state != EVALUATED: __module_closed()
 //                    f(arguments...)
+//   entry that opens at the start (#9298): closed only while state == FRESH
 //   __module_closed  unreachable
 //
-// A start-up that throws or traps leaves STARTED, so from then on every entry and `__module_init` trap. Program code
+// A start-up that throws or traps leaves STARTED, so from then on `__module_init` and every entry trap, but for the
+// page's: a browser runs the handlers of a script that failed too. Program code
 // calls units directly and never passes an entry. The writers below are the readers' template: a reader accepts a
 // body only when rebuilding it from the functions it calls gives the same instructions.
 import { walkInstructionDag, walkInstructions } from "../../../wasm/model/instruction-walk.js";
@@ -40,7 +42,17 @@ export interface ModuleBoundaryRequest {
   readonly startup: readonly FunctionReservation[];
   readonly invocation: "wasm-start" | "deferred-export";
   /** Set when the module keeps its own life cycle: each unit the host may call, with the signature it was reserved with. */
-  readonly exported?: readonly { readonly unit: FunctionReservation; readonly signature: PhysicalFunctionSignature }[];
+  readonly exported?: readonly {
+    readonly unit: FunctionReservation;
+    readonly signature: PhysicalFunctionSignature;
+    readonly opensAtStart: boolean;
+  }[];
+}
+
+interface BoundaryEntry {
+  readonly token: FunctionReservation;
+  readonly arity: number;
+  readonly opensAtStart: boolean;
 }
 
 export interface ModuleBoundary {
@@ -50,7 +62,7 @@ export interface ModuleBoundary {
     readonly state: GlobalReservation;
     readonly closed: FunctionReservation;
     /** One entry per exported unit, keyed by the unit: every export name of the unit is published through it. */
-    readonly entries: ReadonlyMap<FunctionReservation, { readonly token: FunctionReservation; readonly arity: number }>;
+    readonly entries: ReadonlyMap<FunctionReservation, BoundaryEntry>;
   };
   /** Every function the boundary added, in module order. */
   readonly functions: readonly FunctionReservation[];
@@ -84,12 +96,12 @@ export function reserveModuleBoundary(tx: PhysicalModuleReservations, request: M
       "program",
     );
     const closed = tx.reserveFunction("physical:module-boundary:closed", "__module_closed", NO_VALUES, "program");
-    const entries = new Map<FunctionReservation, { token: FunctionReservation; arity: number }>();
-    for (const { unit, signature } of request.exported) {
+    const entries = new Map<FunctionReservation, BoundaryEntry>();
+    for (const { unit, signature, opensAtStart } of request.exported) {
       if (entries.has(unit)) continue;
       const key = `physical:module-boundary:entry:${unit.key}`;
       const token = tx.reserveFunction(key, `${unit.object.name}:entry`, signature, "program");
-      entries.set(unit, { token, arity: signature.params.length });
+      entries.set(unit, { token, arity: signature.params.length, opensAtStart });
     }
     guard = { state, closed, entries };
   }
@@ -107,7 +119,7 @@ export function fillModuleBoundary(tx: PhysicalModuleReservations, boundary: Mod
     tx.fillGlobal(guard.state, freshState());
     tx.fillFunction(guard.closed, { locals: [], body: closedBody() });
     for (const [unit, entry] of guard.entries)
-      tx.fillFunction(entry.token, { locals: [], body: entryBody(unit.handle, entry.arity, refs) });
+      tx.fillFunction(entry.token, { locals: [], body: entryBody(unit.handle, entry, refs) });
   }
   const calls = request.startup.map((unit) => unit.handle);
   tx.fillFunction(startup, { locals: [], body: startupBody(calls, refs) });
@@ -155,13 +167,14 @@ export function startupAdapterCalls(
 }
 
 /**
- * The unit an entry calls, as a physical index: `undefined` unless the body is exactly an entry written for `guard`
- * and the entry has the unit's function type.
+ * The unit an entry calls, as a physical index: `undefined` unless the body is exactly the entry written for
+ * `guard` and `opensAtStart` and the entry has the unit's function type.
  */
 export function boundaryEntryTarget(
   module: PhysicalModuleStorage,
   fn: WasmFunction,
   guard: NonNullable<ModuleBoundaryReceipt["guard"]>,
+  opensAtStart: boolean,
 ): number | undefined {
   const [closed, unit] = calledFunctions(fn.body);
   const refs = guardRefs(module, guard, closed);
@@ -169,7 +182,7 @@ export function boundaryEntryTarget(
   const arity = fn.body.filter((instruction) => instruction.op === "local.get").length;
   const target = physicalFunctionIndex(module, unit);
   const sameType = definedFunction(module, target)?.typeIdx === fn.typeIdx;
-  return sameType && sameBody(fn, entryBody(unit, arity, refs)) ? target : undefined;
+  return sameType && sameBody(fn, entryBody(unit, { arity, opensAtStart }, refs)) ? target : undefined;
 }
 
 /**
@@ -218,26 +231,30 @@ function startupBody(calls: readonly FuncHandle[], refs: GuardRefs | undefined):
     { op: "i32.const", value: EVALUATED },
     { op: "i32.eq" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }] },
-    ...closedUnless(refs, FRESH),
+    ...closedIf(refs, "i32.ne", FRESH),
     ...setState(refs, STARTED),
     ...body,
     ...setState(refs, EVALUATED),
   ];
 }
 
-function entryBody(unit: FuncHandle, arity: number, refs: GuardRefs): NeutralInstr[] {
+function entryBody(
+  unit: FuncHandle,
+  { arity, opensAtStart }: Omit<BoundaryEntry, "token">,
+  refs: GuardRefs,
+): NeutralInstr[] {
   return [
-    ...closedUnless(refs, EVALUATED),
+    ...(opensAtStart ? closedIf(refs, "i32.eq", FRESH) : closedIf(refs, "i32.ne", EVALUATED)),
     ...Array.from({ length: arity }, (_, index): NeutralInstr => ({ op: "local.get", index })),
     { op: "call", funcIdx: unit },
   ];
 }
 
-function closedUnless(refs: GuardRefs, state: number): NeutralInstr[] {
+function closedIf(refs: GuardRefs, op: "i32.eq" | "i32.ne", state: number): NeutralInstr[] {
   return [
     { op: "global.get", index: refs.state },
     { op: "i32.const", value: state },
-    { op: "i32.ne" },
+    { op },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "call", funcIdx: refs.closed }] },
   ];
 }

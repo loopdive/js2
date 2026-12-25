@@ -1,0 +1,406 @@
+{
+  "packages": [
+    {
+      "name": "acorn",
+      "version": "8.19.2",
+      "about": "Parses JavaScript into a syntax tree",
+      "license": "MIT",
+      "bytes": 1699669,
+      "gzipBytes": 398326,
+      "functions": [
+        {
+          "name": "parse",
+          "parameters": ["source", "options"],
+          "example": [
+            "const answer = (a, b) => a ?? b * 42;",
+            {
+              "ecmaVersion": "latest"
+            }
+          ],
+          "result": {
+            "type": "Program",
+            "start": 0,
+            "end": 37,
+            "body": [
+              {
+                "type": "VariableDeclaration",
+                "start": 0,
+                "end": 37,
+                "declarations": [
+                  {
+                    "type": "VariableDeclarator",
+                    "start": 6,
+                    "end": 36,
+                    "id": {
+                      "type": "Identifier",
+                      "start": 6,
+                      "end": 12,
+                      "name": "answer"
+                    },
+                    "init": {
+                      "type": "ArrowFunctionExpression",
+                      "start": 15,
+                      "end": 36,
+                      "id": null,
+                      "expression": true,
+                      "generator": false,
+                      "async": false,
+                      "params": [
+                        {
+                          "type": "Identifier",
+                          "start": 16,
+                          "end": 17,
+                          "name": "a"
+                        },
+                        {
+                          "type": "Identifier",
+                          "start": 19,
+                          "end": 20,
+                          "name": "b"
+                        }
+                      ],
+                      "body": {
+                        "type": "LogicalExpression",
+                        "start": 25,
+                        "end": 36,
+                        "left": {
+                          "type": "Identifier",
+                          "start": 25,
+                          "end": 26,
+                          "name": "a"
+                        },
+                        "operator": "??",
+                        "right": {
+                          "type": "BinaryExpression",
+                          "start": 30,
+                          "end": 36,
+                          "left": {
+                            "type": "Identifier",
+                            "start": 30,
+                            "end": 31,
+                            "name": "b"
+                          },
+                          "operator": "*",
+                          "right": {
+                            "type": "Literal",
+                            "start": 34,
+                            "end": 36,
+                            "value": 42,
+                            "raw": "42"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ],
+                "kind": "const"
+              }
+            ],
+            "sourceType": "script"
+          }
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "uuid",
+      "version": "14.0.3",
+      "about": "Creates and checks UUIDs",
+      "license": "MIT",
+      "bytes": 367010,
+      "gzipBytes": 114250,
+      "functions": [
+        {
+          "name": "v4",
+          "parameters": [],
+          "example": []
+        },
+        {
+          "name": "v7",
+          "parameters": [],
+          "example": []
+        },
+        {
+          "name": "v5",
+          "parameters": ["name", "namespace"],
+          "example": ["js2", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"],
+          "result": "d08b5a5b-4e0f-5201-97f8-6af2c632eaf5"
+        },
+        {
+          "name": "validate",
+          "parameters": ["text"],
+          "example": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"],
+          "result": true
+        },
+        {
+          "name": "version",
+          "parameters": ["id"],
+          "example": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"],
+          "result": 1
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "js-yaml",
+      "version": "5.6.1",
+      "about": "Reads and writes YAML",
+      "license": "MIT",
+      "bytes": 1189123,
+      "gzipBytes": 290183,
+      "functions": [
+        {
+          "name": "load",
+          "parameters": ["text"],
+          "example": ["name: js2\ntargets:\n  - browser\n  - server\nsettings:\n  optimize: true\n  level: 3\n"],
+          "result": {
+            "name": "js2",
+            "targets": ["browser", "server"],
+            "settings": {
+              "optimize": true,
+              "level": 3
+            }
+          }
+        },
+        {
+          "name": "dump",
+          "parameters": ["value"],
+          "example": [
+            {
+              "name": "js2",
+              "targets": ["browser", "server"]
+            }
+          ],
+          "result": "name: js2\ntargets:\n  - browser\n  - server\n"
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "markdown-it",
+      "version": "15.2.1",
+      "about": "Turns Markdown into HTML",
+      "license": "BSD-2-Clause, MIT",
+      "bytes": 2049112,
+      "gzipBytes": 436845,
+      "functions": [
+        {
+          "name": "render",
+          "parameters": ["text", "options"],
+          "example": [
+            "# Hello\n\nThis is *Markdown*, rendered by **WebAssembly**.\n\n- one\n- two\n",
+            {
+              "linkify": false
+            }
+          ],
+          "result": "<h1>Hello</h1>\n<p>This is <em>Markdown</em>, rendered by <strong>WebAssembly</strong>.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "papaparse",
+      "version": "5.7.2",
+      "about": "Reads and writes CSV",
+      "license": "MIT",
+      "bytes": 1063805,
+      "gzipBytes": 249143,
+      "functions": [
+        {
+          "name": "parse",
+          "parameters": ["text", "options"],
+          "example": [
+            "name,age\n\"Doe, Jo\",42\nKim,37\n",
+            {
+              "header": true,
+              "dynamicTyping": true,
+              "skipEmptyLines": true
+            }
+          ],
+          "result": {
+            "data": [
+              {
+                "name": "Doe, Jo",
+                "age": 42
+              },
+              {
+                "name": "Kim",
+                "age": 37
+              }
+            ],
+            "errors": [],
+            "meta": {
+              "delimiter": ",",
+              "linebreak": "\n",
+              "aborted": false,
+              "truncated": false,
+              "cursor": 29,
+              "renamedHeaders": null,
+              "fields": ["name", "age"]
+            }
+          }
+        },
+        {
+          "name": "unparse",
+          "parameters": ["rows", "options"],
+          "example": [
+            [
+              {
+                "name": "Doe, Jo",
+                "age": 42
+              }
+            ]
+          ],
+          "result": "name,age\r\n\"Doe, Jo\",42"
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "json5",
+      "version": "2.2.3",
+      "about": "Reads and writes JSON with comments and trailing commas",
+      "license": "MIT",
+      "bytes": 403542,
+      "gzipBytes": 124303,
+      "functions": [
+        {
+          "name": "parse",
+          "parameters": ["text"],
+          "example": ["{\n  // comments are fine\n  unquoted: 'yes',\n  hex: 0xFF,\n  list: [1, 2,],\n}"],
+          "result": {
+            "unquoted": "yes",
+            "hex": 255,
+            "list": [1, 2]
+          }
+        },
+        {
+          "name": "stringify",
+          "parameters": ["value", "space"],
+          "example": [
+            {
+              "unquoted": "yes",
+              "needs-quotes": 1
+            },
+            2
+          ],
+          "result": "{\n  unquoted: 'yes',\n  'needs-quotes': 1,\n}"
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "semver",
+      "version": "7.8.6",
+      "about": "Compares version numbers as npm does",
+      "license": "ISC",
+      "bytes": 1227417,
+      "gzipBytes": 261943,
+      "functions": [
+        {
+          "name": "satisfies",
+          "parameters": ["version", "range"],
+          "example": ["1.2.3", "^1.0.0 || >=3"],
+          "result": true
+        },
+        {
+          "name": "maxSatisfying",
+          "parameters": ["versions", "range"],
+          "example": [["1.2.3", "1.9.0", "2.0.0"], "^1.2"],
+          "result": "1.9.0"
+        },
+        {
+          "name": "inc",
+          "parameters": ["version", "release", "identifier"],
+          "example": ["1.2.3", "prerelease", "beta"],
+          "result": "1.2.4-beta.0"
+        },
+        {
+          "name": "sort",
+          "parameters": ["versions"],
+          "example": [["2.0.0", "1.0.0", "1.0.0-rc.1"]],
+          "result": ["1.0.0-rc.1", "1.0.0", "2.0.0"]
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "decimal.js",
+      "version": "10.6.0",
+      "about": "Calculates with decimal numbers of any precision",
+      "license": "MIT",
+      "bytes": 855654,
+      "gzipBytes": 231559,
+      "functions": [
+        {
+          "name": "add",
+          "parameters": ["a", "b"],
+          "example": ["0.1", "0.2"],
+          "result": "0.3"
+        },
+        {
+          "name": "multiply",
+          "parameters": ["a", "b"],
+          "example": ["123.456", "-2"],
+          "result": "-246.912"
+        },
+        {
+          "name": "divide",
+          "parameters": ["a", "b", "digits"],
+          "example": ["1", "7", 40],
+          "result": "0.1428571428571428571428571428571428571429"
+        },
+        {
+          "name": "squareRoot",
+          "parameters": ["a", "digits"],
+          "example": ["2", 60],
+          "result": "1.41421356237309504880168872420969807856967187537694807317668"
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    },
+    {
+      "name": "tinycolor2",
+      "version": "1.6.0",
+      "about": "Reads, converts and changes colors",
+      "license": "MIT",
+      "bytes": 424237,
+      "gzipBytes": 137972,
+      "functions": [
+        {
+          "name": "toHexString",
+          "parameters": ["color"],
+          "example": ["rebeccapurple"],
+          "result": "#663399"
+        },
+        {
+          "name": "toHsl",
+          "parameters": ["color"],
+          "example": ["#0f8"],
+          "result": {
+            "h": 152,
+            "s": 1,
+            "l": 0.5,
+            "a": 1
+          }
+        },
+        {
+          "name": "lighten",
+          "parameters": ["color", "percent"],
+          "example": ["#663399", 20],
+          "result": "#9966cc"
+        }
+      ],
+      "built": "2026-12-25",
+      "commit": "79b924c8b05ff734f8ae05efe078e460b92395a5"
+    }
+  ]
+}

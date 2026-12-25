@@ -5,12 +5,13 @@
  * here one list in the order of the waits, whose waiters name theirs: a linked list of records ({@link WAITER}) behind
  * the agent's one head ({@link HEAD}, `js.object.agent-waiters`).
  *
- * Time. The realm holds no clock, and the one the program reads stands still (`dynamic-date.ts`), so time passes only
- * while the agent has nothing to run: in a blocking `wait`, and when the job queue is empty. Then it moves to the
- * earliest deadline (HostEnqueueTimeoutJob asks for at least the timeout, after the running job). Waiters so time out in
- * the order of their deadlines and after every job already queued; one without a timeout, never notified, stays pending.
+ * Time. The agent waits ({@link AGENT_WAIT}) only while it has nothing to run: in a blocking `wait`, and, until the
+ * earliest deadline, when the job queue is empty (HostEnqueueTimeoutJob asks for at least the timeout, after the running
+ * job). Waiters so time out in the order of their deadlines and after every job already queued; one without a timeout,
+ * never notified, stays pending.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { AGENT_NOW, AGENT_WAIT } from "../../shared/contracts/host-time.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -26,7 +27,6 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import {
   BOOLEAN,
   CARRIER,
-  F64,
   booleanConst,
   booleanOf,
   carried,
@@ -76,14 +76,36 @@ function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): Ir
   ];
 }
 
-/** The agent's time, which `head` holds, into `now`. */
-const readNow = (b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, now: IrValueId): IrInstr[] =>
-  numberElement(b, instr, head, HEAD.now, now);
+/** The time last recorded in `head`, into `recorded`; a program without waiters has no head and records none. */
+const recordedTime = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  head: IrValueId | undefined,
+  recorded: IrValueId,
+): IrInstr[] => (head === undefined ? [numberConst(0, recorded)] : numberElement(b, instr, head, HEAD.now, recorded));
 
-const setNow = (b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, now: IrValueId): IrInstr[] => {
-  const boxed = b.fresh();
-  return [b.intrinsic(instr, "js.number.box", [now], boxed), ...setElement(b, head, HEAD.now, boxed)];
-};
+/** The agent's time into `now`. */
+function readNow(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId | undefined, now: IrValueId): IrInstr[] {
+  const recorded = b.fresh();
+  return [...recordedTime(b, instr, head, recorded), realmCall(AGENT_NOW, [recorded], now)];
+}
+
+/** Lets the agent's time pass until `deadline`, and records it in `head`. */
+function waitUntil(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  head: IrValueId | undefined,
+  deadline: IrValueId,
+): IrInstr[] {
+  const [recorded, now, boxed] = Array.from({ length: 3 }, b.fresh);
+  return [
+    ...recordedTime(b, instr, head, recorded!),
+    realmCall(AGENT_WAIT, [recorded!, deadline], now!),
+    ...(head === undefined
+      ? []
+      : [b.intrinsic(instr, "js.number.box", [now!], boxed!), ...setElement(b, head, HEAD.now, boxed!)]),
+  ];
+}
 
 /** What a walk does at a waiter; where `leaves` (a Boolean) holds, the waiter leaves the list. */
 interface Visit {
@@ -221,12 +243,13 @@ export const asyncResult = (
 
 /** Lets the agent's time pass by `timeout`, the finite one of a blocking wait nothing ended. */
 export function passTime(b: ObjectStaticBuilders, instr: IrInstr, timeout: IrValueId): IrInstr[] {
-  const [head, now, later] = Array.from({ length: 3 }, b.fresh);
+  const [now, later] = Array.from({ length: 2 }, b.fresh);
+  const head = mayHoldWaiters(b.program) ? b.fresh() : undefined;
   return [
-    ...agentHead(b, instr, head!),
-    ...readNow(b, instr, head!, now!),
+    ...(head === undefined ? [] : agentHead(b, instr, head)),
+    ...readNow(b, instr, head, now!),
     sum(now!, timeout, later!),
-    ...setNow(b, instr, head!, later!),
+    ...waitUntil(b, instr, head, later!),
   ];
 }
 
@@ -260,7 +283,7 @@ export function notifyWaiters(
  */
 function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValueId, until?: IrValueId): IrInstr[] {
   const earliest = b.slot("earliest deadline", INDEX);
-  const [head, now, infinity, deadline, past, later, one] = Array.from({ length: 7 }, b.fresh);
+  const [head, infinity, deadline, one] = Array.from({ length: 4 }, b.fresh);
   const lower = (waiter: IrValueId): Visit => {
     const [own, least, earlier] = Array.from({ length: 3 }, b.fresh);
     return {
@@ -286,10 +309,7 @@ function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValu
       ? booleanOf("f64.lt", deadline!, infinity!, expired)
       : booleanOf("f64.le", deadline!, until, expired),
     statementIf(expired, [
-      ...readNow(b, instr, head!, now!),
-      booleanOf("f64.lt", deadline!, now!, past!),
-      { kind: "select", condition: past!, whenTrue: now!, whenFalse: deadline!, result: later!, resultType: F64 },
-      ...setNow(b, instr, head!, later!),
+      ...waitUntil(b, instr, head!, deadline!),
       numberConst(1, one!),
       ...settleWaiters(b, instr, head!, isEarliest, one!, "timed-out", b.fresh()),
     ]),

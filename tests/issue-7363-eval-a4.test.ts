@@ -3,30 +3,16 @@
 // #7363 A4 (narrowed) — a top-level literal direct eval in statement position is a direct call of its called script's
 // init, with no run-time %eval% identity test: the global `eval` is the realm's at every site when no source rebinds
 // it (`pristineBuiltinGlobal`) and no sloppy function lets its ambient `this`, the global object, escape
-// (`ambientThisMayBeGlobal`). Otherwise the site refuses at select by A4's name. A failure of the compile with the
-// texts falls back to the compile without them. Every row goes through the Prepared entry with the census's options
-// (scripts/ir-census/prepared-census.mts).
+// (`ambientThisMayBeGlobal`). Otherwise the site refuses at select by A4's name. Every row goes through the
+// Prepared entry with the census's options (scripts/ir-census/prepared-census.mts).
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile, requiredPreparedEmission, requiredPreparedFailure } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { hasHtmlLikeComment } from "../src/frontend/eval/script.js";
 
 const literalEvalTexts = (file: string, text: string) => literalDynamicCodeTexts(file, text).map((row) => row.text);
-
-// Counts the entry's program compiles; every call passes through.
-const presentations = vi.hoisted(() => ({ count: 0 }));
-vi.mock("../src/compiler.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/compiler.js")>();
-  return {
-    ...actual,
-    runPreparedIrPipelinePresentation: (...args: Parameters<typeof actual.runPreparedIrPipelinePresentation>) => {
-      presentations.count++;
-      return actual.runPreparedIrPipelinePresentation(...args);
-    },
-  };
-});
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -135,9 +121,7 @@ describe("#7363 A4 — admission decides a site before lowering (RV7502 2)", () 
 
   // The refusal is at select, and the program falls back to the compile without texts, main's, which refuses too.
   it("is a select-time refusal of the program, answered when main's compile refuses too", async () => {
-    presentations.count = 0;
     const result = await compiled('var f = 0;\neval("1");\neval = f;');
-    expect(presentations.count).toBe(2);
     expect(requiredPreparedFailure(result)).toMatchObject({
       kind: "unsupported",
       failure: { code: "literal-eval-site-unsupported", stage: "select", detail: NOT_PRISTINE },
@@ -178,11 +162,13 @@ describe("#7363 A4 — admission decides a site before lowering (RV7502 2)", () 
   });
 });
 
-describe("#7363 A4 — a sloppy function whose this escapes refuses the site by name", () => {
-  // PRV-A4 B1: `h()` yields the global object, which writes `eval` unseen.
+describe("#7363 A4 — a sloppy function whose this escapes", () => {
+  // PRV-A4 B1: `h()` yields the global object, which writes `eval` unseen. (#9071) The site asks for it where it runs.
   it("the bare return this", async () => {
-    const source = 'function f(){return this} var h = f; var G = h(); G.eval = function(){}; eval("1");';
-    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
+    const source =
+      'function f(){return this} var h = f; var G = h(); G.eval = function(){ return 5; }; if (eval("1") !== 5) throw 1;';
+    expect(node(source)).toBe("returned");
+    expect(run(await compiled(source))).toBe("returned");
   });
 
   it.each([
@@ -196,7 +182,7 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
     ["a direct eval", 'eval("1");'],
   ])("%s", async (_label, body) => {
     // (#7980) `var h = f` runs first: a site that is the program's first evaluation reads the realm's own eval.
-    expect(await gaps(`var h = f;\neval("1");\nfunction f() { ${body} }`)).toEqual([NOT_PRISTINE]);
+    expect(await gaps(`var h = f;\neval("1");\nfunction f() { ${body} }`)).toEqual([]);
   });
 
   // RV7502 4: no function is a value here, yet a sloppy plain call still gives `f` the global object as `this`.
@@ -204,11 +190,12 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
     ["through a binding", 'function f(){ return this } var G = f(); G.eval = 1; eval("1");'],
     ["directly", 'function f(){ return this } f().eval = 1; eval("1");'],
   ])("a plain call %s", async (_label, source) => {
-    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
+    expect(node(source)).toBe("threw");
+    expect(run(await compiled(source))).toBe("threw");
   });
 
   it("a parameter initializer", async () => {
-    expect(await gaps('var h = function (a = this) { return 1; };\nh.x = 1;\neval("1");')).toEqual([NOT_PRISTINE]);
+    expect(await gaps('var h = function (a = this) { return 1; };\nh.x = 1;\neval("1");')).toEqual([]);
   });
 
   it.each([
@@ -248,68 +235,50 @@ describe("#7363 A4 — the proof's boundary (#7503)", () => {
     ["globalThis", 'g["ev" + "al"] = replacement'],
     ["globalThis", 'Object.defineProperty(g, "eval", { value: replacement })'],
     ["this", "Object.assign(g, { eval: replacement })"],
-  ])("refuses a discarded literal after %s escapes and %s replaces eval", async (receiver, write) => {
+  ])("a discarded literal after %s escapes and %s replaces eval", async (receiver, write) => {
     const source = `var g = ${receiver}; var hit = 0; function replacement() { hit = 9; } ${write}; eval("1"); if (hit !== 9) throw 1;`;
     expect(node(source)).toBe("returned");
-    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
+    expect(run(await compiled(source))).toBe("returned");
   });
 
-  // An escaped global object lets user code replace eval before the site runs.
+  // An escaped global object lets user code replace eval before the site runs. (#9071) The site calls what it holds then.
   const VALUE_SITE = 'if (eval("1") !== 9) throw 1;';
   const STATEMENT_SITE = 'var r = 0; eval("r = 1"); if (r !== 0) throw 1;';
   it.each([
-    ["an assignment through this", "var g = this; g.eval = replacement", VALUE_SITE, NOT_PRISTINE],
-    ["a computed key through this", 'var g = this; g["ev" + "al"] = replacement', VALUE_SITE, NOT_PRISTINE],
+    ["an assignment through this", "var g = this; g.eval = replacement", VALUE_SITE],
+    ["a computed key through this", 'var g = this; g["ev" + "al"] = replacement', VALUE_SITE],
     [
       "a property definition through this",
       'var g = this; Object.defineProperty(g, "eval", { value: replacement })',
       VALUE_SITE,
-      NOT_PRISTINE,
     ],
-    ["an assignment through a globalThis alias", "var g = globalThis; g.eval = replacement", VALUE_SITE, NOT_PRISTINE],
-    [
-      "a computed key through a globalThis alias",
-      'var g = globalThis; g["ev" + "al"] = replacement',
-      VALUE_SITE,
-      NOT_PRISTINE,
-    ],
-    ["a member write on globalThis", "globalThis.eval = replacement", VALUE_SITE, NOT_PRISTINE],
-    [
-      "globalThis passed through a call",
-      "function id(v) { return v; } id(globalThis).eval = replacement",
-      VALUE_SITE,
-      NOT_PRISTINE,
-    ],
-    [
-      "a globalThis alias before a statement site",
-      "var g = globalThis; g.eval = replacement",
-      STATEMENT_SITE,
-      NO_PROVIDER,
-    ],
-  ])("refuses a literal site when %s can replace eval", async (_name, write, site, refusal) => {
+    ["an assignment through a globalThis alias", "var g = globalThis; g.eval = replacement", VALUE_SITE],
+    ["a computed key through a globalThis alias", 'var g = globalThis; g["ev" + "al"] = replacement', VALUE_SITE],
+    ["globalThis passed through a call", "function id(v) { return v; } id(globalThis).eval = replacement", VALUE_SITE],
+    ["a globalThis alias before a statement site", "var g = globalThis; g.eval = replacement", STATEMENT_SITE],
+  ])("a literal site where %s replaces eval", async (_name, write, site) => {
     const source = `function replacement() { return 9; } ${write}; ${site}`;
     expect(node(source)).toBe("returned");
-    expect(await gaps(source)).toEqual([refusal]);
+    expect(run(await compiled(source))).toBe("returned");
+  });
+
+  it("refuses a literal site when a member write on globalThis names eval", async () => {
+    const source = `function replacement() { return 9; } globalThis.eval = replacement; ${VALUE_SITE}`;
+    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
   });
 });
 
-describe("#7363 A4 — a failure with the texts falls back to the compile without them", () => {
-  // The two-argument spelling is no site: its program is the compile without texts. A class static block refuses a
-  // whole program; an unknown constructor only stops its own body.
+describe("#7363 A4 — a text beside a dynamic import that never runs lowers into its caller (#8958)", () => {
   it.each([
-    ["a text that does not lower, never run", `var x = 1;\ndo { break; eval("import('a' + x)"); } while (false);`],
+    ["a text that reads a var", `var x = 1;\ndo { break; eval("import('a' + x)"); } while (false);`],
     [
-      "a text with an unsupported import and an outer lexical binding",
+      "a text that reads an outer lexical binding",
       `let y = 1;\ndo { break; eval("import('a' + y)"); } while (false);\nif (y !== 1) throw 1;`,
     ],
   ])("%s", async (_label, source) => {
-    presentations.count = 0;
     const result = await compiled(source);
-    expect(presentations.count).toBe(2);
-    const without = await compiled(source.replace(/eval\((".*?")\)/, "eval($1, 0)"));
     expect(requiredPreparedEmission(result)!.units.sources.map((row) => row.file)).toEqual(["test.js"]);
     expect(run(result)).toBe("returned");
-    expect(result.binary).toEqual(without.binary);
   });
 });
 
@@ -331,7 +300,7 @@ describe("#7363 A4 — a site runs its text", () => {
   ] as const)("reads the outer lexical binding when comparing against %i", async (expected, verdict) => {
     const source = `let y = 1; eval("if (y !== ${expected}) throw 1;");`;
     const result = await compiled(source);
-    expect(requiredPreparedEmission(result)!.units.sources.map((row) => row.file)).toEqual(["test.js", "<eval:0>.js"]);
+    expect(requiredPreparedEmission(result)!.units.sources.map((row) => row.file)).toEqual(["test.js"]);
     expect(node(source)).toBe(verdict);
     expect(run(result)).toBe(verdict);
   });

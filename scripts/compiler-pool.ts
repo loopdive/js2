@@ -121,6 +121,9 @@ type QueueItem = {
 
 const MAX_WORKER_CRASH_RETRIES = 1;
 
+/** Room for the short-lived objects of a compile: V8's 16 MB make it copy them again and again (#9453). */
+const WORKER_SEMI_SPACE_MB = 128;
+
 export class CompilerPool {
   readonly #preparedBuiltinPath: string | undefined;
   readonly #preparedUnified: boolean;
@@ -173,7 +176,12 @@ export class CompilerPool {
       // was unanswerable from a shard log. stdout stays piped — that is test
       // output, and the harness captures it through its own console proxy.
       stdio: ["pipe", "pipe", "inherit", "ipc"],
-      execArgv: ["--expose-gc", `--max-old-space-size=${maxOldSpaceSize}`],
+      execArgv: [
+        "--expose-gc",
+        `--max-old-space-size=${maxOldSpaceSize}`,
+        `--min-semi-space-size=${WORKER_SEMI_SPACE_MB}`,
+        `--max-semi-space-size=${WORKER_SEMI_SPACE_MB}`,
+      ],
       // Test262 baselines are produced on UTC CI hosts. Pin worker time-zone
       // semantics locally as well so Date parsing/formatting verdicts do not
       // depend on the developer machine. TEST262_TZ remains an explicit
