@@ -138,10 +138,11 @@ const defineData = (
  * `js.object.init-function(closure, name, length, constructor, ownsCaller)`: the bag, an ordinary object with a null
  * [[Prototype]] (the closure's own [[Prototype]] is %Function.prototype%, which the kernel answers); then
  * OrdinaryFunctionCreate's `length` and SetFunctionName's `name` (the builtin seeding); then (#7489), for a sloppy
- * constructor, an own read-only `caller` in V8's shape whose value is `d.caller.value`; then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
- * a function declaration or expression, or (#7840) a class), MakeConstructor's `prototype`, a fresh ordinary object
- * whose `constructor` is the closure. Own keys are therefore in the specification's order, with `caller` where V8 puts
- * it. (#7354 O2) A function without [[Construct]] gets the bag's not-a-constructor bit instead, which `new` asks.
+ * constructor, an own read-only `caller` in V8's shape whose value is `d.caller.value`; then, for a constructor (a
+ * nonzero `FUNCTION_CONSTRUCTOR_KIND`: a function declaration or expression, or (#7840) a class), MakeConstructor's
+ * `prototype`, a fresh ordinary object whose `constructor` is the closure. Own keys are therefore in the
+ * specification's order, with `caller` where V8 puts it. (#7354 O2) A function without [[Construct]] gets the bag's
+ * not-a-constructor bit instead, which `new` asks.
  */
 export function buildSourceFunctionInitDefinition(d: {
   readonly kernel: BuiltinFunctionPrototypeOperands;

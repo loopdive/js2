@@ -126,7 +126,11 @@ import {
   buildUriEncodeDefinition,
   URI_MALFORMED,
 } from "../../../runtime/wasmgc/values/uri-bodies.js";
-import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  builtinTypeError,
+  builtinUndefined,
+  readBuiltinRealmGlobal,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
@@ -255,11 +259,6 @@ const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 const I64 = { kind: "i64" } as const;
 const ANYREF = { kind: "anyref" } as const;
-/** The realm's `undefined`, held in the global `undefinedGlobal`. */
-const undefinedValue = (undefinedGlobal: number): NeutralInstr[] => [
-  { op: "global.get", index: undefinedGlobal },
-  { op: "value.from_object" },
-];
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -376,7 +375,7 @@ function objectStaticOperands(
     push: d.push,
     vectorTypeIdx: d.vectorTypeIdx,
     vectorArrayTypeIdx: d.vectorArrayTypeIdx,
-    undefinedValue: undefinedValue(d.undefinedGlobal),
+    undefinedValue: builtinUndefined(d),
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
   };
@@ -404,7 +403,7 @@ function sourceFunctionInit(
     create: createOperands(dependencies),
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
-    caller: { key: key(SLOPPY_FUNCTION_OWN_CALLER_KEY), value: undefinedValue(kernel.undefinedGlobal) },
+    caller: { key: key(SLOPPY_FUNCTION_OWN_CALLER_KEY), value: builtinUndefined(kernel) },
     ...(methodBagType !== undefined && { methodBagType }),
     ...(generatorPrototype !== undefined && { generatorPrototype }),
   });
@@ -856,7 +855,6 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
       const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = stringLayout(tx, kernel);
-      const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
       return buildStringPrimitiveIndexDefinition(
         {
           anyStrTypeIdx,
@@ -865,7 +863,7 @@ const ROWS = {
           flattenIdx: flatten.flatten.handle,
           indexIdx: kernel.functions.arrayIndex.handle,
         },
-        undefinedValue(undefinedGlobal),
+        builtinUndefined(nativeBuiltinFunctionOperands(tx, kernel)),
       );
     },
   },

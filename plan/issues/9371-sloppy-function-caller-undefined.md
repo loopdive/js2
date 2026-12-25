@@ -68,7 +68,9 @@ Chosen: the own property keeps #7489's shape and position (non-writable, non-enu
 - `src/runtime/wasmgc/values/source-function-object-bodies.ts` `buildSourceFunctionInitDefinition`: the
   `callerKey` operand becomes `caller: { key, value }`, so the body no longer hard-codes the value.
 - `src/backend/wasmgc/resources/native-source-objects.ts` `sourceFunctionInit` passes the realm's `undefined`
-  global. A local `undefinedValue(global)` helper replaces the two copies of the same instruction pair in that file.
+  global through the existing `builtinUndefined` (`builtin-function-bodies.ts`), which now also replaces the copies
+  of the same instruction pair elsewhere in that file, in `builtin-function-bodies.ts` itself and the private
+  `undefinedValue` of `ordinary-object-descriptor-definitions.ts`.
 - Only Prepared programs that create a sloppy function object reach this body; the JS-host lane and the ordinary
   pipeline are untouched.
 
@@ -87,3 +89,21 @@ Measured 2026-12-25, base main f57984a02 vs this branch, Prepared census (`--har
 - `scripts/prepared-byte-identity.mts`: all 805 proving programs byte-identical.
 - `tests/issue-9371-sloppy-function-caller.test.ts`: node-agreement probes for the caller callback and for the
   property's shape, Function.prototype's accessors and the strict-caller TypeError.
+
+## Review
+
+Adversarial review of ec4ab0c81 (fresh context); every finding fixed:
+
+1. BLOCKER — `tests/issue-7489-function-caller.test.ts` still pinned `null`. Fixed: the pins are `undefined`
+   (`undefinedundefinedtruetrue`, `undefinedTE`, `h() !== undefined`), the header and the pin comment say so, and
+   the local `pinned` helper is now `agreesWithNode` with a fixed expectation (the helper's `node` parameter) instead
+   of a second copy of its body.
+2. SHOULD-FIX — the new `undefinedValue` duplicated `builtinUndefined`. Fixed: removed; `native-source-objects.ts`
+   calls `builtinUndefined` at all three sites, and the private copy in `ordinary-object-descriptor-definitions.ts`
+   and the inline copy in `builtin-function-bodies.ts` fold into it (same directory, no new cycle).
+3. SHOULD-FIX — `f.caller === undefined || f.caller === null` passed before and after. Fixed: the line is gone
+   from the node-agreement test; a pinned block asserts `undefined` for every read the reviewer probed
+   (declaration, expression, named expression, while running, `arguments.callee.caller`, the own descriptor, the own
+   key order) and that a bound function, a method and an arrow own no `caller`.
+4. NIT — the 152-character comment line is rewrapped to 120.
+5. NIT — the byte-identity claim is stated precisely in `## Result`, with the reviewer's A/B.

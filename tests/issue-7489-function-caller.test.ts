@@ -2,8 +2,8 @@
 //
 // #7489 slice A — a function's `caller` on the Prepared path. The realm's Function.prototype holds the `caller` /
 // `arguments` accessors with %ThrowTypeError% as getter and setter (§10.2.4), and a sloppy plain function owns V8's
-// read-only `caller`, which is `null` here. Where V8 answers a sloppy caller this answers `null`: the value is
-// implementation-defined and §17.1 forbids only a strict function.
+// read-only `caller`, which is `undefined` here (#9371). Where V8 answers a sloppy caller this answers `undefined`: the
+// value is implementation-defined and §17.1 forbids only a strict function.
 import { FUNCTION_CONSTRUCTOR_KIND as KIND } from "../src/shared/contracts/function-constructor-kind.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitFunctionObjectInit } from "../src/ir/functions/function-object-lowering.js";
@@ -42,22 +42,19 @@ var out = ${caught("s()")};`,
 });
 
 // A sloppy function's `caller` is implementation-defined, and V8's answer has changed between node versions, so these
-// pin this model (node 22's: an own, read-only `null`) instead of the node that runs the test.
-const pinned = async (body: string, expected: string) => {
-  const asserting = (answer: string) => `${body}\nif (out !== ${JSON.stringify(answer)}) throw new Error(out);`;
-  expect(await runPrepared(asserting(expected), runnerOptions())).toBe("returned");
-  expect(await runPrepared(asserting(`${expected}!`), runnerOptions())).toBe("threw");
-};
+// pin this model (node 22's shape, an own read-only property, holding `undefined`, #9371) instead of the node that
+// runs the test.
+const pinned = (body: string, expected: string) => agreesWithNode(body, true, runnerOptions(), () => expected);
 
 describe("#7489 A — the implementation-defined answer", () => {
   it(
-    "a sloppy declaration's and expression's own caller is null when not running",
+    "a sloppy declaration's and expression's own caller is undefined when not running",
     () =>
       pinned(
         `function g() {}
 var e = function () {};
 var out = String(g.caller) + String(e.caller) + String(g.hasOwnProperty("caller")) + String(e.hasOwnProperty("caller"));`,
-        "nullnulltruetrue",
+        "undefinedundefinedtruetrue",
       ),
     SLOW,
   );
@@ -69,17 +66,17 @@ var out = String(g.caller) + String(e.caller) + String(g.hasOwnProperty("caller"
         `function g() {}
 g.caller = 5;
 var out = String(g.caller) + (function () { "use strict"; return ${caught("g.caller = 1")}; })();`,
-        "nullTE",
+        "undefinedTE",
       ),
     SLOW,
   );
 
   it(
-    "a sloppy caller reads null while it runs (node 22 answers the calling function)",
+    "a sloppy caller reads undefined while it runs (node 22 answers the calling function)",
     async () => {
       const source = `function g() { return g.caller; }
 function h() { return g(); }
-if (h() !== null) throw new Error("caller");`;
+if (h() !== undefined) throw new Error("caller");`;
       expect(await runPrepared(source, runnerOptions())).toBe("returned");
     },
     SLOW,
