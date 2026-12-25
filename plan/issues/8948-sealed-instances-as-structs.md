@@ -182,3 +182,8 @@ raytrace 0.839.
 
 PR 8393 brought the audit of #9067 to `knownTypes`. Its assumptions are now one object, `{ proven, isCompiled, isScript,
 audit }`, and `scripts/npm-globals/audit-source.mts` passes `{ audit }`.
+
+The same fault came to main on 2026-12-24 with the proven types of #9065, without any constructor: in a script with an
+`export`, `var g = 1; function test() { globalThis.g = "q"; return g; }` gave NaN. `provenTypes` now gets the goal of the
+entry too. #9033 took each file with an `export` for strict code, so `(function () { this.g = "q"; })()` ended such a
+script; a script goal now counts there as well.

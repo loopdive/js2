@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary } from "../compiler/console-library.js";
+import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -555,6 +556,7 @@ function present(
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
   let libraries: readonly RealmLibrarySupply[] = [];
+  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -564,6 +566,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal || importable,
+        scriptGoal,
         ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
@@ -573,7 +576,6 @@ function present(
     return withoutDiagnostics(ast, isPrivateChainDiagnostic);
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
-  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
     singleSource &&
     standalone &&
@@ -628,10 +630,9 @@ function present(
       presentAnalyzed(request, graph, ast, added),
     );
   };
-  const demanded =
-    singleSource && options.realmLibraries
-      ? demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text))
-      : [];
+  // The libraries are JavaScript.
+  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   const result = compileWith(demanded);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
   const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;

@@ -7,7 +7,7 @@ import { frameBindsResume, frameEntries, planSuspendOperand } from "../core/asyn
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import { abiEntryIndex } from "./abi-entry-index.js";
+import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { preparedIrDataMismatch } from "./data.js";
