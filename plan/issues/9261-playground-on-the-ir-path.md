@@ -43,6 +43,8 @@ stand-in for the compiler bundle lacked exports, and modules of Node were left i
 
 ## Result
 
+`tests/playground-example.test.ts` and `tests/playground-full.test.ts` run every example on both backends.
+
 Checked in Chromium on 2026-12-25, on the development server; the built site loads and runs the calendar on both. All 12
 examples run on WasmGC. On linear memory `js/async.ts` does not, because async exports are missing there. The benchmark
 cards show for the first time since #8059.
