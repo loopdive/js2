@@ -313,7 +313,7 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * has an async function. (#8586) `keyedPromise`: the keyed Promise combinators' element functions', held where a Promise
  * program names one of those.
  * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
- * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}). (#8361) `lazyIterator`: the
+ * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}, `GLOBAL_FUNCTION_IDS`). (#8361) `lazyIterator`: the
  * iterators made over others, held where an iterator program names a method making one ({@link isLazyIteratorName}).
  */
 export type RealmFamily =

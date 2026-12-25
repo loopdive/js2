@@ -7,8 +7,9 @@
  *     [--packages a,b,c] [--jobs N] [--timeout-s S] [--compare OLD.jsonl] [--publish]
  *
  * One JSONL row per package. A second call with the same `--out` measures only what is missing. `--compare` lists the
- * calls that another run got right and this one does not, and exits with 1 if there is one. `--publish` writes the
- * figures of a run over all packages to `benchmarks/results/npm-sample-calls.json`, which the website shows.
+ * calls that another run got right and this one does not, and the wrong answers it did not give, and exits with 1 if
+ * there is one. `--publish` writes the figures of a run over all packages to `benchmarks/results/npm-sample-calls.json`,
+ * which the website shows. `.github/workflows/npm-sample-calls.yml` runs it once a day.
  */
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -21,7 +22,7 @@ import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { loadToolchain, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
 import { compileInput, corpusFacts, expectedTexts, installProblem, packageNames, writeProgram } from "./program.mts";
-import { lostCalls, publishedPackages, renderSummary, type Row } from "./summary.mts";
+import { lostCalls, newWrongAnswers, publishedPackages, renderSummary, type Row } from "./summary.mts";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(SELF), "../..");
@@ -122,9 +123,13 @@ async function main(): Promise<void> {
   console.log(renderSummary(rows));
   if (values.publish) publish(rows);
   if (values.compare === undefined) return;
-  const lost = lostCalls(readRows<Row>(resolve(values.compare)), rows);
-  console.log(`\nlost against ${values.compare}: ${lost.length}${lost.map((call) => `\n  ${call}`).join("")}`);
-  if (lost.length > 0) process.exitCode = 1;
+  const before = readRows<Row>(resolve(values.compare));
+  const report = (title: string, calls: readonly string[]): void => {
+    console.log(`\n${title} against ${values.compare}: ${calls.length}${calls.map((call) => `\n  ${call}`).join("")}`);
+    if (calls.length > 0) process.exitCode = 1;
+  };
+  report("lost", lostCalls(before, rows));
+  report("new wrong answers", newWrongAnswers(before, rows));
 }
 
 if (process.argv[2] === "--child") {
