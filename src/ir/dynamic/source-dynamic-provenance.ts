@@ -72,8 +72,8 @@ type Carries = (expression: ts.Expression) => boolean;
  * module-init global in its dynamic home; it is the ambient `this` or a member of such a value; (#8049) it is the
  * realm's value (`isRealmValue`); or (#8856) it is what the dispatcher answers (`dispatcherResult`) or a call of the
  * program's own code whose contract is dynamic (`resultCarries`). Any other value from-ast may lower typed: it is not
- * the dynamic value here. (#8668) Both questions first ask whether from-ast lowers the value to a number whatever it
- * reads (`answersTyped`). (#8378) In a program that holds BigInts `in-function` asks the program of a numeric
+ * the dynamic value here. (#8668) Both questions first ask whether from-ast lowers the value to a typed one whatever
+ * it reads (`answersTyped`). (#8378) In a program that holds BigInts `in-function` asks the program of a numeric
  * operator's operands and a member too: from-ast emits the operator by the program's answer.
  */
 type Question = "may-carry" | "in-function";
@@ -287,8 +287,8 @@ function provenanceWith(
     );
   };
   // (#8668) A value from-ast lowers to a typed one whatever it reads: a call of the unchanged `Math`, whose intrinsic
-  // converts its arguments, (#9408) one of a realm conversion (`Number(v)`, `String(v)`), (#7350 B3a) a constant a realm constructor holds (`Number.MAX_VALUE`), the length of a
-  // typed string, and a member read planned to unbox a number.
+  // converts its arguments, (#9408) of a realm conversion (`Number(v)`, `String(v)`), (#7350 B3a) a constant a realm
+  // constructor holds (`Number.MAX_VALUE`), the length of a typed string, and a member read planned to unbox a number.
   const answersTyped = (node: ts.Expression): boolean => {
     if (ts.isCallExpression(node))
       return answersRealmNumber(node, foldsBuiltinMember) || preparedTypedConversionCall(node);

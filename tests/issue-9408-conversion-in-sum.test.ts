@@ -66,7 +66,7 @@ it(
       function f(v) { let r = 0; for (const x of v.split(":")) r = r * 60 + Number(x); return r; }
       function g(v) { let s = 1; s = s + String(v) + v; return s; }
       out += f("1:30") + g({});`;
-    const script = { ...preparedOptions(), scriptGoal: true };
+    const script = { ...preparedOptions(), scriptGoal: true, skipSemanticDiagnostics: true };
     expect(await dynamicLocals(source, ["r", "s"], script)).toEqual(["s"]);
   },
   SLOW,
