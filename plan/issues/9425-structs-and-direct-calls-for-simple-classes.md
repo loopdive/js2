@@ -89,3 +89,9 @@ The independent review ran 317 random and 50 written programs. It found none tha
   them as stores in front of the constructor's typed body.
 - Classes without a constructor, with `extends` or accessors, class expressions and nested classes.
 - Constructors with default, rest or destructured parameters, `arguments` or `new.target`.
+
+## Joined with #9150 (2026-12-25)
+
+PR 9155 built the same for classes (#9150), with `extends` and a leading `super(…)`, and reached the shared speed train first. Its way
+stays, and `sealed-classes.ts` with `isPlainClass` is gone. What this issue leaves are its tests and `functionOf`, which gives no class.
+A class with a static block has structs now.

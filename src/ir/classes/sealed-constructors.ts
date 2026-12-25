@@ -5,15 +5,16 @@
  * object literal stands beside them as the maker of its object.
  */
 import type { ts } from "../../ts-api.js";
+import { classHeritage, runsInitializer } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, join, type Known, only, UNDEFINED } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { isPlainClass } from "./sealed-classes.js";
+import { codeOf, hasPlainBody, isNothing } from "./sealed-callables.js";
 
-/** A constructor function or (#9425) a class whose instances are structs, or (#9433) an object literal whose objects are. */
+/** A constructor function or a class whose instances are structs, or (#9433) an object literal whose objects are. */
 export interface SealedConstructor {
   readonly isLiteral: boolean;
   readonly layout: SealedLayout;
@@ -37,6 +38,7 @@ export class SealedConstructors {
   constructor(
     private readonly known: KnownTypes,
     layouts: Pick<SealedLayouts, "ofInstance">,
+    receivesObject: (fn: ts.Node) => boolean,
     canBeStruct: (instance: AbstractObject) => boolean,
   ) {
     const { flow } = known;
@@ -44,7 +46,7 @@ export class SealedConstructors {
     for (const [instance, layout] of layouts.ofInstance) {
       if (!("fields" in layout) || !canBeStruct(instance)) continue;
       const isLiteral = api.isObjectLiteralExpression(layout.declaration);
-      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known)) continue;
+      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known, receivesObject)) continue;
       const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
       const ordinal = ordinals.get(text) ?? 0;
       ordinals.set(text, ordinal + 1);
@@ -79,12 +81,17 @@ export const valueWhenBorn = (instance: AbstractObject, key: string, { flow }: K
 export const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
   !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
-/** A function or a plain class that only `new` runs as a constructor, and whose prototypes hold data. */
-function isPlainConstructor(instance: AbstractObject, { flow }: KnownTypes): boolean {
+/** A function or a class that only `new` runs as a constructor, and whose prototypes hold data. */
+function isPlainConstructor(
+  instance: AbstractObject,
+  known: KnownTypes,
+  receivesObject: (fn: ts.Node) => boolean,
+): boolean {
+  const { flow } = known;
   const { at } = instance.origin;
-  if (typeof at === "string") return false;
-  if (!api.isFunctionDeclaration(at) && !api.isFunctionExpression(at) && !isPlainClass(at)) return false;
-  const maker = flow.madeWith(instance, "function")!;
+  const maker = flow.madeWith(instance, "function");
+  if (typeof at === "string" || !maker) return false;
+  if (hasGenericCall(instance) ? !isFunction(at) : !isPlainClass(maker, known, receivesObject)) return false;
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
@@ -100,6 +107,29 @@ const inheritsCode = (instance: AbstractObject): boolean =>
       return types.size > 0 || open !== undefined;
     }),
   );
+
+const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
+
+/** (#9150) Whether `new` can run the constructor as a call. That of a class throws, so it needs a body for direct ones. */
+export const hasGenericCall = ({ origin }: AbstractObject): boolean => !api.isClassLike(origin.at as ts.Node);
+
+/** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
+function isPlainClass(maker: AbstractObject, known: KnownTypes, receivesObject: (fn: ts.Node) => boolean): boolean {
+  const node = maker.origin.at as ts.ClassLikeDeclaration;
+  if (runsInitializer(node, "instance") || !hasPlainBody(maker, known, receivesObject)) return false;
+  if (!isNothing(known.declared(codeOf(node) as ts.ConstructorDeclaration))) return false;
+  if (classHeritage(node) === undefined) return true;
+  const parent = parentOf(maker);
+  return parent !== undefined && isPlainClass(parent, known, receivesObject);
+}
+
+/** The class of the file that another one has as its parent for good. */
+export function parentOf(maker: AbstractObject | undefined): AbstractObject | undefined {
+  const { types, open } = maker?.prototypes ?? {};
+  const [parent, ...others] = types ?? [];
+  const isClass = !open && others.length === 0 && typeof parent === "object" && parent.code?.isClass === true;
+  return isClass ? parent : undefined;
+}
 
 /** Whether every object of the constructor inherits from the same one. */
 function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {

@@ -12,7 +12,6 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   OBJECT_OF_PRIMITIVE,
-  isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
 } from "./builtin-prototype-keys.js";
@@ -95,8 +94,8 @@ interface PropertyGet {
 }
 
 /**
- * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks (`Object.prototype`'s
- * accessor, (#8812) `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
+ * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks ((#8812)
+ * `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
  */
 export function readOwnBeforeInherited(
   b: MemberAccessBuilders,
