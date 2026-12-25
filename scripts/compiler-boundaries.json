@@ -188,7 +188,8 @@
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
-        "src/ir/analysis/number-loops.ts"
+        "src/ir/analysis/number-loops.ts",
+        "src/ir/analysis/steady-array-reads.ts"
       ],
       "required": true,
       "entries": [
@@ -7362,6 +7363,14 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/codegen/promise/event-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8917",
+      "nextBoundary": "The event loop of the ordinary pipeline's WASI commands (#8917); goes with that pipeline."
     },
     {
       "path": "src/codegen/exec-census.ts",
@@ -23556,6 +23565,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/steady-array-reads.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/slot-ssa.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -24887,6 +24901,14 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library as a source prelude of the ordinary pipeline (#7172); goes with that pipeline."
+    },
+    {
+      "path": "src/timers-prelude.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "Timer callbacks of the ordinary pipeline's WASI commands as a source prelude (#8917); goes with that pipeline."
     },
     {
       "path": "src/source-prelude.ts",
