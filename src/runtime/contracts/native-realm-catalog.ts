@@ -819,8 +819,8 @@ export const GLOBAL_OBJECT_ID = "%GlobalObject%";
 // Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
   callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
-  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
-  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
+  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"], [], false, "native"),
+  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"], [], false, "native"),
   ...GLOBAL_NUMBER_PREDICATES.map((name) =>
     callable(intrinsicId(name), name, 1, name, ["ToNumber"], [], false, "native"),
   ),

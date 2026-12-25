@@ -199,6 +199,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
       // (#9162) the global number predicates
+      "%parseInt%",
+      "%parseFloat%",
       "%isNaN%",
       "%isFinite%",
       "%Array%",
