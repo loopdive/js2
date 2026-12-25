@@ -51,7 +51,7 @@ describe("#7761 required statement syntax", () => {
     ["if (false); else {} for (;;) break;", []],
     [
       "var let; for (let = 1; ; ) break;",
-      ["A 'break' statement can only be used within an enclosing iteration or switch statement"],
+      ["Expression expected", "A 'break' statement can only be used within an enclosing iteration or switch statement"],
     ],
     [
       "async function await() {} if (!(await instanceof Function)) throw 1;",

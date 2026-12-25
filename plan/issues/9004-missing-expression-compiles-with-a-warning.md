@@ -66,7 +66,7 @@ expression is required: `switch`, `case`, parentheses and those of #7761. The on
 - The class field rule stood there twice (#9032 and #9035); one is left.
 - With `ir: true` a JavaScript program of one file skipped all early errors, and a TypeScript program failed without naming
   them. Both report them now.
-- All test262 files were parsed as JavaScript and as TypeScript: the 26 files that must not parse and had no early error
+- All test262 files were parsed as JavaScript and as TypeScript: the 27 files that must not parse and had no early error
   have one now. The 77 files with an invented name or TS1109 in question gave the same verdicts on the Prepared path before and after
   (71 pass, 6 fail; base `8f11aa5af`).
 - Left as it was: a program of several JavaScript files gets no early errors on either path, because one of them can
