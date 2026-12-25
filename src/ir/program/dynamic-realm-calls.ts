@@ -468,9 +468,15 @@ export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_H
 export const builtinOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
 
+/** The name of the function that holds the algorithm of the built-in `key`. */
+export const builtinFunctionName = (key: string): string => `__realm_builtin:${key}`;
+
+/** The name of the function that calls a held built-in by its identity. */
+export const REALM_BUILTIN_CALLER_NAME = "__realm_builtin_caller";
+
 export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
   const key = builtinOfHelper(symbol);
-  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
+  return key === undefined ? undefined : { name: builtinFunctionName(key), parameters: BUILTIN_CALL_PARAMETERS };
 };
 
 /**

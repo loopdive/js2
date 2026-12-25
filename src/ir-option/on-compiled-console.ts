@@ -3,9 +3,9 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_LIBRARY, WHOLE_CONSOLE } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
+import { namesBuiltinsAtRunTime } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
-import { namesBuiltinsAtRunTime } from "../compiler/run-time-names.js";
 import { compiledLibrary } from "./compiled-library-store.js";
 
 /**

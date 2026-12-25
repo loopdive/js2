@@ -5,7 +5,7 @@
 
 import type { Instr } from "../wasm/model/instructions.js";
 import { walkInstructionDag } from "../wasm/model/instruction-walk.js";
-import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
+import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import type { PhysicalModuleStorage } from "../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import {
@@ -13,10 +13,12 @@ import {
   NATIVE_REALM_CATALOG,
   type NativeRealmProperty,
 } from "../runtime/contracts/native-realm-catalog.js";
+import { builtinFunctionName, REALM_BUILTIN_CALLER_NAME } from "../ir/program/dynamic-realm-calls.js";
 import { propertyFunctions } from "../ir/program/native-realm-requirements.js";
 
 /** A function by its index, a global by the complement of its index. */
 type Entry = number;
+type NamedEntry = Extract<PrefixResource, { readonly name: string }>;
 
 export interface LibraryLinks {
   /** What each entry refers to, with the algorithms that come with it. */
@@ -26,12 +28,14 @@ export interface LibraryLinks {
   readonly brought: readonly (readonly [Entry, readonly Entry[]])[];
 }
 
-/** The realm's own functions. They refer to its built-ins to make and to tell them, and run none of them for that. */
+/** The keys under which `native-builtin-functions.ts` and `native-string-values.ts` reserve what is asked for here. */
 const REALM = "native-realm:builtins:";
 const SELECTION = "native-realm:source-objects:js.object.intrinsic";
-const CALLER = "__realm_builtin_caller";
-const ALGORITHM = "__realm_builtin:";
 const TEXT = "native-string-values:v1:u16:";
+
+/** The realm's own functions refer to its built-ins to make and to tell them, and run none of them for that. */
+const isRealm = ({ key, name }: NamedEntry): boolean =>
+  key.startsWith(REALM) || key === SELECTION || name === REALM_BUILTIN_CALLER_NAME;
 
 function entriesIn(module: PhysicalModuleStorage, instrs: readonly Instr[]): Entry[] {
   const found = new Set<Entry>();
@@ -58,32 +62,35 @@ function keysOfFunctions(): Map<string, Set<string> | undefined> {
   return keys;
 }
 
-export function linksOf({ resources }: PhysicalModulePrefix, module: PhysicalModuleStorage): LibraryLinks {
-  const functions = resources.filter((resource) => resource.kind === "function");
-  const globals = resources.filter((resource) => resource.kind === "global");
+/** The entries that name a built-in, each with the algorithms of those it names. */
+function broughtAlgorithms(functions: readonly NamedEntry[], globals: readonly NamedEntry[]): Map<Entry, Entry[]> {
   const entryOf = new Map([
     ...functions.map(({ key }, index) => [key, index] as const),
     ...globals.map(({ key }, index) => [key, ~index] as const),
   ]);
-  const algorithms = new Map(
-    functions.flatMap(({ name }, index) => (name.startsWith(ALGORITHM) ? [[name.slice(ALGORITHM.length), index]] : [])),
-  );
+  const functionOf = new Map(functions.map(({ name }, index) => [name, index]));
   const brought = new Map<Entry, Entry[]>();
-  const conditional = new Set<Entry>();
   for (const [id, keys] of keysOfFunctions()) {
-    const algorithm = algorithms.get(id);
+    const algorithm = functionOf.get(builtinFunctionName(id));
     if (algorithm === undefined || keys === undefined) continue;
     const names = [`${REALM}${id}:getter`, `${REALM}${id}:singleton`, ...[...keys].map((key) => TEXT + key)];
     const entries = names.map((name) => entryOf.get(name));
+    // A key whose text the library does not hold: a program makes that itself, and nothing here would tell.
     if (entries.includes(undefined)) continue;
-    conditional.add(algorithm);
     for (const entry of entries) brought.set(entry!, [...(brought.get(entry!) ?? []), algorithm]);
   }
-  const links = { functions: [], globals: [], brought: [...brought] };
-  const isRealm = ({ key, name }: { key: string; name: string }) =>
-    key.startsWith(REALM) || key === SELECTION || name === CALLER;
+  return brought;
+}
+
+export function linksOf({ resources }: PhysicalModulePrefix, module: PhysicalModuleStorage): LibraryLinks {
+  const functions = resources.filter((resource) => resource.kind === "function");
+  const brought = broughtAlgorithms(
+    functions,
+    resources.filter((resource) => resource.kind === "global"),
+  );
+  const conditional = new Set([...brought.values()].flat());
   return {
-    ...links,
+    brought: [...brought],
     functions: functions.map((fn, index) => {
       const entries = entriesIn(module, module.functions[index]!.body);
       return isRealm(fn) ? entries.filter((entry) => !conditional.has(entry)) : withBrought(entries, brought);

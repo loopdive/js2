@@ -249,9 +249,10 @@ later builds link them instead of making them again. The output is the same.
 With `--ir -O0`, a build for development, a program that prints objects is
 linked to a console library that is compiled once. The first such build takes
 about a minute longer, and later ones about half the time of a build without
-the cache. The module has about 2 MB, or 3 MB where the program picks built-ins
-by names made at run time (`Math[name]()`), and there is no `.wat`. A program that does not fit on the library is
-compiled as without the cache, and a warning says why.
+the cache. The module has about 2 MB, or 3 MB where the program picks
+built-ins by names made at run time (`Math[name]()`), and there is no `.wat`.
+A program that does not fit on the library is compiled as without the cache,
+and a warning says why.
 
 ### `--host-bridge <auto|always|off>`
 

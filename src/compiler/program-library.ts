@@ -10,10 +10,10 @@ import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
-import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
@@ -47,9 +47,12 @@ export function emitOnLibrary(program: WasmModule, library: CompiledLibrary): Ui
   const { prefix, module, links, onlyReached } = library;
   const count = (kind: PrefixResource["kind"]) => prefix.resources.filter((resource) => resource.kind === kind).length;
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
-  const functions = program.functions.map((fn, index) =>
-    index < links.functions.length && reached?.has(index) === false ? { ...fn, name: "" } : fn,
-  );
+  // A function that is left out has no body in the module and no name.
+  const functions = reached
+    ? program.functions.map((fn, index) =>
+        index >= links.functions.length || reached.has(index) ? fn : { ...fn, name: "" },
+      )
+    : program.functions;
   const rest = emitBinary(
     { ...program, functions },
     {

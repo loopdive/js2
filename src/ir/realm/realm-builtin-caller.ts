@@ -12,7 +12,11 @@ import { IR_CLOSURE_INSTALL_BUILTIN_CALLER } from "../core/closure-invocation-ca
 import { irDynamic, type IrClosureSignature } from "../nodes.js";
 import type { FunctionValueHost } from "../functions/function-declaration-values.js";
 import { liftHelperFunction } from "../functions/lifted-helper-function.js";
-import { BUILTIN_CALL_PARAMETERS, REALM_BUILTIN_CALL_HELPER } from "../program/dynamic-realm-calls.js";
+import {
+  BUILTIN_CALL_PARAMETERS,
+  REALM_BUILTIN_CALL_HELPER,
+  REALM_BUILTIN_CALLER_NAME,
+} from "../program/dynamic-realm-calls.js";
 
 const DYNAMIC = irDynamic();
 
@@ -21,7 +25,7 @@ export function emitRealmBuiltinCaller(cx: FunctionValueHost): void {
   const signature: IrClosureSignature = { params: BUILTIN_CALL_PARAMETERS.map(() => DYNAMIC), returnType: DYNAMIC };
   const caller = liftHelperFunction(
     cx,
-    "__realm_builtin_caller",
+    REALM_BUILTIN_CALLER_NAME,
     REALM_BUILTIN_CALL_HELPER,
     BUILTIN_CALL_PARAMETERS,
     signature,

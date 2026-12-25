@@ -52,11 +52,12 @@ Every function of the library is a piece of its own, and the link step takes tho
 built-in's algorithm counts as reached only where other code refers to the built-in itself or to the text of a key the realm holds it
 under. The realm's catalogue gives the keys. A built-in with a symbol for a key, or that the realm holds under no key, always stays.
 
-**Names made at run time.** `Math[name]()` spells no key. A program that reads by a key that is neither a literal nor typed as a
-number, or that uses `Reflect`, `getOwnPropertyDescriptor`, `eval`, `Function` or `with`, holds the whole library, as before.
-Spreading or listing an object is no such use, because the realm's built-ins are not enumerable. A type is no proof: where a value
-typed as a number is a string that names a built-in, and the program calls what it finds, the program stops with a trap. It never
-goes on with a wrong value.
+**Names made at run time.** `Math[name]()` spells no key. The scan that keeps built-in globals pristine already answers which names a
+computed read may evaluate to (`mayReadComputedKey`): a program holds the whole library, as before, where that may be a key of the realm.
+It also does where it uses `Reflect`, `getOwnPropertyDescriptor`, `eval`, `Function` or `with`. The checker's types play no part: a
+key it takes for a number may hold a text (`let k = 0; k = name(); Math[k]()`), and a review found that such programs broke.
+Spreading or listing an object is no such use, because the realm's built-ins are not enumerable, and defining a property under a key
+the text does not spell is one, because that can change it.
 
 The library's own text counts too. The console library reads properties by computed keys and calls none of what it finds, so
 `compileOnConsole` asks for the small form (`onlyReached`). For every other library nothing is left out.
