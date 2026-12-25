@@ -1,11 +1,12 @@
 ---
 id: 3710
 title: "Generator two-way yield: value passed to .next(x) is not threaded back into the generator body"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: current
 blocked_on: 1687
 created: 2026-07-27
-updated: 2026-07-27
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -86,3 +87,7 @@ compiler-lowering project, not a local patch) and already tracked with
 more context at #1687. Keeping this issue open as an additional minimal,
 verified repro + differential-corpus regression pin for whoever picks up
 Phase 3, rather than closing as a duplicate outright.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3710.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

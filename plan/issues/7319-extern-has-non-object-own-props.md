@@ -1,10 +1,11 @@
 ---
 id: 7319
 title: "Standalone `in`: own properties of functions and Error instances (fn `length`/`name`, Error `message`) answer false"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -62,3 +63,7 @@ Both key forms give the same wrong answer.
   what ToPrimitive or descriptor reads see beyond these exact own keys. #7304's
   first cut showed that `__extern_has` is shared with ToPrimitive, where an
   extra `true` breaks `String(obj)`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7319.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

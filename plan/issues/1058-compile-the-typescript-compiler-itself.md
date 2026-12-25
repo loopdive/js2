@@ -1,9 +1,9 @@
 ---
 id: 1058
 title: "Compile the TypeScript compiler itself to Wasm — self-hosting stress test"
-status: in-progress
+status: ready
 created: 2026-04-11
-updated: 2026-09-24
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: fable
@@ -1955,3 +1955,7 @@ Fifth in the real-world stress-test set:
 ## Stewardship angle
 
 "js2wasm compiles 60% of test262" is a percentage. "js2wasm compiles the TypeScript compiler itself" is a story. Landing even Tier 3 is the single strongest artifact for conversations with potential maintainers or funders — it demonstrates the compiler has enough depth to handle production TypeScript, not just hand-picked benchmark inputs. The gap between "a toy subset compiles" and "the real compiler compiles" is exactly what separates a proof-of-concept from a usable tool.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-26. The open points above are unchanged.

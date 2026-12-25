@@ -16,7 +16,7 @@ goal: ir-full-coverage
 sprint: current
 related: [9491, 8495, 8837]
 import-cycles-allow:
-  - frontend->ir: 42 # 2026-12-25 (#9535): a frontend builds IR; nothing in src/ir imports src/frontend/c, so no cycle of files grows
+  - frontend->ir: 52 # 2026-12-25 (#9535): +7 on main's 45; a frontend builds IR; nothing in src/ir imports src/frontend/c, so no cycle of files grows
 loc-budget-allow:
   # 2026-12-25: +45, the interfaces of memory.load/store/bulk/grow; the kind gate reads all instructions from this file.
   - src/ir/core/nodes.ts
