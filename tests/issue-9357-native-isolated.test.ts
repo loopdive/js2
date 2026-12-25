@@ -1,4 +1,4 @@
-// #9300: files with a memory of their own keep it in a native program.
+// #9357: files with a memory of their own keep it in a native program.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
   return 0;
 }`;
 
-it("#9300: isolated files run natively, each with its own memory", { timeout: 120_000 }, async () => {
+it("#9357: isolated files run natively, each with its own memory", { timeout: 120_000 }, async () => {
   const program = await isolate({
     "app.js": `import { shout } from "./shout.js"; export function greet(name) { return "Hello " + shout(name); }`,
     "shout.js": `let calls = 0; export function shout(text) { calls += 1; return text.toUpperCase() + "!".repeat(calls); }`,
@@ -39,7 +39,11 @@ it("#9300: isolated files run natively, each with its own memory", { timeout: 12
   expect(text.match(/^@memory\d+ = /gm)!.length).toBeGreaterThan(1);
   const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
   try {
-    const [module, host, output] = ["module.ll", "host.c", "program"].map((name) => join(folder, name)) as [string, string, string];
+    const [module, host, output] = ["module.ll", "host.c", "program"].map((name) => join(folder, name)) as [
+      string,
+      string,
+      string,
+    ];
     writeFileSync(module, text);
     writeFileSync(host, RUNTIME_C + HOST_C);
     const built = spawnSync("clang", ["-O1", "-w", module, host, "-o", output, "-lm"], { encoding: "utf8" });
