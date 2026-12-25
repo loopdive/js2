@@ -15,7 +15,7 @@ export type IndexSpace = "type" | "function" | "table" | "memory" | "global" | "
 export type IndexMap = (space: IndexSpace, index: number) => number;
 
 /** `leb`, `f32` and `f64` are copied. A number stands for that many plain bytes. */
-type Immediate =
+export type Immediate =
   | IndexSpace
   | "leb"
   | "address"
@@ -66,6 +66,7 @@ const PLAIN = ranges(
   [OP.ref_null, OP.ref_null, ["heap type"]],
   [OP.ref_is_null, OP.ref_is_null, NONE],
   [OP.ref_func, OP.ref_func, ["function"]],
+  [OP.ref_as_non_null, OP.ref_as_non_null, NONE],
 );
 
 const MISC = ranges(
@@ -91,23 +92,30 @@ const SIMD = ranges(
   [94, 255, NONE], // arithmetic and conversions
 );
 
+/** What follows an opcode; `extended` is the number behind a prefix. */
+export function immediatesOf(opcode: number, extended?: number): readonly Immediate[] {
+  const table = extended === undefined ? PLAIN : opcode === OP.misc_prefix ? MISC : SIMD;
+  const immediates = table.get(extended ?? opcode);
+  if (!immediates)
+    throw new Error(
+      `Unsupported instruction 0x${[opcode, extended ?? []]
+        .flat()
+        .map((n) => n.toString(16))
+        .join(" ")}`,
+    );
+  return immediates;
+}
+
 /** Set in the alignment of an address when an explicit memory index follows. */
-const EXPLICIT_MEMORY = 0x40;
+export const EXPLICIT_MEMORY = 0x40;
 
 /** Copies one instruction from `source` to `out`, with every index mapped. Returns its opcode. */
 export function copyInstruction(source: ByteReader, out: WasmEncoder, map: IndexMap): number {
   const opcode = source.byte();
   out.byte(opcode);
-  let immediates = PLAIN.get(opcode);
-  let name = opcode.toString(16);
-  if (opcode === OP.misc_prefix || opcode === OP.simd_prefix) {
-    const extended = source.u32();
-    out.u32(extended);
-    immediates = (opcode === OP.misc_prefix ? MISC : SIMD).get(extended);
-    name += ` ${extended.toString(16)}`;
-  }
-  if (!immediates) throw new Error(`Unsupported instruction 0x${name} at offset ${source.pos}`);
-  for (const immediate of immediates) copyImmediate(immediate, source, out, map);
+  const extended = opcode === OP.misc_prefix || opcode === OP.simd_prefix ? source.u32() : undefined;
+  if (extended !== undefined) out.u32(extended);
+  for (const immediate of immediatesOf(opcode, extended)) copyImmediate(immediate, source, out, map);
   return opcode;
 }
 

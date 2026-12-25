@@ -23,9 +23,9 @@ import {
   resolveIrPreparationControlsFromEnv,
   runHygienePasses,
 } from "../src/ir/prepared-program/program-middleend.js";
+import { runHygienePassesIr } from "../src/ir/prepared-program/function-passes.js";
 import {
   optimizePreparedIrProgramIr,
-  runHygienePassesIr,
   type IrPreparationControls,
 } from "../src/ir/prepared-program/program-middleend-ir.js";
 import {

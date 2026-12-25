@@ -92,7 +92,7 @@ describe("#7363 RV7432 B1 — a text the compile's gates refuse joins no program
     const source = `var caught; try { eval("undeclaredX"); } catch (e) { caught = e instanceof ReferenceError; }
 if (caught !== true) throw 1;`;
     expect(() => runInNewContext(source)).not.toThrow();
-    expect(await sourcesOf(source, settings)).toEqual(["test.js", literalEvalFileName(0)]);
+    expect(await sourcesOf(source, settings)).toEqual(["test.js"]);
   });
 
   // TypeScript reports these only as semantic diagnostics, which no gate refuses; the site predicate does.
@@ -103,15 +103,15 @@ if (caught !== true) throw 1;`;
   });
 
   // A member store in the text declares a JS expando property of the caller's `o`, which makes `n = o.p` a type error
-  // of the entry: no diagnostic lands in the text. Without semantic diagnostics nothing is reported, so the text joins.
-  it("a text that adds a diagnostic to the entry joins no program", async () => {
+  // of the entry: no diagnostic lands in the text. Without semantic diagnostics nothing is reported.
+  it("a text that adds a diagnostic to the entry fails no program", async () => {
     const source = `var o = {};\nvar n = 1;\n${deadSite("o.p = 's'")}\nn = o.p;`;
     expect(await sourcesOf(source)).toEqual(["test.js"]);
-    expect(await sourcesOf(source, SETTINGS[1][1])).toEqual(["test.js", literalEvalFileName(0)]);
+    expect(await sourcesOf(source, SETTINGS[1][1])).toEqual(["test.js"]);
   });
 
   // TS2345 is a hard type error: it fails an entry, so it keeps the text out.
-  it("a text with a hard type error joins no program", async () => {
+  it("a text with a hard type error fails no program", async () => {
     expect(await sourcesOf(deadSite("parseInt(1)"))).toEqual(["test.js"]);
   });
 
@@ -121,13 +121,13 @@ if (caught !== true) throw 1;`;
     ]);
   });
 
-  // `o.p` is TS2339 in the entry, which the compile tolerates: the text changes nothing, so it joins.
-  it.each(SETTINGS)("a text joins beside an entry diagnostic it does not change (%s)", async (_setting, settings) => {
-    expect(await sourcesOf(`var o = function () {};\no.p;\n${deadSite("1")}`, settings)).toEqual([
-      "test.js",
-      literalEvalFileName(0),
-    ]);
-  });
+  // `o.p` is TS2339 in the entry, which the compile tolerates: the text changes nothing.
+  it.each(SETTINGS)(
+    "a text compiles beside an entry diagnostic it does not change (%s)",
+    async (_setting, settings) => {
+      expect(await sourcesOf(`var o = function () {};\no.p;\n${deadSite("1")}`, settings)).toEqual(["test.js"]);
+    },
+  );
 });
 
 describe("#7363 RV7432 B2 — a text that stores into an identifier is no site", () => {
@@ -164,9 +164,9 @@ describe("#7363 RV7432 B2 — a text that stores into an identifier is no site",
   });
 
   // A4's shape: once the call runs, a static direct call of `g` would miss the text's rewrite.
-  it("refuses the site of a text that rewrites a static function value, as main does", async () => {
+  it("lowers a text that rewrites a static function value into its caller", async () => {
     const write = 'eval("g = function () { return 2; }");';
-    expect(await gaps(`var g = function () { return 1; };\n${write}\ng();`)).toEqual([NO_PROVIDER]);
+    expect(await gaps(`var g = function () { return 1; };\n${write}\nif (g() !== 2) throw 1;`)).toEqual([]);
     const dead = `var g = function () { return 1; };\ndo { break; ${write} } while (false);\nif (g() !== 1) throw 1;`;
     expect(await sourcesOf(dead)).toEqual(["test.js"]);
   });

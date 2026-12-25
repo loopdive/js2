@@ -219,7 +219,6 @@ interface BuiltinGlobalFacts {
   readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
     created: readonly string[],
-    lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly mayReadComputedKey: (name: string) => boolean;
@@ -344,15 +343,16 @@ function builtinGlobalFacts(
     rebinds: (name) => rebound.has(name),
     pristine,
     mayWriteKey,
-    unboundGlobal: (closedSites, created, lexicalEvalSources) => {
-      // A discarded eval certified to bind names only lexically cannot publish any of its
-      // declarations. Its stores and property writes still participate in the whole-program proof.
+    unboundGlobal: (closedSites, created) => {
       const visible = new Set(stores);
-      // (#9090) A module's names are bound in that module alone, but for the text of a direct eval in it.
-      const bindsAlone = (file: ts.SourceFile): boolean =>
-        lexicalEvalSources?.has(file) === true ||
-        (isModuleSourceFile(file) && sourceDirectEvalCallees(file).length === 0);
-      for (const [file, names] of declarations) if (!bindsAlone(file)) for (const name of names) visible.add(name);
+      // (#9090) A module's names are bound in that module alone, (#9243) but for the texts of its direct evals. Those
+      // are sources of the graph that are no modules, and a Script is not told from them.
+      const visibleInTexts = new Set<string>();
+      for (const [file, names] of declarations) {
+        const isModule = isModuleSourceFile(file);
+        if (isModule && sourceDirectEvalCallees(file).length === 0) continue;
+        for (const name of names) (isModule ? visibleInTexts : visible).add(name);
+      }
       return (identifier) => {
         const name = identifier.text;
         const file = identifier.getSourceFile();
@@ -360,10 +360,10 @@ function builtinGlobalFacts(
         const declaredHere = declarations.get(file)?.has(name) === true;
         const unbound =
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
-          !(lexicalEvalSources?.has(file) && declaredHere) &&
           // (#8762) A live name's write goes to the property the read asks for.
           (live.has(name) ||
             (!visible.has(name) &&
+              (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
               (inherited || !realmGlobalMayHold(name)) &&
               // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
@@ -424,12 +424,9 @@ export function unboundProgramGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
-  lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
   const created = libraryGlobals(sourceFiles);
-  return perPart(sourceFiles, (part) =>
-    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created, lexicalEvalSources),
-  );
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part).unboundGlobal(closedSites, created));
 }
 
 /**
@@ -480,6 +477,10 @@ export function mayWriteGlobalKey(
 ): boolean {
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
+
+/** Whether a declaration or a write by name may replace the global `name` in the program. */
+export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], name: string): boolean =>
+  builtinGlobalFacts(checker, ownSources(sourceFiles)).rebinds(name);
 
 /**
  * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where

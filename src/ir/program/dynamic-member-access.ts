@@ -80,6 +80,7 @@ import {
   whereIndex,
   type PropertyName,
 } from "./dynamic-index-operations.js";
+import { typedElementOr } from "./dynamic-typed-element-sites.js";
 import type { OwnPropertyKey } from "./own-property-guards.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
@@ -685,7 +686,7 @@ const hasElementArm = (b: MemberAccessBuilders, { recv, key, mode }: MemberSite)
 
 /**
  * (#8954) The element of an ordinary object at an integer index into `result`, or `other`. It is the most frequent access
- * by far that has a Number for a key, so nothing is asked before it.
+ * by far that has a Number for a key, so nothing but a TypedArray's element (#9058) is asked before it.
  */
 function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result: IrValueId): IrInstr[] {
   if (!hasElementArm(b, site)) return other(result);
@@ -702,7 +703,10 @@ function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result
  * shared function's (`dynamic-shared-member-access.ts`), or written at the site. (#8005) Reflect.get, Reflect.set and
  * Reflect.deleteProperty are this access of their object target.
  */
-export function computedMemberAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
+export const computedMemberAccess = (b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] =>
+  typedElementOr(b, site, (r) => generalAccess(b, site, r), result);
+
+function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
   const call = (shared: SharedMemberAccess, ...value: IrValueId[]) => {
     const helper = SHARED_MEMBER_ACCESS.helperOf(shared);
@@ -1332,6 +1336,14 @@ const isOneOfSymbols =
       (r) => [booleanConst(false, r)],
     )(result);
 
+/** `test` where `condition` holds, else false. */
+const onlyFor =
+  (b: MemberAccessBuilders, condition: Arm, test: Arm): Arm =>
+  (result) => {
+    const holds = b.fresh();
+    return [...condition(holds), b.branch(holds, test, (r) => [booleanConst(false, r)], result, BOOLEAN)];
+  };
+
 /**
  * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
  * `owners` before an own `key`, where the realm left out the property `spelled` names.
@@ -1348,14 +1360,15 @@ function unheldOwnersGuard(
   return owners.reduceRight<Arm>(
     (otherwise, { id, omits }) =>
       (s) => {
-        const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
+        const reaches: Arm = (out) => keyPathReaches(b, recv, id, key, out);
         const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
         const unheld = (out: IrValueId) => {
           if (mode.kind !== "write") return missing(out);
           // A writable inherited iterator permits a new own property. If a projected property above
           // the missing descriptor would intercept [[Set]], the ordinary kernel cannot perform that write.
-          const [same, found] = [b.fresh(), b.fresh()];
+          const [proto, same, found] = [b.fresh(), b.fresh(), b.fresh()];
           return [
+            ...b.realmIntrinsic(id, proto),
             b.intrinsic(instr, "js.value.strict_eq", [recv, proto], same),
             b.branch(
               same,
@@ -1369,13 +1382,10 @@ function unheldOwnersGuard(
             ),
           ];
         };
-        if (omits === undefined) return [...instrs, b.branch(precedes, unheld, otherwise, s, resultType)];
         const answers = b.fresh();
-        return [
-          ...instrs,
-          b.branch(precedes, isOneOfSymbols(b, instr, key, omits), (r) => [booleanConst(false, r)], answers, BOOLEAN),
-          b.branch(answers, unheld, otherwise, s, resultType),
-        ];
+        // Few keys are one of these symbols, and to compare costs less than the walk.
+        const left = omits === undefined ? reaches : onlyFor(b, isOneOfSymbols(b, instr, key, omits), reaches);
+        return [...left(answers), b.branch(answers, unheld, otherwise, s, resultType)];
       },
     ordinary,
   );
@@ -1426,7 +1436,7 @@ export function unmodelledKeyPath(
 }
 
 /**
- * (#7839) Whether the walk from `recv` reaches the realm's `id` (into `prototype`) without an own `key` on the way or
+ * (#7839) Whether the walk from `recv` reaches the realm's `id` without an own `key` on the way or
  * on `id` itself, into `precedes`: the key then resolves to `id`'s projected property, which the realm may not hold.
  */
 export function keyPathReaches(
@@ -1434,16 +1444,13 @@ export function keyPathReaches(
   recv: IrValueId,
   id: string,
   key: IrValueId,
-): { readonly prototype: IrValueId; readonly precedes: IrValueId; readonly instrs: IrInstr[] } {
-  const [prototype, precedes] = [b.fresh(), b.fresh()];
-  return {
-    prototype,
-    precedes,
-    instrs: [
-      ...b.realmIntrinsic(id, prototype),
-      ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
-    ],
-  };
+  precedes: IrValueId,
+): IrInstr[] {
+  const prototype = b.fresh();
+  return [
+    ...b.realmIntrinsic(id, prototype),
+    ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
+  ];
 }
 
 /**

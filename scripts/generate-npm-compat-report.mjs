@@ -279,10 +279,9 @@ if (reuseStandaloneBinaryPath && writeArtifacts) {
 
 const RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "npm-compat.json");
 const PUBLIC_PATH = resolve(ROOT, "website", "public", "benchmarks", "results", "npm-compat.json");
-// Sibling artifact in the EXACT row shape `<perf-benchmark-chart mode="perf">`
-// consumes (name / wasmUs / jsUs / ratioStd), so the npm-compat page reuses the
-// landing page's own chart component instead of re-implementing a bar chart.
-// `jsUs` is the native-Node time — the component's baseline tick.
+// Sibling artifact with the timing rows alone (name / wasmUs / jsUs / ratioStd)
+// for the homepage and the benchmark page (benchmark-speed-data.js). `jsUs` is
+// the native-Node time.
 const PERF_RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "npm-compat-perf.json");
 const PERF_PUBLIC_PATH = resolve(ROOT, "website", "public", "benchmarks", "results", "npm-compat-perf.json");
 const HISTORY_RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "npm-compat-history.json");
@@ -1543,8 +1542,8 @@ if (!perfOnly && selectedPackages.has("eslint")) {
       eslintSuite.results?.scored > 0
         ? Number(((eslintSuite.results.passed / eslintSuite.results.scored) * 100).toFixed(1))
         : null,
-    admitted: eslintSuite.extraction?.admitted ?? null,
-    upstreamTestsSeen: eslintSuite.extraction?.upstreamTestsSeen ?? null,
+    admitted: eslintSuite.extraction?.testsRegistered ?? null,
+    upstreamTestsSeen: eslintSuite.extraction?.testsRegistered ?? null,
     harnessIncompatible: 0,
     scope: eslintSuite.upstreamSuite?.scope ?? null,
     sourceFiles: eslintSuite.upstreamSuite?.testFiles ?? [],
