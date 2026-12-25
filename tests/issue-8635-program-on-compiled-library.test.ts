@@ -58,6 +58,8 @@ const LIBRARY = `
   };
 `;
 
+const NAMES = Array.from({ length: 1500 }, (_, i) => `w${i}x`).join("|");
+
 /** An expression over the library \`L\`, and what it gives. */
 const CASES: readonly (readonly [string, string])[] = [
   ["(() => { let n = 0; L.call(() => { n++ }); return n })()", "1"],
@@ -67,6 +69,8 @@ const CASES: readonly (readonly [string, string])[] = [
   ["(() => { try { L.fail() } catch (e) { return e.message } })()", "'bad'"],
   ["L.seven", "7"],
   ["L.expression.test('aaa') && !/b+/.test('aaa') && /b+/.test('bbb')", "true"],
+  // Its table is so long that a function makes it at its first read (#8969).
+  [`/^(?:${NAMES})$/.test("w1499x") && !/^(?:${NAMES})$/.test("w1500x")`, "true"],
   ["typeof L.symbol", "'symbol'"],
   ["(() => { const o = {}; o[L.symbol] = 3; return Object.keys(o).length + o[L.symbol] })()", "3"],
   ["L.text === 'sha' + 'red' && L.text === 'shared'", "true"],
