@@ -1,0 +1,57 @@
+---
+id: 9436
+title: "Land the open pull requests on the global object and prototypes in one merge-queue entry"
+status: done
+sprint: current
+created: 2026-12-25
+updated: 2026-12-25
+completed: 2026-12-25
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: medium
+task_type: process
+area: ci
+goal: dev-velocity
+related: [8801, 8868, 9419]
+func-budget-allow:
+  # 2026-12-25: each pull request adds one or two facts to the survey; the growth is the sum of the contained ones.
+  - src/ir/objects/source-plain-objects.ts::programObjects
+---
+
+# #9436: land the open pull requests on the global object and prototypes in one merge-queue entry
+
+## Problem
+
+The rest of the open pull requests on built-ins (#9419 is the first part) conflict with main and with each other: three
+of them give `Object.prototype.__proto__` an implementation, and main got a fourth one meanwhile (#9372).
+
+## Implementation Plan
+
+- Merge the heads of the pull requests, unchanged, into one branch on top of #9419 and resolve each conflict in its merge
+  commit. Where two solve the same problem, one solution stays.
+- Acceptance: typecheck, the ratchets and every root test file the branch changes pass on the final state, and a sample
+  of test262 files of the touched area loses nothing against main on the IR path.
+
+## Result
+
+Contains #9168 (with #9080 and #9111), #9199, #8988, #9041, #9134, #9058 and #9152 (with #8944, #8952 and #9159). Where
+two sides had solved the same problem:
+
+- **`__proto__` of `Object.prototype`**: the realm holds the accessor's functions (#9155). The stand-in of #9372, which
+  ran the accessor's steps at each member access and aborted where a program redefines the property, is gone, and so is
+  the third implementation of #8903. The three programs of `tests/issue-9372-proto-accessor.test.ts` that had to abort
+  now agree with Node.
+- **`localeCompare`**: the order of the Unicode root collation (#9097) stays; the order by code units of #8903 is gone.
+- **The texts of a Date**: main's library function (#9406) stays; the second one of #8903 is gone. Its `toJSON` and
+  `Date.prototype[Symbol.toPrimitive]` are kept.
+- **The setters of `Iterator.prototype`** (#9249) have a module of their own (`dynamic-iterator-setters.ts`), as main
+  dropped the module they stood in.
+- **Accessors that run in the program** (`program-accessors.ts`): one table for Error's `stack`, `__proto__`, the legacy
+  statics of RegExp (#9215) and the setters of `Iterator.prototype`.
+- **Names on the global object** (`builtin-global-binding.ts`): a name that a script declares is the declaration's
+  (#8897), except a `let`, `const` or `class`, which makes no property (#9214); a replaced built-in stays live (#9307).
+- **Calls without a receiver** (`receiverless-calls.ts`): the surveys of called, thrown (#9229) and passed (#9214) names
+  share one walk.
+- **`new` of a value** (`new-target-survey.ts`): one survey answers the questions of #9040, #9280, #9097 and #9202.
+- **For-in** (`src/ir/dynamic/for-in-plan.ts`): split out of `source-dynamic-contracts.ts`.

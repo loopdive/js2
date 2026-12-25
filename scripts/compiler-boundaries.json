@@ -8032,16 +8032,6 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/date-texts.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
-      "path": "src/ir/program/string-comparisons.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
       "path": "src/ir/program/dynamic-string-statics.ts",
       "state": "clean",
       "layer": "ir-program"
