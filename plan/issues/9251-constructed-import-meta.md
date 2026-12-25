@@ -27,6 +27,7 @@ them was refused.
   and the name's node is replaced by the `import.meta`. Positions and the texts of functions stay.
 - The gate of the Script goal still refuses `import.meta` there, constructed or not.
 - The refusal by name in `prepared-import-refusals.ts` goes: no parse leaves `new` without a callee there any more.
+- The stand-ins of the same length come from `newer-identifier-letters.ts` (#9192), which does the same for letters.
 - `ParsedModule` moves to the leaf as `ParsedFile`, so both modules share one declaration.
 
 Acceptance criteria: the file below passes; a source without that error is parsed once, as before.
