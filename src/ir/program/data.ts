@@ -318,6 +318,12 @@ function isNonDataObject(value: object): boolean {
   );
 }
 
+/**
+ * How many nodes the in-place freezer remembers. A visit of a frozen node changes nothing, so it can forget them all: a
+ * program can have more nodes than the 2^24 entries a Set holds.
+ */
+const REMEMBERED_VISITS = 2 ** 20;
+
 /** Freeze producer-owned attachments without replacing authenticated plan/manifest identities. */
 export function freezePreparedIrRuntimeValue<T>(value: T): T {
   const visited = new Set<object>();
@@ -360,6 +366,7 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
     }
     active.delete(item);
     Object.freeze(item);
+    if (visited.size === REMEMBERED_VISITS) visited.clear();
     visited.add(item);
   };
   freeze(value);

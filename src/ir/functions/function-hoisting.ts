@@ -18,7 +18,6 @@ import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
-  isStoringVarHeadList,
   isInWithBody,
   isVarDeclarationList,
   namesSimpleCatchParameter,
@@ -31,7 +30,7 @@ import {
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
-import { patternLeaves } from "../bindings/binding-pattern-plan.js";
+import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
@@ -45,17 +44,17 @@ import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
- * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
+ * The binding in `scope` that a `var` declarator or a leaf of its pattern writes where it stands: its function's var ({@link bodyVarBinding}), or
  * (#8299, B.3.5) the simple catch parameter of the same name around it, a slot no function body marks. Not for
  * `arguments`: its `var` names the function's arguments object, and that declaration keeps its refusal.
  */
 export function matchingVarBinding(
-  declaration: ts.VariableDeclaration,
+  declaration: ts.VariableDeclaration | BindingLeaf,
   scope: ReadonlyMap<string, ScopeBinding>,
 ): Extract<ScopeBinding, { kind: "local" | "slot" | "mappedParameter" }> | undefined {
-  const { name, parent } = declaration;
-  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
-    return undefined;
+  const { name } = declaration;
+  const list = bindingDeclarationList(declaration);
+  if (!ts.isIdentifier(name) || !list || !isVarDeclarationList(list)) return undefined;
   const binding = scope.get(name.text);
   return (
     bodyVarBinding(binding, enclosingFunctionBody(declaration)) ??
@@ -304,16 +303,10 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
   return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
-/**
- * The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of a pattern that stores
- * them, (#8115) a for-of head's or a `with` body's.
- */
+/** The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of its pattern. */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
-  if (ts.isIdentifier(node.name)) return [node.name];
-  return isStoringVarHeadList(node.parent) || isInWithBody(node)
-    ? [...patternLeaves(node.name)].map((leaf) => leaf.name)
-    : [];
+  return ts.isIdentifier(node.name) ? [node.name] : [...patternLeaves(node.name)].map((leaf) => leaf.name);
 }
 
 /** A `var` declarator with a plain name whose function is `body`'s. */
