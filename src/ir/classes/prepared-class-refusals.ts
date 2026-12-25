@@ -241,16 +241,16 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make, unless a
- * library of the program defines it as a class of JavaScript. `undefined` and any other non-constructor is
+ * (#8441) A heritage the class value does not take: a declared global that is no constructor of the realm, unless a
+ * library of the program defines it as a class of JavaScript. Of a realm constructor whose object `super(…)` does not
+ * make (`Function`, #9317), only that call is the run-time abort. `undefined` and any other non-constructor is
  * ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no `prototype`; where the program gives it
- * one, only `super(…)` is the run-time abort.
+ * one, only `super(…)` aborts too.
  */
 function heritageRefusal({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage || !ts.isIdentifier(heritage)) return undefined;
-  const ctor = realmConstructorId(heritage.text);
-  if (ctor && ctor.family !== "function") return undefined;
+  if (realmConstructorId(heritage.text)) return undefined;
   const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
   return declarations.length > 0 &&
     declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile) &&

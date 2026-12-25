@@ -79,6 +79,12 @@ function askedBinding(node: ts.Node): string | undefined {
   return name && ts.isStringLiteralLike(name) ? name.text : ANY_BINDING;
 }
 
+/** The file `name` of a program: JavaScript if its name does not say so, as a module made of a JSON file is. */
+export function parseProgramFile(name: string, text: string): ts.SourceFile {
+  const fileName = /\.[cm]?[jt]sx?$/.test(name) ? name : `${name}.js`;
+  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+}
+
 class Outliner {
   private readonly source: ts.SourceFile;
   private readonly modules: ModuleNames;
@@ -95,8 +101,7 @@ class Outliner {
     text: string,
     requireName: string,
   ) {
-    const name = /\.[cm]?[jt]sx?$/.test(id) ? id : `${id}.js`;
-    this.source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+    this.source = parseProgramFile(id, text);
     this.modules = new ModuleNames(this.source, id, requireName);
     for (const statement of this.source.statements) this.declaration(statement);
     for (const statement of this.source.statements)

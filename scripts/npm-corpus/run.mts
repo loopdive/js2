@@ -64,6 +64,9 @@ async function measure(tools: Toolchain, name: string): Promise<Row> {
   const started = performance.now();
   const compiled = await tools.entry.compileMulti(input.files, input.entry, {
     ...PREPARED_JS_OPTIONS,
+    // As `js2` compiles a package: code it cannot compile throws an Error where it is reached.
+    unsupportedCode: "throw",
+    exceptionKindExport: true,
     projectResolutions: input.projectResolutions,
   });
   const compileMs = Math.round(performance.now() - started);

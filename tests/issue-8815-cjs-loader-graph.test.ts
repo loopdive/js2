@@ -358,24 +358,47 @@ module.exports = function (what) {
     expect(await runCompiled(graph, key)).toBe([...missing, "function"].join());
   });
 
-  it("gives a CommonJS file util by require and process as a global (#9439)", async () => {
-    const root = writeTree({
-      ...main(`import facts from "dep";`, `facts()`),
-      "node_modules/dep/index.js": `const util = require("util");
+  it.each([
+    [
+      "a CommonJS file util by require and process as a global (#9439)",
+      {
+        "index.js": `const util = require("util");
 const own = (function (process) { return process; })("own");
 const windows = typeof process === "object" && process.platform === "win32";
 function A() {}
 function B() {}
 util.inherits(B, A);
 module.exports = () => [new B() instanceof A, windows, process.version.split(".")[0], own].join();`,
-    });
+      },
+      "true,false,v24,own",
+    ],
+    [
+      "an ES module process as a global, also where it creates its require (#9551)",
+      {
+        "package.json": `{ "type": "module", "main": "index.js" }`,
+        "index.js": `import { createRequire } from "node:module";
+import { own } from "./own.js";
+const require = createRequire(import.meta.url);
+const [major] = process.version.split(".");
+export default () => [major, require("./data.json").a, own].join();`,
+        "own.js": `const process = "own";\nexport { process as own };`,
+        "data.json": `{ "a": 1 }`,
+      },
+      "v24,1,own",
+    ],
+  ])("gives %s, in a package", async (_what, files, expected) => {
+    const dependency = Object.entries(files).map(([name, text]) => [`node_modules/dep/${name}`, text]);
+    const root = writeTree({ ...main(`import facts from "dep";`, `facts()`), ...Object.fromEntries(dependency) });
     const { graph, key } = graphOf(root, "main.mjs");
-    const { files, resolutions } = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
+    const program = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
     // The compiler finds the library by its name, Node by an edge.
     const library = "<node-library>.js";
-    const toLibrary = Object.keys(files).map((name) => [name, { ...resolutions![name], [library]: library }]);
-    const projectResolutions = Object.fromEntries(toLibrary);
-    expect(runGraphInNode({ ...graph, files, projectResolutions }, key)).toBe("true,false,v24,own");
+    const edges = Object.keys(program.files).map((name) => [
+      name,
+      { ...program.resolutions![name], [library]: library },
+    ]);
+    const joined = { ...graph, files: program.files, projectResolutions: Object.fromEntries(edges) };
+    expect(runGraphInNode(joined, key)).toBe(expected);
   });
 
   it.each([
@@ -431,9 +454,9 @@ module.exports = () => [new B() instanceof A, windows, process.version.split("."
       ...main(
         `import { createRequire } from "node:module";\nimport { load as other } from "./other.mjs";
 let load = createRequire(import.meta.url);\nconst first = load("./a.js").a;\nload = (id) => "mine " + id;
-const held = typeof load === "function" ? createRequire(import.meta.url) : undefined;
+const held = createRequire ? createRequire(import.meta.url) : undefined;
 const call = (f, id) => f(id);\nconst passed = createRequire(import.meta.url);`,
-        `[first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
+        `[typeof createRequire, first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
       ),
       "a.js": "exports.a = 'a';",
       "other.mjs":

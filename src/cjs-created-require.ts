@@ -7,7 +7,7 @@
 //     const words = require("./words.json");
 //
 // A call of it loads its module through the loaders of `cjs-module-loader.ts`, as a CommonJS file's `require` does.
-// `createRequire` for any other place stays a call of Node's function.
+// No compiled program has `createRequire` itself: in such a file, a call of it for another place ends the program by name.
 
 import {
   Aborts,
@@ -71,7 +71,10 @@ export class CreatedRequire implements RequireUses {
   readonly passedSpecifiers = new Set<string>();
   private readonly unsupported: UnsupportedUse[] = [];
 
+  private readonly creators: ReturnType<typeof creatorNames>;
+
   private constructor(private readonly source: ts.SourceFile) {
+    this.creators = creatorNames(source);
     this.readCreations();
     for (const creation of this.creations) if (!isPrivateConst(creation.parent)) this.readUse(creation);
     if (this.creations.size > 0) this.readNames(source);
@@ -85,22 +88,29 @@ export class CreatedRequire implements RequireUses {
   }
 
   private readCreations(): void {
-    const { functions, modules } = creatorNames(this.source);
-    const isCreator = (callee: ts.Expression): boolean => {
-      const isMember = ts.isPropertyAccessExpression(callee) && callee.name.text === "createRequire";
-      const name = isMember ? callee.expression : callee;
-      if (!ts.isIdentifier(name) || !(isMember ? modules : functions).has(name.text)) return false;
-      return !nameBoundBelow(name, name.text, this.source);
-    };
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && isOwnAddress(node.arguments[0]) && isCreator(node.expression))
+      if (ts.isCallExpression(node) && isOwnAddress(node.arguments[0]) && this.isCreator(node.expression))
         this.creations.add(node);
       ts.forEachChild(node, visit);
     };
     visit(this.source);
   }
 
+  /** Whether `node` is Node's `createRequire`. */
+  private isCreator(node: ts.Expression): boolean {
+    const { functions, modules } = this.creators;
+    const isMember = ts.isPropertyAccessExpression(node) && node.name.text === "createRequire";
+    const name = isMember ? node.expression : node;
+    if (!ts.isIdentifier(name) || !(isMember ? modules : functions).has(name.text)) return false;
+    return !nameBoundBelow(name, name.text, this.source);
+  }
+
   private readNames(node: ts.Node): void {
+    if (ts.isImportDeclaration(node)) return;
+    // Code may ask for the function itself (`createRequire ? … : …`), but not call it.
+    if (this.creations.has(node.parent as ts.Expression) && this.isCreator(node as ts.Expression)) return;
+    if (ts.isIdentifier(node) && !isNonReferenceName(node) && this.isCreator(node))
+      this.unsupported.push({ node, isCallee: true, what: "createRequire" });
     if (ts.isIdentifier(node) && (!isNonReferenceName(node) || ts.isExportSpecifier(node.parent))) {
       const declaration = lexicalVariableDeclarationOf(node);
       const made = declaration?.initializer;

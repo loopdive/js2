@@ -18,6 +18,7 @@ import {
   evaluatedCommonJs,
   jsonLoader,
   loadedCommonJs,
+  PROCESS_IMPORT,
   type RequireUses,
   requiredSpecifiers,
 } from "../cjs-module-loader.js";
@@ -42,6 +43,8 @@ const CYCLE = "cjs:cycle";
 const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
 
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
+
+const isPackageFile = (filePath: string): boolean => /[\\/]node_modules[\\/]/.test(filePath);
 
 interface LoadedFile extends LoadedModule {
   /** The `require` an ES module creates. */
@@ -140,8 +143,11 @@ class CjsLoaderGraph {
     else this.linkImports(filePath, file);
     this.open.delete(filePath);
     this.imports.set(filePath, file.imports);
-    const { createdRequire } = file;
-    this.files.set(filePath, createdRequire ? this.linkCreated(createdRequire, filePath, file) : file.source.text);
+    const { createdRequire, source } = file;
+    const text = createdRequire ? this.linkCreated(createdRequire, filePath, file) : source.text;
+    // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
+    const readsProcess = isPackageFile(filePath) && wrapperNames(source).readsProcess;
+    this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
     return file;
   }
 

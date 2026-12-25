@@ -33,6 +33,11 @@ binding" (2026-12-25, 448 files). The call of `createRequire` itself reads `impo
   `cjs:require:./x`, because the module may import `./x` too, which is another module of the graph. The loaders are
   imported after the file's own imports: ES modules are evaluated in the order of their imports.
 
+- `yargs-parser` needs two things beside it. An ES module of a package that reads the global `process` imports
+  `node:process`, as a CommonJS file does (#9439); a program's own files import it themselves. And a package with a JSON
+  file can import Node's modules: `joinNodeModules` parsed the JavaScript made of the file as JSON
+  (`parseProgramFile` in `src/node-library/outline.ts`, which now serves both readers of a program's files).
+
 ### Acceptance
 
 1. The programs of `tests/issue-8815-cjs-loader-graph.test.ts` named after this issue answer as Node, also as the graph's
@@ -42,8 +47,7 @@ binding" (2026-12-25, 448 files). The call of `createRequire` itself reads `impo
 
 ## Left out
 
-- `createRequire` of another file.
 - A name that is computed, or that reaches a held `require` other than as the first argument of a call of a name.
 - `require.resolve`, `.cache` and the other members: the program ends there by name.
-- `createRequire` read as a value (`createRequire ? … : …`): there is no such function in a compiled program, so it is
-  refused.
+- `createRequire` for another place. Asked for as a value (`createRequire ? … : …`, yargs-parser), it is a function that
+  ends the program by name when it is called.

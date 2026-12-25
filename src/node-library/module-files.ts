@@ -19,7 +19,7 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
-import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
+import { addUse, type ModuleUses, moduleUsesOf, parseProgramFile } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { SHIPPED_LIBRARY } from "./shipped-library.js";
 import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
@@ -80,7 +80,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
     (resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier));
-  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
+  const source = parseProgramFile(name, files[name]!);
   let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {
     if (!isModuleStatement(statement)) return [];
