@@ -641,8 +641,9 @@ function present(
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  // (#8759) No source library joins a program on a compiled one.
-  if (!options.allowJs || demanded.compiled) return compileWith(demanded);
+  // (#8759) No source library joins a program on a compiled one, (#9338) which then needs that one's text.
+  const beside = demanded.compiled ? demanded.asSources : demanded.sources;
+  if (!options.allowJs || !beside) return compileWith(demanded);
   try {
     return compileWith(demanded, (sites) => {
       const library = consoleLibrary(sites, analyzedAst);
@@ -650,7 +651,7 @@ function present(
     });
   } catch (demand) {
     if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
-    const inspecting = compileWith({ sources: [...demanded.sources, demand.library] });
+    const inspecting = compileWith({ sources: [...beside, demand.library] });
     return inspecting.success ? inspecting : compileWith(demanded);
   }
 }

@@ -6,7 +6,9 @@
 import { writeSync } from "node:fs";
 import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
+import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { compileProgram, runProgram } from "../src/run/run-program.ts";
+import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
 import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 
 const USAGE = `Usage: js2 [--module] <file.js>
@@ -27,7 +29,7 @@ async function main(args) {
     process.exitCode = 2;
     return;
   }
-  const request = { file: files[0], module: args.includes("--module"), libraries: TEST262_REALM_LIBRARIES };
+  const request = { file: files[0], module: args.includes("--module"), libraries };
   const output = { out: (text) => writeSync(1, text), err: (text) => writeSync(2, text) };
   try {
     process.exitCode = await runProgram(request, output);
@@ -40,14 +42,22 @@ async function main(args) {
 // The compiler reads what the built-ins are from the TypeScript package, which is not beside the executable.
 preloadLibFiles(TYPESCRIPT_LIBRARY);
 
-// What the first compile reads and builds is stored with it.
-const FIRST_PROGRAM = "console.log('' + [1].map((x) => x + 1));";
-compileProgram(
-  { entry: "first.js", linked: { "first.js": FIRST_PROGRAM }, importable: [], linksModules: false },
-  { module: false, libraries: TEST262_REALM_LIBRARIES },
-).then(({ success, errors }) => {
+// Compiled here once, instead of from its text for every program that names it.
+const libraries = [];
+async function prepare() {
+  for (const { library, text } of TEST262_REALM_LIBRARIES) {
+    const compiled = decodeLibrary(await compileRealmLibrary(text));
+    libraries.push({ library, kind: "compiled", load: () => compiled, text });
+  }
+  // What the first compile reads and builds is stored with it.
+  const first = "console.log('' + [1].map((x) => x + 1));";
+  const { success, errors } = await compileProgram(
+    { entry: "first.js", linked: { "first.js": first }, importable: {}, linksModules: false },
+    { module: false, libraries },
+  );
   if (!success) throw new Error(`the first program does not compile: ${errors[0]?.message}`);
-});
+}
+prepare();
 
 // An executable's arguments start after its own path, which Node gives twice.
 startupSnapshot.setDeserializeMainFunction(() => main(process.argv.slice(2)));
