@@ -32,12 +32,19 @@ const SPELLED: Record<string, readonly [module: string, answer: string]> = {
      export const run = () => String(call({ a() { return 1; } }, "a") + call({ b() { return this.x; }, x: 5 }, "b"));`,
     "6",
   ],
+  "a method through super": [
+    `function over(B, m) { return class extends B { run() { return super[m](); } }; }
+     const Joins = over(Array, "join"), Pops = over(Array, "pop");
+     export const run = () => { const a = new Joins(), b = new Pops(); a.push(1, 2); b.push(3, 4); return a.run() + b.run(); };`,
+    "1,24",
+  ],
   "a function in a function": [
     'export const run = () => { return call(" a", "trim"); function call(o, m) { return o[m](); } };',
     "a",
   ],
 };
 
+const NAMES = Array.from({ length: 9 }, (_, index) => `call({ m${index}() {} }, "m${index}");`).join(" ");
 const KEY = 'const key = ["tr", "im"].join("");';
 const CALL = 'call(" a", "trim")';
 /** Modules that bring in another key: the guard stays, and the call finds no method. */
@@ -56,6 +63,7 @@ const GUARDED: Record<string, readonly [code: string, call?: string]> = {
   "the arguments object": ["function call(o, m) { arguments[1] = key; return o[m](); }"],
   "a parameter that hides it": ["function call(o, m) { return ((m) => o[m]())(key); }"],
   "a default": ["function call(o, m = key) { return o[m](); }"],
+  "nine names": [`function call(o, m) { return o[m](); } ${NAMES}`],
   "a read that is no call": ["function call(o, m) { const f = o[m]; return f.call(o); }"],
 };
 

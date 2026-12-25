@@ -8,16 +8,17 @@ import {
   hasDynamicScope,
   identifierWritesOf,
   isBindingSiteName,
-  isNonReferenceName,
   outermostParenthesized,
 } from "../../../shared/binding-writes.js";
+import { referencesTo } from "../../../shared/callee-name-index.js";
+import { anyNode } from "../../../shared/identifier-positions.js";
 import { ts as api } from "../../../ts-api.js";
+import { hasModifier } from "./source-index.js";
 
 type SymbolOf = (name: ts.Identifier) => ts.Symbol | undefined;
 
-/** Every node of `root` passes `holds`. */
-const every = (root: ts.Node, holds: (node: ts.Node) => boolean): boolean =>
-  holds(root) && !api.forEachChild(root, (child) => !every(child, holds));
+/** The most names that count as spelled: the call tests for each of them, and more would cost more than they give. */
+const MOST_NAMES = 8;
 
 /** Whether `key` is the computed name of a called method: `object[key](…)`. The method itself goes nowhere else. */
 function namesCalledMethod(key: ts.Expression): boolean {
@@ -32,51 +33,39 @@ function namesCalledMethod(key: ts.Expression): boolean {
 function keepsArgument({ name, initializer, dotDotDotToken, parent }: ts.ParameterDeclaration): boolean {
   const { text } = name as ts.Identifier;
   const isOther = (node: ts.Node): boolean =>
-    api.isIdentifier(node) && (node.text === "arguments" || (node.text === text && isBindingSiteName(node)));
-  return (
-    !initializer &&
-    !dotDotDotToken &&
-    every(
-      parent,
-      (node) =>
-        node === name || (!isOther(node) && !identifierWritesOf(node).some(({ target }) => target.text === text)),
-    )
-  );
+    api.isIdentifier(node) &&
+    node !== name &&
+    (node.text === "arguments" || (node.text === text && isBindingSiteName(node)));
+  const writes = (node: ts.Node): boolean => identifierWritesOf(node).some(({ target }) => target.text === text);
+  return !initializer && !dotDotDotToken && !anyNode(parent, (node) => isOther(node) || writes(node));
 }
 
-/** The function declaration of `parameter`, where all code that can name it stands in its file and no text runs there. */
-function ownFunction({
-  parent,
-}: ts.ParameterDeclaration): (ts.FunctionDeclaration & { name: ts.Identifier }) | undefined {
-  if (!api.isFunctionDeclaration(parent) || !parent.name || api.getModifiers(parent)?.length) return undefined;
+/** The name of the function declaration that has `parameter`, where all code that can use it stands in its file. */
+function ownFunctionName({ parent }: ts.ParameterDeclaration): ts.Identifier | undefined {
+  if (!api.isFunctionDeclaration(parent) || hasModifier(parent, api.ModifierFlags.Export)) return undefined;
   const file = parent.getSourceFile();
-  if (hasDynamicScope(file) || (parent.parent === file && !api.isExternalModule(file))) return undefined;
-  return parent as ts.FunctionDeclaration & { name: ts.Identifier };
+  const isGlobal = parent.parent === file && !api.isExternalModule(file);
+  return isGlobal || hasDynamicScope(file) ? undefined : parent.name;
+}
+
+/** The text that `use` of a function's name passes for its parameter `index`; none where it is no such call. */
+function textPassed(use: ts.Identifier, index: number): string | undefined {
+  const { parent: call } = use;
+  if (!api.isCallExpression(call) || call.expression !== use) return undefined;
+  const text = call.arguments[index];
+  const isPlaced = !call.arguments.slice(0, index).some(api.isSpreadElement);
+  return isPlaced && text && api.isStringLiteralLike(text) ? text.text : undefined;
 }
 
 /** The texts that the calls of the parameter's function pass for it; none where the function is used in another way. */
 function namesPassedFor(parameter: ts.ParameterDeclaration, symbolOf: SymbolOf): readonly string[] {
-  const fn = ownFunction(parameter);
-  const symbol = fn && symbolOf(fn.name);
+  const name = ownFunctionName(parameter);
+  const symbol = name && symbolOf(name);
   if (symbol?.declarations?.length !== 1 || !keepsArgument(parameter)) return [];
-  const index = fn!.parameters.indexOf(parameter);
-  const names = new Set<string>();
-  const isCallWithText = (name: ts.Identifier): boolean => {
-    const { parent: call } = name;
-    if (!api.isCallExpression(call) || call.expression !== name) return false;
-    const passed = call.arguments.slice(0, index + 1);
-    const text = passed[index];
-    if (!text || !api.isStringLiteralLike(text) || passed.some(api.isSpreadElement)) return false;
-    names.add(text.text);
-    return true;
-  };
-  const isKnown = (node: ts.Node): boolean =>
-    !api.isIdentifier(node) ||
-    node.text !== fn!.name.text ||
-    isNonReferenceName(node) ||
-    symbolOf(node) !== symbol ||
-    isCallWithText(node);
-  return every(fn!.getSourceFile(), isKnown) ? [...names] : [];
+  const index = parameter.parent.parameters.indexOf(parameter);
+  const uses = referencesTo(name!.text, name!.getSourceFile()).filter((use) => (symbolOf(use) ?? symbol) === symbol);
+  const names = new Set(uses.map((use) => textPassed(use, index)));
+  return names.size > MOST_NAMES || names.has(undefined) ? [] : ([...names] as string[]);
 }
 
 const passedNames = new WeakMap<ts.ParameterDeclaration, readonly string[]>();

@@ -37,14 +37,16 @@ const lowerFirst = changeFirst("toLowerCase");
 In a called method `object[key](…)`, `key` is spelled too where it is a parameter that only ever holds texts of the
 source:
 
-- the function is a declaration without `export`, in a module or inside another function;
+- the function is a declaration without `export`, and no global function of a script;
 - each use of its name is a direct call, with a text in the parameter's place and no spread before it;
 - the parameter has no default, nothing writes it or binds its name again in the function, and the function names no
   `arguments`;
-- the file has no `with` and no direct `eval`.
+- the file has no `with` and no direct `eval`;
+- there are at most eight names, because the call tests for each.
 
 One use that breaks the rule leaves the whole parameter guarded. The guard's promise stays as it was: a key from outside
-finds only what the program stored. Only a called method counts, so that a function `get(object, key)` keeps one access.
+finds only what the program stored. Only a called method counts, so that a function `get(object, key)` keeps one access. A
+`const` as the argument (`first(NAME)`) is not followed.
 
 ## Implementation Plan
 
@@ -61,3 +63,12 @@ finds only what the program stored. Only a called method counts, so that a funct
 - [x] Programs that pass names work, on both backends; each way to bring in another key stays guarded.
 - [x] Byte-identical modules without the option.
 - [x] The npm corpus loses no call with the option.
+
+## Result
+
+- The npm corpus (134 packages, 262 sample calls, 2026-12-25, on this branch): the option costs no sample call that
+  works without it. Before, it cost one. A package that calls by such names still finds nothing by a key from outside.
+- 805 of 805 proving programs compile to the same bytes without the option, compared with the branch of #9190.
+- A review with fresh context tried about 75 programs and found no way past the guard. Its other findings are fixed:
+  the limit of eight names (1,500 overflowed the compiler's stack), several names through `super`, and three helpers that
+  existed already (`referencesTo`, `anyNode`, `hasModifier`).

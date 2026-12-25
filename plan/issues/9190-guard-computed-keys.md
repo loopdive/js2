@@ -43,7 +43,7 @@ one reason. A guard at run time closes it.
 | `o.constructor`, `o["constructor"]`, `o[NAME]`           | the constructor               | the same: the key is spelled |
 
 - **Spelled** is a key that stands as a text in the brackets, or the name of a `const` that is declared with one, in this
-  module or an imported one. The checker and the guard ask the same function (`spelledKey`, `object-flow/keys.ts`), so
+  module or an imported one. The checker and the guard ask the same function (`spelledKeys`, `object-flow/keys.ts`), so
   what the one counts on the other does.
 - The guard covers reads, stores, compound assignments, calls (`o[key]()`), patterns (`{ [key]: x }`), optional chains,
   `super[key]`, and proxies: where a proxy has no trap, its target is read with the guard; a trap's answer stands.
