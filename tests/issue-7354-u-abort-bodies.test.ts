@@ -158,10 +158,10 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_1",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return Function(...v); } g([]);", "g"],
+    ["a legalization refusal", "function g(v){ return v`a`; } g([]);", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return Function(...v); } try { b([]); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return v\`a\`; } try { b([]); } catch (e) {} a();`,
       "b",
     ],
     [

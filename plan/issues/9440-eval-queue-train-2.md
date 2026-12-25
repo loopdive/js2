@@ -52,6 +52,7 @@ What the merges changed beyond a plain union of both sides:
   (`native-source-function-rows.ts`), and it has no arm for typed arrays, as it only links a new ordinary object.
 
 `eval += ""` ran into a refusal; with #9307 it runs, so its row in `tests/issue-7363-eval-a4.test.ts` compares with Node.
+`Function(...v)` lowers now, so two rows of `tests/issue-7354-u-abort-bodies.test.ts` take another refusal of legalization.
 One row of `tests/issue-9226-replaced-eval.test.ts` pinned an abort of what #9259 runs; it now expects Node's answer.
 
 Tests: `tests/issue-9226-replaced-eval.test.ts`, `tests/issue-9279-listed-function-texts.test.ts` and those of the
