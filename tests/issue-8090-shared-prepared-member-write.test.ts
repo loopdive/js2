@@ -164,7 +164,8 @@ it("shares one live Set across ordinary and callable receivers and keeps the arg
     const exports = run(binaryEmitter.emitBinary(mod));
     expect(special(exports)).toEqual({
       __typeof_function: [2],
-      "js.object.has-own": [1],
+      // `caller`, then (#9735) `prototype`.
+      "js.object.has-own": [1, 1],
       "js.object.set": [1, 1],
     });
     // Three ordinary receivers bypass the closure probe. All five primitive
