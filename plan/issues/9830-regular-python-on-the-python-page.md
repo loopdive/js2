@@ -14,7 +14,7 @@ task_type: feature
 area: website
 language_feature: python
 goal: ir-full-coverage
-depends_on: [9518, 9829]
+depends_on: [9518]
 ---
 
 # Regular Python on `/demos/python-import/`
