@@ -11,6 +11,7 @@ import {
 } from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import { stateSlotsOf } from "./effects.js";
+import { rememberedByFunction } from "./function-answers.js";
 
 /** How often each value is used. */
 export function useCountsOf(fn: IrFunction): Map<IrValueId, number> {
@@ -47,8 +48,8 @@ export interface FunctionUses {
   readonly passedOn: ReadonlySet<IrValueId>;
 }
 
-/** `isPassedOn` tells the blocks whose terminator counts as a use of an f64. */
-export function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean = () => true): FunctionUses {
+/** Where `fn` uses its values and its slots. */
+export const usesOf = rememberedByFunction((fn): FunctionUses => {
   const users = new Map<IrValueId, IrInstr[]>();
   const reads = new Map<number, IrValueId[]>();
   const writes = new Map<number, IrValueId[]>();
@@ -73,6 +74,9 @@ export function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean =
     const isPlain = type.kind === "f64" && !state.has(index);
     slots.set(index, { reads: reads.get(index) ?? [], writes: isPlain ? (writes.get(index) ?? []) : undefined });
   }
-  const passedOn = new Set(fn.blocks.filter(isPassedOn).flatMap((block) => collectTerminatorUses(block)));
-  return { users, slots, passedOn };
-}
+  return { users, slots, passedOn: passedOnBy(fn.blocks) };
+});
+
+/** What the terminators of `blocks` use. */
+export const passedOnBy = (blocks: readonly IrBlock[]): ReadonlySet<IrValueId> =>
+  new Set(blocks.flatMap((block) => collectTerminatorUses(block)));

@@ -3,8 +3,9 @@ import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
 import { unwrapNumbers } from "../src/ir/passes/unwrap-numbers.js";
-import { specializePreparedKindTests, valueDefinitions } from "../src/ir/program/dynamic-value-chains.js";
+import { specializePreparedKindTests } from "../src/ir/program/dynamic-value-chains.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -16,7 +17,7 @@ function rewrite(fn: IrFunction, native = true, callees: IrFunction[] = []) {
   expect(verifyIrFunction(fn)).toEqual([]);
   const [after] = specializePreparedKindTests([fn, ...callees], native);
   expect(verifyIrFunction(after!)).toEqual([]);
-  return valueDefinitions(after!);
+  return definitionsOf(after!);
 }
 
 it("keeps an effectful identity call and uses only the authenticated result inside the taken arm", () => {
@@ -370,7 +371,7 @@ it("folds a boolean and unwraps only numeric joins and slots from the same facts
     expect(verifyIrFunction(fn)).toEqual([]);
     const [after] = specializePreparedKindTests([fn], true, unwrapNumbers);
     expect(verifyIrFunction(after!)).toEqual([]);
-    const defs = valueDefinitions(after!);
+    const defs = definitionsOf(after!);
     expect(defs.get(test)).toMatchObject({ kind: "unary", op: "i32.eqz" });
     expect(defs.get(join)?.kind).toBe(mixed ? "if" : "intrinsic");
     expect(after!.slots![slot]!.type.kind).toBe(mixed ? "externref" : "f64");
@@ -410,7 +411,7 @@ it("retains a number proof at a slot write when folding erases the selecting pro
     expect(verifyIrFunction(fn)).toEqual([]);
     const [after] = specializePreparedKindTests([fn], true, unwrapNumbers);
     expect(verifyIrFunction(after!)).toEqual([]);
-    expect(valueDefinitions(after!).get(inner)).toMatchObject(bit(1));
+    expect(definitionsOf(after!).get(inner)).toMatchObject(bit(1));
     expect(after!.slots![slot]!.type.kind).toBe(same ? "f64" : "externref");
   }
 });
