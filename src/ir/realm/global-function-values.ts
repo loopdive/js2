@@ -9,7 +9,7 @@ import { enclosingWithStatements } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
-import { mayWriteGlobalKey } from "./builtin-global-binding.js";
+import { mayWriteGlobalKey, replacesGlobalFunction } from "./builtin-global-binding.js";
 
 /**
  * A candidate global function value. Direct calls, including parenthesized eval, and an exact `(0, eval)(source)` have
@@ -59,7 +59,11 @@ export function detachedGlobalFunctions(
   return {
     unseeded: names.filter((name) => declared.has(name)),
     pinned: names.filter(
-      (name) => !declared.has(name) && called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
+      (name) =>
+        !declared.has(name) &&
+        called.has(name) &&
+        !replacesGlobalFunction(checker, sourceFiles, name) &&
+        mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
     ),
   };
 }

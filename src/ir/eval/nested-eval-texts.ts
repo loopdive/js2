@@ -32,6 +32,7 @@ import { meansTheSameStrict } from "./strict-eval-text.js";
 import { givenToCaller, type OptionalVars } from "./optional-vars.js";
 import { codeMayRebind } from "./run-texts.js";
 import { parsedText } from "./templates-of-run.js";
+import { hidesGlobal } from "./sloppy-function-call.js";
 import { hasOtherMeaningInCaller, holdsDirectEval } from "./text-at-call.js";
 
 const STRICT = '"use strict";';
@@ -82,6 +83,8 @@ function writtenEval(
   rewrite: EvalRewrite,
   optional: OptionalVars | undefined,
 ): string | undefined {
+  // The script's own `eval` runs no text, and nothing gives the program the realm's from its start.
+  if (hidesGlobal(rewrite.file, "eval")) return undefined;
   const direct = directRun(call, rewrite, optional);
   if (direct !== undefined) return rewrite.facts.mayReplaceEval ? guardedEvalCall(call, direct, false) : direct;
   // A direct eval of a text without a run here has the scopes of its call.

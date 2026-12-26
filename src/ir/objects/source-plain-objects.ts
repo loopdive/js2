@@ -70,6 +70,7 @@ import {
   objectTagCallReceiver,
   realmReceiverRead,
   type RealmGlobals,
+  type SurveyedGlobals,
   numberStringFunctionCall,
 } from "../realm/realm-static-call.js";
 import { isNumberStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
@@ -572,13 +573,15 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
   ["proxy", "array", "symbol", "object"],
 ];
 
-/** A live global function value (`parseInt` not called) needs the function carrier even when no constructor is named. */
-function readsGlobalFunctionValue(node: ts.Node, globals: RealmGlobals): boolean {
+/**
+ * A live global function value (`parseInt` not called, or replaced by a write) needs the function carrier even when no
+ * constructor is named.
+ */
+function readsGlobalFunctionValue(node: ts.Node, globals: SurveyedGlobals): boolean {
   return (
     ts.isIdentifier(node) &&
-    isGlobalFunctionValueSite(node) &&
     !isNonReferenceName(node) &&
-    globals.isPristineGlobal(node)
+    (globals.replacesFunction(node.text) || (isGlobalFunctionValueSite(node) && globals.isPristineGlobal(node)))
   );
 }
 
@@ -591,7 +594,7 @@ function readsGlobalFunctionValue(node: ts.Node, globals: RealmGlobals): boolean
  */
 function writtenFamily(
   node: ts.Node,
-  globals: RealmGlobals,
+  globals: SurveyedGlobals,
 ): "array" | "bigint" | "function" | "regexp" | "symbol" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
@@ -704,7 +707,7 @@ const namesPatternMethod = (memberNames: ReadonlySet<string>): boolean =>
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
-  globals: RealmGlobals,
+  globals: SurveyedGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
