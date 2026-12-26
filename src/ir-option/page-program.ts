@@ -82,6 +82,13 @@ function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undef
   return ts.isIdentifier(name) ? name : undefined;
 }
 
+/** Whether `node` gives an object the member that it names. Every object of a page has `toString`. */
+const givesMember = (node: ts.Node, name: string): boolean =>
+  name !== "toString" &&
+  ts.isBinaryExpression(node.parent) &&
+  node.parent.left === node &&
+  node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+
 /** Whether `node` names an entry of a page's object that takes any name, such as `dataset`. */
 function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
@@ -156,6 +163,8 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
 
   const all = pageMembers(library);
   const members = new Map<string, MemberKind>();
+  /** The names that objects have from the program, so that each object of the page must say whether it has them. */
+  const given = new Set<string>();
   const realm = new Set<string>();
   const parts = new Set<LibraryPart>();
   const statics = new Map<string, Set<string>>();
@@ -173,6 +182,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
       const ofClass = classOf(node);
       const isOfPageClass = ofClass !== undefined && isPageClass(ofClass);
       if (isOfPageClass && name !== "prototype") addTo(statics, ofClass.text, name);
+      if (kind === "method" && givesMember(node, name)) given.add(name);
       if (kind) members.set(name, kind);
       else if (isRealmGlobal(name) && isOfWindow(node)) realm.add(name);
       else if (name === "prototype" && (isOfPageClass || isOfConstructor(node))) parts.add("prototypes");
@@ -189,6 +199,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     ts.forEachChild(node, visit);
   };
   own.forEach(visit);
+  for (const name of given) members.set(name, "property");
   if (statics.size > 0) parts.add("statics");
   if (extendsPageClass(own, isPageClass)) parts.add("subclasses");
   for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
