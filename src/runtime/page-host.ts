@@ -19,18 +19,16 @@ import { type ElementDescription, ProgramElements } from "./page-elements.js";
 import { PageErrors } from "./page-errors.js";
 import { pageExchange } from "./page-line.js";
 import {
+  bytesAfter,
+  bytesOf,
   conversionKey,
-  copyOfBytes,
   type Holder,
-  isBytes,
   isClassPrototype,
-  isGivenAway,
-  isIterator,
-  isError,
   isHolder,
-  isList,
-  keyOf,
+  isIterator,
+  isPageList,
   isRecord,
+  keyOf,
   membersOf,
   tagOf,
   takesValue,
@@ -261,9 +259,7 @@ export class PageHost {
       throw new TypeError(`${member} is not a function of ${owner}`);
     }
     const value = this.toProgram(operation === "new" ? Reflect.construct(receiver[key], args) : receiver[key](...args));
-    const written = args.map((arg) =>
-      isHolder(arg) && isBytes(arg) ? !isGivenAway(arg) && { b: copyOfBytes(arg) } : null,
-    );
+    const written = args.map((arg) => (isHolder(arg) ? bytesAfter(arg) : null));
     return { value, written: written.some((bytes) => bytes !== null) ? written : undefined };
   }
 
@@ -311,8 +307,6 @@ export class PageHost {
   /** Whether the program may have `object`: in an element, no other window and no node of the page around it. */
   private isReachable(object: Holder): boolean {
     if (this.isWhole || object === this.document || object === this.window) return true;
-    // An event names the storage of the page.
-    if (tagOf(object) === "Storage") return this.numbers.has(object);
     return this.part?.isNode(object) ? this.part.holds(object) : object.window !== object;
   }
 
@@ -323,13 +317,21 @@ export class PageHost {
     }
     if (typeof value === "bigint") return { n: String(value) };
     if (!isHolder(value)) return typeof value === "symbol" ? String(value) : (value as Wire);
-    if (isList(value)) return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
-    if (isBytes(value)) return { b: copyOfBytes(value) };
-    if (isError(value)) return { e: this.errors.toProgram(value) };
-    if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
-    if (isIterator(value)) return { i: this.numberOf(value) };
-    if (!this.numbers.has(value) && isRecord(value))
-      return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
+    const tag = Array.isArray(value) ? undefined : tagOf(value);
+    if (tag === undefined || isPageList(tag))
+      return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
+    const bytes = bytesOf(value, tag);
+    if (bytes) return bytes;
+    const isDomException = tag === "DOMException";
+    if (isDomException || tag === "Error") return { e: this.errors.toProgram(value, isDomException) };
+    if (tag === "Promise") return { p: this.numberOf(value) };
+    if (isIterator(tag)) return { i: this.numberOf(value) };
+    if (!this.numbers.has(value)) {
+      // An event can name the page's storage. A tag alone never grants access.
+      if (!this.isWhole && tag === "Storage") return null;
+      if (isRecord(value))
+        return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
+    }
     return this.isReachable(value) ? { o: this.numberOf(value) } : null;
   }
 

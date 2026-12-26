@@ -56,19 +56,26 @@ export class DomSubtree {
 
   /** Whether `node` is in the part, or in a tree apart from the page, such as a new element. */
   holds(node: object): boolean {
-    const path = this.pathOf(node);
-    return path.includes(this.root) || path.at(-1) !== this.pathOf(this.root).at(-1);
+    // With no ancestor above the root (in particular, a document), every
+    // node either reaches the root or belongs to a different tree.
+    const above = this.parent(this.root);
+    if (!above) return true;
+    const top = this.boundary(node);
+    return top === this.root || top !== this.boundary(above);
   }
 
-  /** `node` and all it is in. */
-  private pathOf(node: object): object[] {
-    const path: object[] = [];
-    for (let at: object | null | undefined = node; at; ) {
-      path.push(at);
-      const isFragment: boolean = this.typeOf(at) === 11;
-      at = this.parentOf(at) ?? (isFragment ? (at as Partial<ShadowRoot>).host : null);
+  /** Stop at the supplied root, or at the top of the tree outside it. */
+  private boundary(node: object): object {
+    while (node !== this.root) {
+      const parent = this.parent(node);
+      if (!parent) break;
+      node = parent;
     }
-    return path;
+    return node;
+  }
+
+  private parent(node: object): object | null | undefined {
+    return this.parentOf(node) ?? (this.typeOf(node) === 11 ? (node as Partial<ShadowRoot>).host : null);
   }
 }
 
