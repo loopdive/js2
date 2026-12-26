@@ -4,7 +4,7 @@ title: "Prepared IR path: the enumerable own keys of the global object (Object.k
 status: done
 assignee: ttraenkler/gok
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 completed: 2026-12-25
 priority: high
 horizon: s
@@ -47,90 +47,149 @@ Probes on the same head (strict Prepared entry, script goal) abort for `Object.k
 
 ## Implementation Plan
 
-- **Runtime** (`src/runtime/wasmgc/values/own-key-walk-bodies.ts`): `eachGlobalObjectName` becomes
-  `eachGlobalObjectKey`, since it also walks the Symbol keys the storage holds; each caller filters the keys it
-  lists. It takes an optional `word`, which asks for the enumerable keys only:
-  - it skips the realm's globals, which are never enumerable;
-  - it gives a declared key, which the storage may lack, its known attributes (writable, enumerable);
-  - it reads a stored key's attribute word.
-
-  `eachOwnOrGlobalKey` is `eachOwnKey`, but it walks the global object by its key table. It is the one dispatch the
-  own-key lists and ObjectDefineProperties share. The attribute read that `eachOwnKey` inlined becomes the helper
-  `ownAttributeWord`, which both walks use.
-- `buildOwnKeyListDefinition` (`realm-array-bodies.ts`) takes the global branch for `"enumerable-strings"` too. Both
-  branches run one per-key body, so the global branch also applies the string filter (the Symbol fix). The branch is
-  an `if`/`else` instead of an early return, and the now unused `sameValue` operand is removed.
-- `buildDescriptorsDefineDefinition` (`object-static-bodies.ts`) walks its properties argument through
-  `eachOwnOrGlobalKey`.
+- **Runtime** (`src/runtime/wasmgc/values/own-key-walk-bodies.ts`):
+  - `eachGlobalObjectName` becomes `eachGlobalObjectKey`, the one walk of the global object's keys, in creation order:
+    the realm's globals the storage lacks, the stored keys the realm seeded (their creation number is below
+    `GlobalObjectOperands.seeded`), the declared keys, then the stored keys the program created. With `word` it walks
+    the enumerable keys only and leaves out the unstored realm globals, which are never enumerable.
+  - The per-key body is an `OwnKeyBody` (`(known) => …`): a table key is a known string, enumerable where the walk asks,
+    so no caller re-tests it.
+  - `eachOwnOrGlobalKey` is `eachOwnKey`, but the global object by `eachGlobalObjectKey`. The own-key lists and
+    ObjectDefineProperties share it; the attribute read that `eachOwnKey` inlined becomes the helper `ownAttributeWord`.
+  - The for-in's `globalLevel` walks the global object through `eachGlobalObjectKey` too, and tests the object by
+    `isHeldObject` as the other walks do: its second copy of the walk is gone.
+- `buildOwnKeyListDefinition` (`realm-array-bodies.ts`) and `buildDescriptorsDefineDefinition`
+  (`object-static-bodies.ts`) walk by `eachOwnOrGlobalKey`. The global branch of the own-key list also applies the
+  string filter (the Symbol fix).
 - **Backend wiring**:
-  - a requirement flag `enumerableOwnKeys` (`native-builtin-function-requests.ts`), set in `native-realm.ts` where
-    the program uses `js.object.own-enumerable-names` or `js.object.descriptors-define`;
-  - the flag reserves the kernel's `storedOwnKeys` where the realm holds the global object (`enumeratesStoredKeys`);
-  - the descriptor reader passes the kernel's global-object operands.
-- **IR** (`native-realm-requirements.ts`): `WALKS_GLOBAL_KEYS` adds the two operations, so the global object's key
-  table lists the realm's names for them (`globalObjectKeys`).
-- **IR** (`global-names-by-key.ts`, `script-function-properties.ts`): ObjectDefineProperties reads the value of every
-  enumerable key, and the realm stores the value of a Script function only where a program reaches its key. The rule
-  `everyValueRead` makes each Script function reached by `Object.defineProperties(o, g)` and `Object.create(p, g)`,
-  where `g` may be the global object. A Script `var` already is a property there, since the object escapes.
-  `SpelledKeys.keys` takes `"every"` for such a read.
+  - `nativeOwnKeyWalkOperands` (`native-builtin-functions.ts`) is the one record of a walk's kernel operands (its key
+    list, attribute read, stored-key list), for the own-key lists, the for-in and ObjectDefineProperties. Its
+    `walksGlobalObject` says whether the walk reads the global object by its table.
+  - The requirement flag `enumeratesGlobalObject` is set where the program uses `js.object.own-enumerable-names` or
+    `js.object.descriptors-define` and the IR says it enumerates the global object. It reserves the kernel's
+    `storedOwnKeys` and gives those two walks the global branch.
+  - `GlobalObjectOperands.seeded` is the number of properties the realm seeds on the global object.
+- **IR**:
+  - `enumeratesGlobalObject` (`global-names-by-key.ts`): a call of `ENUMERATING_CALLS` (`Object.keys`,
+    `Object.defineProperties`, `Object.create`, `JSON.stringify`) whose argument may be the global object (the
+    `globalObjectTest` of `namesBesideGlobalObject`, a sloppy function's `this`, or a parameter where a call passes the
+    object). The first own source's plan carries it (`IrModuleInitPlan.enumeratesGlobalObject`), and
+    `globalObjectKeys` turns it into `GlobalObjectKeys.enumerated` and lists the realm's names.
+  - `everyValueRead` reads the same table: the calls that read every value make each Script function reached, so
+    its value is the global object's property.
 
 Reuses:
 
-- the key table (#8718), with `eachEnumerableGlobalKey`, `storedGlobalKeys` and `mayHaveUnstoredKey`;
-- the rule list of `namesBesideGlobalObject` (#8897).
+- the key table (#8718), with `eachEnumerableGlobalKey`, `eachRealmGlobalKey`, `storedGlobalKeys` and
+  `mayHaveUnstoredKey`;
+- the rule list and the global-object test of `namesBesideGlobalObject` (#8897, #9132).
 
-Removes the second dispatch on the global object and the duplicated attribute read.
+Removes the second dispatch on the global object, the for-in's copy of the walk, the duplicated attribute read and the
+three copies of a walk's operand record.
 
 **Acceptance criteria.**
 
 - Correctness:
   - the target file and the probes pass;
+  - the keys of the global object follow creation order in `Object.keys`, `getOwnPropertyNames` and a for-in;
   - the ES5 guard and the ES2015 guard lose 0 files against a clean main 42e7ee0bf;
-  - the Prepared bytes of the proving programs do not change.
+  - the Prepared bytes of the proving programs do not change, nor do those of a program that does not enumerate the
+    global object.
 - Code quality:
-  - one parameterised walk over the global object's keys serves `getOwnPropertyNames`, `Object.keys` and
-    `defineProperties`;
+  - one parameterised walk over the global object's keys serves `getOwnPropertyNames`, `Object.keys`,
+    `defineProperties` and a for-in;
   - one dispatch, `eachOwnOrGlobalKey`, chooses between that walk and `eachOwnKey`;
-  - no copy of the attribute read.
+  - one table of enumerating calls serves the trigger and the value reads;
+  - no copy of the attribute read or of the operand record.
 
 ## Result
 
-Measured 2026-12-26 with the census (`--harness real --jobs 2`); the base is a clean main, 42e7ee0bf.
+Measured 2026-12-26 with the census (`--harness real --jobs 2`, fresh output files); the base is a clean main,
+42e7ee0bf (`/home/user/wt-es5n`).
 
 | Measurement | Base | Branch |
 | --- | --- | --- |
 | Target list: 22 ES5 files that enumerate the global object | 21 pass | 22 pass |
-| ES5 guard (`/home/user/lanes/w5/es5-guard.txt`, 1,474 files) | – | 1,405 pass, 0 lost |
-| ES2015 guard (600 files) | – | 532 pass, 0 lost |
+| ES5 guard (`/home/user/lanes/w5/es5-guard.txt`, 1,474 files; base: the full ES5 census of the clean main) | 1,473 pass | 1,473 pass, 0 lost |
+| ES2015 guard (600 files) | – | 591 pass, 0 lost |
 
 - **Target list.** The file that now passes is `built-ins/Object/defineProperties/15.2.3.7-2-18.js`.
-- **ES5 guard.** Every file that does not pass is a negative test, which the census skips, or
-  `language/eval-code/indirect/global-env-rec-with.js`, which also fails on clean main.
-- **ES2015 guard.** The 9 files that fail on the branch also fail on clean main. The branch passes 23 more files than
-  the older base of aa831868f, a difference that also includes main's progress since then.
-- **Byte identity.** `scripts/prepared-byte-identity.mts` gives the same bytes for all 805 proving programs on the
-  base and on the branch.
+- **ES5 guard.** The one file that does not pass, `language/eval-code/indirect/global-env-rec-with.js`, also fails on
+  clean main.
+- **ES2015 guard.** The 9 files that do not pass fail on clean main too (rerun there on 2026-12-26).
+- **Byte identity.** `scripts/prepared-byte-identity.mts` gives the same bytes for all 805 proving programs as the base.
+  Programs that hold the global object but do not enumerate it keep their bytes too, for example
+  `var g=this; var o={b:1,a:2}; Object.keys(o); g.Math===Math` and the same with `Object.defineProperties`,
+  `Object.create` and `JSON.stringify` of an ordinary object (sha-256 identical to 42e7ee0bf).
+- **Growth.** A program that walks the global object pays for the creation-order fix: a for-in over `this` 32,115 →
+  32,337 bytes, `Object.getOwnPropertyNames(this)` 34,991 → 35,106 bytes.
 
 Tests:
 
-- `tests/issue-9603-global-object-enumerable-own-keys.test.ts` is new. It covers `Object.keys` (direct and through an
-  alias), `Object.defineProperties` (values, and the TypeError), `Object.create`, and `getOwnPropertyNames` without
-  Symbols.
+- `tests/issue-9603-global-object-enumerable-own-keys.test.ts` covers:
+  - `Object.keys` (direct, through an alias and a parameter, and a sloppy function's `this`);
+  - `Object.defineProperties` (values, and the TypeError) and `Object.create`;
+  - `getOwnPropertyNames` without Symbols;
+  - (review) the place of a built-in made enumerable in all three walks, a deleted and re-created built-in, and
+    `JSON.stringify` of the object with a declared function.
 - `issue-7609-a1-kernel-seal` changes the pinned `Object.defineProperties(o, this)` abort into an agreement with node.
 - `issue-8897-prepared-global-object-keys` drops its `Object.keys(globalThis)` abort row.
 
-The other failures in the related root test files occur on clean main as well:
+These failures in related root test files also occur on clean main:
 
-- 18 in `issue-7354-f0`;
-- `issue-8551`;
-- `issue-8718` (one kernel per program);
-- `native-realm-extensibility-ownership`.
+- the same 18 in `issue-7354-f0`;
+- `issue-8551` (its worker runs out of memory on both heads);
+- `issue-8718` (one kernel per program: the same 61 functions differ on both heads);
+- `native-realm-extensibility-ownership` (1 test);
+- `issue-7354-o5-for-in` (it does not load: "unresolved type index undefined").
 
-Residual gaps:
+## Review
 
-- A computed read of a Script function's key (`this[k]`) still aborts: the function is not reached.
-- A function whose `this` is the global object, passed to these calls, is not reached either.
+A fresh-context review of 52e351552 found six points. Each is fixed here.
+
+1. **Key order (bug).** `Object.defineProperty(this,'Math',{enumerable:true}); Object.keys(this)` gave `out,Math`;
+   node gives `Math,out`. A built-in the realm stores, such as `Math`, `NaN` or `undefined`, was listed after the
+   declared keys in `Object.keys`, `getOwnPropertyNames` and a for-in. The last two were already wrong on main.
+   - Fix: `eachGlobalObjectKey` splits the stored keys by creation number. The realm seeds the global object's
+     properties first, so a stored key whose number is below `GlobalObjectOperands.seeded` is a built-in and precedes
+     the declared keys.
+   - A deleted and re-created built-in gets a new number and follows them, as in node.
+   - The probes `redefined_builtin_enum`, `gopn_redefined_math` and a for-in variant now agree with node.
+2. **Size (perf).** A program that held the global object grew by about 1.2 kB once it called `Object.keys`,
+   `Object.defineProperties` or a two-argument `Object.create` on any object.
+   - Fix: the trigger is now the IR's `enumeratesGlobalObject`: a call whose argument may be the global object. It
+     replaces the feature test in `native-realm.ts` and the two features added to `WALKS_GLOBAL_KEYS`, which is back
+     to its main contents.
+   - The reviewer's repro and its `defineProperties`, `create` and `JSON.stringify` variants keep the bytes of
+     42e7ee0bf.
+3. **Duplication.** The for-in's `globalLevel` now calls `eachGlobalObjectKey` with `word` instead of copying its walk.
+   Every walk tests "is the global object" by `isHeldObject`.
+4. **Operand assembly.** `nativeOwnKeyWalkOperands` (`native-builtin-functions.ts`) is the one record of a walk's
+   kernel operands. The own-key lists, the for-in and ObjectDefineProperties use it, so the three
+   `storedOwnKeys` spreads are gone.
+   - ObjectDefineProperties layers its `objectStaticOperands` over that record, as its descriptor body needs both.
+5. **Nits.**
+   - The `declared` constant and its wrong "writable" claim are gone, and so is `flags.writable`.
+   - A declared key reaches the body as `known`, so neither the string test nor the enumerable test runs again for it
+     (`OwnKeyBody`).
+   - `GlobalObjectNameOperands` is now `GlobalObjectKeyOperands`.
+   - `eachOwnOrGlobalKey` takes the first table-walk local and computes `tableWalkFrom` only in its global branch.
+6. **Coverage.** `JSON.stringify` joins `ENUMERATING_CALLS`, which feeds both the trigger and `everyValueRead`. So
+   `function f(){} JSON.stringify(this)` reaches `f` and agrees with node (`jsonFn`).
+
+Not covered:
+
+- `Object.values`, `Object.entries` and `Object.assign` of the global object still abort at the object's row (probes
+  `values`, `entries`, `assign`). They walk by other rows.
+- A parameter that takes the object reaches `everyValueRead`'s Script functions only by name: `mk(this)` with
+  `Object.create(null, x)` still aborts (`create_via_param`), as on main.
+- An array-index key on the global object (`this[1]=1`) still aborts the walk, as on main.
+- `Object.keys(this)` with a computed read of a Script function's key (`this[k]`) still aborts.
+- The trigger misses an argument that takes the object by another way than a name, a sloppy `this` or a parameter
+  of a call that passes it, such as an object's property. That walk stops at the object's named row, as on main.
 - `Reflect.ownKeys`, `Object.getOwnPropertySymbols` and the integrity operations still refuse the global object as a
   partial receiver.
-- `Object.assign`, `Object.values` and `Object.entries` of the global object were not measured.
+- A realm library's keys (the harness's, created when it runs) follow the test's declared keys. In node they precede
+  them. The same holds on main.
+- Node's `vm` context lists a Script's functions after its vars, and a `var` over a built-in (`var Math=1`) as
+  enumerable. The branch follows ECMA-262 (functions first, the built-in's attributes kept).

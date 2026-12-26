@@ -106,6 +106,11 @@ export interface IrModuleInitPlan {
    */
   readonly readsUnstoredGlobalKey?: true;
   /**
+   * (#9603) On the program's first own source: a call lists the enumerable own keys of a value that may be the global
+   * object (`Object.keys(this)`), so the realm walks the object by its key table there.
+   */
+  readonly enumeratesGlobalObject?: true;
+  /**
    * (#8855) The initializer has a prologue, which no statement of the source asks for: it makes the source's function
    * objects, installs the realm's built-in caller or only owns template homes (`startup-prologues.ts`).
    */
@@ -135,6 +140,7 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
     "restrictedGlobalConflict",
     "globalKeys",
     "readsUnstoredGlobalKey",
+    "enumeratesGlobalObject",
     "globalNames",
     "storesUndefined",
     "importable",

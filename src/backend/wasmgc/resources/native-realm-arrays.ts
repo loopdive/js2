@@ -51,6 +51,7 @@ import type { RealmCopySlots } from "../../../wasm/model/module-records.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
+  nativeOwnKeyWalkOperands,
   rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
@@ -336,14 +337,16 @@ export function nativeRealmOwnKeyListDefinition(
   contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnKeyListDefinition> {
   if (!arrays) throw new Error("native realm arrays: an own-key list requires the realm's arrays");
-  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const { keys } = OWN_KEY_LISTS[contract];
+  // (#9011) The key table lists string keys only; (#9603) the enumerable ones where the program enumerates the object.
+  const walksGlobalObject =
+    keys === "strings" ||
+    (keys === "enumerable-strings" && kernel.requests.requirements.enumeratesGlobalObject === true);
+  const d = nativeOwnKeyWalkOperands(tx, kernel, walksGlobalObject);
   return buildOwnKeyListDefinition({
     ...d,
     partialReceivers: nativeRowPartialReceivers(d, kernel, contract),
-    ownKeys: kernel.functions.ownKeys.handle,
-    ownDescriptor: kernel.functions.ownDescriptor.handle,
-    ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
-    keys: OWN_KEY_LISTS[contract].keys,
+    keys,
     createArray: arrays.create.handle,
     arrays: denseArrayOperations(arrays.dense),
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
@@ -447,11 +450,8 @@ export const KEY_LIST_ROWS: Record<
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
       buildForInKeysDefinition({
-        ...nativeBuiltinFunctionOperands(tx, kernel),
-        ownKeys: kernel.functions.ownKeys.handle,
-        ownDescriptor: kernel.functions.ownDescriptor.handle,
+        ...nativeOwnKeyWalkOperands(tx, kernel, true),
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
   "js.object.key-list-length": {

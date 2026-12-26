@@ -8,7 +8,11 @@ import {
 import { buildSourceClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
-import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
+import {
+  nativeBuiltinFunctionOperands,
+  nativeBuiltinFunctionSingletonBinding,
+  nativeOwnKeyWalkOperands,
+} from "./native-builtin-functions.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
@@ -70,21 +74,19 @@ export function descriptorReaders(
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },
       readsDescriptors: true,
       literals: DESCRIPTOR_RECORD_LITERALS,
-      body: (dependencies, tx, helpers) => {
-        // (#9603) A global object's properties are walked by its key table.
-        const { kernel } = dependencies;
-        const { arrayIndex, globalObject, unmodelled } = nativeBuiltinFunctionOperands(tx, kernel);
-        return buildDescriptorsDefineDefinition(
+      body: (dependencies, tx, helpers) =>
+        buildDescriptorsDefineDefinition(
           {
+            // (#9603) A global object's properties are walked by its key table where the program enumerates it.
+            ...nativeOwnKeyWalkOperands(
+              tx,
+              dependencies.kernel,
+              dependencies.kernel.requests.requirements.enumeratesGlobalObject === true,
+            ),
             ...objectStaticOperands(dependencies, tx),
-            arrayIndex,
-            globalObject,
-            unmodelled,
-            ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
           },
           helpers!.toPropertyDescriptor,
-        );
-      },
+        ),
     },
     "js.object.descriptor-fields": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },

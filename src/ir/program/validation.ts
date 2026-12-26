@@ -63,8 +63,8 @@ import { assertPreparedIrRuntimeProjection, assertPreparedIrSemanticRuntimeSepar
 
 /** (#8718) The keys a source declares on the global object: distinct, of a realm's own Script, its stored ones `stored`. */
 function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>): boolean {
-  const { globalKeys: keys, readsUnstoredGlobalKey: reads, invocation } = plan;
-  if (reads !== undefined && reads !== true) return true;
+  const { globalKeys: keys, readsUnstoredGlobalKey: reads, enumeratesGlobalObject: enumerates, invocation } = plan;
+  if ((reads ?? true) !== true || (enumerates ?? true) !== true) return true;
   if (keys === undefined) return stored.size > 0 && invocation.kind !== "called";
   const storedKeys = keys.filter(({ state }) => state === "stored");
   return (

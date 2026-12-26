@@ -17,14 +17,15 @@ import {
   storeDescriptorRecord,
   type DescriptorRecordOperands,
 } from "./descriptor-record-bodies.js";
-import { TABLE_WALK_LOCALS, tableWalkFrom } from "./global-key-bodies.js";
+import { TABLE_WALK_LOCALS } from "./global-key-bodies.js";
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import {
   abortAtPartialReceivers,
   eachOwnKey,
   eachOwnOrGlobalKey,
-  type GlobalObjectNameOperands,
+  type GlobalObjectKeyOperands,
+  type OwnKeyBody,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -95,7 +96,7 @@ export const buildDefineElementDataDefinition = (d: ObjectStaticOperands): Sourc
  * getter, setter, the word as an i31).
  */
 export function buildDescriptorsDefineDefinition(
-  d: ObjectStaticOperands & GlobalObjectNameOperands,
+  d: ObjectStaticOperands & GlobalObjectKeyOperands,
   toPropertyDescriptor: FuncHandle,
 ): SourceObjectDefinition {
   const [keys, list, index, key, field] = [2, 3, 4, 5, 6];
@@ -104,27 +105,27 @@ export function buildDescriptorsDefineDefinition(
   const element = (offset: number): NeutralInstr[] =>
     argumentVectorElement(d, [get(list)], offset ? [get(index), n(offset), { op: "i32.add" }] : [get(index)]);
   const push = (value: NeutralInstr[]): NeutralInstr[] => [get(list), ...value, call(d.push)];
-  // Only the attribute word of [[GetOwnProperty]] decides: an absent key's word is 0, not enumerable.
-  const collect = (): NeutralInstr[] => [
-    get(word),
-    n(flags.enumerable),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        ...getField(d, 1, [get(key)], field),
-        get(field),
-        call(toPropertyDescriptor),
-        ...storeDescriptorRecord(record.slots),
-        ...push([get(key)]),
-        ...push([get(value)]),
-        ...push([get(getter)]),
-        ...push([get(setter)]),
-        ...push([get(word), { op: "integer.box" }, { op: "value.from_object" }]),
-      ],
-    },
+  const collected = (): NeutralInstr[] => [
+    ...getField(d, 1, [get(key)], field),
+    get(field),
+    call(toPropertyDescriptor),
+    ...storeDescriptorRecord(record.slots),
+    ...push([get(key)]),
+    ...push([get(value)]),
+    ...push([get(getter)]),
+    ...push([get(setter)]),
+    ...push([get(word), { op: "integer.box" }, { op: "value.from_object" }]),
   ];
+  // Only the attribute word of [[GetOwnProperty]] decides: an absent key's word is 0, not enumerable.
+  const collect: OwnKeyBody = (known) =>
+    known
+      ? collected()
+      : [
+          get(word),
+          n(flags.enumerable),
+          { op: "i32.and" },
+          { op: "if", blockType: { kind: "empty" }, then: collected() },
+        ];
   const apply: NeutralInstr[] = [
     ...element(0),
     set(key),
@@ -152,7 +153,7 @@ export function buildDescriptorsDefineDefinition(
     body: [
       call(d.newVector),
       set(list),
-      ...eachOwnOrGlobalKey(d, [get(1)], { keys, index, key, word, walk: tableWalkFrom(setter + 1) }, collect),
+      ...eachOwnOrGlobalKey(d, [get(1)], { keys, index, key, word, walk: setter + 1 }, collect),
       ...argumentVectorEach(d, [get(list)], index, 5, apply),
     ],
   };

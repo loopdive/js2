@@ -1198,16 +1198,8 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
-/**
- * The operations that walk the keys of any object by the global object's key table: (#8045) a for-in, (#9011)
- * `Object.getOwnPropertyNames` and (#9603) the enumerable keys of `Object.keys` and `Object.defineProperties`.
- */
-const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set([
-  "js.object.for-in-keys",
-  "js.object.own-names",
-  "js.object.own-enumerable-names",
-  "js.object.descriptors-define",
-]);
+/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
@@ -1250,7 +1242,9 @@ function globalObjectKeys(
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
     for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
-  if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
+  // (#9603) A list of the object's enumerable keys, where a call may take it.
+  const enumerated = startup.some((plan) => plan.enumeratesGlobalObject);
+  if (!readsUnstored && !enumerated && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
     return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
@@ -1259,6 +1253,7 @@ function globalObjectKeys(
     builtins: readsNames ? "all" : names,
     live,
     unseeded,
+    ...(enumerated ? { enumerated: true as const } : {}),
   };
 }
 /**

@@ -45,6 +45,11 @@ export interface GlobalObjectOperands {
   readonly keyState: FuncHandle;
   /** (#8551, #8679) Whether its storage holds a built-in no write may replace. */
   readonly holdsNames: boolean;
+  /**
+   * (#9603) The number of properties the realm seeds on it before the program runs: a stored key whose creation number
+   * is lower is a built-in, which precedes the keys the program declares.
+   */
+  readonly seeded: number;
 }
 type TableOperands = ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
 type StateOperands = TableOperands & { readonly sameValue: FuncHandle };

@@ -114,8 +114,11 @@ export interface NativeBuiltinFunctionRequirements {
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
   readonly forInKeys?: true;
-  /** (#9603) The program lists the enumerable own keys of any object (`Object.keys`, `Object.defineProperties`). */
-  readonly enumerableOwnKeys?: true;
+  /**
+   * (#9603) The program lists the enumerable own keys (`Object.keys`, `Object.defineProperties`) of a value that may be
+   * the global object.
+   */
+  readonly enumeratesGlobalObject?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -213,7 +216,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     "completeOwnKeys",
     "nonExtensibleObjects",
     "forInKeys",
-    "enumerableOwnKeys",
+    "enumeratesGlobalObject",
   ] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalKeys", ...flags].includes(key)))
     fail("unknown requirement field");

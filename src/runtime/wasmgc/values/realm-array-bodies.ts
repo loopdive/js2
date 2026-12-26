@@ -28,12 +28,13 @@ import {
   setDenseLength,
 } from "./dense-array-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { TABLE_WALK_LOCALS, tableWalkFrom } from "./global-key-bodies.js";
+import { TABLE_WALK_LOCALS } from "./global-key-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
   eachOwnOrGlobalKey,
-  type GlobalObjectNameOperands,
+  type GlobalObjectKeyOperands,
+  type OwnKeyBody,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -157,7 +158,8 @@ export function createArrayDataProperty(
  * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8644)
  * GetOwnPropertyKeys with type symbol (`"symbols"`); (#8005) every own key, Symbols included ([[OwnPropertyKeys]],
  * `"all"`). Each reads the keys by the realm's own-key walk, but the string keys (#9011, #9603 the enumerable ones) of
- * the global object, whose table knows those its storage lacks.
+ * the global object, whose table knows those its storage lacks, where the operands give it (a list with Symbols has
+ * them walked as any other's).
  */
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
@@ -167,29 +169,26 @@ export function buildOwnKeyListDefinition(
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
-  } & GlobalObjectNameOperands,
+  } & GlobalObjectKeyOperands,
 ): Definition {
   const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
   const append = (): NeutralInstr[] => appendToFreshArray(d.arrays, [get(array)], [get(key)]);
-  const enumerable = (): NeutralInstr[] => [
-    get(word),
-    i32(flags.enumerable),
-    { op: "i32.and" },
-    { op: "if", blockType: empty, then: append() },
-  ];
-  const visit = (): NeutralInstr[] =>
-    d.keys === "all"
+  const listed = (): NeutralInstr[] =>
+    enumerableOnly
+      ? [get(word), i32(flags.enumerable), { op: "i32.and" }, { op: "if", blockType: empty, then: append() }]
+      : append();
+  const visit: OwnKeyBody = (known) =>
+    known || d.keys === "all"
       ? append()
       : [
           get(key),
           { op: "value.to_object" },
           { op: "object.is", type: d.anyStrTypeIdx },
           ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
-          { op: "if", blockType: empty, then: enumerableOnly ? enumerable() : append() },
+          { op: "if", blockType: empty, then: listed() },
         ];
-  // (#9011) The key table lists string keys only: a list with Symbols walks the global object as any other.
-  const walked = d.keys === "strings" || enumerableOnly ? d : { ...d, globalObject: undefined };
+  const walk = enumerableOnly ? word + 1 : key + 1;
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -197,25 +196,14 @@ export function buildOwnKeyListDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
-      ...(walked.globalObject ? TABLE_WALK_LOCALS : []),
+      ...(d.globalObject ? TABLE_WALK_LOCALS : []),
     ],
     body: [
       ...abortAtPartialReceivers(d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
-      ...eachOwnOrGlobalKey(
-        walked,
-        [get(0)],
-        {
-          keys,
-          index,
-          key,
-          ...(enumerableOnly ? { word } : {}),
-          walk: tableWalkFrom(enumerableOnly ? word + 1 : key + 1),
-        },
-        visit,
-      ),
+      ...eachOwnOrGlobalKey(d, [get(0)], { keys, index, key, ...(enumerableOnly ? { word } : {}), walk }, visit),
       get(array),
     ],
   };

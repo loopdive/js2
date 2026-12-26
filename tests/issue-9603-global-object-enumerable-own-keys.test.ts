@@ -23,6 +23,14 @@ const probes = {
     'var a={value:5}; var out={value:0}; out=Object.create(null,this); out=out.a+","+Object.getOwnPropertyNames(out);',
   // A Symbol key the object stores is no name.
   namesWithoutSymbols: 'var s=Symbol("q"); this[s]=1; var out=typeof Object.getOwnPropertyNames(this).pop();',
+  // A built-in made enumerable keeps its place before the declared keys, in every walk.
+  builtinOrder:
+    'Object.defineProperty(this,"Math",{enumerable:true}); var n=Object.getOwnPropertyNames(this);' +
+    'var out=Object.keys(this).join()+"|"+(n.indexOf("Math")<n.indexOf("out"))+"|"; for (var k in this) out+=k+",";',
+  // A deleted and re-created built-in follows the declared keys.
+  recreatedBuiltin: "delete this.JSON; this.JSON=1; var out=Object.keys(this).join();",
+  // JSON.stringify reads every value, a declared function's too.
+  stringify: 'function f(){} var a=1; var out=""; out=JSON.stringify(this);',
 };
 
 describe("#9603 the enumerable own keys of the standalone Script global object", () => {
@@ -43,5 +51,11 @@ describe("#9603 the enumerable own keys of the standalone Script global object",
       'var a=1; var g=this; function keys(o){return Object.keys(o);} var out=keys(g).join()+"|"+keys({b:2});';
     expect(await runPrepared(program + 'if(out!=="keys,a,g,out|b")throw 1;', runnerOptions())).toBe("returned");
     expect(await runPrepared(program + 'if(out==="keys,a,g,out|b")throw 1;', runnerOptions())).toBe("threw");
+  }, 120_000);
+
+  // A sloppy function's `this` is the global object.
+  it("keysOfSloppyThis", async () => {
+    const program = "var a=1; function k(){return Object.keys(this);} var out=k().join();";
+    expect(await runPrepared(program + 'if(out!=="k,a,out")throw 1;', runnerOptions())).toBe("returned");
   }, 120_000);
 });

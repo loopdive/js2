@@ -21,6 +21,7 @@ import { ts } from "../../ts-api.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { HELD_GLOBALS } from "../program/builtin-prototype-keys.js";
+import { globalFunctionThisBinder } from "./global-object-escape.js";
 import { makesRealms } from "./realm-entry.js";
 
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
@@ -88,19 +89,33 @@ export function patternKeys(node: ts.Node): SpelledKeys | undefined {
   };
 }
 
-/** (#9603) The `Object` statics that read the value of every enumerable own property of their second argument. */
-const READS_EVERY_VALUE: ReadonlySet<string> = new Set(["defineProperties", "create"]);
+/**
+ * (#9603) The calls that list the enumerable own keys of an argument, by callee: the argument's position, and whether
+ * they read the value of each key too.
+ */
+const ENUMERATING_CALLS: ReadonlyMap<string, { readonly argument: number; readonly readsValues: boolean }> = new Map([
+  ["Object.keys", { argument: 0, readsValues: false }],
+  ["Object.defineProperties", { argument: 1, readsValues: true }],
+  ["Object.create", { argument: 1, readsValues: true }],
+  ["JSON.stringify", { argument: 0, readsValues: true }],
+]);
 
-/** (#9603) The properties of `Object.defineProperties(o, properties)` and `Object.create(p, properties)`. */
-export function everyValueRead(node: ts.Node): SpelledKeys | undefined {
-  if (!ts.isCallExpression(node) || node.arguments.length < 2) return undefined;
+/** (#9603) The argument whose enumerable own keys a call of {@link ENUMERATING_CALLS} lists. */
+function enumeratedArgument(
+  node: ts.Node,
+): { readonly object: ts.Expression; readonly readsValues: boolean } | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
   const callee = skipOuterExpressions(node.expression);
-  return ts.isPropertyAccessExpression(callee) &&
-    ts.isIdentifier(callee.expression) &&
-    callee.expression.text === "Object" &&
-    READS_EVERY_VALUE.has(callee.name.text)
-    ? { keys: "every", objects: [node.arguments[1]!] }
-    : undefined;
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
+  const call = ENUMERATING_CALLS.get(callee.expression.text + "." + callee.name.text);
+  const object = call && node.arguments[call.argument];
+  return object && { object, readsValues: call.readsValues };
+}
+
+/** (#9603) The object of `Object.defineProperties(o, object)`, `Object.create(p, object)`, `JSON.stringify(object)`. */
+export function everyValueRead(node: ts.Node): SpelledKeys | undefined {
+  const call = enumeratedArgument(node);
+  return call?.readsValues ? { keys: "every", objects: [call.object] } : undefined;
 }
 
 /** The names in the body of a `with` over the object, which read it before their own bindings. */
@@ -166,6 +181,39 @@ function globalObjectTest(
   return mayBeGlobalObject;
 }
 
+/** Without one of these texts a source spells neither the object nor a name of its own for it. */
+const spellingGlobalObject = (sourceFiles: readonly ts.SourceFile[]): readonly ts.SourceFile[] =>
+  sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text));
+
+/**
+ * (#9603) Whether a call of the sources lists the enumerable own keys of the global object or a name they give it, which
+ * the realm then reads from the object's key table, of a sloppy function's `this` or of a parameter where a call passes
+ * the object. An argument that takes it otherwise (an object's property) is missed, and the walk stops at the object's
+ * named row, as any walk of it did before.
+ */
+export function enumeratesGlobalObject(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): boolean {
+  const sources = spellingGlobalObject(sourceFiles);
+  const mayBeGlobalObject = globalObjectTest(checker, sources);
+  const isParameter = (node: ts.Expression): boolean =>
+    ts.isIdentifier(node) &&
+    checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)?.valueDeclaration?.kind ===
+      ts.SyntaxKind.Parameter;
+  const arguments_: ts.Expression[] = [];
+  const enumerated: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) arguments_.push(...(node.arguments ?? []));
+    const call = enumeratedArgument(node);
+    if (call) enumerated.push(skipOuterExpressions(call.object));
+    ts.forEachChild(node, visit);
+  };
+  sources.forEach(visit);
+  const passed = arguments_.some(mayBeGlobalObject);
+  return enumerated.some(
+    (object) =>
+      mayBeGlobalObject(object) || globalFunctionThisBinder(object) !== undefined || (passed && isParameter(object)),
+  );
+}
+
 /** The names of `eligible` that the sources spell, by `rules`, beside the global object or a name they give it. */
 export function namesBesideGlobalObject(
   checker: ts.TypeChecker,
@@ -173,8 +221,7 @@ export function namesBesideGlobalObject(
   eligible: Pick<ReadonlySet<string>, "has" | "keys">,
   ...rules: readonly ((node: ts.Node) => SpelledKeys | undefined)[]
 ): ReadonlySet<string> {
-  // Without one of these texts a source spells neither the object nor a name of its own for it.
-  const sources = sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text));
+  const sources = spellingGlobalObject(sourceFiles);
   const mayBeGlobalObject = globalObjectTest(checker, sources);
   const spelled = new Set<string>();
   const visit = (node: ts.Node): void => {

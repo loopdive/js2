@@ -147,4 +147,6 @@ export interface GlobalObjectKeys {
   readonly live: readonly string[];
   /** (#8213) The global functions of its catalog row whose property it lacks, so that an access of one aborts. */
   readonly unseeded: readonly string[];
+  /** (#9603) A call lists its enumerable keys (`Object.keys(this)`), which the realm then reads from `realm`. */
+  readonly enumerated?: true;
 }

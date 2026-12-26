@@ -465,7 +465,7 @@ const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): 
   requirements.objects?.some(
     (row) =>
       (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
-      ((requirements.completeOwnNames === true || requirements.enumerableOwnKeys === true) &&
+      ((requirements.completeOwnNames === true || requirements.enumeratesGlobalObject === true) &&
         row.id === GLOBAL_OBJECT_ID),
   ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
@@ -789,6 +789,7 @@ function operands(
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
         holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
+        seeded: globalObjectProperties(pack.requests.requirements).length,
       },
     }),
     state: tx.physicalIndex(pack.globals.state),
@@ -916,6 +917,23 @@ export function nativeBuiltinFunctionOperands(
   pack: NativeBuiltinFunctionReservations,
 ): BuiltinFunctionPrototypeOperands {
   return operands(tx, pack, current(tx, pack));
+}
+/**
+ * The kernel's operands for a walk over own keys: its list and read of them and, where it reserves one, (#8045) its list
+ * of stored keys. `walksGlobalObject`: (#9011, #9603) whether the walk reads the global object's keys by its key table.
+ */
+export function nativeOwnKeyWalkOperands(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+  walksGlobalObject: boolean,
+) {
+  return {
+    ...nativeBuiltinFunctionOperands(tx, pack),
+    ...(walksGlobalObject ? {} : { globalObject: undefined }),
+    ownKeys: pack.functions.ownKeys.handle,
+    ownDescriptor: pack.functions.ownDescriptor.handle,
+    ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
+  };
 }
 /** The global of the prototype `id`, which a realm that creates objects over it holds. */
 export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
