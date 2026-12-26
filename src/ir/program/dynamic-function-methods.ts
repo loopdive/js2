@@ -39,6 +39,7 @@ import {
   callSpliced,
   callWithList,
   closureCall,
+  rangeErrorAnswer,
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
@@ -68,11 +69,8 @@ export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
   readonly test: (b: FunctionMethodBuilders, call: CallerCall) => BuiltinMethodTest;
 };
 
-/**
- * The most elements `apply` reads off an array-like; a longer one is the run-time abort (an engine's own limit is
- * above it, and its RangeError is not modelled).
- */
-const LIST_LIMIT = 10_000;
+/** The most elements `apply` reads off an array-like: about V8's own limit, whose RangeError a longer one throws. */
+const LIST_LIMIT = 120_000;
 
 type ReceiverSite = Pick<InPlaceCall, "instr" | "receiver">;
 
@@ -149,8 +147,8 @@ function listElementTest(
  * §7.3.19 CreateListFromArrayLike(argArray) as the dispatcher's argument list, then `then` over it: an object's or a
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
  * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). A
- * list above {@link LIST_LIMIT} is the run-time abort, as is (#8720) every list where no caller is installed to read its
- * elements.
+ * list above {@link LIST_LIMIT} is a RangeError. (#8720) Where no caller is installed to read the elements, every list
+ * is the run-time abort.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,
@@ -178,7 +176,7 @@ export function withArgumentList(
       b.branch(
         short,
         (s) => listOf(count, s),
-        (s) => b.abort(instr, `an argument list of more than ${LIST_LIMIT} elements`, s),
+        (s) => rangeErrorAnswer(b, instr, "Maximum call stack size exceeded", s),
         r,
         CARRIER,
       ),
@@ -384,7 +382,9 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
  * tests them).
  */
 export function functionMethodRungs(program: LegalizationProgram): CallerRung[] {
-  const spelled = (name: FunctionPrototypeMethod) => program.objects.prototypeMethodNames.has(name);
+  // A conversion calls another realm's `toString` through its value (#9218).
+  const spelled = (name: FunctionPrototypeMethod) =>
+    program.objects.prototypeMethodNames.has(name) || (name === "toString" && crossesRealms(program));
   const method = (
     name: FunctionPrototypeMethod,
     algorithm: (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[],

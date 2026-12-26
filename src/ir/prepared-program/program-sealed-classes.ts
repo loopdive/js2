@@ -79,7 +79,9 @@ export interface SealedClassTypes {
 function twinDepths(shapes: readonly IrClassShape[]): ReadonlyMap<IrClassId, number> {
   const seen = new Map<string, number>();
   return new Map(
-    shapes.map(({ classId, fields, parent }) => {
+    shapes.map(({ classId, fields, elements, parent }) => {
+      // Those have a type for each kind of element, and no two of them are alike.
+      if (elements) return [classId, 0];
       const types = fields.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind));
       const key = [parent?.classId, ...types].join();
       const depth = seen.get(key) ?? 0;
@@ -121,12 +123,18 @@ export function reserveSealedClasses(
     return { kind: type.val.kind } as ValType;
   };
   const reserve = (name: string, shape: IrClassShape, superTypeIdx: number, final?: true): void => {
+    const key = `physical:sealed-class:${name}`;
+    if (shape.elements) {
+      const element = fieldType(shape.elements);
+      tx.reserveType(key, { kind: "array", name: shape.className, element, mutable: false });
+      return;
+    }
     const fields = shape.fields.map((field) => ({
       name: field.name,
       type: fieldType(field.type),
       mutable: field.type.kind !== "vec",
     }));
-    tx.reserveType(`physical:sealed-class:${name}`, {
+    tx.reserveType(key, {
       kind: "struct",
       name: shape.className,
       fields,

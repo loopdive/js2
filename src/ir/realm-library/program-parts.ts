@@ -30,8 +30,11 @@ export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSo
 export const holdsBuiltins = (source: ts.SourceFile): boolean => builtinSources.has(source) || isLibrarySource(source);
 
 /** Every question below answers `source` as `library`'s from here on. */
-export const markLibrarySource = (source: ts.SourceFile, library: RealmLibrary): void =>
-  void librarySources.set(source, library);
+export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {
+  librarySources.set(source, library);
+  // (#9178) The checker asks for the proven types, which reads the parts, before the libraries are marked.
+  partsOf = new WeakMap();
+}
 
 export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
 
@@ -40,8 +43,12 @@ export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly stri
   ...new Set(sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledGlobals.get(source) ?? [])),
 ];
 
+/** (#9315) Whether a library among `sources` freezes the realm's built-ins. */
+export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boolean =>
+  sources.some((source) => librarySources.get(source)?.freezesBuiltIns === true);
+
 type Sources = readonly ts.SourceFile[];
-const partsOf = new WeakMap<Sources, readonly Sources[]>();
+let partsOf = new WeakMap<Sources, readonly Sources[]>();
 
 /** `sources` by who analyses them together: the program's own first, then each library's. One list per part. */
 export function programParts(sources: Sources): readonly [Sources, ...Sources[]] {

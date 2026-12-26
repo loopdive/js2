@@ -5,6 +5,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import {
+  directlyWrittenIdentifier,
   identifierValueSymbol,
   isAssignmentOperator,
   isExpandoSymbol,
@@ -12,7 +13,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isProvidedGlobalName, STANDALONE_ABSENT_GLOBAL_NAMES } from "../../shared/contracts/provided-global-name.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
@@ -29,12 +30,13 @@ import { moduleInitBindings } from "../modules/module-init-vars.js";
 import {
   BUILTIN_RUNG_NAMES,
   inheritedGlobalKey,
-  REALM_GLOBAL_NAMES,
+  realmOwnsGlobal,
   realmGlobalMayHold,
 } from "../program/builtin-prototype-keys.js";
 import { liveGlobalFunctionNames } from "./global-function-values.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { memberWrites } from "./realm-member-writes.js";
+import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
@@ -174,7 +176,8 @@ export function scriptVarProperties({
           implicit.add(name.text);
           createdSymbols.add(identifierValueSymbol(checker, name)!);
         } else if (
-          !updatesName(node) &&
+          // (#9218) A name that a text given to another realm updates may be a property the Script creates there.
+          (!updatesName(node) || ts.findAncestor(node, isRealmCode) !== undefined) &&
           !isOwnRealmKey(name.text) &&
           (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
@@ -305,11 +308,7 @@ export function scriptVarProperties({
       globalEscapes ||
       implicit.size > 0 ||
       [...receiverProperties.values()].includes(true) ||
-      [...spelled].some((key) =>
-        tested.has(key)
-          ? !names.has(key)
-          : !declaredKeys.has(key) && !isProvidedGlobalName(key) && !REALM_GLOBAL_NAMES.has(key),
-      );
+      [...spelled].some((key) => (tested.has(key) ? !names.has(key) : !declaredKeys.has(key) && !realmOwnsGlobal(key)));
   }
   const resolvesImplicit = (node: ts.Identifier) => {
     if (implicit.has(node.text)) {

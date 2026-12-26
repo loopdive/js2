@@ -9,12 +9,13 @@ import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
-import { type CodeHome, globalBindings, PythonCode } from "../code.js";
+import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { parsePython } from "../parser.js";
-import type { Statement } from "../syntax.js";
+import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
 import type { BorderType, Entry } from "./entries.js";
-import { facadeOf, RAISE, START } from "./facade.js";
+import { type Exit, Exits } from "./exits.js";
+import { facadeOf, type ImportedFile, RAISE, START } from "./facade.js";
 
 const ROLE = "imported-source:python";
 
@@ -25,25 +26,48 @@ export interface ImportedPython {
   join(program: IrProgramSourcePreparation, fileName: string): IrProgramSourcePreparation;
 }
 
-/** Throws a `PythonCompileError` for a module the frontend refuses. */
-export function importedPython(source: string): ImportedPython {
-  const statements = parsePython(source);
-  // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
-  // finds all that the frontend refuses, so `join` succeeds.
-  const { facade } = translated(statements, placeholderHome(), placeholderOf);
-  return { facade, join: (program, fileName) => join(program, fileName, statements) };
+interface Module {
+  readonly statements: readonly Statement[];
+  /** The file that each statement imports from. */
+  readonly imports: ReadonlyMap<ImportedNames, ImportedFile>;
 }
 
-/** The function of the facade that stands for an entry, as far as the entry's body depends on it. */
+/**
+ * Throws a `PythonCompileError` for a module the frontend refuses. `fileOf` finds what the module imports from other
+ * files.
+ */
+export function importedPython(source: string, fileOf: (statement: ImportedNames) => ImportedFile): ImportedPython {
+  const statements = parsePython(source);
+  const imports = new Map<ImportedNames, ImportedFile>();
+  for (const statement of statements) if (statement.kind === "from") imports.set(statement, fileOf(statement));
+  const module = { statements, imports };
+  // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
+  // finds all that the frontend refuses, so `join` succeeds.
+  const { facade } = translated(module, placeholderHome(), placeholderOf);
+  return {
+    facade,
+    join: (program, fileName) => join(program, fileName, module),
+  };
+}
+
+/** The function of the facade that stands for an entry or is an exit, as far as the code in Python depends on it. */
 interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "exported"> {
   readonly params: readonly Pick<IrFunction["params"][number], "name" | "type">[];
 }
 
-function translated(statements: readonly Statement[], home: CodeHome, placeOf: (entry: Entry) => Place) {
-  const code = new PythonCode(statements, home);
+function translated({ statements, imports }: Module, home: CodeHome, placeOf: (border: Entry | Exit) => Place) {
+  const exits = new Exits();
+  const foreign: ForeignCode = {
+    definitionsOf: (statement) => imports.get(statement)!.definitions,
+    lower: (signature, id) => {
+      const exit = exits.add(signature);
+      return exitCaller(exit, placeOf(exit), id, home);
+    },
+  };
+  const code = new PythonCode(statements, { ...home, foreign });
   code.exposeInstances();
   const start = code.translate();
-  const { text, entries } = facadeOf(code);
+  const { text, entries } = facadeOf(code, exits.all, [...imports.values()]);
   const bodies = [...entries, startEntry(start)].map((entry) => entryBody(entry, placeOf(entry), code, home));
   // The entries ask for functions of the prelude and for constructors.
   code.finish();
@@ -70,7 +94,7 @@ function placeholderHome(): CodeHome {
   };
 }
 
-const placeholderOf = ({ name, parameters }: Entry): Place => ({
+const placeholderOf = ({ name, parameters }: Entry | Exit): Place => ({
   unitId: placeholderUnit(0),
   name,
   params: parameters.map((_, index) => ({ name: `a${index}`, type: EXTERNREF })),
@@ -78,11 +102,7 @@ const placeholderOf = ({ name, parameters }: Entry): Place => ({
   exported: false,
 });
 
-function join(
-  program: IrProgramSourcePreparation,
-  fileName: string,
-  statements: readonly Statement[],
-): IrProgramSourcePreparation {
+function join(program: IrProgramSourcePreparation, fileName: string, module: Module): IrProgramSourcePreparation {
   const { inventory, allocations } = program;
   const sourceId = inventory.sources.find((source) => source.originalFileName === fileName)!.id;
   const units = inventory.terminalUnits.filter((unit) => unit.sourceId === sourceId);
@@ -113,7 +133,7 @@ function join(
     },
     unitId: (ordinal) => unitId(ordinal + 1),
   };
-  const python = translated(statements, home, ({ name }) => functionNamed(name));
+  const python = translated(module, home, ({ name }) => functionNamed(name));
   // The bodies of the entries take the place of the facade's own.
   for (const fn of python.functions) functions.set(fn.unitId, fn);
   const bindings = [...plan.bindings, ...globalBindings(sourceId, python.globals, firstGlobal)];
@@ -146,6 +166,24 @@ function entryBody(
   const args = parameters.map((type, index) => fromJavaScript(builder, ids[index]!, type));
   const result = lower(code.bodyAfterStart(builder), args);
   const values = resultTypes.map((wanted) => toJavaScript(builder, result, returns, wanted));
+  builder.terminate({ kind: "return", values });
+  return builder.finish();
+}
+
+/** The function `id`, which Python code calls and which calls the exit at its place in the facade. */
+function exitCaller(
+  { parameters, returns }: Exit,
+  place: Place,
+  id: Pick<IrFunction, "unitId" | "name">,
+  { allocations }: CodeHome,
+): IrFunction {
+  const results = returns === "None" ? [] : [irTypeOf(returns)];
+  const builder = new IrFunctionBuilder(id, results, false, allocations);
+  const ids = parameters.map((type, index) => builder.addParam(`a${index}`, irTypeOf(type)));
+  builder.openBlock();
+  const args = ids.map((id, index) => toJavaScript(builder, id, parameters[index]!, place.params[index]!.type));
+  const answer = builder.emitCall(irUnitFuncRef(place), args, place.resultTypes[0] ?? null);
+  const values = returns === "None" ? [] : [fromJavaScript(builder, answer!, returns)];
   builder.terminate({ kind: "return", values });
   return builder.finish();
 }

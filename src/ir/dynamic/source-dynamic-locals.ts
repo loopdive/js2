@@ -15,22 +15,46 @@
  *
  * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.
+ *
+ * (#9534) A name in a pattern is a local like any other. It is created with the value its pattern takes out of a
+ * literal (`let [a, b] = [1, 2]`); what it takes out of anything else counts as the dynamic value.
  */
 import { ts } from "../../ts-api.js";
+import type { JsTag } from "../../checker/oracle.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
+import { type BindingLeaf, bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
+import { literalLeafSource } from "../bindings/literal-pattern-plan.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isEntryLexical } from "../functions/entry-lexicals.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
 
+/** A local's declaration, or its name in the pattern of one. */
+export type LocalDeclaration = ts.VariableDeclaration | BindingLeaf;
+
 export interface SourceDynamicLocals {
   /** The local's value may be the dynamic value. */
-  readonly carries: (declaration: ts.VariableDeclaration) => boolean;
+  readonly carries: (declaration: LocalDeclaration) => boolean;
   /** from-ast widens the local, which then carries. */
-  readonly widened: (declaration: ts.VariableDeclaration) => boolean;
+  readonly widened: (declaration: LocalDeclaration) => boolean;
+  /** (#9382) A store may be of another type than `first`, the type the initializer turned out to have. */
+  readonly storesOther: (declaration: LocalDeclaration, first: JsTag) => boolean;
 }
+
+/**
+ * The expression `declaration` is created with. Without one, a declaration starts as `undefined`, and a name in a
+ * pattern with whatever the pattern reads.
+ */
+export function createdWith(declaration: LocalDeclaration): ts.Expression | undefined {
+  if (ts.isVariableDeclaration(declaration)) return declaration.initializer;
+  const source = literalLeafSource(declaration);
+  return typeof source === "object" ? source : undefined;
+}
+
+export const isUnannotated = (declaration: LocalDeclaration): boolean =>
+  ts.isBindingElement(declaration) || syntacticAnnotation(declaration) === undefined;
 
 /**
  * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
@@ -43,22 +67,25 @@ export function sourceDynamicLocals(
   solved: FixpointQuestions,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
-  storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
+  storeRetypes: (first: ts.Expression | JsTag, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   // The stores other than the declaration's own. A `const` has none that land (each throws).
-  const laterStores = (declaration: ts.VariableDeclaration): readonly IdentifierWrite[] | undefined =>
-    ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
+  const laterStores = (declaration: LocalDeclaration): readonly IdentifierWrite[] | undefined => {
+    const list = bindingDeclarationList(declaration);
+    return ts.isIdentifier(declaration.name) && !(list && isConstantDeclarationList(list))
       ? preparedOtherWrites(checker, declaration.name)
       : [];
-  const widens = solved((declaration: ts.VariableDeclaration): boolean => {
+  };
+  const widens = solved((declaration: LocalDeclaration): boolean => {
     const stores = laterStores(declaration);
-    const { initializer } = declaration;
+    // What a pattern reads has the type of the name it gives it to.
+    const initializer = createdWith(declaration) ?? (ts.isBindingElement(declaration) ? declaration.name : undefined);
     return (
       dynamicCarrier &&
       (isHoistedVar(declaration, checker) ||
         isEntryLexical(declaration, checker) ||
         // Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown).
-        (stores?.length !== 0 && slotlessInitializer(checker, declaration)) ||
+        (stores?.length !== 0 && slotlessInitializer(checker, initializer)) ||
         // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
         isInWithBody(declaration) ||
         // Created with a value of one known type, and a store may be of another.
@@ -66,18 +93,21 @@ export function sourceDynamicLocals(
         (stores ?? []).some(storeCarries))
     );
   });
-  const mayCarry = solved((declaration: ts.VariableDeclaration): boolean => {
-    const { initializer } = declaration;
+  const mayCarry = solved((declaration: LocalDeclaration): boolean => {
+    const initializer = createdWith(declaration);
+    if (widens(declaration)) return true;
+    if (initializer !== undefined) return initialCarries(initializer);
+    if (ts.isBindingElement(declaration)) return true;
     // Without an initializer a local starts as `undefined`, but its loop binds a head: to a string by for-in, and
     // (#9109) on the lane to the dynamic value by for-of.
     const { parent: loop } = declaration.parent;
     const isTypedHead = ts.isForInStatement(loop) || (ts.isForOfStatement(loop) && !dynamicCarrier);
-    return widens(declaration) || (initializer === undefined ? !isTypedHead : initialCarries(initializer));
+    return !isTypedHead;
   });
-  const unannotated = (declaration: ts.VariableDeclaration): boolean => syntacticAnnotation(declaration) === undefined;
   return {
-    carries: (declaration) => unannotated(declaration) && mayCarry(declaration),
-    widened: (declaration) => unannotated(declaration) && widens(declaration),
+    carries: (declaration) => isUnannotated(declaration) && mayCarry(declaration),
+    widened: (declaration) => isUnannotated(declaration) && widens(declaration),
+    storesOther: (declaration, first) => laterStores(declaration)?.some((write) => storeRetypes(first, write)) ?? true,
   };
 }
 
@@ -86,7 +116,7 @@ export function sourceDynamicLocals(
  * program's own type) and (#7687) `undefined` or `null` (`void 0`, a call of a function without a result). A local
  * created with it and stored into again lives in the carrier.
  */
-function slotlessInitializer(checker: ts.TypeChecker, { initializer }: ts.VariableDeclaration): boolean {
+function slotlessInitializer(checker: ts.TypeChecker, initializer: ts.Expression | undefined): boolean {
   if (initializer === undefined) return false;
   const type = checker.getTypeAtLocation(initializer);
   // (#9232) `c ? "a" : "b"` has a type of its own for each text.

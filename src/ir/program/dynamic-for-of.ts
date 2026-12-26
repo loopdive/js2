@@ -37,7 +37,8 @@ import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { iteratorFromMethod, recordOf, selfIterator, type RecordRead } from "./dynamic-iterator-protocol.js";
-import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { keyPathReaches } from "./unmodelled-keys.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -298,12 +299,8 @@ export function symbolMethodOf(
         b.branch(none, absent, present(value), r, CARRIER),
       ];
     };
-  const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, name, key, value));
-  const modelled: Arm = (r) => {
-    const path = unmodelledKeyPath(b, instr, object, key, false);
-    const unknown: Arm = (s) => b.abort(instr, `${what}: an object whose @@${name} the realm does not know`, s);
-    return [...path.instrs, b.branch(path.unmodelled, unknown, method, r, CARRIER)];
-  };
+  const unknown = `${what}: an object whose @@${name} the realm does not know`;
+  const modelled = byValue(wellKnownSymbolGet(b.memberAccess, instr, object, name, key, unknown));
   const inherited = (id: string) =>
     byValue((value) => {
       const prototype = b.fresh();

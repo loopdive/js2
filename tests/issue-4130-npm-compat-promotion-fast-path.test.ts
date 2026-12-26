@@ -29,12 +29,12 @@ function copyArtifacts() {
 }
 
 describe("npm-compat promotion artifact validation", () => {
-  const timings = (path: string) => path.endsWith("-perf.json");
+  const report = (path: string) => path.endsWith("npm-compat.json");
 
   it("recognizes only a complete generated diff", () => {
     expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS)).toBe(true);
     expect(isNpmCompatPromotionOnly([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toBe(false);
-    for (const missing of NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path))) {
+    for (const missing of NPM_COMPAT_PROMOTION_ARTIFACTS.filter(report)) {
       expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => path !== missing))).toEqual({
         touchesArtifacts: true,
         complete: false,
@@ -48,9 +48,11 @@ describe("npm-compat promotion artifact validation", () => {
     });
   });
 
-  it("a refresh that timed no package leaves the timings unchanged (#8913)", () => {
-    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path)))).toBe(true);
-    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter(timings)).complete).toBe(false);
+  it("a refresh may change the report alone (#8913, #9739)", () => {
+    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.filter(report))).toBe(true);
+    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !report(path))).complete).toBe(
+      false,
+    );
   });
 
   it("accepts the committed report, mirrors, timings, and provenance", () => {
@@ -68,15 +70,27 @@ describe("npm-compat promotion artifact validation", () => {
     expect(() => validateNpmCompatPromotion(root)).toThrow(/not byte-identical/);
   });
 
-  it("rejects report/history provenance drift", () => {
+  /** The committed artifacts with a report of `generatedAt`, in which the package `measured` was measured then. */
+  function laterReport(generatedAt: string, measured?: string) {
     const root = copyArtifacts();
-    for (const path of ["benchmarks/results/npm-compat.json", "website/public/benchmarks/results/npm-compat.json"]) {
+    for (const path of NPM_COMPAT_PROMOTION_ARTIFACTS.filter(report)) {
       const fullPath = resolve(root, path);
-      const report = JSON.parse(readFileSync(fullPath, "utf8"));
-      report.generatedAt = "2099-01-01T00:00:00.000Z";
-      writeFileSync(fullPath, `${JSON.stringify(report, null, 2)}\n`);
+      const contents = JSON.parse(readFileSync(fullPath, "utf8"));
+      contents.generatedAt = generatedAt;
+      for (const row of contents.packages) if (row.name === measured) row.measuredAt = generatedAt;
+      writeFileSync(fullPath, `${JSON.stringify(contents, null, 2)}\n`);
     }
-    expect(() => validateNpmCompatPromotion(root)).toThrow(/exactly one run/);
+    return root;
+  }
+  const LATER = "2099-01-01T00:00:00.000Z";
+
+  it("rejects report/history provenance drift", () => {
+    expect(() => validateNpmCompatPromotion(laterReport(LATER, "uuid"))).toThrow(/no run for the speed of uuid/);
+    expect(() => validateNpmCompatPromotion(laterReport("2020-01-01T00:00:00.000Z"))).toThrow(/older than the newest/);
+  });
+
+  it("accepts a refresh that measured no speed, which adds no history run (#9739)", () => {
+    expect(validateNpmCompatPromotion(laterReport(LATER, "react-dom"))).toMatchObject({ generatedAt: LATER });
   });
 });
 

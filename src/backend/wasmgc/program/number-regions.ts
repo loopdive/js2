@@ -112,40 +112,6 @@ function refineI32(ranges: Ranges, condition: ReturnType<typeof i32Condition>, t
   return proof ? new Map(ranges).set(local, proof) : ranges;
 }
 
-/** Model the closed primitive guard used by ToNumber. The only bypassed
- * instructions are primitive tests on one local and a numeric unbox. The
- * fallback must contain no labels targeting an outer block, since it moves
- * under one additional if. Its calls and writes run in their original order. */
-function conversion(ops: NeutralInstr[], start: number, local: number, native: NumericProjection) {
-  let k = start,
-    count = 0,
-    number = false;
-  for (;;) {
-    const arg = ops[k],
-      test = ops[k + 1];
-    if (arg?.op !== "local.get" || arg.index !== local || !test || !native.isPrimitiveTest(test)) break;
-    if (count && ops[k + 2]?.op !== "i32.or") break;
-    number ||= native.isNumber(test);
-    k += count ? 3 : 2;
-    count++;
-  }
-  const op = ops[k];
-  if (
-    !number ||
-    count < 2 ||
-    op?.op !== "if" ||
-    op.blockType.kind !== "val" ||
-    op.blockType.type.kind !== "f64" ||
-    op.then.length !== 2 ||
-    op.then[0]?.op !== "local.get" ||
-    op.then[0].index !== local ||
-    !native.isUnbox(op.then[1]) ||
-    !op.else?.every((t) => t.op === "local.get" || t.op === "local.set" || t.op === "call")
-  )
-    return;
-  return { op, end: k };
-}
-
 /** A child shared by distinct parents has no unique dominating input.
  * Compute the writes for each physical body once, including nested branches. */
 function localEffects(body: NeutralInstr[], native: NumericProjection) {
@@ -260,8 +226,9 @@ function specialize(
           i++;
           continue;
         }
-        const convert = conversion(ops, i, index, native);
-        if (convert) {
+        const convert = native.conversion(ops, i, index);
+        // A single test is the one below, whose answer later tests share.
+        if (convert && convert.tests > 1) {
           const { demand } = test(index);
           out.push({
             op: "if",

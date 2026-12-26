@@ -13,7 +13,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ATOMICS_METHODS, type AtomicsMethod } from "../../shared/contracts/atomics-methods.js";
 import type { Algorithm } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
+import { arrayLength, requireInBounds, requireWriteAccess } from "./dynamic-array-like.js";
 import { byContent, carriedText, type AtomicContent, type AtomicOperation } from "./dynamic-atomic-content.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -57,7 +57,7 @@ const ATOMIC_INDEX_MESSAGE = "Invalid atomic access index";
 
 /**
  * ValidateIntegerTypedArray (§25.4.3.1) of `typedArray` for the function `name`, then `whole` of its element type:
- * one of `elements`, else the TypeError.
+ * one of `elements`, else the TypeError, (#9725) as where `name` writes and the buffer is immutable.
  */
 function onIntegerTypedArray(
   b: ObjectStaticBuilders,
@@ -73,6 +73,7 @@ function onIntegerTypedArray(
     const [type, valid] = [b.fresh(), b.fresh()];
     return [
       ...requireInBounds(b, typedArray),
+      ...requireWriteAccess(b, typedArray, name),
       realmCall("js.object.typed-array-element", [typedArray], type),
       ...isElementType(b, type, held)(valid),
       b.branch(valid, whole(type), (s) => typeErrorAnswer(b, instr, message, s), r, CARRIER),

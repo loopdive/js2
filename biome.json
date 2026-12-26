@@ -70,6 +70,10 @@
     {
       "include": ["src/stdlib/web/**"],
       "linter": { "rules": { "style": { "noArguments": "off" } } }
+    },
+    {
+      "include": ["src/stdlib/intl/locale.ts", "src/stdlib/intl/segmenter.ts"],
+      "linter": { "rules": { "correctness": { "noConstructorReturn": "off", "noUnreachableSuper": "off" } } }
     }
   ],
   "formatter": {

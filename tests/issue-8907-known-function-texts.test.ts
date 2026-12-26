@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8907 — a `Function` site whose texts are seen in the calls of the function around it (`known-function-texts.ts`).
+// #8907 — a `Function` site whose texts are seen in the calls of the function around it (`reached-texts.ts`).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { abortsAtRunTime, agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -20,10 +20,16 @@ describe("#8907 — the candidate texts", () => {
   });
 
   it.each([
+    ["an argument is converted", `function make(b) { return Function(String(b)); } make("1");`],
+    ["the site is in a function a variable holds", `var make = function (b) { return Function(b); }; make("1");`],
+  ])("are seen where %s", (_label, source) => {
+    expect(texts(source)).toHaveLength(1);
+  });
+
+  it.each([
     ["no call passes a constant", `function make(b) { return Function("return " + b); } make(other);`],
     ["the text has a syntax error", `function make(b) { return Function("return " + b); } make(")");`],
-    ["an argument is no string addition", `function make(b) { return Function(String(b)); } make("1");`],
-    ["the site is in no function declaration", `var make = function (b) { return Function(b); }; make("1");`],
+    ["a built-in makes the argument", `function make(b) { return Function(b.sort()[0]); } make(["1"]);`],
     ["Function is a binding of the program", `function make(Function, b) { return Function(b); } make(f, "1");`],
   ])("are none where %s", (_label, source) => {
     expect(texts(source)).toEqual([]);
@@ -77,7 +83,7 @@ if (make("typeof K") !== "function" || make("K") !== K) throw 1;`;
   it("aborts on a text that no call shows", async () => {
     await abortsAtRunTime(
       `function make(b) { return Function("return " + b)(); }
-make("1"); var hidden = ["2"]; make(hidden[0]);`,
+make("1"); var hidden = ["2"]; make(hidden.sort()[0]);`,
       runnerOptions(),
     );
   }, 180000);

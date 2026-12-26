@@ -41,7 +41,8 @@ export interface PoolOptions {
   readonly files: string;
   readonly out: string;
   readonly jobs: number;
-  readonly timeoutMs: number;
+  /** The time limit of a file, or of every file. */
+  readonly timeoutMs: number | ((file: string) => number);
   /** The script a child runs, and its arguments; the child must call `childLoop`. */
   readonly child: readonly string[];
   readonly cwd: string;
@@ -178,6 +179,9 @@ export async function runPool(options: PoolOptions): Promise<void> {
     }
   };
 
+  const { timeoutMs } = options;
+  const timeLimit = typeof timeoutMs === "number" ? () => timeoutMs : timeoutMs;
+
   const lane = async (): Promise<void> => {
     let worker: Worker | undefined;
     try {
@@ -189,7 +193,7 @@ export async function runPool(options: PoolOptions): Promise<void> {
         }
         const file = queue.shift();
         if (file === undefined) break;
-        const answer = await worker.measure(file, options.timeoutMs);
+        const answer = await worker.measure(file, timeLimit(file));
         if ("file" in answer) record(answer);
         else {
           record(lostRow(file, answer));

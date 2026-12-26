@@ -6,7 +6,7 @@ import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
-import type { SizedArray } from "../../shared/filled-arrays.js";
+import type { SizedArray } from "../../shared/sized-arrays.js";
 import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
 
 type ConcreteElementKind =
@@ -96,6 +96,10 @@ export interface ProvenVectorUses {
   readonly methodOf: (node: ts.Node) => VectorMethodCall | undefined;
   /** The body of the function literal is code of the function around it. */
   readonly isInPlace: (fn: ts.Node) => boolean;
+  /** (#9302) The parameter, or what the call answers, may be a number vector of another function. */
+  readonly comesFromFunction: (place: ts.ParameterDeclaration | ts.CallExpression) => boolean;
+  /** (#9302) The value goes to such a place. */
+  readonly goesToFunction: (value: ts.Expression) => boolean;
   /** (#9377) `node` allocates an array of its own that no literal spells. */
   readonly isAllocation: (node: ts.Node) => node is SizedArray;
 }
@@ -103,6 +107,8 @@ export interface ProvenVectorUses {
 const NO_PROVEN_USES: ProvenVectorUses = {
   methodOf: () => undefined,
   isInPlace: () => false,
+  comesFromFunction: () => false,
+  goesToFunction: () => false,
   isAllocation: (node): node is SizedArray => false,
 };
 
@@ -198,8 +204,10 @@ function inferElementTypes(
   // (#3734) Absent proof ⇒ nothing narrows. Bound once so the two use sites
   // below need no non-null assertion.
   const proveInt32: ExactInt32Proof = isExactInt32 ?? (() => false);
-  const { methodOf, isInPlace, isAllocation } = uses;
-  const aliases = new AliasGraph(uses);
+  const { methodOf, isInPlace, isAllocation, comesFromFunction } = uses;
+  const isCalledArray = (node: ts.Node): node is ts.CallExpression =>
+    ts.isCallExpression(node) && comesFromFunction(node);
+  const aliases = new AliasGraph(uses, isCalledArray);
   const candidates: ts.ArrayLiteralExpression[] = [];
   const allArrays: ts.ArrayLiteralExpression[] = [];
   const arrayCalls: (ts.CallExpression | SizedArray)[] = [];
@@ -210,7 +218,7 @@ function inferElementTypes(
   const answersArray = (node: ts.Node): node is ts.CallExpression | SizedArray => {
     if (isAllocation(node)) return true;
     const result = methodOf(node)?.method.result;
-    return result === "vector" || result === "receiver";
+    return result === "vector" || result === "receiver" || isCalledArray(node);
   };
   const collectAliases = (node: ts.Node): void => {
     if (isNested(node)) return;
@@ -230,9 +238,12 @@ function inferElementTypes(
     forEachChild(node, collectAliases);
   };
   collectAliases(fn.body!);
+  const arrayParameters = fn.parameters.filter(comesFromFunction).map(({ name }) => name as ts.Identifier);
+  for (const { text } of arrayParameters) localNames.add(text);
+  const arraysOfFunctions = [...arrayParameters, ...arrayCalls.filter(isCalledArray)];
 
   const candidateRoots = new Set(
-    [...candidates, ...arrayCalls].flatMap((array) =>
+    [...candidates, ...arrayCalls, ...arrayParameters].flatMap((array) =>
       expressionAliasKeys(array, aliases).map((key) => aliases.root(key)),
     ),
   );
@@ -293,6 +304,12 @@ function inferElementTypes(
     addFact(group, oracle?.contextualFactOf(literal));
   }
   for (const call of arrayCalls) addFact(groupForExpression(call), oracle?.elementFactOf(call));
+  // An assumption: `holdsVectors` of `source-number-vectors.ts` proves it on both sides before the vector is used.
+  for (const array of arraysOfFunctions) groupForExpression(array)?.concrete.add("number");
+  const noteUse = (array: ts.Expression, group: GroupEvidence, inNested: boolean): void => {
+    if (inNested || !isSafeAliasUse(array, uses)) group.escaped = true;
+    else if (uses.goesToFunction(array)) group.concrete.add("number");
+  };
 
   const visitEvidence = (node: ts.Node, nested = false): void => {
     const inNested = nested || isNested(node);
@@ -301,11 +318,11 @@ function inferElementTypes(
       const group = groups.get(aliases.root(aliases.keyForName(node.text)));
       if (group) {
         addFact(group, oracle?.elementFactOf(node));
-        if (inNested || !isSafeAliasUse(node, methodOf)) group.escaped = true;
+        noteUse(node, group, inNested);
       }
     } else if (ts.isArrayLiteralExpression(node) || answersArray(node)) {
       const group = groupForExpression(node);
-      if (group && (inNested || !isSafeAliasUse(node, methodOf))) group.escaped = true;
+      if (group) noteUse(node, group, inNested);
     }
 
     if (!inNested && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
@@ -425,7 +442,10 @@ class AliasGraph {
   private readonly knownNames = new Set<string>();
   private nextArray = 0;
 
-  constructor(readonly uses: Pick<ProvenVectorUses, "methodOf" | "isAllocation">) {}
+  constructor(
+    readonly uses: Pick<ProvenVectorUses, "methodOf" | "isAllocation">,
+    readonly isCalledArray: (node: ts.Node) => node is ts.CallExpression,
+  ) {}
 
   keyForName(name: string): string {
     this.knownNames.add(name);
@@ -479,6 +499,7 @@ function expressionAliasKeys(expression: ts.Expression, aliases: AliasGraph): st
   if (ts.isConditionalExpression(unwrapped)) {
     return [...expressionAliasKeys(unwrapped.whenTrue, aliases), ...expressionAliasKeys(unwrapped.whenFalse, aliases)];
   }
+  if (aliases.isCalledArray(unwrapped)) return [aliases.keyForArray(unwrapped)];
   const called = aliases.uses.methodOf(unwrapped);
   if (called?.method.result === "receiver") return expressionAliasKeys(called.receiver, aliases);
   return called?.method.result === "vector" ? [aliases.keyForArray(called.call)] : [];
@@ -639,7 +660,10 @@ function isValueIdentifier(identifier: ts.Identifier): boolean {
   return (ts.isBindingElement(parent) && parent.name === identifier) || !isNonReferenceName(identifier);
 }
 
-function isSafeAliasUse(expression: ts.Expression, methodOf: ProvenVectorUses["methodOf"]): boolean {
+function isSafeAliasUse(
+  expression: ts.Expression,
+  { methodOf, goesToFunction }: Pick<ProvenVectorUses, "methodOf" | "goesToFunction">,
+): boolean {
   let current: ts.Expression = expression;
   for (;;) {
     const parent = current.parent;
@@ -675,6 +699,6 @@ function isSafeAliasUse(expression: ts.Expression, methodOf: ProvenVectorUses["m
       );
     }
     // (#8537) A call for its effect alone: `a.reverse();`.
-    return ts.isExpressionStatement(parent) && ts.isCallExpression(current);
+    return (ts.isExpressionStatement(parent) && ts.isCallExpression(current)) || goesToFunction(current);
   }
 }

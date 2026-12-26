@@ -2,7 +2,12 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
-import { moduleBesideScript, moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
+import {
+  isJsonFileModule,
+  moduleBesideScript,
+  moduleFile,
+  typedModuleName,
+} from "../../shared/contracts/typed-module.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
@@ -18,6 +23,11 @@ export { isResolvedBinding, type ExportResolution };
  * where the spec answers "ambiguous". #8164 folds the call graph's own export choice and the checker-alias reads of
  * named and default imports into it.
  */
+
+export type ImportBinding = ts.ImportClause | ts.ImportSpecifier;
+
+export const isImportBinding = (node: ts.Node): node is ImportBinding =>
+  ts.isImportSpecifier(node) || ts.isImportClause(node);
 
 /** One program's export resolution, built once per program and memoized per (module, name). */
 export interface ModuleExports {
@@ -38,7 +48,7 @@ export interface ModuleExports {
    */
   readsNamespaceObject(reference: ts.Identifier): boolean;
   /** An import binding's resolution, for an import of a program module. */
-  importBinding(binding: ts.ImportClause | ts.ImportSpecifier): ExportResolution | undefined;
+  importBinding(binding: ImportBinding): ExportResolution | undefined;
   /**
    * Whether code of `module` can run before a module it imports has run: `module` lies on an import cycle, or a
    * module on one imports it, directly or not. Outside a cycle a module evaluates after every module it imports
@@ -80,15 +90,12 @@ export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly t
     const module = specifier && checkedModule(checker, specifier);
     if (!module || programSources.get(module.fileName) !== module) return undefined;
     const type = requestedType(specifier);
-    // A project's loader supplies a `.json` file under its own name, with the source of its value.
-    if (type === "other" || (type === "json" && isJsonFile(module.fileName))) return module;
+    if (type === "other" || (type === "json" && isJsonFileModule(module.fileName))) return module;
     const file = moduleFile(module.fileName);
     if (type !== "javascript") return programSources.get(typedModuleName(file, type));
     return programSources.get(moduleBesideScript(file)) ?? programSources.get(file);
   };
 }
-
-const isJsonFile = (name: string): boolean => /\.json(\.ts)?$/.test(name);
 
 /** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
 export function createModuleExports(
@@ -173,7 +180,7 @@ function callsWithReceiver(
   );
 }
 
-function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
+function importedName(binding: ImportBinding): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
@@ -334,10 +341,7 @@ function localExport(
     const symbol = checker.getExportSpecifierLocalTargetSymbol(specifier);
     const namespace = symbol?.declarations?.find(ts.isNamespaceImport);
     if (namespace) return moduleOf(namespace.parent.parent.moduleSpecifier) ?? "unmodelled";
-    const imported = symbol?.declarations?.find(
-      (declaration): declaration is ts.ImportClause | ts.ImportSpecifier =>
-        ts.isImportSpecifier(declaration) || ts.isImportClause(declaration),
-    );
+    const imported = symbol?.declarations?.find(isImportBinding);
     if (!imported) return symbol?.valueDeclaration ?? "unmodelled";
     const declaration = ts.isImportClause(imported) ? imported.parent : imported.parent.parent.parent;
     return resolveIn(declaration.moduleSpecifier, importedName(imported));

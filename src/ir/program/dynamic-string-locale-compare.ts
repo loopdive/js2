@@ -83,7 +83,7 @@ function orderWhereTheyDiffer(
     const differs = (index: IrValueId, answer: IrValueId): IrInstr[] => {
       const read: IrInstr[] = [];
       const at = positions(b.fresh, read).integer(index);
-      const [a, c] = [codeUnitAt(b, read, left.carrier, at), codeUnitAt(b, read, right.carrier, at)];
+      const [a, c] = [codeUnitAt(b, read, left.text, at), codeUnitAt(b, read, right.text, at)];
       return [...read, { kind: "binary", op: "i32.ne", lhs: a, rhs: c, result: answer, resultType: BOOLEAN }];
     };
     body.push(numberConst(0, start), stringLength(left.text, end));
@@ -112,7 +112,7 @@ function weightAt(b: ObjectStaticBuilders, body: IrInstr[], compared: Compared, 
     realmCall("js.object.string-substring", [compared.carrier, at, p.unitEnd(at, length)], character),
     realmCall("js.object.string-index-of", [orderCarrier, character, p.constant(1)], place),
   );
-  const ideograph = p.inRange(codeUnitAt(b, body, compared.carrier, at), IDEOGRAPHS.first, IDEOGRAPHS.count);
+  const ideograph = p.inRange(codeUnitAt(b, body, compared.text, at), IDEOGRAPHS.first, IDEOGRAPHS.count);
   const weight = p.select(ideograph, p.constant(ORDER.length), place);
   return p.select(p.below(at, length), weight, p.constant(0));
 }

@@ -3,6 +3,7 @@
 import type { PythonBody } from "./body.js";
 import { refuse } from "./diagnostics.js";
 import type { Annotation, ClassDefinition, FunctionDefinition } from "./syntax.js";
+import { typeOfParameter } from "./typed-subset.js";
 
 /** `members`: the names that the class around the annotation gives another meaning. */
 export function requireBound(body: PythonBody, annotation: Annotation, members?: ReadonlySet<string>): void {
@@ -26,7 +27,7 @@ export function requireSignature(
   { parameters, returns }: FunctionDefinition,
   members?: ReadonlySet<string>,
 ): void {
-  for (const { annotation } of parameters) requireBound(body, annotation, members);
+  for (const parameter of parameters) requireBound(body, typeOfParameter(parameter), members);
   if (returns) requireBound(body, returns, members);
 }
 

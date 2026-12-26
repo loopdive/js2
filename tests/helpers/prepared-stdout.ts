@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.js";
 
-/** What a program that may read the time (#9195) or wait (#9595) asks of its host, which never wakes it here. */
-const HOST_TIME = {
+/** What a program that may read the time asks of its host (#9195), or that waits (#9257): it is never resumed. */
+export const HOST_CLOCK = {
   [EMBEDDER_CLOCK.module]: {
     [EMBEDDER_CLOCK.name]: Date.now,
     [EMBEDDER_MONOTONIC_CLOCK.name]: () => performance.now(),
@@ -19,7 +19,7 @@ export function stdoutOf(exports: WebAssembly.Exports): string {
 
 /** What a Prepared program that runs as it starts printed (`compilePreparedBenchmark`), and then what `use` made it print. */
 export function printedBy(binary: Uint8Array, use: (exports: WebAssembly.Exports) => void = () => {}): string {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), HOST_TIME);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), HOST_CLOCK);
   use(exports);
   return stdoutOf(exports);
 }

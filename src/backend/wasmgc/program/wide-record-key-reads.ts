@@ -1,0 +1,61 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9496) A read of a literal key from a wide record, by its slot (`wide-record-places.ts`).
+import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { guardLiveRecord } from "./record-table-reads.js";
+import { sameLocal } from "./operand-start.js";
+import { block, hashedKey, readBody } from "./wide-record-access.js";
+import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
+import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
+
+/** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
+interface GeneralRead extends GeneralAccess {
+  readonly kind: "fused" | "get";
+}
+
+const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
+
+/** (object, key, place): Get of a literal key. */
+export function wideKeyReader(
+  d: WideLayout,
+  typeIdx: number,
+  calls: { readonly slot: number; readonly get: number },
+  general: GeneralRead,
+): WasmFunction<NeutralInstr> {
+  const { at, locals, body, trySlots, remember } = placeAccess(d, KEY_PLACE);
+  const ask = (funcIdx: number): NeutralInstr[] => [
+    get(OBJECT),
+    get(KEY),
+    general.kind === "fused" ? n(0) : get(OBJECT),
+    { op: "call", funcIdx },
+  ];
+  return {
+    name: "__read_wide_key",
+    typeIdx,
+    exported: false,
+    locals,
+    body: body(
+      [
+        ...trySlots([...loadWideValue(d, at.owner, at.slot), { op: "return" }]),
+        block([
+          ...guardLiveRecord(d, OBJECT, at.owner),
+          ...hashedKey(d, at),
+          ...readBody(d, at, calls, { kind: "get", get: calls.get, receiver: OBJECT }, remember),
+        ]),
+      ],
+      ask(general.index),
+      ask(general.ordinary),
+    ),
+  };
+}
+
+export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
+  index,
+  withPlace,
+  keyOf(ops, i) {
+    const [object, key, last] = [ops[i - 3], ops[i - 2], ops[i - 1]];
+    return (kind === "fused" ? last?.op === "i32.const" : sameLocal(object, last)) ? key : undefined;
+  },
+});

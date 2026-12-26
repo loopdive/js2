@@ -59,7 +59,7 @@ describe("#3522 Test262 shard completion evidence", () => {
     expect(afterAllStart).toBeGreaterThan(-1);
     expect(runner.slice(0, afterAllStart)).not.toContain("writeFileSync(shardCompletionPath");
     expect(runner.slice(afterAllStart)).toContain("writeFileSync(shardCompletionPath");
-    expect(runner).toContain("getTest262ShardCompletionPath(JSONL_PATH, chunkIndex, totalChunks)");
+    expect(runner).toContain("getTest262ShardCompletionPath(lane.recorder.path, chunkIndex, totalChunks)");
     expect(runner).toContain('schema: "test262-shard-completion-v2"');
     expect(runner).toContain("registeredTests: registeredPaths.length");
     expect(runner).toContain("recordedRows: canonicalVerdicts");
@@ -70,7 +70,7 @@ describe("#3522 Test262 shard completion evidence", () => {
 
   it("rejects a missing marker before any shard workflow accepts exit code 1", () => {
     expect(runShard).toContain(
-      'find benchmarks/results -maxdepth 1 -name "${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.shard-*.complete.json"',
+      'find benchmarks/results -maxdepth 1 -name "$prefix-results-${RUN_TIMESTAMP}.shard-*.complete.json"',
     );
     expect(runShard).toContain('if [ -z "$completion_marker" ] || [ ! -s "$completion_marker" ]');
     expect(runShard).toContain("refusing partial JSONL evidence");

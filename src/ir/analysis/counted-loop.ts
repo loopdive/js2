@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8394) A `for` over an `i32` counter that starts at a constant and that only its update steps, by a positive one. */
-import { forEachInstrDeep, type IrInstrForLoop, type IrInstrSlotWrite, type IrValueId } from "../core/nodes.js";
+import {
+  collectUses,
+  forEachInstrDeep,
+  type IrInstr,
+  type IrInstrForLoop,
+  type IrInstrSlotWrite,
+  type IrValueId,
+} from "../core/nodes.js";
 import type { SlotFacts } from "./affine-index.js";
 import type { SlotDef } from "./slot-ssa.js";
 
@@ -27,12 +34,11 @@ export function countedLoopOf(loop: IrInstrForLoop, { defs, ssa }: SlotFacts): C
 
   const bound = constant(compare.rhs);
   const belowConstant = bound !== undefined && (compare.op === "i32.lt_s" || compare.op === "i32.le_s");
-  // `narrowIntegers` made the f64 that `vec.len` answers an i32.
+  // `narrowIntegers` made the f64 that `vec.len` answers an i32, by a conversion or in `vec.len` itself.
   const converted = defs.get(compare.rhs);
-  const isLength =
-    converted?.kind === "unary" &&
-    converted.op === "i32.trunc_sat_f64_s" &&
-    defs.get(converted.rand)?.kind === "vec.len";
+  const length =
+    converted?.kind === "unary" && converted.op === "i32.trunc_sat_f64_s" ? defs.get(converted.rand) : converted;
+  const isLength = length?.kind === "vec.len";
   if (!belowConstant && !(compare.op === "i32.lt_s" && isLength)) return undefined;
 
   const writes: IrInstrSlotWrite[] = [];
@@ -53,4 +59,47 @@ export function countedLoopOf(loop: IrInstrForLoop, { defs, ssa }: SlotFacts): C
     first,
     last: belowConstant ? (compare.op === "i32.lt_s" ? bound - 1 : bound) : undefined,
   };
+}
+
+/** The counter reaches a full group, and counting one group past the start or the bound does not wrap. */
+export function hasFullGroup({ first, last, step }: CountedLoop, copies: number): boolean {
+  const group = copies * step;
+  // The bound is a length: an array of nearly 2^31 numbers would take 16 GB.
+  if (last === undefined) return group < 2 ** 16 && first + group < 2 ** 31;
+  return last + group < 2 ** 31 && first + group - step <= last;
+}
+
+/** What only counts may do. A read of an element stays out: the body may store it. */
+export const COUNTING: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
+  "const",
+  "unary",
+  "binary",
+  "select",
+  "slot.read",
+  "vec.len",
+]);
+
+/** The condition and the update, which run once for a whole group, do nothing but step the counter and `compute`. */
+export function onlyCounts(
+  { cond, update }: IrInstrForLoop,
+  { slot }: CountedLoop,
+  compute: ReadonlySet<IrInstr["kind"]> = COUNTING,
+): boolean {
+  return [...cond, ...update].every((instr) =>
+    instr.kind === "slot.write" ? instr.slotIndex === slot : compute.has(instr.kind),
+  );
+}
+
+/** The condition computes for the last iteration of a group what the others would need of their own. */
+export function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean = () => true): boolean {
+  const tested = new Set(cond.filter(varies).map((instr) => instr.result));
+  return body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
+}
+
+export function slotsWrittenIn(loop: IrInstrForLoop): ReadonlySet<number> {
+  const written = new Set<number>();
+  forEachInstrDeep(loop, (instr) => {
+    if (instr.kind === "slot.write") written.add(instr.slotIndex);
+  });
+  return written;
 }

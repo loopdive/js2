@@ -148,6 +148,8 @@ export type ExternBoundaryRuntimeProviderId = (typeof EXTERN_BOUNDARY_RUNTIME_PR
 /** (#7354 D1) The dynamic-value operations have one native arm each. */
 export const DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.value.as_string",
+  "native.js.value.emulate_undefined",
+  "native.js.value.emulates_undefined",
   "native.js.value.is_boolean",
   "native.js.value.is_function",
   "native.js.value.is_number",
@@ -328,6 +330,14 @@ export type StringConcatManyRuntimeProviderId = (typeof STRING_CONCAT_MANY_RUNTI
  */
 export const STRING_CONCAT_MANY_NATIVE_ARITY = Object.freeze({ min: 3, max: 8 } as const);
 
+/** Every arity of {@link STRING_CONCAT_MANY_NATIVE_ARITY}, in ascending order. */
+export const STRING_CONCAT_MANY_NATIVE_ARITIES: readonly number[] = Object.freeze(
+  Array.from(
+    { length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 },
+    (_, index) => STRING_CONCAT_MANY_NATIVE_ARITY.min + index,
+  ),
+);
+
 /**
  * (#3526 F2-S8) The string LITERAL STORAGE seam's requirements — TWO features,
  * one per import NAMESPACE, not one per authority.
@@ -500,6 +510,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.try-read-string-prototype-data",
   "js.object.try-cursor-slice-advance",
   "js.object.try-read-function-prototype-data",
+  "js.object.try-read-symbol-method",
   "js.object.try-read-own-data",
   "js.object.try-write-own-data",
   "js.object.try-copy-own-data",
@@ -522,6 +533,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.date-component",
   "js.object.date-to-string",
   "js.object.date-part-text",
+  "js.object.date-locale-text",
   "js.object.date-parse",
   "js.object.date-iso-string",
   "js.object.to-index",
@@ -546,6 +558,8 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-copy",
+  "js.object.typed-array-search",
+  "js.object.typed-array-fill",
   "js.object.typed-array-out-of-bounds",
   "js.object.typed-array-read-number",
   "js.object.typed-array-write-number",
@@ -562,6 +576,8 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.view-fixed-length",
   "js.object.create-growable-shared-array-buffer",
   "js.object.grow-shared-array-buffer",
+  "js.object.buffer-slice-immutable",
+  "js.object.buffer-is-immutable",
   "js.object.create-error",
   "js.object.error-to-string",
   "js.object.init-function",
@@ -582,7 +598,9 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.own-symbols",
   "js.object.own-keys",
   "js.object.number-exponential-shortest",
+  "js.object.number-locale-text",
   "js.object.call-getter",
+  "js.object.set-regexp-input",
   "js.object.is-extensible",
   "js.object.prevent-extensions",
   "js.object.set-integrity",
@@ -612,6 +630,9 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.string-char-code-at",
+  "js.object.string-is-flat",
+  "js.object.string-flatten",
+  "js.object.flat-string-unit",
   "js.object.string-last-index-of",
   "js.object.string-substring",
   "js.object.string-starts-with",
@@ -634,6 +655,13 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.create-array",
   "js.object.create-range-error",
   "js.object.unheld",
+  "js.object.finds-built-in",
+  "js.object.built-ins",
+  "js.object.built-in-keys",
+  "js.object.built-in-link",
+  "js.object.freeze-built-ins",
+  "js.object.harden-mark",
+  "js.object.may-override",
   "js.object.create-regexp",
   "js.object.shared-regexp",
   "js.object.construct-regexp",
@@ -717,6 +745,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.proxy-handler",
   "js.object.create-linked",
   "js.object.proxy-link",
+  "js.object.link-proxy",
   "js.object.proxy-callable",
   "js.object.proxy-revoke",
   "js.object.create-promise",
@@ -730,6 +759,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.take-jobs",
   "js.object.agent-waiters",
   "js.object.rejection-watcher",
+  "js.object.async-context",
   "js.object.descriptor-fields",
   "js.object.private-elements-find",
   "js.object.private-elements-add",
@@ -746,6 +776,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.agent-wait",
   "js.object.agent-rest",
   "js.object.page-exchange",
+  "js.object.host-random",
   "js.object.text-address",
   "js.object.text-from-mailbox",
   "js.object.text-to-mailbox",
@@ -782,6 +813,14 @@ export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly Own
 export const WHOLE_KEY_LIST_CONTRACTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
   (contract) => OWN_KEY_LISTS[contract].keys !== "enumerable-strings",
 );
+/**
+ * (#9011) The operations that list the names of an object: the lists they are part of, and (#9369) the define of the
+ * properties an object describes.
+ */
+export const STRING_KEY_LISTS: readonly string[] = [
+  ...OWN_KEY_LIST_CONTRACTS.filter((contract) => OWN_KEY_LISTS[contract].keys !== "symbols"),
+  "js.object.descriptors-define",
+];
 /** The own-key list `owner.method` answers, if it answers one. */
 export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
   OWN_KEY_LIST_CONTRACTS.find(
@@ -819,6 +858,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-read-string-prototype-data",
   "native.js.object.try-cursor-slice-advance",
   "native.js.object.try-read-function-prototype-data",
+  "native.js.object.try-read-symbol-method",
   "native.js.object.try-read-own-data",
   "native.js.object.try-write-own-data",
   "native.js.object.try-copy-own-data",
@@ -841,6 +881,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.date-component",
   "native.js.object.date-to-string",
   "native.js.object.date-part-text",
+  "native.js.object.date-locale-text",
   "native.js.object.date-parse",
   "native.js.object.date-iso-string",
   "native.js.object.to-index",
@@ -865,6 +906,8 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.typed-array-buffer",
   "native.js.object.typed-array-byte-offset",
   "native.js.object.typed-array-copy",
+  "native.js.object.typed-array-search",
+  "native.js.object.typed-array-fill",
   "native.js.object.typed-array-out-of-bounds",
   "native.js.object.typed-array-read-number",
   "native.js.object.typed-array-write-number",
@@ -881,6 +924,8 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.view-fixed-length",
   "native.js.object.create-growable-shared-array-buffer",
   "native.js.object.grow-shared-array-buffer",
+  "native.js.object.buffer-slice-immutable",
+  "native.js.object.buffer-is-immutable",
   "native.js.object.create-error",
   "native.js.object.error-to-string",
   "native.js.object.init-function",
@@ -901,7 +946,9 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-symbols",
   "native.js.object.own-keys",
   "native.js.object.number-exponential-shortest",
+  "native.js.object.number-locale-text",
   "native.js.object.call-getter",
+  "native.js.object.set-regexp-input",
   "native.js.object.is-extensible",
   "native.js.object.prevent-extensions",
   "native.js.object.set-integrity",
@@ -931,6 +978,9 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-split",
   "native.js.object.regexp-split",
   "native.js.object.string-char-code-at",
+  "native.js.object.string-is-flat",
+  "native.js.object.string-flatten",
+  "native.js.object.flat-string-unit",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
   "native.js.object.string-starts-with",
@@ -953,6 +1003,13 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-array",
   "native.js.object.create-range-error",
   "native.js.object.unheld",
+  "native.js.object.finds-built-in",
+  "native.js.object.built-ins",
+  "native.js.object.built-in-keys",
+  "native.js.object.built-in-link",
+  "native.js.object.freeze-built-ins",
+  "native.js.object.harden-mark",
+  "native.js.object.may-override",
   "native.js.object.create-regexp",
   "native.js.object.shared-regexp",
   "native.js.object.construct-regexp",
@@ -1036,6 +1093,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-handler",
   "native.js.object.create-linked",
   "native.js.object.proxy-link",
+  "native.js.object.link-proxy",
   "native.js.object.proxy-callable",
   "native.js.object.proxy-revoke",
   "native.js.object.create-promise",
@@ -1049,6 +1107,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.take-jobs",
   "native.js.object.agent-waiters",
   "native.js.object.rejection-watcher",
+  "native.js.object.async-context",
   "native.js.object.descriptor-fields",
   "native.js.object.private-elements-find",
   "native.js.object.private-elements-add",
@@ -1065,6 +1124,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.agent-wait",
   "native.js.object.agent-rest",
   "native.js.object.page-exchange",
+  "native.js.object.host-random",
   "native.js.object.text-address",
   "native.js.object.text-from-mailbox",
   "native.js.object.text-to-mailbox",

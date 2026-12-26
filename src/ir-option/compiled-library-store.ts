@@ -19,10 +19,11 @@ export function useLibraryStore(next: LibraryStore | undefined): void {
   store = next;
 }
 
-/** A damaged file is no answer: the library is compiled again and written over it. */
+/** A damaged file is no answer, nor is a library that cannot ask the host for the time: the library is compiled again and written over it. */
 function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
   try {
-    return compiled && decodeLibrary(compiled);
+    const library = compiled && decodeLibrary(compiled);
+    return library?.slots === undefined ? undefined : library;
   } catch {
     return undefined;
   }

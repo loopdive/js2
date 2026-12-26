@@ -246,6 +246,14 @@ export function createHashedStringShape<R, P>(data: R, parent: P): StringStructS
   };
 }
 
+/**
+ * A short text whose data has room behind it, which texts that go on from it share. The last code unit of the data says
+ * how many are used (`string-concat-bodies.ts`). To every reader it is a hashed string like any other.
+ */
+export function createRoomyStringShape<R, P>(data: R, hashed: P): StringStructShape<R, P> {
+  return { ...createHashedStringShape(data, hashed), name: "RoomyString" };
+}
+
 export function createUtf8StringDataType(): ArrayTypeDef {
   return {
     kind: "array",

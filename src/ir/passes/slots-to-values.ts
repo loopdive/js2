@@ -31,16 +31,29 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { irTypeEquals, type IrType } from "../core/types.js";
+import { asVal, irTypeEquals, type IrType } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
+/**
+ * An i64 that sees a merge keeps its slot. It is the index beside an f64 variable, and as a value each step of it lives
+ * to the end of the pass: with that, the solver of navier-stokes takes 1.16 times as long in V8 (#9445).
+ */
 export function slotsToValues(fn: IrFunction): IrFunction {
+  return withoutSlots(fn, ({ merges, type }) => merges.size === 0 || asVal(type!)?.kind !== "i64");
+}
+
+/** Leaves the slots whose reads see a merge, such as the counter of a loop. */
+export function plainSlotsToValues(fn: IrFunction): IrFunction {
+  return withoutSlots(fn, ({ merges }) => merges.size === 0);
+}
+
+function withoutSlots(fn: IrFunction, takes: (slot: NumberSlot) => boolean): IrFunction {
   const candidates = numberSlots(fn);
   const ssa = candidates.size > 0 ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
   const taken = new Set<IrInstr>();
   for (const [index, slot] of candidates) {
-    const branches = slot.seesValuesOnly(ssa) ? slot.branches() : undefined;
+    const branches = slot.seesValuesOnly(ssa) && takes(slot) ? slot.branches() : undefined;
     if (!branches || branches.some((branch) => taken.has(branch))) candidates.delete(index);
     else for (const branch of branches) taken.add(branch);
   }
@@ -64,8 +77,9 @@ function numberSlots(fn: IrFunction): Map<number, NumberSlot> {
   return found;
 }
 
-const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean =>
-  !stringBuilder && (type.kind === "i32" || type.kind === "f64");
+const NUMBERS: ReadonlySet<string> = new Set(["i32", "i64", "f64"]);
+
+const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean => !stringBuilder && NUMBERS.has(type.kind);
 
 class NumberSlot {
   readonly reads: IrValueId[] = [];

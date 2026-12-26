@@ -15,8 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
-import { type Build, type BuildRequest, buildProgram } from "./run-program.js";
+import { type Build, type BuildRequest, type BuildSupplies, buildProgram } from "./run-program.js";
 
 const MB = 1024 * 1024;
 /**
@@ -72,7 +71,7 @@ function readAll(socket: Socket): Promise<Buffer> {
 }
 
 /** Runs in the background and answers builds in `folder` until `idleMs` pass without one. */
-export function serveBuilds(folder: string, idleMs: number, libraries: readonly RealmLibrarySupply[]): void {
+export function serveBuilds(folder: string, idleMs: number, supplies: BuildSupplies): void {
   const { pid } = process;
   setFlagsFromString("--expose-gc");
   const collectGarbage = runInNewContext("gc") as () => void;
@@ -95,7 +94,7 @@ export function serveBuilds(folder: string, idleMs: number, libraries: readonly 
     process.chdir(directory);
     // `ps` shows what is compiled, as for a call that compiles itself.
     process.title = `js2 ${request.file}`;
-    const build = await buildProgram({ ...request, libraries }).catch(
+    const build = await buildProgram({ ...request, ...supplies }).catch(
       (error: unknown): Build => ({ failure: `js2: ${error instanceof Error ? error.message : String(error)}` }),
     );
     const answered = serialize(build);

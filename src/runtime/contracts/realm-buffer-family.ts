@@ -117,10 +117,31 @@ export const ARRAY_BUFFER_STATICS: readonly RealmMethod[] = [[ARRAY_BUFFER_IS_VI
  * which only a realm holding one of them serves.
  */
 export const BUFFER_TRANSFER_METHODS = Object.freeze(["transfer", "transferToFixedLength"] as const);
-export type BufferTransferMethod = (typeof BUFFER_TRANSFER_METHODS)[number];
+export type BufferTransferMethod = keyof typeof BUFFER_TRANSFER_MODE;
 export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.map(
   (name) => `%ArrayBuffer.prototype.${name}%`,
 );
+/** (#9725) How ArrayBufferCopyAndDetach makes its answer: of a fixed length, resizable as its source is, or immutable. */
+export const BUFFER_TRANSFER_MODE = Object.freeze({
+  transfer: 1,
+  transferToFixedLength: 0,
+  transferToImmutable: 2,
+} as const);
+/** (#9725) The methods of ArrayBuffer.prototype that answer an immutable buffer (ES2027). */
+export const IMMUTABLE_BUFFER_METHODS = Object.freeze(["transferToImmutable", "sliceToImmutable"] as const);
+export const IMMUTABLE_BUFFER_IDS: readonly string[] = IMMUTABLE_BUFFER_METHODS.map(
+  (name) => `%ArrayBuffer.prototype.${name}%`,
+);
+/**
+ * (#9725) The contracts only a realm that can make an immutable buffer serves: the slice into one, and whether a buffer,
+ * or the one that a view is on, is immutable.
+ */
+export const IMMUTABLE_BUFFER_CONTRACTS = Object.freeze([
+  "js.object.buffer-slice-immutable",
+  "js.object.buffer-is-immutable",
+] as const);
+export type ImmutableBufferContract = (typeof IMMUTABLE_BUFFER_CONTRACTS)[number];
+export const IMMUTABLE_BUFFER_MESSAGE = "Cannot modify an immutable ArrayBuffer";
 /**
  * (#8692) §25.1.6.5, (#8929) §25.2.5.3: the method that changes the byte length of a buffer whose length varies, which
  * a realm holds only where the program names it.
@@ -206,14 +227,19 @@ export const TYPED_ARRAY_COPY_END = {
   "count of a clone": 3,
 } as const;
 
+/** (#9490) What `js.object.typed-array-search` looks for: the method whose elements and answer it has. */
+export const TYPED_ARRAY_SEARCH = { indexOf: 0, lastIndexOf: 1, includes: 2 } as const;
+export type TypedArraySearch = keyof typeof TYPED_ARRAY_SEARCH;
+
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#8168) IsTypedArrayOutOfBounds,
- * the read and the write of a Number element of a value that may be a TypedArray, and (#8332) a Uint8Array's text forms
- * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
+ * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#9490) the index of an
+ * element equal to a Number (`typed-array-search`), (#9494) an element repeated behind itself (`typed-array-fill`),
+ * (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number element of a value that may be a TypedArray, and
+ * (#8332) a Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -227,6 +253,8 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-copy",
+  "js.object.typed-array-search",
+  "js.object.typed-array-fill",
   "js.object.typed-array-out-of-bounds",
   "js.object.typed-array-read-number",
   "js.object.typed-array-write-number",
@@ -271,6 +299,7 @@ export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BIGINT_ARRAY_CONTRACTS,
   ...SHARED_BUFFER_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
+  ...IMMUTABLE_BUFFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
   ...SHARED_BUFFER_RESIZE_CONTRACTS,
 ]);
@@ -292,7 +321,7 @@ export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
  * methods (§25.1.6.2-4, §25.2.5.4-5).
  */
 export const NAMED_BUFFER_ACCESSORS = Object.freeze({
-  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable"] as const),
+  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable", "immutable"] as const),
   SharedArrayBuffer: Object.freeze(["growable", "maxByteLength"] as const),
   DataView: Object.freeze([] as const),
   TypedArray: Object.freeze([] as const),

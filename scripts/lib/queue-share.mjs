@@ -10,7 +10,7 @@
 // entry: a deferred one keeps its required check outstanding.
 
 const minute = 60 * 1000;
-/** After this long a deferred head is measured even if a run seems to cover it. */
+/** After this long a deferred head is measured if no run behind it is going on, though one seems to cover it. */
 const DEFERRAL_TTL = 30 * minute;
 /** The time GitHub gets to build the next entries once a run ahead has landed. */
 const BUILD_GRACE = 3 * minute;
@@ -120,14 +120,18 @@ export function planStep(repo, own, { ownChangeIsNeutral, waiting, freeFor, expi
 
 /**
  * The commit whose deferred run must measure after all, or null. The last
- * deferred entry is enough: it contains the ones ahead. An entry whose run has
- * not started yet may still cover them; `deferredAt(commit)` bounds that.
+ * deferred entry is enough: it contains the ones ahead. Only an entry behind it
+ * can cover it (#9712); one whose run has not started yet may still do so, and
+ * `deferredAt(commit)` bounds that. `live(commit)`: its run is not completed.
  */
-export function commitToResume(repo, { state, deferredAt, now }) {
+export function commitToResume(repo, { state, live, deferredAt, now }) {
   const chain = beforeFailure(queueChain(repo), state);
-  const last = chain.findLast((commit) => state(commit) === "deferred");
-  if (!last) return null;
-  if (!chain.some((commit) => ["covers", "undecided", "absent"].includes(state(commit)))) return last;
+  const last = chain.findLastIndex((commit) => state(commit) === "deferred");
+  if (last < 0) return null;
+  // In front of a failure, what is behind the last deferred entry covers it or is about to.
+  const behind = chain.slice(last + 1);
+  if (behind.length === 0) return chain[last];
+  if (behind.some(live)) return null;
   const [head] = chain;
   // A lost event, or a queue that waits for the head's own check despite HEADGREEN.
   return state(head) === "deferred" && !(now - deferredAt(head) < DEFERRAL_TTL) ? head : null;

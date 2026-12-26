@@ -7,6 +7,7 @@ import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { libraryWords } from "../src/ir/passes/library-words.js";
+import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { lowerLibraryFunction } from "../src/ir/self-hosted-ir.js";
@@ -83,7 +84,7 @@ function operations(build: (b: IrFunctionBuilder, x: IrValueId, y: IrValueId) =>
     [irVal({ kind: "i32" }), irVal({ kind: "i32" })],
     [irVal({ kind: "i32" })],
   ]);
-  return opsOf(deadCode(narrowIntegers([after])[0]!));
+  return opsOf(deadCode(narrowIntegers([after], new ProgramRanges([after]))[0]!));
 }
 function opsOf(fn: IrFunction): string[] {
   const ops: string[] = [];

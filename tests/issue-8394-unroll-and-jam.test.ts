@@ -4,7 +4,6 @@
  * one stores. Each program runs against the same source in the JS engine. A jammed nest leaves two loops more in the
  * function: the one over full groups and its inner loop. The hand-built nests hold what no program lowers to today.
  */
-import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { affineForms } from "../src/ir/analysis/affine-index.js";
@@ -13,15 +12,17 @@ import { jammableNest } from "../src/ir/analysis/loop-dependence.js";
 import { slotSsaOf } from "../src/ir/analysis/slot-ssa.js";
 import { IrFunctionBuilder, irVal } from "../src/ir/index.js";
 import type { IrInstrForLoop, IrType, IrValueId } from "../src/ir/nodes.js";
+import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watFunction } from "./helpers/wat-functions.js";
 
-async function build(body: string) {
+async function build(body: string, prefer?: "compact") {
   await yieldToRpc();
   const source = `export function run() { ${body} }`;
   const result = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), {
     target: "standalone",
+    prefer,
   });
   if (!result.ok) throw new Error(result.error);
   const exports = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {}).exports as Record<
@@ -35,7 +36,7 @@ async function build(body: string) {
 /** `undefined` when an array is one of the realm: a nest that calls to store says nothing about the proof. */
 function jammedNests(binary: Uint8Array, loops: number): number | undefined {
   if (Buffer.from(binary).includes("Array.prototype.push")) return undefined;
-  const module = binaryen.readBinary(binary);
+  const module = readBinaryAllFeatures(binary);
   const emitted = watFunction(module.emitText(), "run").split("(loop ").length - 1;
   module.dispose();
   return (emitted - loops) / 2;
@@ -81,6 +82,8 @@ const JAMMED: Record<string, string> = {
   "a local that only some iterations write and nothing reads": `let found = 0; ${sum("s += a[i + k];", "c[i] = s; if (a[i] > 1) found = i;")}`,
   "a local the inner loop leaves": `let found = 0; ${sum("s += a[i + k]; found = i * k;")} c[0] = found * 1;`,
   "a counter read after the loop": `let s = 0; let n = 0; for (n = 0; n < 21; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1; c[1] = n * 1;`,
+  "one length as the bound of both loops":
+    "for (let i = 0; i < d.length; i++) { let s = 0; for (let k = 0; k < d.length && k < 9; k++) { s += b[k] * d[i]; } d[i] = s; }",
   "a length as the bound": sum("s += b[k] * d[i];", "d[i] = s;", "let i = 0; i < d.length; i++"),
   "a test all iterations share around a store that differs": `let flag = 0; if (a.length > 5) flag = 1; ${sum("s += a[i + k]; if (flag > 0) s = s * 0.5;")}`,
   "a store behind a test all iterations share that adds to the element": `let flag = 0; if (a.length > 5) flag = 1; ${sum("s += a[i + k];", "c[i] = s; if (flag > 0) d[3] = d[3] * 0.5 + 1;")}`,
@@ -98,6 +101,11 @@ const LEFT_ALONE: Record<string, string> = {
   "two stores that meet": sum("s += a[i + k];", "c[i] = s; c[i + 2] = s * 2;"),
   "one element for all": sum("s += a[i + k] + c[3];"),
   "one element all of them add to": sum("c[3] += a[i + k];", ""),
+  "one element all of them add to, which the condition reads as well": sum(
+    "s += a[k] * i;",
+    "c[3] = c[3] * 0.5 + s;",
+    "let i = 0; c[3] * 0.5, i < 21; i++",
+  ),
   "another name of the stored array": `const e = c; ${sum("s += a[k] * e[i - 1];", "c[i] = s;", "let i = 1; i < 21; i++")}`,
   "a triangle": sum("s += a[k] * b[i];").replace("k < 9", "k < i"),
   "a sum over both loops":
@@ -152,6 +160,17 @@ describe("#8394 unroll-and-jam", () => {
     const { value, jammed } = await build(program(nest));
     expect(value).toBe(new Function(program(nest))());
     expect(jammed).toBe(1);
+  });
+
+  // The nest is there twice, with and without a test of the index, and an allocation has loops of its own. A compact
+  // build jams nothing and has the same loops otherwise.
+  it("jams a nest over typed arrays whose length only the run knows", async () => {
+    const nest = program(
+      `const n = a[5] < 9 ? 11 : 13; const e = new Float64Array(n); const f = new Float64Array(40); for (let i = 0; i < 40; i++) f[i] = a[i]; ${sum("s += f[k] * i;", "e[i] = s;", "let i = 0; i < e.length; i++")} c[0] = e[10];`,
+    );
+    const [fast, compact] = [await build(nest), await build(nest, "compact")];
+    expect(fast.value).toBe(new Function(nest)());
+    expect(fast.jammed! - compact.jammed!).toBe(2);
   });
 
   it.each(Object.entries(LEFT_ALONE))("leaves %s alone", async (_, nest) => {
@@ -259,12 +278,12 @@ describe("#8394 the nest of hand-built IR", () => {
   });
 
   it("is not jammable when the body uses a value of the outer condition, which only the last copy computes", () => {
-    expect(
-      isJammable({
-        after: (b, to, _, tested) =>
-          b.emitVecSet(to, b.emitBinary("i32.add", tested, b.emitConst({ kind: "i32", value: 20 }, I32), I32), zero(b)),
-      }),
-    ).toBe(false);
+    const store = (b: IrFunctionBuilder, to: IrValueId, tested: IrValueId) =>
+      b.emitVecSet(to, b.emitBinary("i32.add", tested, b.emitConst({ kind: "i32", value: 20 }, I32), I32), zero(b));
+    expect(isJammable({ after: (b, to, _, tested) => store(b, to, tested) })).toBe(false);
+    const inArm = (b: IrFunctionBuilder, i: number, other: IrValueId, tested: IrValueId) =>
+      b.emitIfStmt({ cond: b.emitSlotRead(i), then: b.collectBodyInstrs(() => store(b, other, tested)), else: [] });
+    expect(isJammable({ after: (b, _, i, tested, other) => inArm(b, i, other, tested) })).toBe(false);
   });
 
   it("is not jammable when the update stores an element behind a test", () => {

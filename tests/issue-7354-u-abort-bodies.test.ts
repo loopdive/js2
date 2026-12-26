@@ -159,10 +159,9 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_1",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return v`a`; } g([]);", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return v\`a\`; } try { b([]); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(){ return ${UNLOWERABLE}; } try { b(); } catch (e) {} a();`,
       "b",
     ],
     [
@@ -220,7 +219,7 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
 
 describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (TypeScript: an exported function)", () => {
   // `x` is read before its initializer, so its home is the dynamic value; `h` is the entry of `f1` for the host, which takes
-  // a number (#9270), read back from the module's exports.
+  // a number (#9270), read back from the module's exports. Each `g` is one too, or it would leave the program (#9577).
   const PREFIX =
     "import { h } from './test'; var e = f(); var x = 1; function f() { return x; } export { f1 as h }; function f1(n: number): number { return n; }";
   const FLOW = "a dynamic value flows into number without a conversion (CallExpression)";
@@ -242,7 +241,7 @@ describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (T
   it(
     "inside a function: the function aborts, and only when entered; without the policy the program is refused",
     async () => {
-      const program = `${PREFIX} function g() { return h(x); } var y = h(2);`;
+      const program = `${PREFIX} export function g() { return h(x); } var y = h(2);`;
       expect(await ts(program)).toEqual({ outcome: "returned", table: [`g: ${FLOW}`] });
       expect(await ts(`${program} g();`)).toEqual({ outcome: "RuntimeError", table: [`g: ${FLOW}`] });
       expect((await ts(program, "refuse")).refused).toContain(FLOW);
@@ -257,7 +256,7 @@ describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (T
   it(
     "a function that also has a lowering refusal: one row, the first refusal",
     async () => {
-      expect(await ts(`${PREFIX} function g() { var r = ${UNLOWERABLE}; return h(x); } var y = h(2);`)).toEqual({
+      expect(await ts(`${PREFIX} export function g() { var r = ${UNLOWERABLE}; return h(x); } var y = h(2);`)).toEqual({
         outcome: "returned",
         table: ["g: ir/from-ast: RegExp literal has no provider (g)"],
       });

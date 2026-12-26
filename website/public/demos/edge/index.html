@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — Servers and shop rules</title>
+    <meta
+      name="description"
+      content="An HTTP server, Cloudflare Workers and Shopify Functions in plain JavaScript, compiled by js2 to WebAssembly: send them requests and carts, and see what they cost."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>Servers and shop rules</h1>
+      <p>
+        An HTTP server, four Cloudflare Workers and two Shopify Functions, written in plain JavaScript. js2 compiles
+        each to one WebAssembly module, which runs here in your browser.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2>Send something</h2>
+        <div id="programs">Loading the programs …</div>
+        <p id="about"></p>
+        <div id="inputs" class="actions"></div>
+        <div class="panes">
+          <div>
+            <label for="input">What goes in</label>
+            <textarea id="input" rows="16" spellcheck="false"></textarea>
+            <div class="actions">
+              <button id="run" class="run" type="button" disabled>Send</button>
+              <span id="run-status" class="facts" role="status"></span>
+            </div>
+          </div>
+          <div>
+            <label for="output">What comes back</label>
+            <pre id="output" tabindex="0" aria-live="polite">–</pre>
+          </div>
+        </div>
+        <p>
+          A page cannot open a network port, so the text goes straight into the module. The rest is real: the server
+          reads HTTP itself, keeps its products between requests and sends its events with the browser's clock.
+        </p>
+      </section>
+
+      <section>
+        <h2>The program</h2>
+        <div id="program"></div>
+      </section>
+
+      <section>
+        <h2>What it costs</h2>
+        <p>
+          One round answers the first example of the program, text in and text out. Cold is the time from the program in
+          memory to the first answer. Warm is one round once the engine has optimized the code.
+        </p>
+        <div class="actions">
+          <button id="measure" type="button" disabled>Measure in this browser</button>
+          <span id="measure-status" class="facts" role="status"></span>
+        </div>
+        <div id="figures"></div>
+        <p>
+          A browser runs the JavaScript directly, and faster: its engine learns the shapes of objects while they are
+          used. Compiled programs are for places that take WebAssembly, or for machines without a JavaScript engine.
+        </p>
+      </section>
+
+      <section>
+        <h2>Where they belong</h2>
+        <h3>The HTTP server, as a program of its own</h3>
+        <p>
+          <code>GET /products</code>
+          on one processor core, compiled to machine code by way of WebAssembly. This is a trial: js2 does not yet
+          choose this
+          <code>http</code>
+          module by itself.
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Server</th>
+                <th scope="col">Requests a second</th>
+                <th scope="col">First answer</th>
+                <th scope="col">Memory under load</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Node 24</th>
+                <td>53,000</td>
+                <td>23.1 ms</td>
+                <td>60 MB</td>
+              </tr>
+              <tr>
+                <th scope="row">js2, trial</th>
+                <td>94,000</td>
+                <td>1.5 ms</td>
+                <td>14 MB</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>The Shopify Functions, in Shopify's runner</h3>
+        <p>
+          Shopify counts instructions and allows 11 million for a cart of up to 200 lines. Its own way for JavaScript is
+          Javy, an interpreter in WebAssembly.
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Million instructions</th>
+                <th scope="col">Javy</th>
+                <th scope="col">js2</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">
+                  Volume discount
+                  <span>200 lines</span>
+                </th>
+                <td>19.8</td>
+                <td>22.2</td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  Cart validation
+                  <span>200 lines</span>
+                </th>
+                <td>11.7</td>
+                <td>13.2</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Both tables: 2026-12-25, a cloud machine with 4 cores. On Cloudflare Workers the JavaScript is faster too,
+          because V8 runs it there.
+        </p>
+        <ul>
+          <li>
+            <a href="https://github.com/loopdive/js2/blob/main/examples/edge-workloads/README.md">
+              Figures of the Workers and Functions, and how to repeat them
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/loopdive/js2/blob/main/plan/issues/9604-edge-demo-page.md">
+              How the server was measured
+            </a>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>What this does not show</h2>
+        <ul>
+          <li>Nothing here runs at Cloudflare or Shopify. Both were tried with their local runners only.</li>
+          <li>
+            The server uses js2's small
+            <code>http</code>
+            module with the functions of Node's. Upgrades, such as WebSockets, are not part of it, and of
+            <code>Buffer</code>
+            it has only what this server needs.
+          </li>
+          <li>The Workers get a request object and answer one. They do not use the classes of the Fetch API.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The builds and figures are made by
+        <code>scripts/edge-demo/build.mts</code>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

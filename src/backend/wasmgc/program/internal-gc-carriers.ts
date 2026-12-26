@@ -22,10 +22,12 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
+import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
+import { populateLiteralTables } from "./literal-tables.js";
 import { postponeFunctionObjects } from "./pending-function-objects.js";
 import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
@@ -53,37 +55,37 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   const targetProfile = preparedCallTargets(mod.types);
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
-  const project = (module: M) => {
-    const physical = fuseBoundTypeTests(projectMethodSubtypes(singletonReads?.(module) ?? module));
-    return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
+  const populate = (module: M) => {
+    const reads = singletonReads?.(module) ?? module;
+    return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
-  const finish = (module: M) =>
-    replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
+  const finish = (literals: M) => {
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
+    const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
+    const module = applyTruthinessProfile(mod, facts);
+    return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
+  };
   const training = profiling && {
     ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(finish(project(baseline))),
+    fingerprint: (baseline: M) => profiling.fingerprint(finish(baseline)),
   };
-  const projected = applyTruthinessProfile(
+  const projected = fusePropertyReads(
     mod,
-    project(
-      fusePropertyReads(
-        mod,
-        liftInvocationContext(closed, targetProfile),
-        training,
-        (fused, onProject) =>
-          outlineRelationalMissArms(
-            specializeNumberRegions(
-              mod,
-              outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
-              onProject,
-            ),
-            registeredI31Difference(mod.types),
-          ),
-        compactRecordParentCache,
-        targetProfile,
-        preparedGuardedCallHeat(mod.types),
+    liftInvocationContext(closed, targetProfile),
+    training,
+    (fused, onProject) =>
+      outlineRelationalMissArms(
+        specializeNumberRegions(
+          mod,
+          keepSmallIntegers(mod, outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError)),
+          onProject,
+        ),
+        registeredI31Difference(mod.types),
       ),
-    ),
+    compactRecordParentCache,
+    targetProfile,
+    preparedGuardedCallHeat(mod.types),
+    populate,
   );
   return finish(projected);
 }

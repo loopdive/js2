@@ -3,8 +3,9 @@
 // #9519 — where a character, a word and a sentence end: the rules of the Unicode Standard Annex 29. Each function takes
 // the start of a segment and answers its end, so it needs nothing of the text in front of it. The names of the rules (GB,
 // WB, SB) are those of the annex, the letters of the classes those of scripts/generate-intl-break-data.mjs.
+import { positionOf } from "../shared/intrinsics.js";
 import { GRAPHEME_CLASSES, SENTENCE_CLASSES, WORD_CLASSES } from "./break-data.js";
-import { codePointAt, positionOf } from "./intrinsics.js";
+import { codePointAt } from "./intrinsics.js";
 
 const ENTRY = 5;
 const DIGITS = ENTRY - 1;

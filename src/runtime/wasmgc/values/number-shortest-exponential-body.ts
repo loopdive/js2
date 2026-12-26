@@ -10,47 +10,17 @@
  * one digit, an optional fraction and `e±k` (`1.5e-7`, `1e+21`). The significant digits are those from the first to
  * the last nonzero one; the exponent is the position of the first of them relative to the point, plus `k`.
  */
-import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import {
-  counterLoopInstrs,
-  equals,
-  i32Const,
-  i32Local,
-  ifEmpty,
-  increment,
-  localGet,
-  localSet,
-  localSlotTable,
-} from "./emit-idioms.js";
-import { NATIVE_STR_FIELD_LEN, flatStringField, nativeStringBoundsInstrs } from "./string-layouts.js";
+import { equals, i32Const, i32Local, ifEmpty, increment, localGet, localSet } from "./emit-idioms.js";
+import { type StringScanBindings, type StringScanDefinition, stringScan } from "./string-scan.js";
 import { C_DOT, C_LC_E, C_MINUS, C_PLUS, C_ZERO } from "./string-number-grammar.js";
-
-export interface ShortestExponentialBindings {
-  readonly nativeStrTypeIdx: number;
-  readonly nativeStrDataTypeIdx: number;
-  /** Instructions that read param 0 (a primitive string carried as `externref`) and leave a flat native string. */
-  readonly flatString: () => readonly NeutralInstr[];
-}
 
 // The rewrite adds at most a point, `e`, a sign and three exponent digits to ToString's text.
 const GROWTH = 6;
 
 /** `(externref) -> externref`: ToString(x) of a finite x, as `toExponential()` writes it. */
-export function buildNumberShortestExponentialBody({
-  nativeStrTypeIdx,
-  nativeStrDataTypeIdx: data,
-  flatString,
-}: ShortestExponentialBindings): { locals: LocalDef[]; body: NeutralInstr[] } {
-  const buffer = { kind: "ref", typeIdx: data } as const;
-  const { at, locals } = localSlotTable(1, {
-    flat: { name: "flat", type: { kind: "ref", typeIdx: nativeStrTypeIdx } },
-    text: { name: "text", type: buffer },
-    end: i32Local("end"),
-    i: i32Local("i"),
-    c: i32Local("c"),
-    out: { name: "out", type: buffer },
-    n: i32Local("n"),
+export function buildNumberShortestExponentialBody(bindings: StringScanBindings): StringScanDefinition {
+  const scan = stringScan(bindings, {
     // The significant digits written, the output length after the last nonzero one, and the decimal exponent.
     significant: i32Local("significant"),
     kept: i32Local("kept"),
@@ -61,13 +31,8 @@ export function buildNumberShortestExponentialBody({
     shift: i32Local("shift"),
     shiftSign: i32Local("shiftSign"),
   });
-  const put = (...unit: NeutralInstr[]): NeutralInstr[] => [
-    localGet(at.out),
-    localGet(at.n),
-    ...unit,
-    { op: "sequence.set", type: data },
-    ...increment(at.n),
-  ];
+  const { at, locals } = scan;
+  const put = (...unit: NeutralInstr[]): NeutralInstr[] => scan.put(unit);
   const putDigit = (...value: NeutralInstr[]): NeutralInstr[] => put(...value, i32Const(C_ZERO), { op: "i32.add" });
   const digitValue: NeutralInstr[] = [localGet(at.c), i32Const(C_ZERO), { op: "i32.sub" }];
 
@@ -139,23 +104,12 @@ export function buildNumberShortestExponentialBody({
   return {
     locals,
     body: [
-      ...flatString(),
-      localSet(at.flat),
-      ...nativeStringBoundsInstrs(nativeStrTypeIdx, at.flat, at.text, at.i, at.end),
-      ...flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
-      i32Const(GROWTH),
-      { op: "i32.add" },
-      { op: "sequence.new_default", type: data },
-      localSet(at.out),
+      ...scan.prelude([i32Const(GROWTH), { op: "i32.add" }]),
       i32Const(-1),
       localSet(at.exponent),
       i32Const(1),
       localSet(at.shiftSign),
-      ...counterLoopInstrs({
-        i: at.i,
-        bound: [localGet(at.end)],
-        body: [localGet(at.text), localGet(at.i), { op: "sequence.get_unsigned", type: data }, localSet(at.c), ...unit],
-      }),
+      ...scan.loop(unit),
       // Zero has no significant digit: §21.1.3.2 step 9 answers `0e+0`.
       localGet(at.significant),
       ifEmpty([localGet(at.kept), localSet(at.n)], [...put(i32Const(C_ZERO)), i32Const(0), localSet(at.exponent)]),
@@ -166,11 +120,7 @@ export function buildNumberShortestExponentialBody({
       { op: "i32.add" },
       localSet(at.exponent),
       ...exponentDigits,
-      localGet(at.n),
-      i32Const(0),
-      localGet(at.out),
-      { op: "record.new", type: nativeStrTypeIdx },
-      { op: "value.from_object" },
+      ...scan.answer(),
     ],
   };
 }

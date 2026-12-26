@@ -23,20 +23,23 @@ import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from
 
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
+/** The bytes of a region's block. */
+export const REGION_SIZE = 12;
 
 export class StaticImage {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #functions: FunctionTable;
   #view = new DataView(new ArrayBuffer(1 << 16));
-  readonly #start: number;
+  /** The first address of the image. */
+  readonly start: number;
   #end: number;
   /** What the globals so far start with, not widened to their types: an initializer may read an earlier one. */
   readonly #globals: Constant[] = [];
 
   /** `reserved`: the first address behind the memory the program shares with its host (#8920). */
   constructor(types: DeclaredTypes, layouts: Layouts, functions: FunctionTable, reserved = FIRST_ADDRESS) {
-    this.#start = this.#end = reserved;
+    this.start = this.#end = reserved;
     this.#types = types;
     this.#layouts = layouts;
     this.#functions = functions;
@@ -48,7 +51,7 @@ export class StaticImage {
   }
   /** The bytes that are not zero, as memory is already. */
   segments(): { offset: number; bytes: Uint8Array }[] {
-    return nonZeroSegments(new Uint8Array(this.#view.buffer, 0, this.#end), this.#start);
+    return nonZeroSegments(new Uint8Array(this.#view.buffer, 0, this.#end), this.start);
   }
 
   /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */

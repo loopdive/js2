@@ -23,18 +23,19 @@ import {
   OBJECT_PROTOTYPE_ID,
   nativeObjectPrototypeMethod,
   NATIVE_STRING_METHOD_NAMES,
-  UNHELD_ACCESS,
   V8_ERROR_KEYS,
   isFamilyPrimitive,
   primitivePrototypeName,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
+import { readsOwnProgram, writesOwnProgram } from "./dynamic-guarded-keys.js";
 import {
   throwPropertyError,
   unnamedAccessError,
   type PropertyError,
   type PropertyErrorBuilders,
 } from "./dynamic-property-errors.js";
+import { ordinaryOr, sharedNamedCall, sharesNamed } from "./dynamic-shared-named-access.js";
 import { callPropertyReadBase } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
@@ -56,7 +57,7 @@ import {
 } from "./dynamic-symbol.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
-import { BOOLEAN, booleanConst, I32, i32Const } from "./dynamic-value-chains.js";
+import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   TO_OBJECT,
   accessFunctionArguments,
@@ -69,6 +70,7 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
+import { UNPINNED_KEY, keyPathReaches, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
   constantIndex,
   convertingSet,
@@ -85,7 +87,6 @@ import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value
 import {
   isStringOwnKey,
   stringConstantDelete,
-  stringIndexWrite,
   stringConstantRead,
   stringKeyRead,
   stringKeyWrite,
@@ -110,6 +111,12 @@ export interface MemberAccessBuilders
   readonly propertyReadBase?: () => IrFuncRef;
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
+  /** (#9600) The names whose accesses have shared functions. */
+  readonly sharedNames?: ReadonlySet<string>;
+  /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
+  readonly guardsKeys: boolean;
+  /** (#9262) Whether the program's start freezes the built-ins. */
+  readonly freezesBuiltIns: boolean;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -206,7 +213,6 @@ export type ObjectTrapOperands = {
 export type DefineFailure = "throw" | "answer";
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
-type MemberSet = Extract<IrInstr, { kind: "dyn.member_set" }>;
 type Call = Extract<IrInstr, { kind: "call" }>;
 
 /**
@@ -231,20 +237,19 @@ export interface MemberSite {
   readonly key: IrValueId;
   /** The well-known symbol `key` is, where a built-in's own step reads it; else the key's definition says. */
   readonly wellKnown?: WellKnownSymbolName;
+  /** (#9190) A computed key finds only what the program stored (`dynamic-guarded-keys.ts`). */
+  readonly guarded?: boolean;
   readonly mode: AccessMode;
 }
 /** A site whose mode is `kind`. */
 type SiteOf<K extends AccessMode["kind"]> = MemberSite & { readonly mode: Extract<AccessMode, { kind: K }> };
-const writeSite = (instr: MemberSet): SiteOf<"write"> => ({
+const readSite = ({ guardsKeys }: MemberAccessBuilders, instr: MemberGet): SiteOf<"read"> => ({
   instr,
+  guarded: guardsKeys,
   recv: instr.recv,
   key: instr.key,
-  mode: { kind: "write", value: instr.value, failure: instr.sloppy === true ? "ignore" : "throw" },
+  mode: { kind: "read" },
 });
-const memberSite = (instr: MemberGet | MemberSet): MemberSite =>
-  instr.kind === "dyn.member_set"
-    ? writeSite(instr)
-    : { instr, recv: instr.recv, key: instr.key, mode: { kind: "read" } };
 
 /** A thrown TypeError, the arm's unread answer into `result`. */
 export type ThrowTypeError = (error: AccessError, result: IrValueId) => IrInstr[];
@@ -256,7 +261,7 @@ const accessErrorThen = (b: MemberAccessBuilders, instr: IrInstr, error: AccessE
   typeof error === "string" ? typeErrorThen(b, error, answer) : [...throwPropertyError(b, instr, error), answer];
 
 /** What sets a read, a write and a delete apart past the receiver chain they share. */
-interface Access {
+export interface Access {
   /** The access as a refusal names it ("member read 'k'"). */
   readonly operation: string;
   readonly resultType: IrType;
@@ -319,7 +324,7 @@ interface ConstantKey {
  * is then the key the access reads. (#7350 B3a) A key the receiver, a pristine realm constructor the catalog models
  * only as an identity, may own without modelling it refuses by name.
  */
-function constantKey(b: MemberAccessBuilders, site: MemberSite): ConstantKey | undefined {
+export function constantKey(b: MemberAccessBuilders, site: MemberSite): ConstantKey | undefined {
   const box = b.definitions.get(site.key);
   const number = box?.kind === "box" ? b.definitions.get(box.value) : undefined;
   const canonical = number?.kind === "const" && number.value.kind === "f64" ? String(number.value.value) : undefined;
@@ -334,7 +339,7 @@ function constantKey(b: MemberAccessBuilders, site: MemberSite): ConstantKey | u
 }
 
 /** (#8552) What names the property of a constant key, and what writes it: an integer index, else the key itself. */
-function constantProperty(
+export function constantProperty(
   b: MemberAccessBuilders,
   { name, prelude, key }: ConstantKey,
 ): { readonly property: PropertyName; readonly instrs: IrInstr[] } {
@@ -361,7 +366,7 @@ function refusal(access: Access, kinds: readonly CarrierKind[]): string {
  * receiver (its kind, or the kinds it may be) and what is missing, e.g. "member read 'toFixed' of a value that may be a
  * number needs Number.prototype's properties". A function that never reaches the access keeps its other answers.
  */
-function memberAccess(
+export function memberAccess(
   b: MemberAccessBuilders,
   site: MemberSite,
   access: Access,
@@ -396,9 +401,20 @@ function memberAccess(
 
 /** The read of the instruction's key off its once-evaluated receiver into `result`. */
 export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, result: IrValueId): IrInstr[] {
-  const site = memberSite(member);
+  const site = readSite(b, member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, result);
+  const { name, prelude, key } = constant;
+  if (sharesNamed(b, member.recv, name)) {
+    const ordinary: Arm = (r) => [...prelude, ...constantRead(b, { ...member, key }, name, r, ["object"])];
+    const shared: Arm = (r) => [sharedNamedCall(member, { access: "read", name }, [member.recv], r)];
+    return ordinaryOr(b, member, ordinary, shared, result);
+  }
+  return namedRead(b, member, constant, result);
+}
+
+/** The read of a constant key off a receiver of any kind. */
+function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
   const kinds = b.kindsOf(member.recv);
@@ -419,8 +435,22 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   ];
 }
 
-/** The read of the constant key `name`. */
-function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, result: IrValueId): IrInstr[] {
+/** (#9600) The body of the shared function of the read of the property `name`, whose call is `instr`. */
+export function namedReadFunction(b: MemberAccessBuilders, instr: Call, name: string): IrInstr[] {
+  const { key, instrs } = namedKey(b, name);
+  const [recv] = instr.args as [IrValueId];
+  const read: MemberGet = { kind: "dyn.member_get", recv, key, result: instr.result, resultType: b.carrier };
+  return [...instrs, ...namedRead(b, read, { name, prelude: [], key }, instr.result!)];
+}
+
+/** The read of the constant key `name` off a receiver of one of `receiverKinds`. */
+function constantRead(
+  b: MemberAccessBuilders,
+  instr: MemberGet,
+  name: string,
+  result: IrValueId,
+  receiverKinds = b.kindsOf(instr.recv),
+): IrInstr[] {
   // (#7561) A wrapper constructor's, (#7352) Array's, (#7574) Object's or (#7557) Function's `prototype` is read only
   // and non-configurable: the realm's prototype object.
   const ctor = realmConstructorOf(instr.recv, b.definitions);
@@ -494,9 +524,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       return kind === "string" ? stringConstantRead(b, instr, instr.recv, name, read, r) : read(r);
     },
   };
-  const site = memberSite(instr);
+  const site = readSite(b, instr);
   const access = errorStatic ? errorStaticRead(b, site, plain) : plain;
-  const kinds: readonly CarrierKind[] = ctor === undefined ? b.kindsOf(instr.recv) : ["function"];
+  const kinds: readonly CarrierKind[] = ctor === undefined ? receiverKinds : ["function"];
   const element = constantIndex(b, name);
   if (element) {
     // (#8552) Only a primitive's realm object reads an element by its key: the primitive is the receiver.
@@ -612,22 +642,6 @@ function primitivePinnedGet(
   return [...b.realmIntrinsic(prototype, base), ...pinnedGet(b, site, base, (s) => b.abort(site.instr, reason, s), r)];
 }
 
-/**
- * (#7354 O3) The write of the instruction's value to its key on its once-evaluated receiver, its OrdinarySet answer
- * into a value no code reads. A primitive's wrapper answers `false` for every key but an accessor's: the pristine
- * prototypes' other properties are data properties, read only or set on the receiver, which is no object. PutValue
- * ignores that failure in sloppy code and throws a TypeError in strict code. (#7354 M1, C6) An accessor key
- * (`__proto__`) calls its setter instead, which answers `undefined` for a primitive `this` in strict code too
- * (§10.1.9.2, §B.2.2.1.2).
- */
-export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): IrInstr[] {
-  const site = memberSite(member);
-  const constant = constantKey(b, site);
-  if (constant === undefined) return computedMemberAccess(b, site, b.fresh());
-  const { property, instrs } = constantProperty(b, constant);
-  return [...instrs, ...constantWrite(b, member, constant.name, property)];
-}
-
 /** The well-known symbol the key of `site` is defined as, if any. */
 const wellKnownKeyOf = (b: MemberAccessBuilders, { key, wellKnown }: MemberSite): WellKnownSymbolName | undefined =>
   wellKnown ?? wellKnownSymbolOf(key, b.definitions, (name) => constantKeyOf(b.definitions, name));
@@ -653,6 +667,7 @@ const SHARED_MODES: Readonly<Record<SharedMemberAccess, (...operands: IrValueId[
  */
 const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
   b.sharesComputedAccess &&
+  (site.guarded ?? false) === b.guardsKeys &&
   b.kindsOf(site.recv).length > 1 &&
   (b.kindsOf(site.key).length > 1 || hasElementArm(b, site)) &&
   wellKnownKeyOf(b, site) === undefined;
@@ -708,7 +723,7 @@ export const MEMBER_ACCESS_ALGORITHMS = SHARED_MEMBER_ACCESS.members.map(
       ({ memberAccess: b }: { readonly memberAccess: MemberAccessBuilders }, instr: Call): IrInstr[] => {
         const [recv, key, ...operands] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
         const mode = SHARED_MODES[shared](...operands);
-        const site = { instr, recv, key, mode };
+        const site = { instr, recv, key, guarded: b.guardsKeys, mode };
         // Of `super[key]`, whose [[Prototype]] is known to be no null here and whose key is converted.
         if (mode.kind !== "delete" && mode.receiver !== undefined) {
           b.kinds.learn(recv, objectKinds(b.admitted));
@@ -723,23 +738,39 @@ export const MEMBER_ACCESS_ALGORITHMS = SHARED_MEMBER_ACCESS.members.map(
  * (#7354 F1b, O1) PutValue of the site's value to `property` through OrdinarySet, into the unread `result`.
  * OrdinarySet answers `false` for a read-only data property (a function's own `length` and `name`, one
  * `Object.defineProperty` made read only, an inherited one, (#7352) an index past an array's read-only `length`) and a
- * setter-less accessor: PutValue ignores that in sloppy code and throws the TypeError `error` in strict code.
- * (#8005) Reflect.set answers it.
+ * setter-less accessor, which {@link settleWrite} settles.
  */
-function putValue(
+export function putValue(
   b: MemberAccessBuilders,
-  { instr, recv, mode: { value, failure, receiver } }: SiteOf<"write">,
+  site: SiteOf<"write">,
   property: PropertyName,
   error: AccessError,
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
+  const { instr, recv } = site;
+  const { value, receiver } = site.mode;
   const ordinary: Arm = (r) => [setBy(recv, property, value, r)];
   const set: Arm = (r) => {
     if (receiver !== undefined && "key" in property)
       return [sharedObjectOperation("set", [recv, property.key, value, receiver], r)];
     return convertingSet(b, instr, recv, property, value, ordinary)(r);
   };
+  return settleWrite(b, site, set, error, result, throwTypeError);
+}
+
+/**
+ * The end of PutValue with the answer of `set`, a [[Set]]: `false` is ignored in sloppy code and throws the TypeError
+ * `error` in strict code. (#8005) Reflect.set answers it.
+ */
+function settleWrite(
+  b: MemberAccessBuilders,
+  { instr, mode: { failure } }: SiteOf<"write">,
+  set: Arm,
+  error: AccessError,
+  result: IrValueId,
+  throwTypeError: ThrowTypeError,
+): IrInstr[] {
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);
   const ok = b.fresh();
@@ -751,96 +782,6 @@ function putValue(
       ok,
       (r) => [unread(r)],
       (r) => throwTypeError(error, r),
-      result,
-      b.carrier,
-    ),
-  ];
-}
-
-/** The write of the constant key `name`, which names `property`. */
-function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, property: PropertyName): IrInstr[] {
-  const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
-  const site = writeSite(instr);
-  const readOnly = (kind: CarrierKind): PropertyError => ({ access: "assign", kind, name });
-  const put = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] =>
-    putValue(b, site, property, readOnly(kind), r, throwTypeError);
-  const access: Access = {
-    operation: `member write '${name}'`,
-    resultType: b.carrier,
-    // (#7354 F1, D4) A data key of Object.prototype is writable, so OrdinarySet creates an own property on the receiver
-    // (§10.1.9.2 step 2), as for an absent key; its accessor's setter runs. (#7489) A function's `caller` is the realm's:
-    // a sloppy function's own read-only one, else Function.prototype's %ThrowTypeError% setter.
-    missing: () => undefined,
-    nullish: (kind, r, throwTypeError) => throwTypeError({ access: "set", kind, name }, r),
-    unread,
-    object: (r, _abort, throwTypeError) => put("object", r, throwTypeError),
-    function: (r, throwTypeError, abort) =>
-      accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
-    primitive: (kind, r, throwTypeError) => {
-      const refused =
-        (error: PropertyError): Arm =>
-        (s) =>
-          instr.sloppy === true ? [unread(s)] : throwTypeError(error, s);
-      const absent = refused({ access: "create", kind, name });
-      // (#7693) A string's own keys are read only and shadow String.prototype's: its `length`, and an index below it.
-      const readOnlyOfString = refused(readOnly("string"));
-      if (kind === "string" && name === "length") return readOnlyOfString(r);
-      const prototype = primitiveBase(b, kind);
-      if (prototype === undefined) return absent(r);
-      // A primitive's own keys and its prototype's setter go by the text of an index.
-      const { key, instrs } = "key" in property ? { key: property.key, instrs: [] } : namedKey(b, name);
-      const inherited: Arm = (s) => {
-        const base = b.fresh();
-        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, s)];
-      };
-      const write = isStringOwnKey(kind, name)
-        ? stringIndexWrite(b, instr, instr.recv, key, readOnlyOfString, inherited, r)
-        : inherited(r);
-      return [...instrs, ...write];
-    },
-  };
-  const result = b.fresh();
-  const kinds = b.kindsOf(instr.recv);
-  // Only the native realm provides the ordinary-carrier test. Keep arguments on the function-specific path.
-  if (
-    !b.propertyReadBase ||
-    name === "arguments" ||
-    kinds.length < 3 ||
-    !kinds.includes("object") ||
-    kinds.includes("proxy")
-  )
-    return memberAccess(b, site, access, result, kinds);
-
-  // The final arm of kindChain is untested. Exclude both roots only after testing each possible receiver.
-  const remaining = kinds.filter((kind) => kind !== "object" && kind !== "function");
-  const ordinary = b.fresh();
-  const prefix = [realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary)];
-  const hasFunctions = kinds.includes("function");
-  const accepted = hasFunctions ? b.fresh() : ordinary;
-  if (hasFunctions) {
-    prefix.push(
-      b.branch(
-        ordinary,
-        (r) => [i32Const(1, r)],
-        (r) => b.anyKind(instr, ["function"], instr.recv, r),
-        accepted,
-        I32,
-      ),
-    );
-  }
-  // Share [[Set]] and its TypedArray conversion. Only a false result in strict code needs the receiver-specific error.
-  const fail =
-    (error: AccessError): Arm =>
-    (r) =>
-      accessErrorThen(b, instr, error, unread(r));
-  const rejected: ThrowTypeError = (error, r) =>
-    hasFunctions ? [b.branch(ordinary, fail(error), fail(readOnly("function")), r, b.carrier)] : fail(error)(r);
-  return [
-    ...prefix,
-    b.branch(
-      accepted,
-      (r) => put("object", r, rejected),
-      (r) => memberAccess(b, site, access, r, remaining),
       result,
       b.carrier,
     ),
@@ -970,7 +911,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
      * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
      * else the ordinary access, whose miss answers `undefined`, creates the property or deletes nothing.
      */
-    const named = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
+    const resolved = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
       const { key } = property;
       const ordinarily = (t: IrValueId) => {
         if (kind !== "function") return access(property, t);
@@ -1001,6 +942,31 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         { kind: "unary", op: "ref.is_null", rand: own, result: miss, resultType: BOOLEAN },
         b.branch(miss, slow, (t) => [carried(own, t)], s, resultType),
       ];
+    };
+    const named = (property: OwnPropertyKey, s: IrValueId): IrInstr[] => {
+      if (!site.guarded || mode.kind === "delete") return resolved(property, s);
+      const { key } = property;
+      if (mode.kind === "read")
+        return readsOwnProgram(
+          b,
+          [recv, key],
+          (t) => access(property, t),
+          (t) => [unread(t)],
+        )(s);
+      const error = `Cannot assign to read only property of ${kind}`;
+      const { value, receiver } = mode;
+      const settled =
+        (set: Arm): Arm =>
+        (t) =>
+          settleWrite(b, { ...site, mode }, set, error, t, throwTypeError);
+      const define = (empty: IrValueId) =>
+        settled((r) => [
+          receiver === undefined
+            ? realmCall("js.object.set", [empty, key, value, recv], r)
+            : sharedObjectOperation("set", [empty, key, value, receiver], r),
+        ]);
+      const refuse = kind === "function" ? settled((r) => [booleanConst(false, r)]) : undefined;
+      return writesOwnProgram(b, instr, key, { define, refuse }, (t) => resolved(property, t), resultType)(s);
     };
     /** The access by the key's ToString, where it holds one of `kinds` (no Symbol). */
     const byString = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {
@@ -1125,11 +1091,12 @@ function computedPrimitiveRead(
   const prototype = heldPrototype(b, kind);
   const wellKnown = wellKnownKeyOf(b, site);
   const key = wellKnown === undefined ? b.fresh() : site.key;
-  const inherited: Arm = (r) => primitivePinnedGet(b, { instr, recv, key }, kind, UNPINNED_KEY, abort, r);
-  const byString: Arm = (r) => {
-    if (kind === "string") return stringKeyRead(b, instr, recv, key, inherited, r);
-    return prototype === undefined ? abort(r) : inherited(r);
+  const inherited: Arm = (r) => {
+    if (site.guarded) return [b.intrinsic(instr, "js.value.undefined", [], r)];
+    if (kind !== "string" && prototype === undefined) return abort(r);
+    return primitivePinnedGet(b, { instr, recv, key }, kind, UNPINNED_KEY, abort, r);
   };
+  const byString: Arm = (r) => (kind === "string" ? stringKeyRead(b, instr, recv, key, inherited, r) : inherited(r));
   // (#8129) A Symbol key: [[Get]] on the prototype's chain, as an object's Symbol key reads it.
   const bySymbol: Arm = (r) => {
     if (prototype === undefined) return abort(r);
@@ -1205,10 +1172,12 @@ function computedPrimitiveWrite(
     ];
   };
   // Without a prototype in the program's reach, `__proto__`'s is the one setter of the realm.
-  const named: Arm = (r) =>
-    prototype === undefined
+  const named: Arm = (r) => {
+    if (site.guarded) return refused("create", key)(r);
+    return prototype === undefined
       ? byLiteral(b, instr, key, [["__proto__", abort]], inherited(key), b.carrier)(r)
       : unlessUnpinned(b, base, key, "write", inherited(key), abort, r, b.carrier);
+  };
   const byString: Arm = (r) =>
     kind === "string" ? stringKeyWrite(b, instr, recv, key, refused("assign", key), named, r) : named(r);
   const reached = prototype === undefined ? [] : b.realmIntrinsic(prototype, base);
@@ -1221,7 +1190,7 @@ function computedPrimitiveWrite(
 }
 
 /** OrdinarySet of `key` on `base`, the object a primitive receiver writes through: a setter's call, else `absent`. */
-function primitiveSet(
+export function primitiveSet(
   b: MemberAccessBuilders,
   { instr, recv, mode }: SiteOf<"write">,
   base: IrValueId,
@@ -1357,9 +1326,9 @@ function unheldOwnersGuard(
 }
 
 /**
- * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
- * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
- * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`).
+ * [[Get]] of the well-known Symbol `name`, which `key` holds, off the object `recv` that is no Proxy. (#9590) Most hold it
+ * themselves or on their prototype, which one operation answers; `unknown` is the abort of a walk through an
+ * identity-only object.
  */
 export function wellKnownSymbolGet(
   b: MemberAccessBuilders,
@@ -1367,78 +1336,25 @@ export function wellKnownSymbolGet(
   recv: IrValueId,
   name: WellKnownSymbolName,
   key: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
+  unknown: string,
+): Arm {
   const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
   const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
   const owners = (b.unheldSymbolKeys.get(name) ?? []).map((id) => ({ id }));
   const abort: Abort = (reason, r) => b.abort(instr, reason, r);
-  return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
-}
-
-/** (#7839) The builders the key-path walks ask for. */
-type KeyPathBuilders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "selectorCall" | "realmIntrinsic">;
-
-/**
- * (#7839) Whether the walk from `recv` for `key` meets an identity-only object (whose keys are unknown) before it
- * resolves `key`, into `unmodelled`; `write` asks for a write receiver's fixed mark too.
- */
-export function unmodelledKeyPath(
-  b: KeyPathBuilders,
-  instr: IrInstr,
-  recv: IrValueId,
-  key: IrValueId,
-  write: boolean,
-): { readonly unmodelled: IrValueId; readonly instrs: IrInstr[] } {
-  const [absent, unmodelled] = [b.fresh(), b.fresh()];
-  return {
-    unmodelled,
-    instrs: [
-      b.intrinsic(instr, "js.value.undefined", [], absent),
-      ...b.selectorCall("js.object.key-path-unresolved", [recv, absent, key], Number(write), unmodelled),
-    ],
+  const held = unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort);
+  const whole: Arm = (r) => {
+    const path = unmodelledKeyPath(b, instr, recv, key, false);
+    return [...path.instrs, b.branch(path.unmodelled, (s) => abort(unknown, s), held, r, b.carrier)];
+  };
+  // A member the realm left out would answer before what the prototype holds.
+  if (owners.length > 0) return whole;
+  return (r) => {
+    const [near, miss] = [b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.try-read-symbol-method", [recv, key], near),
+      { kind: "unary", op: "ref.is_null", rand: near, result: miss, resultType: BOOLEAN },
+      b.branch(miss, whole, (s) => [carried(near, s)], r, b.carrier),
+    ];
   };
 }
-
-/**
- * (#7839) Whether the walk from `recv` reaches the realm's `id` without an own `key` on the way or
- * on `id` itself, into `precedes`: the key then resolves to `id`'s projected property, which the realm may not hold.
- */
-export function keyPathReaches(
-  b: KeyPathBuilders,
-  recv: IrValueId,
-  id: string,
-  key: IrValueId,
-  precedes: IrValueId,
-): IrInstr[] {
-  const prototype = b.fresh();
-  return [
-    ...b.realmIntrinsic(id, prototype),
-    ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
-  ];
-}
-
-/**
- * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
- * before any property the chain holds (`js.object.unheld`, by the access).
- */
-export function unlessUnpinned(
-  b: MemberAccessBuilders,
-  object: IrValueId,
-  key: IrValueId,
-  mode: keyof typeof UNHELD_ACCESS,
-  then: Arm,
-  unpinned: Arm,
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  const unheld = b.fresh();
-  return [
-    ...b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS[mode], unheld),
-    b.branch(unheld, unpinned, then, result, resultType),
-  ];
-}
-
-/** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */
-export const UNPINNED_KEY =
-  "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";

@@ -10,10 +10,10 @@ export type Quantity =
   | Length
   | Product;
 
-/** The length of the array that the declaration allocates. */
+/** The length of the array that the declaration allocates, or that a parameter holds. */
 export interface Length {
   readonly kind: "length";
-  readonly declaration: ts.VariableDeclaration;
+  readonly declaration: ts.VariableDeclaration | ts.ParameterDeclaration;
 }
 
 /** (#9337) Two or more factors multiplied. */

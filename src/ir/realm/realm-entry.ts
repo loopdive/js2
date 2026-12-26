@@ -13,6 +13,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
+import { FUNCTION_REALM_MASK } from "../../shared/contracts/realm-brands.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 
 const counts = new WeakMap<ts.SourceFile, number>();
@@ -26,24 +27,44 @@ const createsRealm = (node: ts.Node): boolean =>
   node.expression.expression.text === "$262";
 
 /**
- * The realms `file` makes, where it names the entry: its `$262.createRealm(…)` call sites, a bound, since a site runs
- * once per copy at most (a call past the copies stops, `realm-copies.ts`); none elsewhere.
+ * The realms `file` makes, where it names the entry: each `$262.createRealm(…)` call site as often as the source calls
+ * the function it stands in, up to the most realms a function can name. A call past the copies (also in a loop or by a
+ * callback) stops, `realm-copies.ts`. None elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
   if (count === undefined) {
-    let calls = 0;
+    const sites: ts.Node[] = [];
+    const calls = new Map<string, ts.Node[]>();
     let names = false;
     const visit = (node: ts.Node): void => {
       names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
-      if (createsRealm(node)) calls++;
+      if (createsRealm(node)) sites.push(node);
+      else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const { text } = node.expression;
+        calls.set(text, [...(calls.get(text) ?? []), node]);
+      }
       ts.forEachChild(node, visit);
     };
     visit(file);
-    count = names ? calls : 0;
+    const runs = names ? sites.reduce((sum, site) => sum + timesRun(site, calls, new Set()), 0) : 0;
+    count = Math.min(runs, FUNCTION_REALM_MASK);
     counts.set(file, count);
   }
   return count;
+}
+
+/** How often `site` runs if each of the `calls`, by callee name, runs once; `within` are the functions being counted. */
+function timesRun(site: ts.Node, calls: ReadonlyMap<string, readonly ts.Node[]>, within: ReadonlySet<ts.Node>): number {
+  const fn = ts.findAncestor(site, ts.isFunctionLike);
+  if (!fn || within.has(fn)) return 1;
+  const name = fn.name ?? (ts.isVariableDeclaration(fn.parent) ? fn.parent.name : undefined);
+  const callers = (name && ts.isIdentifier(name) && calls.get(name.text)) || [];
+  const inside = new Set([...within, fn]);
+  return Math.max(
+    1,
+    callers.reduce((sum, call) => sum + timesRun(call, calls, inside), 0),
+  );
 }
 
 /**

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { absentSymbolIds } from "../src/runtime/contracts/absent-symbols.js";
 import { initialObjectStringKeys, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../src/runtime/contracts/well-known-symbols.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 90_000;
 
@@ -70,23 +70,13 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     ],
   ])("%s", async (_, program) => agreesWithNode(program), SLOW);
 
-  // (#8565, #8386) A key of ES2026 that the realm leaves out is no known miss.
   it.each([
-    ["%IteratorPrototype%", "dispose", "function* g() { yield 1; }"],
-    ["%AsyncIteratorPrototype%", "asyncDispose", "async function* g() { yield 1; }"],
+    ["(#8903) Date.prototype holds its @@toPrimitive", "", "Date.prototype[Symbol.toPrimitive]"],
+    ["(#8791) an iterator inherits its @@dispose", "function* g() { yield 1; }", "g()[Symbol.dispose]"],
+    ["(#8791) an async iterator alike", "async function* g() { yield 1; }", "g()[Symbol.asyncDispose]"],
   ])(
-    "ends at a named abort where a generator's object is asked for the disposer of %s",
-    async (id, key, generator) => {
-      const options = { ...runnerOptions(), deferTopLevelInit: true };
-      const reason = `the realm does not hold ${id}[Symbol.${key}]`;
-      await abortsAtRunTime(`${generator} var out = typeof g()[Symbol.${key}];`, options, reason);
-    },
-    SLOW,
-  );
-
-  it(
-    "(#8903) Date.prototype holds its @@toPrimitive where the program reads the key",
-    () => agreesWithNode("var out = typeof Date.prototype[Symbol.toPrimitive];", true, runnerOptions()),
+    "%s where the program reads the key",
+    (_, setup, read) => agreesWithNode(`${setup} var out = typeof ${read};`, true, runnerOptions()),
     SLOW,
   );
 

@@ -3,7 +3,16 @@
 // (#9051) Effects name the kinds of memory they touch, and value numbering reuses a read as long as nothing on the way
 // wrote its kind.
 import { describe, expect, it } from "vitest";
-import { asBlockId, asLabelId, asValueId, irVal, irVec, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import {
+  asBlockId,
+  asLabelId,
+  asValueId,
+  irVal,
+  irVec,
+  type IrFunction,
+  type IrInstr,
+  type IrValueId,
+} from "../src/ir/nodes.js";
 import { effectsConflict, effectsOf, ownEffectsOf, writesMemory } from "../src/ir/effects.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
@@ -202,6 +211,117 @@ describe("#9051 — a read is reused until its kind of memory is written", () =>
   });
 });
 
+describe("#9139 — what the condition of a loop computes serves the rest of the pass and what follows the loop", () => {
+  const LABEL = asLabelId(1);
+  const jump = (mode: "break" | "continue", label = LABEL): IrInstr => ({ kind: "br.label", label, mode, ...none });
+  const testing = (cond: readonly IrInstr[], body: readonly IrInstr[], over: object = {}): IrInstr =>
+    ({ kind: "while.loop", cond, condValue: id(INDEX), body, loopLabel: LABEL, ...none, ...over }) as IrInstr;
+  const inner = { loopLabel: asLabelId(2) };
+
+  it.each<[string, readonly IrInstr[], object?]>([
+    ["nothing", []],
+    ["a write", [setElement, call]],
+    ["a write and a jump to the next pass", [setElement, when([jump("continue")]), call]],
+    ["a write and a loop with a break of its own", [call, testing([], [jump("break", inner.loopLabel)], inner)]],
+    ["a break without a write", [when([jump("break")])]],
+    ["an update", [call], { kind: "for.loop", update: [call] }],
+    ["a write and no label, so without a break", [call], { loopLabel: undefined }],
+  ])("behind a loop with %s", (_, body, over) => {
+    expect(answer([testing([element(10)], body, over), element(11)])).toBe(10);
+  });
+
+  it.each<[string, IrInstr]>([
+    ["a write in the condition", testing([element(10), call], [])],
+    ["a write in front of a break", testing([element(10)], [call, when([jump("break")])])],
+    ["a condition at the end of each pass", testing([element(10)], [], { postCond: true })],
+    ["a value of the body", testing([], [element(10)])],
+  ])("not %s", (_, before) => {
+    expect(answer([before, element(11)])).toBe(11);
+  });
+
+  it("in the body and the update until they write", () => {
+    const stored = (first: IrInstr): readonly number[] => {
+      const body = [element(11), setGlobal("a", 11), first, element(12), setGlobal("a", 12)];
+      const update = [element(13), setGlobal("a", 13)];
+      const loop = testing([element(10)], body, { kind: "for.loop", update });
+      const [changed] = gvnCore(program([loop]), {}, createGvnCounters()).blocks[0]!.instrs;
+      if (changed?.kind !== "for.loop") throw new Error("no loop");
+      return [...changed.body, ...changed.update].flatMap((instr) => (instr.kind === "global.set" ? instr.value : []));
+    };
+    expect(stored(setLength)).toEqual([10, 10, 10]);
+    expect(stored(call)).toEqual([10, 12, 13]);
+  });
+});
+
+describe("#9139 — an `if` with a value is a value like others", () => {
+  /** `index ? vec[index] : 0`, whose arms define `result + 1` and `result + 2`. */
+  const choice = (result: number, over: object = {}): IrInstr =>
+    ({
+      kind: "if",
+      cond: id(INDEX),
+      then: [element(result + 1)],
+      thenValue: id(result + 1),
+      else: [{ kind: "const", value: { kind: "f64", value: 0 }, result: id(result + 2), resultType: f64 }],
+      elseValue: id(result + 2),
+      result: id(result),
+      resultType: f64,
+      ...over,
+    }) as IrInstr;
+
+  it("with the same arms, whatever the ids in them", () => {
+    expect(answer([choice(5), setLength, choice(11)])).toBe(5);
+  });
+
+  /** `index ? vec[index] : NaN`, compared with `value` or added to it. */
+  const missing = (result: number): IrInstr =>
+    choice(result, {
+      else: [{ kind: "const", value: { kind: "f64", value: NaN }, result: id(result + 2), resultType: f64 }],
+    });
+  const used = (op: "f64.lt" | "f64.add", lhs: number, result: number): IrInstr => ({
+    kind: "binary",
+    op,
+    lhs: id(lhs),
+    rhs: id(VALUE),
+    result: id(result),
+    resultType: op === "f64.add" ? f64 : i32,
+  });
+  /** The left operand of the instruction behind two equal branches, which uses the second one. */
+  const second = (behind: IrInstr, branch = missing): IrValueId => {
+    const fn = program([branch(5), used("f64.lt", 5, 8), branch(11), behind]);
+    const user = gvnCore(fn, {}, createGvnCounters()).blocks[0]!.instrs.at(-1);
+    if (user?.kind !== "binary") throw new Error("no user");
+    return user.lhs;
+  };
+
+  it("unless comparisons alone use it and an arm is NaN: they move into the arms, each into its own branch", () => {
+    const fn = program([missing(5), used("f64.add", 5, 8), missing(11), used("f64.add", 11, 14)]);
+    expect(answer(fn.blocks[0]!.instrs)).toBe(5);
+    expect(second(used("f64.lt", 11, 14))).toBe(11);
+    expect(second(used("f64.lt", 11, 14), choice)).toBe(5);
+  });
+
+  it("unless it answers a boolean, which becomes a jump for each operand", () => {
+    const boolean = { resultType: irVal({ kind: "i32", boolean: true }) };
+    expect(answer([choice(5, boolean), choice(11, boolean)])).toBe(11);
+  });
+
+  it.each<[string, readonly IrInstr[]]>([
+    [
+      "with another of the values an arm computes",
+      [5, 11].map((at, n) =>
+        choice(at, { then: [element(at + 1), getGlobal("a", at + 3)], thenValue: id(at + 1 + 2 * n) }),
+      ),
+    ],
+    ["with another condition", [choice(5, { cond: id(VEC) }), choice(11)]],
+    ["with another value of an arm", [choice(5, { thenValue: id(VALUE) }), choice(11)]],
+    ["with other instructions in an arm", [choice(5, { then: [getGlobal("a", 6)] }), choice(11)]],
+    ["across a write of what an arm reads", [choice(5), call, choice(11)]],
+    ["with a write in an arm", [choice(5, { then: [call, element(6)] }), choice(11, { then: [call, element(12)] })]],
+  ])("not %s", (_, instrs) => {
+    expect(answer(instrs)).toBe(11);
+  });
+});
+
 describe("#9051 — compiled programs answer what JavaScript answers", () => {
   itAnswersLikeJavaScript({
     "a global that a called function changes": `
@@ -227,6 +347,34 @@ describe("#9051 — compiled programs answer what JavaScript answers", () => {
     "a store that a throw skips": `
       let g = 3;
       export function run(n) { const before = g; try { if (n > 2) throw 1; g = 9; } catch (e) { g = g + 20; } return before * 100 + g; }`,
+    "a scanner that asks its condition again in the pass and behind it": `
+      const text = [7, 7, 1, 2, 3, 7, 4, 7, 7]; let pos = 0;
+      const peek = () => (pos < text.length ? text[pos] : -1);
+      export function run(n) {
+        let s = 0; pos = 0;
+        while (peek() !== -1) {
+          while (peek() === 7) pos++;
+          if (peek() === -1) break;
+          let v = 0;
+          while (peek() !== 7 && peek() !== -1) { v = v * 10 + peek(); if (v > 100 * n) break; pos++; }
+          s = s * 50 + v + peek(); pos++;
+        }
+        return s * 10 + pos;
+      }`,
+    "a loop left by a break behind a store": `
+      let g = 0;
+      export function run(n) {
+        g = n; let s = 0;
+        while (g < 20) { g = g + 7; if (g % 3 === 0) { g = 40; break; } s = s * 10 + g; }
+        return s * 100 + g;
+      }`,
+    "a loop in a try that ends in the middle of a pass": `
+      let g = 0;
+      export function run(n) {
+        g = n; let s = 0;
+        try { while (g < 20) { g = g + 7; if (g > 12) throw g; s += g; } } catch (e) { s = s * 100 + g; }
+        return s * 100 + g;
+      }`,
     "a getter between two reads": `
       let g = 1;
       export function run(n) { const o = { get x() { g = g + n; return 1; } }; let s = g; s = s * 100 + o.x; return s * 100 + g; }`,

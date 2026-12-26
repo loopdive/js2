@@ -8,7 +8,8 @@ import { setImmediate } from "node:timers/promises";
 import { format, promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
-import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
+import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
+import { decodeLibrary, encodeLibrary } from "../src/compiler/program-library.js";
 import { compile, type CompileResult } from "../src/index.js";
 import { compiledLibrary, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
@@ -53,7 +54,7 @@ async function instanceOf(result: CompileResult): Promise<WebAssembly.Instance> 
 
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(WHOLE_CONSOLE, "mjs", { asksHost: true });
+  compiled = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true });
 }, 300_000);
 
 describe("a program that prints objects", { timeout: 240_000 }, () => {
@@ -91,32 +92,53 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
 
+  it.each([`setTimeout(() => console.log([1]), 1);`, `console.log([new TextEncoder().encode("a")]);`])(
+    "asks for no library where the program needs another library: %s",
+    async (source) => {
+      useLibraryStore({ read: () => expect.unreachable("a question"), write: () => {} });
+      expect(isOnLibrary(await build(source))).toBe(false);
+    },
+  );
+
   it.each([
     [
       `const held = [function (${"abcdefghijklmnopq".split("").join()}) { return [a] }]; console.log(held[0](1));`,
       "[ 1 ]\n",
     ],
-    [`console.log([new TextEncoder().encode("é").length]);`, "[ 2 ]\n"],
-    // The library is named in code that only runs as text.
-    [`const f = new Function("return typeof TextEncoder"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
   ])("is compiled as ever, with a warning, where it does not fit on the library: %s", async (source, printed) => {
     const result = await build(source);
     expect(isOnLibrary(result)).toBe(false);
     expect(printedBy(result.binary)).toBe(printed);
-    expect(result.errors.filter(({ message }) => message.includes("compiled console library"))).toHaveLength(1);
+    expect(result.errors.filter(({ message }) => message.includes("compiled libraries"))).toHaveLength(1);
+  });
+
+  it("is still warned about code that throws when it is reached", async () => {
+    const result = await build(`const f = () => /a{10001}/; console.log({ a: typeof f });`);
+    expect(isOnLibrary(result)).toBe(true);
+    expect(result.errors.filter(({ message }) => message.includes("throws an error when it is reached"))).toHaveLength(
+      1,
+    );
   });
 
   // (#9595) The time stood still at 1970 on a library, which could not ask for it.
   it.each([
     [`console.log([1, { a: 2 }]);`, []],
+    [`class A {} console.log([new (new A().constructor)()]); Promise.resolve([2]).then(() => {});`, []],
     [`console.log([Date.now() > 1.7e12, new Date().getFullYear() > 2025]);`, ["__date_now"]],
     [`console.log([new Date(...[]) > 1.7e12, [1].map(Date.now)[0] > 1.7e12]);`, ["__date_now"]],
-    [`const now = ["n", "ow"].join(""); console.log([Date[now]() > 1.7e12]);`, undefined],
+    [`const now = ["n", "ow"].join(""); console.log([Date[now]() > 1.7e12]);`, ["__date_now"]],
+    [`const key = ["b"][0]; console.log([{ b: 2 }[key]]);`, []],
+    [`console.log([new globalThis["Da" + "te"]() > 1.7e12]);`, ["__date_now"]],
+    [`console.log([new D\\u0061te() > 1.7e12]);`, ["__date_now"]],
+    [
+      `const name = ["Da", "te"].join(""); console.log([globalThis[name].now() > 1.7e12]);`,
+      ["__date_now", "__monotonic_now", "__wake_after"],
+    ],
     [`const made = new Date(5); console.log([new made.constructor() > 1.7e12]);`, ["__date_now"]],
   ] as const)("asks its host for the time where it needs it: %s", async (source, imports) => {
     const result = await build(source);
     expect(isOnLibrary(result)).toBe(true);
-    if (imports) expect(importsOf(result)).toEqual(imports);
+    expect(importsOf(result)).toEqual(imports);
     const { exports } = await instanceOf(result);
     expect(stdoutOf(exports)).toBe(inNode(source));
   });
@@ -147,7 +169,7 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     const [input, cache] = [join(directory, "program.js"), join(directory, "cache")];
     writeFileSync(input, `console.log({ a: [1] });`);
     writeFileSync(join(directory, "program.wat"), "of an earlier build");
-    openCacheDirectory(cache, "libraries").write(WHOLE_CONSOLE, compiled);
+    openCacheDirectory(cache, "libraries").write(CONSOLE_IMAGE.text, compiled);
     const flags = ["--ir", "-O0", "--cache-dir", cache, "-o", directory];
     const cli = join(import.meta.dirname, "../src/cli.ts");
     const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);
@@ -182,6 +204,9 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     expect(await types("a")).toBeGreaterThan(0);
     expect(await types("b")).toBeGreaterThan(0);
     expect(texts).toEqual(["a", "a", "b"]);
+    write("b", encodeLibrary({ ...decodeLibrary(compiled), slots: undefined })); // One that cannot ask for the time.
+    expect(await types("b")).toBeGreaterThan(0);
+    expect(texts).toEqual(["a", "a", "b", "b"]);
   });
 
   it("goes on without a directory it can write", () => {

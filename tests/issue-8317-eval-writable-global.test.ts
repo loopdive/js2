@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -106,9 +106,15 @@ it.each(["this.x", "this.valueOf().x"])(
   180000,
 );
 
-it("refuses an eval that a getter of the global object replaces", async () => {
-  const source = `${setup.replace("return realm", "eval=function(){}; return realm")}
+it("an eval that a getter of the global object replaces declares nothing", async () => {
+  await agreesWithNode(
+    `${setup.replace("return realm", "eval=function(){}; return realm")}
   Object.defineProperty(getRealm(),"published",{writable:true});
-  eval("{ function published(){} }");`;
-  expect(await refusal(source, runnerOptions())).not.toBe("");
+  var out = typeof published;
+  eval("{ function published(){} }");
+  out += typeof published;`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
 }, 180000);

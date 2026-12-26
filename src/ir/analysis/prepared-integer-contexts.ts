@@ -349,8 +349,8 @@ export function preparedIntegerContexts(
       call.args.map((arg) => parent.values.get(arg)),
     );
     if (!hit?.constants.size) return;
-    // IDs still belong to the original callee here. CFG synthesis only
-    // creates fresh join IDs, and renaming of definitions happens later.
+    // The body has the callee's own IDs, and fresh ones for what it took in from its callees and for the joins of CFG
+    // synthesis. They are renamed for the caller later.
     return (op) => {
       if (op.result === null || !op.resultType || !hit.constants.has(op.result) || !isIntegerPredicate(op)) return op;
       const result = hit.values.get(op.result);

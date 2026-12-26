@@ -4,6 +4,7 @@ import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-n
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import type { SourceGoalPlan } from "../functions/this-binding.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
+import { REALM_CODE } from "../program/dynamic-realm-code.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { isLibrarySource, libraryGlobals, ownSources } from "../realm-library/program-parts.js";
 import type { GlobalNamesByKey } from "./builtin-global-binding.js";
@@ -15,6 +16,7 @@ import type { scriptVarProperties } from "./script-var-properties.js";
  * the names whose binding is the property. A name the realm has already keeps its place among the realm's: a `var`
  * leaves its property as it is (CreateGlobalVarBinding), a function makes it enumerable (CreateGlobalFunctionBinding).
  * (#8373) A realm library's name is no declared key: the library defines the property, so the storage answers for it.
+ * (#9218) The function of the realm code is the compiler's, no key.
  */
 function declaredGlobalKeys(
   source: ts.SourceFile,
@@ -27,7 +29,7 @@ function declaredGlobalKeys(
   const known = goal === "script" && exact;
   return [
     ...names.filter((name) => realmOwnsGlobal(name) && functions.has(name)),
-    ...names.filter((name) => !realmOwnsGlobal(name) && !libraryNames.includes(name)),
+    ...names.filter((name) => !realmOwnsGlobal(name) && !libraryNames.includes(name) && name !== REALM_CODE),
   ].map((name) => ({ name, state: !known ? "undetermined" : stored?.has(name) ? "stored" : "declared" }));
 }
 

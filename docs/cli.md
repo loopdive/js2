@@ -15,10 +15,10 @@ For a guided walkthrough, see [`docs/getting-started.md`](getting-started.md).
 Every successful compile writes the following into the current working
 directory (or into `--out <dir>`) — not next to the input file:
 
-| File | Default | Disable with |
-|------|---------|--------------|
+| File | Default | Change with |
+|------|---------|-------------|
 | `<name>.wasm` | always | (binary is always emitted unless `--wat` is passed) |
-| `<name>.wat` | yes | `--no-wat` |
+| `<name>.wat` | no | enable with `--emit-wat` |
 | `<name>.d.ts` | yes | `--no-dts` |
 | `<name>.imports.js` | yes | (always emitted) |
 | `<name>.wit` | no | enable with `--wit` |
@@ -37,6 +37,37 @@ dump artifacts into `node_modules`.
 js2wasm src/main.ts -o dist/
 ```
 
+### `--regexp-link separate` and `--regexp-link static`
+
+```sh
+js2wasm example.ts --ir --target standalone --regexp-link separate -o dist
+```
+
+On standalone WasmGC and Linear Memory, the compiler turns eligible RegExp
+literals into Wasm functions. A program with no RegExp, or only direct matchers
+with no need for a safety search, produces just `example.wasm` as executable code.
+With `separate`, the runtime pattern compiler, interpreter and linear safety search
+go into `example.regexp.wasm` only when needed. Ship the pair from the same build.
+Its types, memory and function table are specific to the program. Editing the
+source can change whether a companion is necessary. Use a clean output directory.
+
+```js
+import { instantiateFromUrl } from "./dist/example.imports.js";
+
+const regExpModule = await (await fetch("./dist/example.regexp.wasm")).arrayBuffer();
+const { instance } = await instantiateFromUrl("./dist/example.wasm", {}, { regExpModule });
+```
+
+The example above is for a build that emitted a companion. Omit the fetch and
+the third argument for single-file builds. With the compiler API, pass
+`regExpLink: "separate"` to `compile` and give the result to
+`instantiateLinkedProject(result)`. It installs the optional module before startup.
+Matching runs entirely in Wasm.
+
+The default `static` keeps a single deployable binary. Use it with hosts that
+start a Wasm file directly. Separate linking requires an import-free standalone
+IR program and introduces some additional code for linking.
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
@@ -46,10 +77,16 @@ Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
 js2wasm add.ts --wat | less
 ```
 
+### `--emit-wat`
+
+Also write `<name>.wat`, the module as text, beside the other files. Up to
+0.72.0 every build wrote it. It is off now, because the text of a large program
+costs time, memory and disk space.
+
 ### `--no-wat`
 
-Skip the `<name>.wat` output. The binary, `.d.ts`, and imports helper still
-emit.
+The default. It undoes an earlier `--emit-wat` on the same command line, and
+scripts that pass it keep working.
 
 ### `--no-dts`
 
@@ -213,11 +250,35 @@ to whoever called the program. After an error in its start a program gets no fur
 timer with it fires only while the program has others that wait. A script with timers is
 compiled as a module.
 
+A program that uses `crypto` gets its random numbers from its host's secure generator:
+`random_get` under `--target wasi`, else the import `env.__random_bits()`, which answers a
+whole number from 0 to 4294967295. `buildCompiledImports` has it, and fails on a host without
+one. There is no other source: where the host answers anything else, the call throws.
+
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
+
+#### Temporal and Intl
+
+A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
+target of the IR path. No option is needed, and a program that names neither stays as small
+as it was. It adds 1 to 3 MB before the optimizer and 10 to 30 seconds to the build, on
+`linear` about a minute. A program
+that reads the time gets the clock from its host: `buildCompiledImports(result, { dateNow: Date.now })`.
+
+`Intl` has all its constructors, with English and the languages whose tags are strings of the
+program, such as `"de"` in `new Intl.NumberFormat("de")`: Arabic, Chinese (simplified and
+traditional), French, German, Hindi, Indonesian, Italian, Japanese, Korean, Manx, Polish,
+Portuguese (Brazil and Portugal), Russian, Serbian, Slovenian, Spanish and Thai, and English of
+the US, Britain and India. For any other language it uses English, as the standard says for a
+locale without data, and `resolvedOptions().locale` answers `en-US`. A warning names each place
+that asks for a language without data, and the first whose language is known only at run time.
+To support a choice of languages, spell their tags: `const LANGUAGES = ["de", "fr"]`.
+
+TypeScript has no types for `Temporal` yet: its values are `any` in the program.
 
 What it does not do yet:
 
@@ -265,6 +326,59 @@ command with status 1. An exported function that a host calls first runs the mod
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
 
+### `--guard-keys`
+
+`object[key]` finds only what the program stored. With a key that the source does not
+spell, it never gives `__proto__`, `constructor`, `prototype` or a member of a built-in,
+but `undefined`, and a store under `"__proto__"` makes an ordinary property. So data
+such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
+program shares (prototype pollution). It always compiles on the IR path; from JavaScript: `{ guardKeys: true }`.
+
+- A key is spelled where a text stands in the brackets, or the name of a `const`, also an
+  imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
+  always. A `let`, a member of an `enum` or of a namespace import (`N.K`),
+  a default import and `const A = B` spell nothing.
+- In a called method `object[key]()`, `key` may also be a parameter, where every call of its function passes a
+  text: `first("toUpperCase")` for `function first(name) { return (s) => s[name](); }`. The function must
+  be a declaration that is only ever called by its name, and must not be exported.
+- An index, a Symbol, the own `length` and `name` of the program's functions, and methods of
+  its own classes and prototypes work as always.
+- A store under `"prototype"` of any function, also one without a prototype, fails: a
+  TypeError in strict code.
+- A program that picks a built-in by a computed name stops working: `list[method]()`,
+  `Math[name]`, `globalThis[name]`, `error[name]` for `name`, also for what the program itself put on a built-in.
+- `Reflect.get`, `Reflect.set`, `Object.assign` and the other functions of the language are
+  not guarded, nor is code that names a built-in: `Array.prototype.x = 1` still works.
+
+```bash
+js2wasm main.js --guard-keys
+```
+
+### `--freeze-built-ins`
+
+Freezes the built-ins before the program's own code runs: `Array.prototype`, `Object.prototype`,
+`Function`, `Math`, `Promise`, the iterators' prototypes and all others. No code of the program, a
+package it uses included, can then change what all its code shares. A write fails as on any frozen
+object: a TypeError in strict code, nothing in sloppy code. It always compiles on the IR path; from JavaScript:
+`{ freezeBuiltIns: true }`.
+
+- An object may still have its own property of a built-in's name: `o.toString = f`, `this.name = "MyError"`
+  in a subclass of Error. With `Object.freeze(Object.prototype)` in JavaScript, both would fail.
+- A program that extends or replaces a built-in stops working: a polyfill, `Array.prototype.last = …`.
+- The global object takes new properties, but the built-ins on it cannot be replaced or deleted.
+  Its prototype can be replaced, which adds or hides names that it inherits.
+- The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
+- The globals that the program itself adds, and the objects that its modules share, are not frozen.
+
+It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
+
+A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
+[`lockdown` and `harden`](hardened-javascript.md).
+
+```bash
+js2wasm main.js --freeze-built-ins --guard-keys
+```
+
 ### `--js-string-builtins`
 
 On the IR path with `--target standalone`: a string that JavaScript passes to an export
@@ -282,6 +396,12 @@ It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs
 Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
+
+### `--hide-time`
+
+For code you do not trust, on the IR path with every target: the program cannot measure how long its own code runs.
+From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
+them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
 
 ### `--native`
 
@@ -303,13 +423,40 @@ directories.
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
   stops with an error that says so.
+- `--native-webgpu <dir>` gives it [WebGPU for calculations](#--native-webgpu-dir).
 - Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
   `catch` sees. Output that was not written yet is lost.
-- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
-  `--package-linking`.
+- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--emit-wat`, `--wit`, `--link`,
+  `--host-bridge` or `--package-linking`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
+
+### `--native-webgpu <dir>`
+
+Gives a native program the standard `navigator.gpu`, so that it calculates on the graphics processor:
+
+```bash
+js2wasm app.js --native-webgpu ./wgpu-native
+```
+
+`<dir>` is an unpacked [release of wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) (tested with version 29) for
+the machine you are on, with `include` and `lib`. The program loads its library (`libwgpu_native.so` or `.dylib`) from the folder that it is in
+itself, or from `<dir>`: ship the two files together.
+
+- It has buffers, shaders in WGSL, bind groups, compute pipelines and passes, the queue, features, limits and error
+  scopes. The parts for drawing are missing: textures, samplers, render pipelines and queries throw an error that says so.
+- Nothing moves to the graphics processor by itself. WGSL has no 64 bit floating-point numbers, so results of ordinary
+  JavaScript would change.
+- `requestAdapter()` gives `null` where the machine has no graphics processor that the library can use.
+- `mapAsync()` and `onSubmittedWorkDone()` wait for the graphics processor, and timers run after them.
+- Mistakes are reported as in a browser, to an error scope or to `uncapturederror`. What nobody listens for is written to
+  the standard error output.
+- Memory on the graphics processor is freed by `destroy()` of the buffer or the device, and by nothing else. Bind groups
+  and pipelines stay until the program ends, so make them once and not in every step.
+- Without the option a program that names `navigator` does not compile, and with it one that names more of `navigator`
+  than `gpu`.
+- Such a program takes one to three minutes to build.
 
 ### `--utf8-storage`
 
@@ -358,7 +505,7 @@ With `--ir -O0`, a build for development, a program that prints objects is
 linked to a console library that is compiled once. The first such build takes
 about a minute longer, and later ones about half the time of a build without
 the cache. The module has about 2 MB, or 3 MB where the program picks
-built-ins by names made at run time (`Math[name]()`), and there is no `.wat`.
+built-ins by names made at run time (`Math[name]()`). `--emit-wat` compiles without the library.
 A program that does not fit on the library is compiled as without the cache,
 and a warning says why.
 
@@ -519,6 +666,15 @@ which has a `schemaVersion` of its own.
 
 Leave out the performance report. By default every compile writes it to
 `<name>.performance.json`; the module is the same with and without it.
+
+Its field `types` counts the operations of the source that need to know a type
+(calculations, comparisons, conditions, calls, reading or writing a property):
+
+- `proven`: the compiler knows the type, nothing is checked.
+- `guessed`: a check at run time leads to code for one type, beside general code
+  or without it.
+- `dynamic`: each run finds out what the value is. This includes every property
+  that is looked up by its name.
 
 ### `--cpu-profile <file>`
 

@@ -2,16 +2,9 @@
 //
 // #8880 — a program whose `Symbol` is a binding of its own (`var Symbol = root.Symbol`, lodash) holds no Symbol value, so
 // its objects convert as in a program that does not spell the name. Each program is checked against node in a fresh
-// realm; the last ones reach the realm's Symbol all the same and must stop, never answer as if there were none.
+// realm; the last ones reach the realm's Symbol all the same.
 import { describe, expect, it } from "vitest";
-import {
-  abortBodies,
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 /** The function's own `Symbol` is `value`; `body` appends to `out`. */
@@ -103,10 +96,10 @@ out += [{}, [], new Date(0), 1, "", null, undefined, baseGetTag].map(baseGetTag)
     ["a member of the global object", "g.Symbol", "var g = this;"],
     ["a member of globalThis", "globalThis.Symbol", ""],
   ])(
-    "stops where the program reaches the realm's Symbol through %s",
+    "converts by the realm's Symbol where the program reaches it through %s",
     async (_name, symbol, before) => {
       const converts = `var o = {}; o[Symbol.toPrimitive] = function () { return "p"; }; out += o;`;
-      await abortsAtRunTime(`${before}${own(symbol, converts)}`, runnerOptions(), undefined, freshRealmOut);
+      await agreesWithNode(`${before}${own(symbol, converts)}`, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );
@@ -125,18 +118,19 @@ out += o + Object.prototype.toString.call(o) + (1 instanceof F) + Symbol;`;
   );
 
   it(
-    "refuses a read of the realm's `Symbol` beside a binding of the same name",
+    "reads the realm's `Symbol` beside a parameter of the same name",
     async () => {
-      const source = (key: string) => `function f(Symbol) { return Symbol; }
-function g() { var o = {}; o[${key}] = function () { return "p"; }; return o + f(1); }
-var out = "fine";`;
-      expect(await abortBodies(source("Symbol.toPrimitive"), runnerOptions())).toEqual([
-        expect.stringMatching(/^g: .*identifier "Symbol" is not in scope/),
-      ]);
-      expect(await refusal(`var Symbol = Symbol || {};\nvar out = "" + { a: Symbol };`, runnerOptions())).toMatch(
-        /script var 'Symbol' binds the global's existing Symbol/,
-      );
+      const source = `function f(Symbol) { return Symbol; }
+function g() { var o = {}; o[Symbol.toPrimitive] = function () { return "p"; }; return o + f(1); }
+var out = g();`;
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );
+
+  it("refuses a script var `Symbol` that starts from the realm's", async () => {
+    expect(await refusal(`var Symbol = Symbol || {};\nvar out = "" + { a: Symbol };`, runnerOptions())).toMatch(
+      /script var 'Symbol' binds the global's existing Symbol/,
+    );
+  });
 });

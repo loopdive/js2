@@ -63,6 +63,7 @@ import {
 } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
+import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
@@ -97,8 +98,7 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
   };
 }
 
-export interface FunctionObjectLoweringHost {
-  readonly builder: IrFunctionBuilder;
+export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
@@ -128,6 +128,8 @@ export interface FunctionObjectLoweringHost {
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
   /** (#8948) Where instances of sealed constructors are made and reached, if the program has any. */
   readonly sealedSites: SealedSites | undefined;
+  /** (#9568) Whether nothing reaches the object that `expr` makes any more when the function around it ends. */
+  readonly makesTemporary: (expr: ts.NewExpression) => boolean;
 }
 
 /**
@@ -435,6 +437,12 @@ export function functionObjectDynamicValue(
   );
 }
 
+/** (#9173) The callee of a call that reaches only functions of `signature`, each of which was made with it. */
+export function knownCallee(value: IrValueId, signature: IrClosureSignature, builder: IrFunctionBuilder): IrValueId {
+  const { kind } = builder.typeOf(value);
+  return kind === "closure" || kind === "callable" ? value : builder.emitCallableOf(value, signature);
+}
+
 /**
  * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
  * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.
@@ -569,7 +577,11 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
-  if (!hasSpreadArgument(expr)) return cx.builder.emitDynConstruct(callee, args.map(lower));
+  if (!hasSpreadArgument(expr)) {
+    const made = cx.builder.emitDynConstruct(callee, args.map(lower));
+    if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
+    return made;
+  }
   if (!onPreparedDynamicLane(cx)) {
     throw new IrUnsupportedError(
       "constructor-arity-unsupported",
@@ -638,7 +650,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
     );
   }
   if (!cx.sealedSites) return cx.builder.emitDynInstanceOf(value, target);
-  return cx.sealedSites.isInstanceOf(cx.builder, value, target, () => namedMemberRead(cx.builder, target, "prototype"));
+  return cx.sealedSites.instanceTest(expr, cx.builder, value, target, () =>
+    namedMemberRead(cx.builder, target, "prototype"),
+  );
+}
+
+/** The key of `access` as a dynamic value: the name it spells, or its expression evaluated. */
+export function dynamicMemberKey(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  if (ts.isPropertyAccessExpression(access))
+    return cx.builder.emitBox(cx.builder.emitStringConst(access.name.text), irDynamic(JS_TAG_IDS.String));
+  const { argumentExpression } = access;
+  return functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
 }
 
 /** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
@@ -650,9 +675,10 @@ export function dynamicMemberRead(
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const { argumentExpression } = access;
-  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
-  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
+  const key = dynamicMemberKey(access, cx);
+  return sealed
+    ? sealed.readDynamic(cx.builder, receiver, key)
+    : guardedMemberRead(receiver, access.argumentExpression, key, cx);
 }
 
 export function lowerFunctionObjectMemberCall(

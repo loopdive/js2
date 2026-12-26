@@ -111,6 +111,12 @@ import { withOwnElement } from "../../../runtime/wasmgc/values/realm-typed-array
 import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
+/** (#9401) What stands for a proxy in the link of an ordinary object, and whether one does yet (`proxy-link-bodies.ts`). */
+export interface ProxyLinkReservations {
+  readonly type: TypeReservation;
+  readonly linked: GlobalReservation;
+}
+
 export interface NativeBuiltinFunctionDependencies {
   /** (#7350 B3c) The realm's index-key formatter, where an own-key list or a String object's keys format indices. */
   readonly indexKey?: FunctionReservation;
@@ -137,7 +143,12 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
   /** (#8902) Where the realm holds the TypedArrays: the answers for their elements (`realm-typed-array-access.ts`). */
-  readonly ownElements?: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
+  readonly ownElements?: {
+    readonly descriptor: FunctionReservation;
+    readonly count: FunctionReservation;
+    /** (#9725) Whether a view is on an immutable buffer, where one can be. */
+    readonly isImmutable?: FunctionReservation;
+  };
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
@@ -145,6 +156,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly derivedConstructor?: TypeReservation;
   /** (#9317) Where the program links an ordinary object to %Function.prototype%. */
   readonly functionHeirs?: true;
+  /** (#9401) Where the program links an ordinary object to a proxy. */
+  readonly proxyLink?: ProxyLinkReservations;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -245,6 +258,8 @@ interface Owner {
   readonly globals: readonly GlobalReservation[];
   readonly descriptorInventory: ReturnType<typeof nativeObjectDescriptorReservationInventory>;
   filled: boolean;
+  /** Its operand record, once a body has asked for it: the coordinates it holds are final by then. */
+  operands?: BuiltinFunctionPrototypeOperands;
 }
 const owners = new WeakMap<NativeBuiltinFunctionReservations, Owner>();
 const ext = { kind: "externref" } as const,
@@ -278,6 +293,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "sourceBag",
           "derivedConstructor",
           "functionHeirs",
+          "proxyLink",
           "iterator",
           "promise",
           "disposable",
@@ -459,13 +475,13 @@ function partialShape(
 }
 /**
  * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
- * whole, (#9011) a list of own names the global object's.
+ * whole, (#9011) a list of string keys the global object's.
  */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
   requirements.objects?.some(
     (row) =>
       (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
-      (requirements.completeOwnNames === true && row.id === GLOBAL_OBJECT_ID),
+      (requirements.listsStringKeys === true && row.id === GLOBAL_OBJECT_ID),
   ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
@@ -788,8 +804,10 @@ function operands(
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
         holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
+        seeded: globalObjectProperties(pack.requests.requirements).length,
       },
     }),
+    ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
     state: tx.physicalIndex(pack.globals.state),
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     initializer: pack.functions.initialize.handle,
@@ -839,7 +857,11 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          absentSymbolIds: absentSymbolIds(row.id),
+          // (#9537) A Symbol key the realm stored and does not find is one the program deleted.
+          absentSymbolIds: [
+            ...absentSymbolIds(row.id),
+            ...row.properties.flatMap(({ key }) => (typeof key === "number" ? [key] : [])),
+          ],
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];
@@ -872,8 +894,11 @@ function operands(
     lookup: pack.functions.lookup.handle,
     arrayIndex: pack.functions.arrayIndex.handle,
     ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
+    ...(pack.requests.requirements.makesRealms && { makesRealms: true as const }),
     isExtensible: pack.functions.isExtensible.handle,
     ...(pack.requests.requirements.nonExtensibleObjects && { nonExtensibleObjects: true as const }),
+    ...(pack.requests.requirements.brandsBuiltIns && { brandsBuiltIns: true as const }),
+    ...(pack.requests.requirements.freezesBuiltIns && { freezesBuiltIns: true as const }),
     sameValue: dd.sameValue.sameValue.handle,
     ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {
@@ -894,6 +919,14 @@ function operands(
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
     ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
+    ...(owner.dependencies.proxyLink && {
+      proxyLink: {
+        objectTypeIdx: lookup.layouts.object.typeIndex,
+        linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink.type),
+        linked: tx.physicalIndex(owner.dependencies.proxyLink.linked),
+        slot: firstSlot(lookup.layouts.object),
+      },
+    }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
         pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,
@@ -914,7 +947,8 @@ export function nativeBuiltinFunctionOperands(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
 ): BuiltinFunctionPrototypeOperands {
-  return operands(tx, pack, current(tx, pack));
+  const owner = current(tx, pack);
+  return (owner.operands ??= operands(tx, pack, owner));
 }
 /** The global of the prototype `id`, which a realm that creates objects over it holds. */
 export function heldPrototype(objects: BuiltinFunctionPrototypeOperands["objects"], id: string): number {
@@ -984,12 +1018,13 @@ export function fillNativeBuiltinFunctionResources(
   const owner = current(tx, pack);
   if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
   completedDependencies(tx, pack, owner);
-  const d = operands(tx, pack, owner),
+  const d = nativeBuiltinFunctionOperands(tx, pack),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
   tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
   tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
+  if (owner.dependencies.proxyLink) tx.fillGlobal(owner.dependencies.proxyLink.linked, [{ op: "i32.const", value: 0 }]);
   for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "value.null" }]);
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
@@ -1057,7 +1092,11 @@ export function fillNativeBuiltinFunctionResources(
   fill("getOwn", buildBuiltinFunctionGetOwn(d));
   fill(
     "ownDescriptor",
-    withOwnElement(buildBuiltinFunctionOwnDescriptor(d), ownElements?.descriptor.handle, builtinUndefined(d)),
+    withOwnElement(
+      buildBuiltinFunctionOwnDescriptor(d),
+      ownElements && { answer: ownElements.descriptor.handle, isImmutable: ownElements.isImmutable?.handle },
+      builtinUndefined(d),
+    ),
   );
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));

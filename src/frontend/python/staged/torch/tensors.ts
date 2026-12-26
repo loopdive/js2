@@ -1,0 +1,548 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** `torch`: tensors and the functions on them that the programs use, in Python on the kernels. */
+export const TENSORS = `# \`is\` holds for two numbers that are surely the same: constants, or the same variable of the program that is left. It
+# is decided at compile time, where \`==\` can become code.
+import _kernels as _k
+import _staged
+
+float32 = "torch.float32"
+float = float32
+long = "torch.int64"
+int64 = long
+bool = "torch.bool"
+
+
+@_staged.value
+class Tensor:
+    """Elements of four bytes each at an address: single floats, or integers for the other types."""
+
+    def __init__(self, shape, dtype, address, strides=None, storage=None):
+        self.shape = _staged.size(tuple(shape))
+        self.dtype = dtype
+        self._address = address
+        self._strides = _strides_of(self.shape) if strides is None else tuple(strides)
+        # The same for all tensors that share elements.
+        self._storage = address if storage is None else storage
+
+    device = "cpu"
+
+    def _view(self, shape, strides, address=None):
+        return Tensor(shape, self.dtype, self._address if address is None else address, strides, self._storage)
+
+    def size(self, dim=None):
+        return self.shape if dim is None else self.shape[dim]
+
+    def dim(self):
+        return len(self.shape)
+
+    def numel(self):
+        return _staged.product(self.shape)
+
+    def is_contiguous(self):
+        return all(
+            size is 1 or stride is wanted
+            for size, stride, wanted in zip(self.shape, self._strides, _strides_of(self.shape))
+        )
+
+    def contiguous(self):
+        if self.is_contiguous():
+            return self
+        made = _empty(self.shape, self.dtype)
+        made.copy_(self)
+        return made
+
+    def _floats(self):
+        """The address of its elements, one behind the other."""
+        assert self.dtype == float32, "integers are not supported here"
+        return self.contiguous()._address
+
+    def _integers(self):
+        assert self.dtype == long, "only integers are supported here"
+        return self.contiguous()._address
+
+    def clone(self):
+        made = _empty(self.shape, self.dtype)
+        made.copy_(self)
+        return made
+
+    def copy_(self, source):
+        assert source.dtype == self.dtype, "a conversion between types is not supported"
+        source = source._expanded(self.shape)
+        _k.copy(self._address, source._address, *_four(self.shape, 1), *_four(self._strides), *_four(source._strides))
+        return self
+
+    def fill_(self, value):
+        if self.dtype == float32:
+            _k.fill(self._address, value, *_four(self.shape, 1), *_four(self._strides))
+        else:
+            _k.fill_int(self._address, int(value), *_four(self.shape, 1), *_four(self._strides))
+        return self
+
+    def _expanded(self, shape):
+        missing = len(shape) - len(self.shape)
+        assert missing >= 0, "the tensor has too many dimensions"
+        strides = [0] * missing
+        for size, wanted, stride in zip(self.shape, shape[missing:], self._strides):
+            if size is 1:
+                strides.append(0)
+            else:
+                assert size == wanted, "the sizes of the tensors do not match"
+                strides.append(stride)
+        return self._view(shape, strides)
+
+    def view(self, *shape):
+        if len(shape) == 1 and isinstance(shape[0], tuple):
+            shape = shape[0]
+        total = self.numel()
+        if _has(shape, -1):
+            rest = _staged.product([size for size in shape if size is not -1])
+            shape = [total // rest if size is -1 else size for size in shape]
+        assert _staged.product(shape) == total, "the shape does not fit the number of elements"
+        strides = _strides_for(self.shape, self._strides, shape)
+        assert strides is not None, "view needs a tensor whose elements lie together: use reshape or contiguous"
+        return self._view(shape, strides)
+
+    def reshape(self, *shape):
+        return self.contiguous().view(*shape)
+
+    def transpose(self, one, two):
+        order = list(range(len(self.shape)))
+        one, two = order[one], order[two]
+        order[one], order[two] = two, one
+        return self._view([self.shape[axis] for axis in order], [self._strides[axis] for axis in order])
+
+    def t(self):
+        assert len(self.shape) <= 2, "only a tensor of two dimensions can be transposed this way"
+        return self.transpose(0, 1) if len(self.shape) == 2 else self
+
+    @property
+    def T(self):
+        return self.t()
+
+    def _narrow(self, dim, start, length):
+        shape = list(self.shape)
+        shape[dim] = length
+        return self._view(shape, self._strides, self._address + 4 * (start * self._strides[dim]))
+
+    def split(self, size, dim=0):
+        dim = range(len(self.shape))[dim]
+        total = self.shape[dim]
+        return tuple([self._narrow(dim, start, min(size, total - start)) for start in range(0, total, size)])
+
+    def __len__(self):
+        return self.shape[0]
+
+    def _at(self, index):
+        """The view that an index of integers, slices, None and \`...\` stands for."""
+        index = list(index) if isinstance(index, tuple) else [index]
+        if _has(index, ...):
+            place = [one is ... for one in index].index(True)
+            missing = len(self.shape) - len([one for one in index if one is not None and one is not ...])
+            index = index[:place] + [slice(None, None, None)] * missing + index[place + 1:]
+        address = self._address
+        shape, strides = [], []
+        axis = 0
+        for one in index:
+            if one is None:
+                shape.append(1)
+                strides.append(0)
+                continue
+            size, stride = self.shape[axis], self._strides[axis]
+            axis += 1
+            if isinstance(one, list):
+                assert len(one) == 1, "only a list of one index is supported"
+                start, length, keeps = _index(one[0], size), 1, True
+            elif isinstance(one, slice):
+                assert one.step is None or one.step is 1, "a slice with a step is not supported"
+                start = _bound(one.start, size, 0)
+                length = max(_bound(one.stop, size, size) - start, 0)
+                keeps = True
+            else:
+                assert one is not True and one is not False, "an index that is a truth value is not supported"
+                start, length, keeps = _index(one, size), 1, False
+            address += 4 * (start * stride)
+            if keeps:
+                shape.append(length)
+                strides.append(stride)
+        return self._view(shape + list(self.shape[axis:]), strides + list(self._strides[axis:]), address)
+
+    def __getitem__(self, index):
+        found = self._at(index)
+        copies = any(isinstance(one, list) for one in (index if isinstance(index, tuple) else (index,)))
+        return found.clone() if copies else found
+
+    def __setitem__(self, index, value):
+        if isinstance(index, Tensor):
+            assert index.dtype == bool, "an assignment through a tensor of indices is not supported"
+            assert index.shape == self.shape, "a mask needs the shape of the tensor"
+            self._fill_where(index, value)
+        elif isinstance(value, Tensor):
+            self._at(index).copy_(value)
+        else:
+            self._at(index).fill_(value)
+        return self
+
+    def _fill_where(self, mask, value):
+        assert mask.dtype == bool and not isinstance(value, Tensor), "this mask or value is not supported"
+        assert self.dtype == float32 or not isinstance(value, _staged.float), "integers with a float are not supported"
+        mask = mask._expanded(self.shape)
+        fill = _k.fill_where if self.dtype == float32 else _k.fill_int_where
+        fill(self._address, mask._address, value, *_four(self.shape, 1), *_four(self._strides), *_four(mask._strides))
+
+    def masked_fill(self, mask, value):
+        made = self.clone()
+        made._fill_where(mask, value)
+        return made
+
+    def _with(self, other, operator, dtype=None):
+        """\`operator\` of the elements of both; a number stands for a tensor of that number."""
+        if not isinstance(other, Tensor):
+            number = other
+            assert self.dtype == float32 or not isinstance(number, _staged.float), "integers with a float are not supported"
+            other = _empty((1,), self.dtype)
+            other.fill_(number)
+        assert self.dtype == other.dtype, "tensors of two types are not supported"
+        assert self.dtype != bool or operator >= 4, "arithmetic on truth values is not supported"
+        if self.dtype != float32:
+            operator += 16
+        shape = _broadcast(self.shape, other.shape)
+        made = _empty(shape, dtype or self.dtype)
+        one, two = self._expanded(shape), other._expanded(shape)
+        _k.combine(
+            operator, made._address, one._address, two._address,
+            *_four(shape, 1), *_four(one._strides), *_four(two._strides),
+        )
+        return made
+
+    def __add__(self, other):
+        return self._with(other, 0)
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        return self._with(other, 1)
+
+    def __rsub__(self, other):
+        return -self + other
+
+    def __mul__(self, other):
+        return self._with(other, 2)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, other):
+        assert self.dtype == float32, "a division of integers is not supported"
+        return self._with(other, 3)
+
+    def _become(self, other, result):
+        shares = isinstance(other, Tensor) and other._storage is self._storage and other is not self
+        assert not shares, "a change of a tensor by a part of itself is not supported"
+        return self.copy_(result)
+
+    def __iadd__(self, other):
+        return self._become(other, self + other)
+
+    def __isub__(self, other):
+        return self._become(other, self - other)
+
+    def __imul__(self, other):
+        return self._become(other, self * other)
+
+    def __itruediv__(self, other):
+        return self._become(other, self / other)
+
+    def __lt__(self, other):
+        return self._with(other, 4, bool)
+
+    def __le__(self, other):
+        return self._with(other, 5, bool)
+
+    def __gt__(self, other):
+        return self._with(other, 6, bool)
+
+    def __ge__(self, other):
+        return self._with(other, 7, bool)
+
+    def __eq__(self, other):
+        return self._with(other, 8, bool)
+
+    def __ne__(self, other):
+        return self._with(other, 9, bool)
+
+    def __neg__(self):
+        return self * -1
+
+    def __matmul__(self, other):
+        return matmul(self, other)
+
+    def __bool__(self):
+        if self.numel() is not 1:
+            raise RuntimeError("Boolean value of Tensor with more than one value is ambiguous")
+        return self._number() != 0
+
+    def item(self):
+        assert self.numel() is 1, "only a tensor with one element is a number"
+        return self._number()
+
+    def _number(self):
+        if self.dtype == float32:
+            return _k.load(self._address)
+        number = _k.load_int(self._address)
+        return number != 0 if self.dtype == bool else number
+
+    def tolist(self):
+        if len(self.shape) == 0:
+            return self._number()
+        if len(self.shape) == 1:
+            size, stride = self.shape[0], self._strides[0]
+            return [Tensor((), self.dtype, self._address + 4 * (index * stride))._number() for index in _staged.indices(size)]
+        return [self[index].tolist() for index in range(self.shape[0])]
+
+    def to(self, target, non_blocking=False):
+        _require_known(target, self.dtype)
+        return self
+
+    def cpu(self):
+        return self
+
+    def detach(self):
+        return self._view(self.shape, self._strides)
+
+    def long(self):
+        assert self.dtype != float32, "a conversion to integers is not supported"
+        if self.dtype == long:
+            return self
+        copy = self.clone()
+        return Tensor(self.shape, long, copy._address)
+
+
+def _require_known(target, dtype):
+    """Everything is on the CPU, and tensors keep their type."""
+    assert target == "cpu" or target == dtype, "another device or type is not supported"
+
+
+def _has(items, wanted):
+    return any(item is wanted for item in items)
+
+
+def _strides_of(shape):
+    strides = []
+    for axis in range(len(shape)):
+        strides.append(_staged.product(shape[axis + 1:]))
+    return tuple(strides)
+
+
+def _strides_for(shape, strides, wanted):
+    """How \`wanted\` steps through the same elements; None if no strides do."""
+    found = []
+    place = len(wanted) - 1
+    end = len(shape)
+    for axis in range(len(shape) - 1, -1, -1):
+        if axis > 0 and (shape[axis - 1] is 1 or strides[axis - 1] is _staged.product((shape[axis], strides[axis]))):
+            continue
+        # The elements of these dimensions lie at equal distances, and dimensions of the same size can share them.
+        size, covered = _staged.product(shape[axis:end]), 1
+        while place >= 0 and (covered is not size or wanted[place] is 1):
+            found.append(_staged.product((strides[end - 1], covered)))
+            covered = _staged.product((covered, wanted[place]))
+            place -= 1
+        if covered is not size:
+            return None
+        end = axis
+    return [0] * (place + 1) + list(reversed(found))
+
+
+def _four(values, missing=0):
+    assert len(values) <= 4, "tensors of more than four dimensions are not supported"
+    return [missing] * (4 - len(values)) + list(values)
+
+
+def _empty(shape, dtype=float32):
+    return Tensor(shape, dtype, _k.allocate(_staged.product(shape)))
+
+
+def _broadcast(one, two):
+    length = max(len(one), len(two))
+    one = (1,) * (length - len(one)) + tuple(one)
+    two = (1,) * (length - len(two)) + tuple(two)
+    return tuple([second if first is 1 else first for first, second in zip(one, two)])
+
+
+def _index(index, size):
+    if isinstance(index, Tensor):
+        assert len(index.shape) == 0 and index.dtype == long, "a tensor of indices is not supported"
+        index = index.item()
+    place = index + size if index < 0 else index
+    if not 0 <= place < size:
+        raise IndexError("index is out of bounds for the dimension")
+    return place
+
+
+def _bound(bound, size, otherwise):
+    if bound is None:
+        return otherwise
+    return max(bound + size, 0) if bound < 0 else min(bound, size)
+
+
+def _shape(size):
+    return size[0] if len(size) == 1 and isinstance(size[0], (tuple, list)) else size
+
+
+def empty(*size, dtype=None, device=None):
+    return _empty(_shape(size), dtype or float32)
+
+
+def zeros(*size, dtype=None, device=None):
+    return empty(*size, dtype=dtype).fill_(0.0)
+
+
+def ones(*size, dtype=None, device=None):
+    return empty(*size, dtype=dtype).fill_(1.0)
+
+
+def arange(start, end=None, dtype=None, device=None):
+    if end is None:
+        start, end = 0, start
+    assert dtype is None or dtype == long, "arange of floats is not supported"
+    assert end >= start, "arange downwards is not supported"
+    made = _empty((end - start,), long)
+    _k.count(made._address, start, end - start)
+    return made
+
+
+def tensor(data, dtype=None, device=None):
+    shape, rows, values = [], [data], data
+    while isinstance(values, (list, tuple)):
+        assert len(values) > 0, "a tensor without elements is not supported"
+        assert all(len(row) == len(values) for row in rows), "the lists of a tensor need the same length"
+        shape.append(len(values))
+        rows = [value for row in rows for value in row]
+        values = values[0]
+    assert not any(value is True or value is False for value in rows), "a tensor of truth values is not supported"
+    has_float = any(isinstance(value, _staged.float) for value in rows)
+    kind = dtype or (float32 if has_float else long)
+    made = _empty(shape, kind)
+    if kind == float32:
+        for index, value in enumerate(rows):
+            _k.store(made._address + 4 * index, value)
+        return made
+    assert not has_float, "a tensor of integers from floats is not supported"
+    for index, value in enumerate(rows):
+        assert -2147483648 <= value <= 2147483647, "integers have 32 bits here"
+        _k.store_int(made._address + 4 * index, value)
+    return made
+
+
+def tril(input):
+    made = input.clone()
+    rows, columns = made.shape
+    _k.lower_triangle(made._address, rows, columns)
+    return made
+
+
+def cat(tensors, dim=0):
+    first = tensors[0]
+    dim = range(len(first.shape))[dim]
+    shape = list(first.shape)
+    for one in tensors:
+        assert len(one.shape) == len(shape), "the tensors need the same number of dimensions"
+        assert all(axis == dim or one.shape[axis] == shape[axis] for axis in range(len(shape))), "the sizes of the tensors do not match"
+    shape[dim] = sum([one.shape[dim] for one in tensors])
+    made = _empty(shape, first.dtype)
+    start = 0
+    for one in tensors:
+        made._narrow(dim, start, one.shape[dim]).copy_(one)
+        start = start + one.shape[dim]
+    return made
+
+
+def matmul(one, two):
+    *batch, rows, inner = one.shape
+    *others, wanted, columns = two.shape
+    assert inner == wanted, "the sizes of the matrices do not fit"
+    if len(others) == 0:
+        made = _empty((*batch, rows, columns))
+        _k.matmul(made._address, one._floats(), two._floats(), _staged.product((*batch, rows)), inner, columns)
+        return made
+    assert len(batch) == len(others) and all(a == b for a, b in zip(batch, others)), "matrices with different batches are not supported"
+    made = _empty((*batch, rows, columns))
+    count = _staged.product(batch)
+    _k.matmul_batch(made._address, one._floats(), two._floats(), count, rows, inner, columns)
+    return made
+
+
+def topk(input, k, dim=-1):
+    assert dim is -1 or dim is len(input.shape) - 1, "only the last dimension is supported"
+    n = input.shape[-1]
+    assert k <= n, "selected index k out of range"
+    rows = _staged.product(input.shape[:-1])
+    values = _empty((*input.shape[:-1], k))
+    indices = _empty((*input.shape[:-1], k), long)
+    _k.topk(values._address, indices._address, input._floats(), rows, n, k)
+    return values, indices
+
+
+def multinomial(input, num_samples, replacement=False):
+    assert num_samples is 1, "multinomial takes one sample here"
+    rows, n = input.shape
+    made = _empty((rows, 1), long)
+    problem = _k.multinomial(made._address, input._floats(), rows, n)
+    if problem == 1:
+        raise RuntimeError("probability tensor contains either \`inf\`, \`nan\` or element < 0")
+    if problem == 2:
+        raise RuntimeError("invalid multinomial distribution (sum of probabilities <= 0)")
+    return made
+
+
+def argmax(input, dim=None, keepdim=False):
+    if dim is None:
+        assert not keepdim, "argmax over all elements that keeps the dimensions is not supported"
+        input, dim = input.reshape(-1), -1
+    values, indices = topk(input, 1, dim)
+    return indices if keepdim else indices._at((..., 0))
+
+
+def exp(input):
+    assert input.dtype == float32, "integers are not supported here"
+    made = input.clone()
+    _k.exponentials(made._address, made.numel())
+    return made
+
+
+def manual_seed(seed):
+    _k.manual_seed(seed)
+
+
+class no_grad:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return None
+
+    def __call__(self, function):
+        return function
+
+
+inference_mode = no_grad
+
+
+def _begin_loop():
+    return _k.mark()
+
+
+def _settle(start, tensors):
+    """Move the tensors that go on to the start of a loop's memory, and give the rest back."""
+    tensors = [one.contiguous() for one in tensors]
+    if len(tensors) > 1:
+        # One may lie where another one goes to.
+        tensors = [one.clone() for one in tensors]
+    settled = []
+    end = start
+    for one in tensors:
+        _k.move(end, one._address, one.numel())
+        settled.append(Tensor(one.shape, one.dtype, end))
+        end = end + 4 * one.numel()
+    _k.reset(end)
+    return settled
+`;

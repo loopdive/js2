@@ -8,6 +8,7 @@
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
+import { withContext } from "./dynamic-async-context.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../shared/contracts/promise-members.js";
 import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
@@ -58,7 +59,7 @@ export function awaitValue(
         ...b.realmIntrinsic(PROMISE_ID, ctor),
         ...promiseResolve(b, instr, ctor, value, promise),
         b.intrinsic(instr, "js.value.undefined", [], absent),
-        ...vectorOf(b, [absent, absent, onFulfilled, onRejected], reaction),
+        ...withContext(b, instr, [absent, absent, onFulfilled, onRejected], reaction),
         realmCall("js.object.promise-state", [promise], promiseState),
         ...reactTo(b, instr, promise, promiseState, reaction),
       ],
