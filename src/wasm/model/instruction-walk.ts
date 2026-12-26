@@ -135,9 +135,37 @@ type NestingOp<I extends AnyInstr> = I extends AnyInstr
 /** A new kind with nested lists fails to type-check where a `switch` over the nesting kinds ends with this. */
 type LeafInstr = { op: Exclude<AnyInstr["op"], NestingOp<AnyInstr>> };
 
-/** Map the immediate instruction buffers without changing the producer. */
+/** `next`, or `list` itself where both hold the same elements. `next` must be complete. */
+export function keptList<T>(list: T[], next: T[]): T[] {
+  if (next.length !== list.length) return next;
+  for (let at = 0; at < list.length; at++) if (next[at] !== list[at]) return next;
+  return list;
+}
+
+/** `fn` with the body `next`: `fn` itself where that holds the same instructions. */
+export function withBody<F extends { body: AnyInstr[] }>(fn: F, next: F["body"]): F {
+  const body = keptList(fn.body, next);
+  return body === fn.body ? fn : { ...fn, body };
+}
+
+/** Map the immediate instruction buffers without changing the producer. An instruction whose buffers stay is itself.
+ * `rewrite` must give back finished buffers: a pass that fills them later needs `replaceChildren`. */
 export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
-  const child = rewrite as unknown as (body: AnyInstr[]) => (Instr & NeutralInstr)[];
+  let kept = true;
+  const next = replaceChildren(op, (body) => {
+    const mapped = keptList(body, rewrite(body));
+    if (mapped !== body) kept = false;
+    return mapped;
+  });
+  return kept ? op : next;
+}
+
+/**
+ * `op` with what `replace` makes of each immediate instruction buffer. It is a new instruction even where the buffers
+ * hold what they held: for a pass that gives a shared buffer one version for each place it is in, or fills it later.
+ */
+export function replaceChildren<I extends AnyInstr>(op: I, replace: (instructions: I[]) => I[]): I {
+  const child = replace as unknown as (body: AnyInstr[]) => (Instr & NeutralInstr)[];
   const instr: AnyInstr = op;
   switch (instr.op) {
     case "block":

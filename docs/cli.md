@@ -205,6 +205,14 @@ To **run** the resulting `.wasm` — the exact Wasmtime `-W` proposal flags (and
 the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix in
 [Standalone I/O → Running the output across runtimes](./standalone-io.md#running-the-output-across-runtimes).
 
+### `--beside-linear`
+
+Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
+`--target linear` makes it. Only with `--target standalone`, on the IR path. The two share the compile up to the
+target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
+is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
+`result.linear`.
+
 ### `--standalone`
 
 Shorthand for `--target standalone`.

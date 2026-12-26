@@ -6,7 +6,7 @@ import {
   PROP_ENTRY_FIELD as field,
 } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -177,7 +177,7 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
     }
     return out;
   });
-  const functions = m.functions.map((f) => ({ ...f, body: rewrite(f.body) }));
+  const functions = m.functions.map((f) => withBody(f, rewrite(f.body)));
   if (!hits) return m;
   const globals = m.globals.map((g) => {
     const a = g.init;

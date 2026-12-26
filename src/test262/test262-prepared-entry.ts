@@ -109,8 +109,6 @@ export interface Test262CompileOptions extends CompileOptions {
    * verdict counts it as compiled.
    */
   readonly unsupportedCode?: "throw";
-  /** (#9668) Compile the program for linear memory too, with everything before the lowering once: {@link linearResult}. */
-  readonly besideLinear?: boolean;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";

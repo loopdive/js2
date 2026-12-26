@@ -16,9 +16,9 @@ import {
 import { INSTR_WIDTH, REGEX_ANCHORED_LITERAL_ALTS_MARKER, ReOp } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { alternativeStarts, programWord } from "./regexp-alternative-starts.js";
 import { REGEXP_RUN_BUDGET_EXHAUSTED, type RegExpVmBody } from "./regexp-vm-bodies.js";
 import {
-  add,
   and,
   block,
   br,
@@ -27,18 +27,13 @@ import {
   eq,
   eqz,
   ge,
-  geU,
   get as read,
   if_,
   inc,
   loop,
-  mul,
-  ne,
-  or,
   resolveLabels,
   set as write,
   shl,
-  sub,
   type X,
 } from "./regexp-pattern-compiler/dsl.js";
 
@@ -261,93 +256,18 @@ function rawLiteralAltSearch(operands: Operands): NeutralInstr[] {
   ];
 }
 
-function programWord(type: TypeHandle, at: X, offset: number): X {
-  return [get(PROG), ...(offset ? add(at, c(offset)) : at), { op: "sequence.get", type }];
-}
-
-/**
- * A bit for each possible initial unit modulo 32. Collisions cost a normal
- * attempt. Publish only after every arm needs a known unit. The indexed
- * matcher is finished and the scan has not initialized I yet.
- */
-function alternativeStarts(type: TypeHandle): X {
-  const cursor = I,
-    resume = ALT_POS,
-    budget = ALT_INDEX,
-    mask = ALT_MATCH,
-    ranges = ALT_BODY_LEN;
-  const word = (offset: number, at = read(cursor)) => programWord(type, at, offset);
-  const target = (offset: number) => mul(word(offset), c(INSTR_WIDTH));
-  const check = (at: X, last = INSTR_WIDTH - 1) =>
-    brIf("unknown", geU(add(at, c(last)), [get(PROG), { op: "sequence.length" }]));
-  const checkTable = (index: X) => brIf("unknown", geU(index, [get(CTAB), { op: "sequence.length" }]));
-  const is = (op: ReOp) => eq(word(0), c(op));
-  const include = (unit: X) => write(mask, or(read(mask), shl(c(1), unit)));
-  // A positive class of singletons contributes one bit per member. Use
-  // the same work budget for instructions and table entries.
-  const table = (index: X): X => [get(CTAB), ...index, { op: "sequence.get", type }];
-  const high = add(word(1), mul(read(ranges), c(2)));
-  const low = sub(high, c(1));
-  const takeClass = [
-    ...brIf("unknown", ne(word(0), c(ReOp.CLASS))),
-    ...brIf("unknown", word(2)),
-    ...checkTable(word(1)),
-    ...write(ranges, table(word(1))),
-    ...brIf("unknown", geU(read(ranges), read(budget))),
-    ...checkTable(high),
-    ...write(budget, sub(read(budget), read(ranges))),
-    ...if_(
-      read(ranges),
-      loop("range", [
-        ...brIf("unknown", ne(table(low), table(high))),
-        ...include(table(low)),
-        ...inc(ranges, -1),
-        ...brIf("range", read(ranges)),
-      ]),
+// The indexed matcher has finished and the scan has not initialized I yet.
+function searchStarts(type: TypeHandle): X {
+  return if_(
+    eqz(read(STICKY)),
+    alternativeStarts(
+      type,
+      read(PROG),
+      read(CTAB),
+      read(PC),
+      { cursor: I, resume: ALT_POS, budget: ALT_INDEX, mask: ALT_MATCH, ranges: ALT_BODY_LEN },
+      "search",
     ),
-  ];
-  // A lookaround can itself exhaust the execution budget. Only step over
-  // a one-unit assertion with no captures or alternatives.
-  const assertion = [
-    ...check(target(1), 2 * INSTR_WIDTH - 1),
-    ...brIf("unknown", ne(word(0, target(1)), c(ReOp.CHAR))),
-    ...brIf("unknown", ne(word(INSTR_WIDTH, target(1)), c(ReOp.MATCH))),
-  ];
-  // Follow the right spine of SPLITs. One saved right target suffices
-  // because a nested choice on the left cancels the entire filter.
-  return resolveLabels(
-    block("finished", [
-      ...block("unknown", [
-        ...brIf("unknown", read(STICKY)),
-        ...brIf("unknown", ne(word(0, read(PC)), c(ReOp.SPLIT))),
-        ...write(cursor, read(PC)),
-        ...write(resume, c(-1)),
-        ...write(budget, c(16)),
-        ...write(mask, c(0)),
-        ...loop("arm", [
-          ...brIf("unknown", eqz(read(budget))),
-          ...inc(budget, -1),
-          ...check(read(cursor)),
-          ...if_(is(ReOp.SPLIT), [
-            ...brIf("unknown", ne(read(resume), c(-1))),
-            ...write(resume, target(2)),
-            ...write(cursor, target(1)),
-            ...br("arm"),
-          ]),
-          ...if_(or(is(ReOp.SAVE), is(ReOp.LOOKAROUND)), [
-            ...if_(is(ReOp.LOOKAROUND), assertion),
-            ...inc(cursor, INSTR_WIDTH),
-            ...br("arm"),
-          ]),
-          ...if_(is(ReOp.CHAR), include(word(1)), takeClass),
-          ...if_(eq(read(resume), c(-1)), br("finished")),
-          ...write(cursor, read(resume)),
-          ...write(resume, c(-1)),
-          ...br("arm"),
-        ]),
-      ]),
-      ...write(mask, c(0)),
-    ]),
   );
 }
 
@@ -379,7 +299,7 @@ function skipUntil(type: TypeHandle, enabled: X, accepts: (unit: X) => X): X {
 function detectLeadingOp({ i32ArrayTypeIdx: type, filterAlternatives }: Operands): NeutralInstr[] {
   // PC and I are word offsets. Branch targets are instruction indices. I is free
   // until scanPositions initializes it. Only inspect complete bytecode triples.
-  const word = (at: number, offset = 0) => programWord(type, read(at), offset);
+  const word = (at: number, offset = 0) => programWord(type, read(PROG), read(at), offset);
   const outside = (at: number): NeutralInstr[] => [
     get(at),
     n(2),
@@ -422,7 +342,7 @@ function detectLeadingOp({ i32ArrayTypeIdx: type, filterAlternatives }: Operands
       n(ReOp.CHAR),
       { op: "i32.eq" },
       ifEmpty<NeutralInstr>([...word(PC, 1), set(LEADCH)]),
-      ...(filterAlternatives ? alternativeStarts(type) : []),
+      ...(filterAlternatives ? searchStarts(type) : []),
       // Limit speculative work for long alternations that might match immediately.
       // The literal-alternation matcher has already finished using ALT_INDEX.
       n(0),
