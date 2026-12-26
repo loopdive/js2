@@ -69,12 +69,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
-import {
-  COMPLETE_ROW_IDS,
-  SYMBOL_TO_PRIMITIVE_ID,
-  UNLISTED_MEMBER_ROWS,
-  unlistedProperties,
-} from "./realm-unlisted-members.js";
+import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
 import {
@@ -235,6 +230,8 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
 export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
 export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
+/** (#9723) The forms of String.prototype.normalize, each at its number: 1 for one that stays decomposed, plus 2 for one of compatibility. */
+export const NORMALIZATION_FORMS = ["NFC", "NFD", "NFKC", "NFKD"] as const;
 /** (#8588) The `mode` operand of `js.object.number-format-exact`: which digits the method's argument counts. */
 export const NUMBER_FORMAT_MODE: Readonly<Record<NativeNumberDecimalFormatMethod, number>> = {
   toFixed: 0,
@@ -712,21 +709,16 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 export const DATE_TO_PRIMITIVE_ID = "%Date.prototype[@@toPrimitive]%";
-/** (#8903) §21.4.4.45: the owner of an `@@toPrimitive`, with its method. */
-const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([[DATE_PROTOTYPE_ID, DATE_TO_PRIMITIVE_ID]]);
-/** Its row, held with itself. */
-const dateToPrimitiveRow = (): NativeRealmIntrinsic => ({
-  ...callable(
-    DATE_TO_PRIMITIVE_ID,
-    "[Symbol.toPrimitive]",
-    1,
-    "Date.prototype [ @@toPrimitive ]",
-    ["OrdinaryToPrimitive"],
-    [],
-    false,
-    "native",
-  ),
-  heldWith: DATE_TO_PRIMITIVE_ID,
+export const SYMBOL_TO_PRIMITIVE_ID = "%Symbol.prototype[@@toPrimitive]%";
+/** (#8903) §21.4.4.45, (#8994) §20.4.3.5: the owner of an `@@toPrimitive`, with its method. */
+const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([
+  [DATE_PROTOTYPE_ID, DATE_TO_PRIMITIVE_ID],
+  [SYMBOL_PROTOTYPE_ID, SYMBOL_TO_PRIMITIVE_ID],
+]);
+/** The row of the `@@toPrimitive` of `owner`, held with itself. */
+const toPrimitiveRow = (owner: string, id: string, requires: string): NativeRealmIntrinsic => ({
+  ...callable(id, "[Symbol.toPrimitive]", 1, `${owner} [ @@toPrimitive ]`, [requires], [], false, "native"),
+  heldWith: id,
 });
 /**
  * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
@@ -2005,7 +1997,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
-    dateToPrimitiveRow(),
+    toPrimitiveRow("Date.prototype", DATE_TO_PRIMITIVE_ID, "OrdinaryToPrimitive"),
     ...promiseRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
@@ -2040,6 +2032,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
+    toPrimitiveRow("Symbol.prototype", SYMBOL_TO_PRIMITIVE_ID, "ThisSymbolValue"),
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
     ...disposableStackRows("disposableStack"),

@@ -6,9 +6,9 @@
  */
 import { EVAL_ID, FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { FUNCTION_KINDS, realmConstructorId } from "./builtin-prototype-keys.js";
-import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { identityRung, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { argumentCountOf, ownAllocation, passedArgument, type Allocation } from "./dynamic-realm-calls.js";
@@ -85,7 +85,7 @@ export function realmFunctionTest(
 
 /** The [[Call]] rungs of `eval` and the constructors of functions. */
 export const realmCodeRungs = (program: LegalizationProgram): BuiltinRung[] => [
-  ...(program.realmCode ? [EVAL_RUNG] : []),
+  program.realmCode ? EVAL_RUNG : identityRung(EVAL_ID, evalWithoutTexts, { name: "eval", thisless: true }),
   ...realmFunctionConstructors(program).map(
     ({ id }): BuiltinRung => ({ ids: [id], constructible: true, test: (b, call) => realmFunctionTest(b, call, id) }),
   ),
@@ -95,4 +95,20 @@ const EVAL_RUNG: BuiltinRung = {
   ids: [EVAL_ID],
   test: (b, call) =>
     identityTest(b, call.instr, EVAL_ID, call.callee, textAnswer(b, call, EVAL_ID, call.args.slice(0, 1))),
+};
+
+/** (#9723) `eval` in a program without realm texts (§19.2.1.1 step 2): what is no string is its own answer; a string stops. */
+const evalWithoutTexts: Algorithm = (b, { instr, args: [code] }, result) => {
+  if (code === undefined) return [b.intrinsic(instr, "js.value.undefined", [], result)];
+  const unknown: Arm = (r) => b.abort(instr, "eval of a text through a value", r);
+  const itself: Arm = (r) => [carried(code, r)];
+  return b.answeringProxies.splitKinds(
+    instr,
+    code,
+    (kind) => kind === "string",
+    unknown,
+    () => itself,
+    result,
+    CARRIER,
+  );
 };

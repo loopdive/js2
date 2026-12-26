@@ -12,7 +12,7 @@ import {
   createProxyCarrierType,
   type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
-import { buildLinkProxyDefinition } from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
+import { buildLinkProxyDefinition, type SlottedTypes } from "../../../runtime/wasmgc/values/proxy-link-bodies.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
@@ -82,10 +82,10 @@ export interface SlottedDependencies {
   readonly wrappers?: NativeRealmWrappers;
   readonly promises?: { readonly carrier: TypeReservation };
 }
-const slottedTypes = ({ wrappers, promises }: SlottedDependencies, tx: PhysicalModuleReservations): number[] =>
-  [...(wrappers ? Object.values(wrappers.layouts.types) : []), ...(promises ? [promises.carrier] : [])].map((type) =>
-    tx.physicalIndex(type),
-  );
+const slottedTypes = ({ wrappers, promises }: SlottedDependencies, tx: PhysicalModuleReservations): SlottedTypes => ({
+  wrappers: wrappers ? Object.values(wrappers.layouts.types).map((type) => tx.physicalIndex(type)) : [],
+  others: promises ? [tx.physicalIndex(promises.carrier)] : [],
+});
 
 /** What tells a function value: the kernel's `match`. */
 export interface FunctionTestDependencies {

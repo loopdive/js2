@@ -309,8 +309,10 @@ interface GlobalObjectRow {
   readonly family?: undefined;
 }
 const GLOBAL_OBJECT_ROW: GlobalObjectRow = { name: "globalThis", id: GLOBAL_OBJECT_ID };
+/** (#9723) `eval` through a value answers what is no text as it is (`dynamic-realm-code.ts`). */
+const HELD_GLOBAL_FUNCTION_NAMES = [...REALM_STRING_FUNCTION_NAMES, "eval"] as const;
 const HELD_GLOBAL_FUNCTIONS: ReadonlyMap<string, HeldGlobalFunction> = new Map(
-  REALM_STRING_FUNCTION_NAMES.map((name) => [name, { name, id: intrinsicId(name), family: "globalFunction" }]),
+  HELD_GLOBAL_FUNCTION_NAMES.map((name) => [name, { name, id: intrinsicId(name), family: "globalFunction" }]),
 );
 /** (#8572) The catalog id of the global function `name`, if the realm holds it as a value. */
 export const heldGlobalFunction = (name: string): string | undefined => HELD_GLOBAL_FUNCTIONS.get(name)?.id;
@@ -482,6 +484,7 @@ export {
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
   DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   HAS_INSTANCE_ID,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -946,7 +949,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["date", [...DATE_FIELD_METHODS, DATE_TO_JSON, DATE_PARSE_METHOD]],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD, REGEXP_ESCAPE_METHOD]],
   ["proxy", PROXY_STATICS.map(([name]) => name)],
-  ["globalFunction", REALM_STRING_FUNCTION_NAMES],
+  ["globalFunction", HELD_GLOBAL_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["sharedBuffer", [BUFFER_RESIZE_METHODS.SharedArrayBuffer, ...NAMED_BUFFER_ACCESSORS.SharedArrayBuffer]],
   ...DISPOSABLE_STACK_FAMILIES.map((family) => [family, DISPOSABLE_STACKS[family].methods] as const),

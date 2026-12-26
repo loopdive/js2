@@ -43,5 +43,10 @@ export interface TextOperation extends LibrarySignature {
   readonly operation: "new" | "get" | "set" | "copy" | "of";
 }
 
-/** What a library function calls: another one, or an operation on a text that the backend writes. */
-export type LibraryCallee = LibraryFunction | TextOperation;
+/** A constant table of 16-bit units: a call answers the one at its operand. An index outside it traps. */
+export interface TextTable extends LibrarySignature {
+  readonly units: string;
+}
+
+/** What a library function calls: another one, a table, or an operation on a text that the backend writes. */
+export type LibraryCallee = LibraryFunction | TextTable | TextOperation;

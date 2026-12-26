@@ -15,6 +15,12 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descripto
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
+/**
+ * The fields of a proxy's carrier. `link`: null for a proxy. `holder`, only where ordinary objects have optional fields:
+ * the object that has the proxy's (`object-holder-bodies.ts`).
+ */
+export const PROXY_FIELD = { target: 0, handler: 1, link: 2, holder: 3 } as const;
+
 export interface ProxyLinkOperands {
   readonly objectTypeIdx: number;
   readonly linkTypeIdx: number;
@@ -56,6 +62,12 @@ export const linkedProxy = (
   },
 ];
 
+/** The types whose objects have internal slots and no brand. */
+export interface SlottedTypes {
+  readonly wrappers: readonly number[];
+  readonly others: readonly number[];
+}
+
 /**
  * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, one of the types
  * `slotted`, or a mark of the realm's own objects. The sites that read a slot take a value of the proxy kind for one
@@ -77,14 +89,49 @@ const hasSlots = (
 };
 
 /**
- * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to the proxy param 1. It answers 0 and links
- * nothing where the object has internal slots.
+ * (#9723) Answers 0 where the prototypes of param 1, a value of the proxy kind, go on at a function before a proxy. No
+ * other chain of one leads back to an ordinary object: it ends at a proxy, or at an object that inherits from one.
+ */
+const refuseFunctionLink = (d: ProxyLinkOperands, proxyTypeIdx: number, cursor: number): NeutralInstr[] => {
+  const isType = (type: number): NeutralInstr[] => [get(cursor), { op: "value.to_object" }, { op: "object.is", type }];
+  return [
+    get(1),
+    { op: "local.set", index: cursor },
+    {
+      op: "loop",
+      blockType: { kind: "empty" },
+      body: [
+        ...isType(proxyTypeIdx),
+        when([
+          get(cursor),
+          { op: "value.to_object" },
+          { op: "object.as", type: proxyTypeIdx },
+          { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD.link },
+          { op: "local.set", index: cursor },
+          { op: "br", depth: 1 },
+        ]),
+      ],
+    },
+    get(cursor),
+    { op: "value.to_object" },
+    { op: "object.is_null" },
+    ...isType(d.objectTypeIdx),
+    { op: "i32.or" },
+    { op: "i32.eqz" },
+    when(answer(0)),
+  ];
+};
+
+/**
+ * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to param 1, a value of the proxy kind. It
+ * answers 0 and links nothing where the object has internal slots, but (#9723) a wrapper: a primitive reads and writes
+ * through its prototype (`primitiveSet`), and any other use of the wrapper itself stops at `is-proxy`.
  */
 export function buildLinkProxyDefinition(
   d: ProxyLinkOperands & { readonly proxyTypeIdx: number; readonly createNull: FuncHandle },
-  slotted: readonly number[],
+  slotted: SlottedTypes,
 ): Definition {
-  const [object, blank] = [2, 3];
+  const [object, blank, cursor] = [2, 3, 4];
   const { nullPrototype } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
   const read = (local: number, field: number): NeutralInstr[] => [
     get(local),
@@ -96,13 +143,15 @@ export function buildLinkProxyDefinition(
     locals: [
       { name: "object", type: nullable },
       { name: "blank", type: nullable },
+      { name: "cursor", type: { kind: "externref" } },
     ],
     body: [
       get(0),
       ...asObject,
       { op: "local.set", index: object },
-      ...hasSlots(d, slotted, [get(object)]),
+      ...hasSlots(d, slotted.others, [get(object)]),
       when(answer(0)),
+      ...refuseFunctionLink(d, d.proxyTypeIdx, cursor),
       { op: "call", funcIdx: d.createNull },
       ...asObject,
       { op: "local.set", index: blank },
@@ -133,7 +182,7 @@ export function buildLinkProxyDefinition(
  */
 export function inheritsFromProxy(
   d: ProxyLinkOperands,
-  slotted: readonly number[],
+  slotted: SlottedTypes,
   value: number,
   cursor: number,
 ): NeutralInstr[] {
@@ -164,7 +213,7 @@ export function inheritsFromProxy(
         { op: "br_if", depth: 0 },
       ],
     },
-    ...hasSlots(d, slotted, [...start, { op: "object.as", type: d.objectTypeIdx }]),
+    ...hasSlots(d, [...slotted.wrappers, ...slotted.others], [...start, { op: "object.as", type: d.objectTypeIdx }]),
     when([{ op: "unreachable" }]),
     { op: "i32.const", value: 1 },
   ];

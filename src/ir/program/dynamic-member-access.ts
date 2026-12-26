@@ -819,7 +819,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
       const { key, instrs } = "key" in property ? { key: property.key, instrs: [] } : namedKey(b, name);
       const inherited: Arm = (s) => {
         const base = b.fresh();
-        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, s)];
+        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, throwTypeError, s)];
       };
       const write = isStringOwnKey(kind, name)
         ? stringIndexWrite(b, instr, instr.recv, key, readOnlyOfString, inherited, r)
@@ -1242,7 +1242,7 @@ function computedPrimitiveWrite(
     (r) => {
       const absent = refused("create", name);
       if (prototype === undefined) return absent(r);
-      if (prototype === heldPrototype(b, kind)) return primitiveSet(b, site, base, key, absent, r);
+      if (prototype === heldPrototype(b, kind)) return primitiveSet(b, site, base, key, absent, throwTypeError, r);
       const hidden = b.fresh();
       return [realmCall("js.object.has", [base, key], hidden), b.branch(hidden, abort, absent, r, b.carrier)];
     };
@@ -1276,19 +1276,46 @@ function computedPrimitiveWrite(
   ];
 }
 
-/** OrdinarySet of `key` on `base`, the object a primitive receiver writes through: a setter's call, else `absent`. */
+/**
+ * OrdinarySet of `key` on `base`, the object a primitive receiver writes through: a setter's call, else `absent`. (#9723)
+ * A program may give `base` a prototype that is a proxy: its [[Set]] answers a key that `base` lacks.
+ */
 function primitiveSet(
   b: MemberAccessBuilders,
   { instr, recv, mode }: SiteOf<"write">,
   base: IrValueId,
   key: IrValueId,
   absent: Arm,
+  throwTypeError: ThrowTypeError,
   result: IrValueId,
 ): IrInstr[] {
-  const called = b.fresh();
+  const { proxies } = b;
+  const ordinary: Arm = (r) => {
+    const called = b.fresh();
+    return [
+      realmCall("js.object.set-primitive", [base, key, mode.value, recv], called),
+      b.branch(called, (s) => [b.intrinsic(instr, "js.value.undefined", [], s)], absent, r, b.carrier),
+    ];
+  };
+  if (proxies === undefined || !b.objects.setsPrototypeOf) return ordinary(result);
+  const [parent, isProxy, passes] = [b.fresh(), b.fresh(), b.fresh()];
+  const lacksKey: Arm = (r) => {
+    const own = b.fresh();
+    return [
+      ...b.selectorCall("js.object.has-own", [base, key], 0, own),
+      { kind: "unary", op: "i32.eqz", rand: own, result: r, resultType: BOOLEAN },
+    ];
+  };
+  const byProxy: Arm = (r) => {
+    const [narrowed, proxy] = narrowedTo(b, parent, "proxy");
+    const site = { instr, recv: proxy, key, mode: { ...mode, receiver: recv } };
+    return [narrowed, ...proxies.access(site, r, throwTypeError)];
+  };
   return [
-    realmCall("js.object.set-primitive", [base, key, mode.value, recv], called),
-    b.branch(called, (r) => [b.intrinsic(instr, "js.value.undefined", [], r)], absent, result, b.carrier),
+    realmCall("js.object.get-prototype-of", [base], parent),
+    ...b.anyKind(instr, ["proxy"], parent, isProxy),
+    b.branch(isProxy, lacksKey, (r) => [booleanConst(false, r)], passes, BOOLEAN),
+    b.branch(passes, byProxy, ordinary, result, b.carrier),
   ];
 }
 
