@@ -69,4 +69,4 @@ shared well-known-symbol plumbing is stable.
 
 ## Result (2026-12-26)
 
-Done with [#8791](8791-prepared-iterator-prototype-dispose.md) on the standalone IR path; the JS host is parked.
+Done with [#8791](8791-prepared-iterator-prototype-dispose.md) on the standalone IR path; the JS host is parked. Test: `tests/issue-8791-iterator-disposers.test.ts`.
