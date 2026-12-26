@@ -76,18 +76,25 @@ type checker does. That holds for a variable that no other code can change, so n
 whose answer is known from the types decides at compile time, and the code that cannot run is not looked at. Known difference: an instance that is None
 where the annotation says `C | int` without `None` ends the program at once.
 
+## Dictionaries
+
+`dict[str, int]` ([#9657](../../../plan/issues/9657-python-dictionaries.md)) is a struct of lists: keys and values in their order, and a table of hashes.
+What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, tuples and unions of these.
+Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary of the same type, `copy`,
+`clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
+other keys than in Python; an empty literal needs a type.
+
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
 to an attribute checks it and raises Python's `AttributeError`.
 
-Supported: `int`, `float`, `bool`, `str`, lists of numbers,
-strings, lists, tuples and instances; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
+Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
 generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, exceptions of the program's own, dictionaries, empty tuples, lists of `bool`, closures, and everything else.
+decorators, exceptions of the program's own, sets, empty tuples, closures, and everything else.
 
 ## Generators and iterators
 
@@ -118,7 +125,7 @@ text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, an
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
 
 A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple, an iterator or a value
-like `int | None` or `int | str` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
+like `int | None` or `int | str`, a dictionary or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## Importing a Python file into TypeScript
 

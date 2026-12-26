@@ -6,6 +6,7 @@ import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
 import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
+import type { DictType, ViewType } from "./dictionaries.js";
 import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
@@ -18,7 +19,16 @@ const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const s
 
 export type ScalarType = keyof typeof SCALARS;
 /** Every type exists once, so `===` compares them. */
-export type ValueType = ScalarType | ListType | TupleType | InstanceType | IteratorType | OptionalType | UnionType;
+export type ValueType =
+  | ScalarType
+  | ListType
+  | TupleType
+  | InstanceType
+  | IteratorType
+  | OptionalType
+  | UnionType
+  | DictType
+  | ViewType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -27,8 +37,11 @@ export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ?
 
 export const keyOf = (type: ValueType): string => (typeof type === "string" ? type : type.key);
 
-/** What a list or a variable of the module holds: a number, or a reference in the one form for all types. */
+/** What a variable of the module holds: a number, or a reference in the one form for all types. */
 export const sharedStorage = (type: ValueType): IrType => (isNumeric(type) ? irTypeOf(type) : EXTERNREF);
+
+/** What a list holds: a bool as a number, since lists have no `i32`. */
+export const elementStorage = (type: ValueType): IrType => (type === "bool" ? F64 : sharedStorage(type));
 
 export abstract class ReferenceType {
   abstract readonly irType: IrType;
@@ -50,7 +63,7 @@ export class ListType extends ReferenceType {
 
   constructor(readonly element: ValueType) {
     super();
-    this.irType = irVec(sharedStorage(element));
+    this.irType = irVec(elementStorage(element));
   }
 
   override get key(): string {
@@ -62,18 +75,17 @@ export class ListType extends ReferenceType {
   }
 }
 
-const SCALAR_LISTS: Readonly<Record<Exclude<ScalarType, "bool">, ListType>> = {
+const SCALAR_LISTS: Readonly<Record<ScalarType, ListType>> = {
   int: new ListType("int"),
   float: new ListType("float"),
   str: new ListType("str"),
+  bool: new ListType("bool"),
 };
 
 export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
 export const isList = (type: ValueType): type is ListType => type instanceof ListType;
 
-/** Undefined: there are no such lists yet. */
-export function listOf(element: ValueType): ListType | undefined {
-  if (element === "bool") return undefined;
+export function listOf(element: ValueType): ListType {
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 

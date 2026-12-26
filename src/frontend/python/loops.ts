@@ -3,6 +3,7 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { elementAt, withinLength } from "./containers.js";
+import { dictIterator } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
@@ -21,7 +22,8 @@ export function forEach(body: PythonBody, iterable: Expression, visit: Visit): v
   else forValues(body, body.value(iterable), iterable, visit);
 }
 
-function forValues(body: PythonBody, values: PythonValue, at: Node, visit: Visit): void {
+function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit): void {
+  const values = dictIterator(body, given, at) ?? given;
   if (!elementOf(values.type)) refuse(`a loop over ${values.type} is not supported`, at);
   if (isIteratorValue(values)) {
     whileLoop(

@@ -22,6 +22,7 @@ import type {
 } from "./syntax.js";
 import type { OptionalType, OptionalTypes } from "./optionals.js";
 import type { UnionTypes } from "./unions.js";
+import type { DictType, DictTypes } from "./dictionaries.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
@@ -70,6 +71,7 @@ export interface ModuleStorage {
   readonly tuples: TupleTypes;
   readonly optionals: OptionalTypes;
   readonly unions: UnionTypes;
+  readonly dicts: DictTypes;
   /** The program has a `try`, so exceptions are objects. */
   readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
@@ -319,10 +321,15 @@ export class PythonModule {
       case "tuple":
         if (this.givesMeaning("tuple")) refuse("the program gives 'tuple' another meaning", annotation);
         return this.tupleOf(annotation.elements.map((each) => this.typeOf(each, element)));
+      case "dict": {
+        if (this.givesMeaning("dict")) refuse("the program gives 'dict' another meaning", annotation);
+        const [key, value] = [annotation.key, annotation.value].map((each) => this.typeOf(each, element));
+        return this.dictOf(key!, value!, annotation);
+      }
       case "list": {
         if (this.givesMeaning("list")) refuse("the program gives 'list' another meaning", annotation);
         const inside = this.typeOf(annotation.element, element);
-        return listOf(inside) ?? refuse(`a list of ${inside} is not supported`, annotation);
+        return listOf(inside);
       }
       case "name": {
         const { name } = annotation;
@@ -334,6 +341,10 @@ export class PythonModule {
           : refuse(`the type '${name}' is not supported`, annotation);
       }
     }
+  }
+
+  dictOf(key: ValueType, value: ValueType, at: Node): DictType {
+    return this.storage.dicts.of(key, value, at);
   }
 
   optionalOf(element: ValueType): OptionalType {

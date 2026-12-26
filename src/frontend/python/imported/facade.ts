@@ -12,6 +12,7 @@ import type { Annotation, Definition, Expression, ImportedNames } from "../synta
 import { isIterator } from "../iterators.js";
 import { isOptional } from "../optionals.js";
 import { isUnion } from "../unions.js";
+import { isDict, isView } from "../dictionaries.js";
 import { isTuple } from "../tuples.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
@@ -66,11 +67,13 @@ const isPublic = (name: string): boolean => !name.startsWith("_");
 const staysInPython = (type: ResultType): boolean => {
   if (type === "None") return false;
   return isList(type)
-    ? staysInPython(type.element)
+    ? type.element === "bool" || staysInPython(type.element)
     : isTuple(type) ||
         isIterator(type) ||
         isOptional(type) ||
         isUnion(type) ||
+        isDict(type) ||
+        isView(type) ||
         (isInstance(type) && type.module.isPrelude);
 };
 const canCross = ({ parameters, returns }: PythonFunction): boolean => ![...parameters, returns].some(staysInPython);

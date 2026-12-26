@@ -334,6 +334,12 @@ class StatementParser extends ExpressionParser {
     if (!this.accept("[")) return { kind: "name", name, position };
     if (name === "tuple") return { kind: "tuple", elements: this.listUntil("]", () => this.annotation()), position };
     const element = this.annotation();
+    if (name === "dict") {
+      this.expect(",");
+      const value = this.annotation();
+      this.expect("]");
+      return { kind: "dict", key: element, value, position };
+    }
     if (ITERATORS.has(name)) {
       if (name === "Generator")
         for (const _ of ["sent", "returned"]) {

@@ -15,6 +15,7 @@ import { lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from ".
 import { assignedNames } from "./names.js";
 import { factsWhere } from "./narrowing.js";
 import { nothingOf } from "./optionals.js";
+import { isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
 import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
@@ -33,7 +34,14 @@ const unsupported =
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
-  delete: unsupported("'del'"),
+  delete: (body, { targets }) => {
+    for (const target of targets) {
+      const dict = target.kind === "index" ? lowerExpression(body, target.object) : undefined;
+      if (!dict || !isDictValue(dict)) return refuse("'del' is only supported for a key of a dictionary", target);
+      const key = lowerAs(body, (target as ExpressionOf<"index">).index, dict.type.keyType, "the key");
+      removeItem(body, dict, key, target);
+    }
+  },
   declaration: unsupported("a declaration without a value"),
   function: (body, at, nested) => {
     if (body.owner || nested) refuse("a function inside of another statement is not supported", at);

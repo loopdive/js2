@@ -13,7 +13,7 @@ it("refuses an operation that not every type of the value has", () => {
     [`${F}if isinstance(y, int):\n        y = "a"\n        print(y + 1)`]: /'\+' between str and int/,
     [`${F}while isinstance(y, int):\n        print(1)\n    y = 1.5`]: /has to be of type int \| str, not float/,
     [`${F}for i in range(2):\n        print(y + 1 if isinstance(y, int) else y + 1)`]: /'\+' between str and int/,
-    [`${F}print(isinstance(y, dict))`]: /isinstance with 'dict' is not supported/,
+    [`${F}print(isinstance(y, set))`]: /isinstance with 'set' is not supported/,
     [`${F}print(isinstance(y, 3))`]: /only supported with the names of types/,
     [`${F}print(isinstance(y))`]: /isinstance takes a value and a type/,
     [`${F}print(x < y)`]: /'<' between int \| str \| list\[int\] and int \| str/,

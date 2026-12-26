@@ -2,7 +2,8 @@
 /** What an assignment can write: a variable, an element of a list, a field of an instance. */
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { indexed, storeElement, unpacked } from "./containers.js";
+import { isDict } from "./dictionaries.js";
+import { indexed, indexType, storeElement, unpacked } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
@@ -24,7 +25,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
       };
     case "index": {
       const object = body.value(target.object);
-      const index = body.value(target.index);
+      const index = body.value(target.index, indexType(object.type));
       return {
         read: () => indexed(body, object, index, target),
         write: (value) => storeElement(body, object, index, value, target),
@@ -61,7 +62,7 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
   const { object: of } = target;
   const object = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
   if (!object) return undefined;
-  if (target.kind === "index") return isList(object) ? object.element : undefined;
+  if (target.kind === "index") return isList(object) ? object.element : isDict(object) ? object.value : undefined;
   return isInstance(object) ? object.field(target.name) : undefined;
 }
 

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `[element for target in iterable if condition]`, a loop that fills a new list. */
 import type { PythonBody, PythonValue } from "./body.js";
-import { callListMethod, newList } from "./containers.js";
+import { callListMethod } from "./containers.js";
+import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
+import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { forEach } from "./loops.js";
 import { namesIn } from "./names.js";
@@ -34,23 +36,36 @@ export function quantified(body: PythonBody, { element, clauses }: Comprehension
   return { type: "bool", id: builder.emitSlotReadAs(slot, irTypeOf("bool")) };
 }
 
-/** The list that `at` makes; also for what takes all values of a generator before any other code runs. */
+/** The list or the dictionary that `at` makes; a list also for what takes all values of a generator before any other code runs. */
 export function comprehension(body: PythonBody, at: Comprehension): PythonValue {
-  const { result, element, clauses } = at;
-  if (result === "set" || result === "dict") refuse(`a ${result} is not supported`, at);
+  const { result, key, element, clauses } = at;
+  if (result === "set") refuse("a set is not supported", at);
   const { builder } = body;
-  // The type of the list is known once its elements are translated.
-  const slot = builder.declareSlot("$list", { kind: "externref" });
-  let type: ListType | undefined;
+  // The type of the result is known once its elements are translated.
+  const slot = builder.declareSlot("$result", { kind: "externref" });
+  let type: ListType | DictType | undefined;
   const loops = builder.collectBodyInstrs(() =>
     forClauses(body, clauses, () => {
+      const place = key && body.value(key);
       const value = body.value(element);
-      type = listOf(value.type) ?? refuse(`a list of ${value.type} is not supported`, element);
-      callListMethod(body, body.readSlot(type, slot), "append", [value], element);
+      if (place) {
+        type = body.module.dictOf(place.type, value.type, at);
+        setItem(
+          body,
+          { type, id: body.fromStorage(type, builder.emitSlotReadAs(slot, EXTERNREF)).id },
+          place,
+          value,
+          element,
+        );
+      } else {
+        type = listOf(value.type);
+        callListMethod(body, body.readSlot(type, slot), "append", [value], element);
+      }
     }),
   );
   if (!type) return refuse("no code gets to the element", at);
-  body.writeSlot(slot, newList(body, type, []));
+  const empty = isDict(type) ? newDict(body, type) : newList(body, type, []);
+  builder.emitSlotWrite(slot, body.intoStorage(empty, EXTERNREF));
   builder.emitLabeledBlock({ label: builder.freshLoopLabel(), body: loops });
   return body.fromStorage(type, builder.emitSlotReadAs(slot, EXTERNREF));
 }

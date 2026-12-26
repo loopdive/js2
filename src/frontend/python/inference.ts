@@ -2,7 +2,7 @@
 /** What a function without types returns, which its code tells. */
 import { refuse } from "./diagnostics.js";
 import { isInstance } from "./classes.js";
-import type { OptionalTypes } from "./optionals.js";
+import { isOptional, type OptionalTypes } from "./optionals.js";
 import type { Node } from "./syntax.js";
 import { isList, type ResultType, type ValueType } from "./types.js";
 
@@ -37,8 +37,7 @@ export class Inference {
     if (empty && !(found && isList(found))) refuse("nothing says of what the returned empty list is", empty);
     if (!found) return "None";
     // Every instance can be None.
-    return nothing === undefined || (nothing === "None" && isInstance(found))
-      ? found
-      : this.optionals.of(found, nothing);
+    const hasNothing = (nothing === "None" && isInstance(found)) || (isOptional(found) && found.nothing === nothing);
+    return nothing === undefined || hasNothing ? found : this.optionals.of(found, nothing);
   }
 }

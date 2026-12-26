@@ -8,11 +8,12 @@ import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { comparison } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
-import { callListMethod, indexed, joined, newList, sliced, truth } from "./containers.js";
+import { callListMethod, indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { textConstant, truthConstant } from "./constants.js";
+import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
-import { callGeneric, decided } from "./generic.js";
+import { callGeneric, callInstance, decided } from "./generic.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
@@ -22,6 +23,7 @@ import {
   isNothing,
   isOptional,
   isOptionalValue,
+  NONE,
   nothing,
   nothingOf,
   type OptionalValue,
@@ -29,6 +31,8 @@ import {
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
 import { isUnion, united, type UnionType } from "./unions.js";
+import { callDictMethod } from "./dictionary-methods.js";
+import { internalDictCall, isDict, isDictValue, lowerDict } from "./dictionaries.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 import { textOf } from "./texts.js";
@@ -60,7 +64,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     );
   },
   set: unsupported("sets are"),
-  dict: unsupported("dictionaries are"),
+  dict: lowerDict,
   ellipsis: unsupported("'...' is"),
   starred: unsupported("'*' in front of a value is"),
   slice: unsupported("a slice outside of [ ] is"),
@@ -78,10 +82,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     id: floatConstant(body, value),
   }),
   bool: (body, { value }) => truthConstant(body, value),
-  none: (body, at, expected) =>
-    expected && isInstance(expected)
-      ? none(body, expected)
-      : refuse("None needs a type here: name: int | None = None", at),
+  none: (_, at) => refuse("None needs a type here: name: int | None = None", at),
   str: (body, at) => {
     // The runtime's strings are UTF-16: only without surrogates does one element stand for one character.
     if (/[\ud800-\udfff]/.test(at.value)) refuse("characters beyond U+FFFF are not supported", at);
@@ -102,7 +103,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       return value;
     });
     if (!element) return refuse("an empty list needs a type: name: list[int] = []", at);
-    return newList(body, listOf(element) ?? refuse(`a list of ${element} is not supported`, at), values);
+    return newList(body, listOf(element), values);
   },
   format: (body, { parts }) =>
     joined(
@@ -162,7 +163,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   index: (body, at) => {
     const object = lowerExpression(body, at.object);
-    if (at.index.kind !== "slice") return indexed(body, object, lowerExpression(body, at.index), at);
+    if (at.index.kind !== "slice")
+      return indexed(body, object, lowerExpression(body, at.index, indexType(object.type)), at);
     const { start, stop, step } = at.index;
     if (step) refuse("a step in a slice is not supported", step);
     const bounds = [start, stop].map((each) => each && each.kind !== "none" && lowerExpression(body, each));
@@ -179,6 +181,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
 /** `expected`: the type the context asks for, which only an empty list and None need. */
 export function lowerExpression(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
   const lower = LOWER[expression.kind] as Lower<Expression["kind"]>;
+  if (expected && isInstance(expected) && nothingOf(body, expression) === NONE) return none(body, expected);
   if (expected && isUnion(expected)) return lowerInto(body, expression, expected, lower);
   if (!expected || !isOptional(expected)) return lower(body, expression, expected);
   if (nothingOf(body, expression) === expected.nothing) return nothing(body, expected);
@@ -197,9 +200,10 @@ function lowerInto(
   lower: Lower<Expression["kind"]>,
 ): PythonValue {
   if (expression.kind === "conditional") return lower(body, expression, union);
-  // An empty list is of the only type that it can be of.
-  const [list, ...lists] = union.arms.filter(isList);
-  const value = lower(body, expression, expression.kind === "list" && !lists.length ? list : undefined);
+  // An empty list or dictionary is of the only type that it can be of.
+  const isWanted = { list: isList, dict: isDict }[expression.kind as string];
+  const [wanted, ...others] = isWanted ? union.arms.filter(isWanted) : [];
+  const value = lower(body, expression, others.length ? undefined : wanted);
   return union.arms.includes(value.type) ? united(body, union, value) : value;
 }
 
@@ -372,6 +376,8 @@ function callNamed(
       refuse(`${name}() takes no arguments`, at);
     return construct(body, type, initializer ? argumentsOf(body, at, name, initializer, 1) : [], at);
   }
+  const internal = internalDictCall(body, name, at);
+  if (internal) return internal;
   const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
   if (exception) return objectOf(body, exception, at);
   const iterable = iterableCall(body, name, at);
@@ -424,6 +430,7 @@ function lowerAttributeCall(
     return library[name]!(body, args(), at);
   }
   const receiver = lowerExpression(body, object);
+  if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
   if (isList(receiver.type) && name === "sort") {
     sort(body, object, receiver, at);
     return undefined;
@@ -436,4 +443,9 @@ function lowerAttributeCall(
   return body.call(method, [instance, ...argumentsOf(body, at, name, method, 1)], at);
 }
 
-export const LOWERING: Lowering = { value: lowerExpression, valueAs: lowerAs, condition: lowerCondition };
+export const LOWERING: Lowering = {
+  value: lowerExpression,
+  valueAs: lowerAs,
+  call: callInstance,
+  condition: lowerCondition,
+};

@@ -4,13 +4,14 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
+import { isListValue } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isSame, nameOf, ordered, orderOf, raiseNoOrder } from "./instances.js";
 import { compared, textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
-import { eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { adapted, eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import type { ComparisonOperator, Expression, OrderComparison } from "./syntax.js";
-import { isListValue } from "./containers.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { irTypeOf, isList, isNumeric, type ValueType } from "./types.js";
 
@@ -35,7 +36,7 @@ function compare(
   switch (operator) {
     case "in":
     case "not in":
-      return refuse(`the operator '${operator}' is not supported`, at);
+      return unless(body, operator === "not in", contains(body, right, left, at));
     case "is":
     case "is not":
       if (isList(left.type) && left.type === right.type)
@@ -76,6 +77,8 @@ function equal(
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   if (isListValue(left) && left.type === right.type)
     return unless(body, isNegated, body.callListPrelude("_equal_lists", left, right).id);
+  if (isDictValue(left) && left.type === right.type)
+    return unless(body, isNegated, askDict(body, "_equal", [left, right], at).id);
   if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
   if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
   if (isUnionValue(right)) return unless(body, isNegated, equalUnion(body, right, left, at));
@@ -97,6 +100,24 @@ function inOrder(
   if (isInstanceValue(left) && left.type === right.type)
     return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
   return refused(operator, left, right, at);
+}
+
+function contains(body: PythonBody, container: PythonValue, given: PythonValue, at: Expression): IrValueId {
+  const { type } = container;
+  const wanted = isDict(type) ? type.keyType : isList(type) ? type.element : given.type;
+  const value = adapted(body, given, wanted);
+  if (isDictValue(container) && value.type === container.type.keyType)
+    return askDict(body, "_contains", [container, value], at).id;
+  if (isListValue(container) && value.type === container.type.element)
+    return body.callListPrelude("_contains", container, value).id;
+  if (container.type === "str" && value.type === "str") return body.callPrelude("_text_contains", container, value).id;
+  if (isTupleValue(container)) {
+    const element = elementsOf(body, container);
+    return container.type.elements
+      .map((_, index) => equalElements(body, value, element(index), at))
+      .reduce((left, right) => body.builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
+  }
+  return refuse(`'in' between ${value.type} and ${container.type} is not supported`, at);
 }
 
 function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {

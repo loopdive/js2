@@ -6,6 +6,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf } from "./numbers.js";
+import { boxed, isOptional } from "./optionals.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
 import { EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, type ValueType } from "./types.js";
 
@@ -70,6 +71,16 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
     : [floatConstant(body, 0), body.intoStorage(value, EXTERNREF)];
   const id = builder.emitClassNew(type.present.shape, [builder.emitConst({ kind: "i32", value: arm }, I32), ...fields]);
   return { type, id, isNot: type.arms.filter((each) => each !== value.type).map(keyOf) };
+}
+
+/** `value` as a value of `type`, if that is a type of several of which its own is one, or can be None. */
+export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
+  if (value.type === type) return value;
+  if (isOptional(type)) {
+    const inside = adapted(body, value, type.element);
+    return inside.type === type.element ? boxed(body, type, inside) : value;
+  }
+  return isUnion(type) && type.arms.includes(value.type) ? united(body, type, value) : value;
 }
 
 /** The value in `value`, which is surely of the type `arm`. */

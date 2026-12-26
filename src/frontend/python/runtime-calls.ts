@@ -46,6 +46,31 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
     const callee = irIntrinsicFuncRef("js.object.string-char-code-at");
     return { type: "int", id: builder.emitCall(callee, [builder.emitCoerceToExternref(char!), start], F64)! };
   },
+  _code_at: ({ builder }, [text, place]) => {
+    const at = builder.emitUnary("i32.trunc_sat_f64_s", place!, I32);
+    const callee = irIntrinsicFuncRef("js.object.string-char-code-at");
+    return { type: "int", id: builder.emitCall(callee, [builder.emitCoerceToExternref(text!), at], F64)! };
+  },
+  // An `int` with the 32 bits of a hash, with a sign.
+  _word: ({ builder }, [number]) => {
+    const half = builder.emitConst({ kind: "f64", value: 2 ** 31 }, F64);
+    return { type: "int", id: builder.emitBinary("f64.sub", builder.emitUnary("f64.floor", number!, F64), half, F64) };
+  },
+  _mix: ({ builder }, [hash, more]) => {
+    const [left, right] = [hash!, more!].map((id) => builder.emitUnary("i32.trunc_sat_f64_s", id, I32));
+    const prime = builder.emitConst({ kind: "i32", value: 16777619 }, I32);
+    const mixed = builder.emitBinary("i32.mul", builder.emitBinary("js.bitxor", left!, right!, I32), prime, I32);
+    return { type: "int", id: builder.emitUnary("f64.convert_i32_s", mixed, F64) };
+  },
+  // The low bits, which choose the place in a table, get to depend on the high ones.
+  _spread: ({ builder }, [hash]) => {
+    const bits = builder.emitUnary("i32.trunc_sat_f64_s", hash!, I32);
+    const high = builder.emitBinary("js.shr_u", bits, builder.emitConst({ kind: "i32", value: 15 }, I32), I32);
+    return {
+      type: "int",
+      id: builder.emitUnary("f64.convert_i32_s", builder.emitBinary("js.bitxor", bits, high, I32), F64),
+    };
+  },
   _part_of: (body, [text, ...places]) => {
     const [start, stop] = places.map((place) => body.builder.emitUnary("i32.trunc_sat_f64_s", place, I32));
     return { type: "str", id: partOfText(body, text!, start!, stop!) };

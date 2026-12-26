@@ -223,6 +223,41 @@ def _reverse(items: list[T]) -> None:
     for place in range(len(items) // 2):
         items[place], items[last - place] = items[last - place], items[place]
 
+def _contains(items: list[T], item: T) -> bool:
+    for place in range(len(items)):
+        if items[place] == item:
+            return True
+    return False
+
+def _text_contains(text: str, part: str) -> bool:
+    size = len(part)
+    for place in range(len(text) - size + 1):
+        if _part_of(text, place, place + size) == part:
+            return True
+    return False
+
+def _text_hash(text: str) -> int:
+    hash = -2128831035
+    for place in range(len(text)):
+        hash = _mix(hash, _code_at(text, place))
+    return _spread(hash)
+
+def _number_hash(number: float) -> int:
+    whole = _floor(number)
+    high = _floor(whole / 4294967296.0)
+    hash = _mix(_word(whole - high * 4294967296.0), _word(high))
+    if whole != number:
+        hash = _mix(hash, _word((number - whole) * 4294967296.0))
+    return _spread(hash)
+
+def _int_hash(number: int) -> int:
+    if -2147483648 <= number <= 2147483647:
+        return _spread(_mix(number, 0))
+    return _number_hash(float(number))
+
+def _mixed(left: int, right: int) -> int:
+    return _spread(_mix(left, right))
+
 def _equal_lists(left: list[T], right: list[T]) -> bool:
     if len(left) != len(right):
         return False

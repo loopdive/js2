@@ -2,7 +2,8 @@
 /** What a program does with iterators, beside loops: the functions of `iterables.ts`, `iter` and `next`. */
 import type { PythonBody, PythonValue } from "./body.js";
 import { comprehension, isGenerator, quantified } from "./comprehensions.js";
-import { newList } from "./containers.js";
+import { dictIterator } from "./dictionaries.js";
+import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { callGeneric, callInstance } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
@@ -18,6 +19,8 @@ const iterables = ({ module }: PythonBody) => module.library(ITERABLES_MODULE)!;
 /** An iterator over the values of `value`. */
 export function iteratorOf(body: PythonBody, value: PythonValue, at: Node): IteratorValue {
   if (isIteratorValue(value)) return value;
+  const ofDict = dictIterator(body, value, at);
+  if (ofDict) return ofDict;
   if (!elementOf(value.type)) refuse(`the values of ${value.type} one after the other are not supported`, at);
   return callInstance(body, iterables(body).generic("_iterate")!, [value], at) as IteratorValue;
 }
@@ -25,7 +28,10 @@ export function iteratorOf(body: PythonBody, value: PythonValue, at: Node): Iter
 /** The value of `expression` for code that takes its values once: a range is an iterator here. */
 export function lowerIterable(body: PythonBody, expression: Expression): PythonValue {
   const range = callOf(body, expression, "range");
-  if (!range) return body.value(expression);
+  if (!range) {
+    const value = body.value(expression);
+    return dictIterator(body, value, expression) ?? value;
+  }
   return callInstance(body, iterables(body).generic("_range")!, rangeArguments(body, range), range)!;
 }
 
@@ -83,7 +89,7 @@ const INTERNAL: Readonly<Record<string, Call>> = {
   _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
   _empty: (body, at) => {
     const element = elementOf(body.value(at.args[0]!).type) ?? refuse("this is no iterable", at);
-    return newList(body, listOf(element) ?? refuse(`a list of ${element} is not supported`, at), []);
+    return newList(body, listOf(element), []);
   },
 };
 

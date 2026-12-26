@@ -126,6 +126,7 @@ export type Annotation = Node &
     | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
+    | { readonly kind: "dict"; readonly key: Annotation; readonly value: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
     /** `X | Y` */

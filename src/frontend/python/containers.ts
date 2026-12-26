@@ -7,7 +7,9 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { textConstant, truthConstant } from "./constants.js";
+import { askDict, type DictValue, isDict, isDictValue, isView, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
+import { isListValue } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, rangeOf } from "./numbers.js";
@@ -16,23 +18,25 @@ import { eachArm, isUnionValue } from "./unions.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
-import { sharedStorage, F64, I32, isList, type ListType } from "./types.js";
-
-export const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
+import { elementStorage, F64, I32, isList, type ListType, type ValueType } from "./types.js";
 
 const i32 = (body: PythonBody, value: number): IrValueId => body.builder.emitConst({ kind: "i32", value }, I32);
 
-export function newList(body: PythonBody, type: ListType, values: readonly PythonValue[]): PythonValue {
-  const storage = sharedStorage(type.element);
-  const ids = values.map((value) => body.intoStorage(value, storage));
-  return { type, id: body.builder.emitVecNewFixed(ids, storage, type.irType) };
+/** The number of entries, as an `i32`. */
+function sizeOf(body: PythonBody, dict: DictValue): IrValueId {
+  const { builder } = body;
+  const state = elementsOf(body, { ...dict, type: dict.type.parts })(4);
+  const first = builder.emitConst({ kind: "i32", value: 0 }, I32);
+  return builder.emitUnary("i32.trunc_sat_f64_s", builder.emitVecGet(state.id, first, F64, IN_BOUNDS), I32);
 }
 
 /** The length as an `i32`; undefined for a value that has none. */
 function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
   if (isListValue(value)) return body.builder.emitVecLenI32(value.id);
   if (isTuple(value.type)) return i32(body, value.type.elements.length);
-  if (value.type !== "str") return undefined;
+  const { type, id } = value;
+  if (isDict(type) || isView(type)) return sizeOf(body, { type: isView(type) ? type.of : type, id });
+  if (type !== "str") return undefined;
   return body.builder.emitUnary("i32.trunc_sat_f64_s", body.builder.emitStringLen(value.id), I32);
 }
 
@@ -70,7 +74,7 @@ export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): 
   const { builder } = body;
   if (isListValue(of)) {
     const { element } = of.type;
-    return body.fromStorage(element, builder.emitVecGet(of.id, place, sharedStorage(element), IN_BOUNDS));
+    return body.fromStorage(element, builder.emitVecGet(of.id, place, elementStorage(element), IN_BOUNDS));
   }
   return {
     type: "str",
@@ -78,7 +82,14 @@ export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): 
   };
 }
 
+/** The type of an index of a value of `type`; undefined if any type can be tried. */
+export const indexType = (type: ValueType): ValueType | undefined => (isDict(type) ? type.keyType : undefined);
+
 export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Node): PythonValue {
+  if (isDictValue(of)) {
+    requireKey(of, index, at);
+    return askDict(body, "_get", [of, index], at);
+  }
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
 }
@@ -120,6 +131,10 @@ export function sliced(
     : body.callPrelude("_text_slice", of, start, stop);
 }
 
+export function requireKey({ type }: DictValue, key: PythonValue, at: Node): void {
+  if (key.type !== type.keyType) refuse(`the keys of a ${type} are not of type ${key.type}`, at);
+}
+
 export function storeElement(
   body: PythonBody,
   of: PythonValue,
@@ -127,11 +142,15 @@ export function storeElement(
   value: PythonValue,
   at: Node,
 ): void {
+  if (isDictValue(of)) {
+    setItem(body, of, index, value, at);
+    return;
+  }
   if (!isList(of.type)) refuse(`a value of type ${of.type} has no elements to assign`, at);
   const { element } = of.type;
   if (element !== value.type) refuse(`a ${of.type} cannot hold a value of type ${value.type}`, at);
   const place = position(body, of, index, "_list_assignment_error", at);
-  body.builder.emitVecSet(of.id, place, body.intoStorage(value, sharedStorage(element)), IN_BOUNDS);
+  body.builder.emitVecSet(of.id, place, body.intoStorage(value, elementStorage(element)), IN_BOUNDS);
 }
 
 /** The loop condition and the element of `for element in of`, which sees what the body appends. */
@@ -150,7 +169,7 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
     const { element } = list.type;
     if (!value || more.length || value.type !== element)
       return refuse(`append to a ${list.type} takes one ${element}`, at);
-    const storage = sharedStorage(element);
+    const storage = elementStorage(element);
     const stored = body.intoStorage(value, storage);
     body.builder.emitCall(
       irIntrinsicFuncRef(irVecElemSetSymbol(storage)),

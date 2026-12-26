@@ -6,6 +6,7 @@ import type { InstanceType } from "./classes.js";
 import { refuseKeywords } from "./arguments.js";
 import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
+import { reprOf } from "./texts.js";
 import { refuse } from "./diagnostics.js";
 import { EXCEPTIONS, LIMITS } from "./exceptions.js";
 import { construct, type InstanceValue, present } from "./instances.js";
@@ -49,9 +50,12 @@ export function newException(
   if (isCall) refuseKeywords(at);
   const [given, more] = isCall ? at.args : [];
   if (more) refuse("an exception takes one text", at);
-  const message = given ? lower(given) : textConstant(body, "");
+  // Its text is that of the key as Python code.
+  const isKey = !isWhole && name === "KeyError" && given !== undefined;
+  const whole = given ? lower(given) : textConstant(body, "");
+  const message: PythonValue = isKey ? { type: "str", id: reprOf(body, whole, at) } : whole;
   if (message.type !== "str") refuse(`the text of an exception has to be of type str, not ${message.type}`, given!);
-  const constant = given ? (given.kind === "str" ? given.value : undefined) : "";
+  const constant = isKey ? undefined : given ? (given.kind === "str" ? given.value : undefined) : "";
   return { name: limited ?? name, message, constant, isLimit: limited !== undefined };
 }
 

@@ -10,7 +10,7 @@ import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
-import { ITERABLES_MODULE } from "./library.js";
+import { isOwnCode, ITERABLES_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { valuesOf } from "./names.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
@@ -88,7 +88,7 @@ function called(
   } catch (error) {
     if (!(error instanceof PythonCompileError)) throw error;
     const args = types.map((type) => (isConstant(type) ? nameOf(type) : `${type}`)).join(", ");
-    const origin = module.name === ITERABLES_MODULE ? "" : ` of the module ${module.name}`;
+    const origin = isOwnCode(module.name) ? "" : ` of the module ${module.name}`;
     return refuse(`${definition.name}(${args})${origin}: ${error.detail}`, at);
   }
 }

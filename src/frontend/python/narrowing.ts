@@ -4,6 +4,7 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { factOf, type PythonBody, type PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
+import { isDict } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { callOf } from "./loops.js";
@@ -91,6 +92,7 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     if (isScalar(name)) return (other) => other === name;
     if (name === "list") return isList;
     if (name === "tuple") return isTuple;
+    if (name === "dict") return isDict;
   }
   return refuse(`isinstance with '${name}' is not supported`, asked);
 }

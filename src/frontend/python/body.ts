@@ -11,11 +11,20 @@ import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
 import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
-import type { Constant } from "./generic.js";
+import type { Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, ModuleVariable, PythonFunction, PythonModule } from "./module.js";
 import { assignedNames } from "./names.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
-import { irTypeOf, keyOf, type ListType, type ResultType, sharedStorage, ownStorage, type ValueType } from "./types.js";
+import {
+  F64,
+  irTypeOf,
+  keyOf,
+  type ListType,
+  type ResultType,
+  sharedStorage,
+  ownStorage,
+  type ValueType,
+} from "./types.js";
 
 /** Bounds of an integer that are known without running the program. */
 export interface IntRange {
@@ -61,6 +70,8 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
+  /** Call a function without types with a value for each parameter. */
+  call(body: PythonBody, callee: GenericFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined;
   /** Whether `expression` is true. */
   condition(body: PythonBody, expression: Expression): IrValueId;
 }
@@ -222,12 +233,18 @@ export class PythonBody {
   /** The value of type `type` that a variable, a field or a list holds as `id`. */
   fromStorage(type: ValueType, id: IrValueId): PythonValue {
     const { builder } = this;
-    const isView = asVal(builder.typeOf(id))?.kind === "externref";
+    const stored = asVal(builder.typeOf(id))?.kind;
+    if (type === "bool" && stored === "f64") {
+      const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
+      return { type, id: builder.emitBinary("f64.ne", id, zero, irTypeOf(type)) };
+    }
+    const isView = stored === "externref";
     return { type, id: isView ? builder.emitFrameHeld(id, irTypeOf(type)) : id };
   }
 
   /** `value` as a variable, a field or a list of the type `storage` holds it. */
-  intoStorage({ id }: PythonValue, storage: IrType): IrValueId {
+  intoStorage({ type, id }: PythonValue, storage: IrType): IrValueId {
+    if (type === "bool" && asVal(storage)?.kind === "f64") return this.builder.emitUnary("f64.convert_i32_s", id, F64);
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
 
@@ -370,6 +387,11 @@ export class PythonBody {
   /** Call the function `name` of the prelude for a list, whose elements are its `T`. */
   callListPrelude(name: string, list: ListValue, ...args: PythonValue[]): PythonValue {
     return this.call(this.prelude.function(name, list.type.element)!, [list, ...args], NOWHERE)!;
+  }
+
+  /** Call the function `name` of the library's module `module`, whose code has no types; undefined if it returns None. */
+  callLibrary(module: string, name: string, args: readonly PythonValue[], at: Node): PythonValue | undefined {
+    return this.lowering.call(this, this.module.library(module)!.generic(name)!, args, at);
   }
 
   /** Raise what the prelude's function `failure` raises for the texts `about` if `condition` holds. */

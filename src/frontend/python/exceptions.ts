@@ -36,7 +36,7 @@ const ALL: ReadonlySet<string> = new Set(family(ROOT));
 
 /** The exceptions a program can raise: those whose message is the text they are raised with. */
 export const EXCEPTIONS: ReadonlySet<string> = new Set(
-  "ArithmeticError AssertionError AttributeError Exception IndexError LookupError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
+  "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
     " ",
   ),
 );
