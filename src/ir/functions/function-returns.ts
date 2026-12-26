@@ -21,20 +21,25 @@ export function everyReturn(body: ts.Block, predicate: (value: ts.Expression | u
 
 /**
  * §15.10.2 HasCallInTailPosition: whether strict code of `fn` returns the result of a call as it is. Generators and
- * async functions have no such call (step 3 to 6), and [[Construct]] still checks a constructor's result.
+ * async functions have no such call (step 3 to 6), and [[Construct]] still checks a constructor's result. `isOperator`
+ * says which calls run no function of the program, so that the frame does not matter to them.
  */
-export function hasTailCall(fn: ts.FunctionLikeDeclaration, strict: boolean | undefined): boolean {
+export function hasTailCall(
+  fn: ts.FunctionLikeDeclaration,
+  strict: boolean | undefined,
+  isOperator: (call: ts.CallExpression) => boolean = () => false,
+): boolean {
   if (strict !== true || !fn.body || isClassConstructor(fn) || fn.asteriskToken) return false;
   if (fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return false;
+  const endsInCall = (value: ts.Expression): boolean => {
+    const expr = skipOuterExpressions(value);
+    if (ts.isConditionalExpression(expr)) return endsInCall(expr.whenTrue) || endsInCall(expr.whenFalse);
+    if (ts.isBinaryExpression(expr)) return PASSES_RIGHT.has(expr.operatorToken.kind) && endsInCall(expr.right);
+    return (ts.isCallExpression(expr) && !isOperator(expr)) || ts.isTaggedTemplateExpression(expr);
+  };
   return ts.isBlock(fn.body) ? someReturnedValue(fn.body, endsInCall) : endsInCall(fn.body);
 }
 
-function endsInCall(value: ts.Expression): boolean {
-  const expr = skipOuterExpressions(value);
-  if (ts.isConditionalExpression(expr)) return endsInCall(expr.whenTrue) || endsInCall(expr.whenFalse);
-  if (ts.isBinaryExpression(expr)) return PASSES_RIGHT.has(expr.operatorToken.kind) && endsInCall(expr.right);
-  return ts.isCallExpression(expr) || ts.isTaggedTemplateExpression(expr);
-}
 const PASSES_RIGHT: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.BarBarToken,

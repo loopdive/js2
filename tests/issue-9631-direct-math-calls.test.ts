@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** #9631: a method of a built-in is called directly where the analysis shows that nothing replaces it. */
+import { describe, expect, it } from "vitest";
+import { checkStructs } from "./helpers/sealed-claims.js";
+import { engineAnswerOf, run, textOf } from "./helpers/sealed-programs.js";
+
+/** `fill` stores under names that the file does not spell, so a look at the names alone rules out no member. */
+const program = (before: string, answers: string): string =>
+  `class V { constructor(x, y) { this.x = x; this.y = y; } length() { return Math.sqrt(this.x * this.x + this.y * this.y); }
+     larger(o) { return Math.max(this.length(), o.length()); } }
+   function fill(target, key, value) { target[key] = value; return target; }
+   function t(f) { try { return String(f()); } catch (e) { return e.name; } }
+   var o = fill({}, String(new Date(0).getTime()) + "k", 1), a = new V(3, 4), b = new V(6, 8); ${before}
+   function test() { return [${answers}].join(); }`;
+
+async function agrees(source: string): Promise<void> {
+  expect(checkStructs(`${source}\nexport { test };`, "test();")).toMatchObject({ wrong: [], thrown: undefined });
+  expect((await run(source)).answer).toBe(engineAnswerOf(source));
+}
+
+const DIRECT = "a.length(), b.length(), a.larger(b), Math.sqrt(a.x + 1)";
+
+describe("#9631 methods of built-ins", { timeout: 120_000 }, () => {
+  it("run directly beside stores under unknown names, and give their number as it is", async () => {
+    const source = program("", DIRECT);
+    await agrees(source);
+    const text = await textOf(source, "V_length__of_call_0");
+    expect(text).toContain("f64.sqrt");
+    expect(text).toMatch(/\(result f64\)/);
+    expect(text).not.toMatch(/box|get_with_property|call_fn/);
+  });
+
+  it.each([
+    ["a store by name", "Math.sqrt = function () { return 7; };"],
+    ["a store under an unknown name", 'fill(Math, "sq" + "rt", function () { return 7; });'],
+    ["a store through another name", "var m = Math; m.sqrt = function () { return 7; };"],
+    ["a store that may not run", "if (a.x > 100) Math.sqrt = function () { return 7; };"],
+    ["Object.assign", "Object.assign(Math, { sqrt() { return 7; } });"],
+    ["a definition", 'Object.defineProperty(Math, "sqrt", { value() { return 7; } });'],
+    ["a deleted method", "delete Math.sqrt;"],
+    ["a store after the first call", "var first = a.length(); Math.sqrt = Math.abs;"],
+  ])("are looked up with %s", (_, before) =>
+    agrees(
+      program(
+        before,
+        "t(function () { return a.length(); }), t(function () { return Math.sqrt(16); }), typeof Math.max",
+      ),
+    ),
+  );
+
+  it("convert their arguments in order, with code of the program", () =>
+    agrees(
+      program(
+        "var log = ''; function n(v) { return { valueOf() { log += v; return v; } }; }",
+        "Math.max(n(1), n(3), n(2)), Math.sqrt(n(9)), Math.sqrt(), Math.sqrt('16'), Math.pow(n(2), n(5)), log, t(function () { return Math.sqrt(Symbol()); })",
+      ),
+    ));
+
+  it("leave calls in tail position without a frame", async () => {
+    const down = `class R { constructor(n) { this.n = n; }
+      down() { if (this.n === 0) return Math.sqrt(4); this.n--; return this.down(); } }`;
+    // The engine runs out of stack here.
+    expect((await run(`"use strict"; ${program(down, "new R(100000).down()")}`)).answer).toBe("2");
+  });
+
+  it("are gone after a delete, those that arrays inherit too", () =>
+    agrees(
+      program("var list = [1]; delete Array.prototype.push;", "t(function () { return list.push(2); }), list.length"),
+    ));
+
+  it("are other members too", () =>
+    agrees(
+      program(
+        "",
+        "Object.keys({ a: 1, b: 2 }), Number.isInteger(a.x), String.fromCharCode(65, 66), JSON.stringify([a.x]), Math.PI",
+      ),
+    ));
+});

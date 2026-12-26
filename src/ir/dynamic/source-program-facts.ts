@@ -21,6 +21,7 @@ import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.j
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
+import type { SealedFacts } from "../classes/sealed-facts.js";
 import {
   literalDynamicCodeCallees,
   literalEvalSites,
@@ -96,10 +97,15 @@ export function programAbsences(
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
+  sealedFacts?: Pick<SealedFacts, "readsBuiltIn">,
 ): ProgramAbsences {
+  const isPristineGlobal = pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals);
+  const isUnwritten = foldsBuiltinMember(checker, sourceFiles, repeatedGlobals);
   const globals: RealmGlobals = {
-    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+    isPristineGlobal,
+    // A store under a name that the file does not spell writes every member by name, but not where the objects are known.
+    foldsBuiltinMember: (name) =>
+      isUnwritten(name) || (isPristineGlobal(name) && sealedFacts?.readsBuiltIn(name.parent) === true),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {
     let isolated: boolean | undefined;

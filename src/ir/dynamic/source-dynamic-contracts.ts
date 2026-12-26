@@ -816,7 +816,7 @@ export function programDynamicContracts(
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "bodies">;
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "bodies" | "readsBuiltIn">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -864,7 +864,7 @@ export function programDynamicContracts(
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
-  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
+  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals, sealedFacts);
   const { globals, isolatedSymbolBinding } = absent;
   const { isPristineGlobal } = globals;
   const globalNames = programGlobalNames(checker, sourceFiles, repeatedGlobals);
