@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
-import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
+import { CONSOLE_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.js";
 import { NODE_LIBRARY } from "../src/compiler/node-image.js";
 import { nodeImageText } from "../src/compiler/node-image-text.js";
 import { compileForStore } from "../src/ir-option/compiled-library-store.js";
@@ -20,7 +20,8 @@ const DIST = join(import.meta.dirname, "../dist");
 
 setPreparedValidation(false);
 for (const [name, question, text] of [
-  ["console", WHOLE_CONSOLE, WHOLE_CONSOLE],
+  ["console", CONSOLE_IMAGE.text, CONSOLE_IMAGE.text],
+  ["web", WEB_IMAGE.text, WEB_IMAGE.text],
   ["node", NODE_LIBRARY, nodeImageText()],
 ] as const) {
   const compiled = await compileForStore(text);

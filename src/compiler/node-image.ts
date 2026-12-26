@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9294) Node's modules compiled once, for programs that import some of them; `node-image-text.ts` has the text. */
 import { LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
-import { HOST_LIBRARIES } from "./global-libraries.js";
-import { imageWith, type LibraryImageContent } from "./library-image.js";
+import { type LibraryImageContent, WEB_IMAGE } from "./library-image.js";
 import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
-import { WEB_LIBRARY_PARTS } from "./web-library.js";
 
 /** The global by which a program on the image takes over the loader of Node's modules. */
 export const LOAD_GLOBAL = "__js2LoadNodeModule";
@@ -20,12 +18,10 @@ export const FILES_ON_IMAGE = {
   [LIBRARY_FILE]: `// @ts-nocheck\nconst load = ${LOAD_GLOBAL};\ndelete globalThis.${LOAD_GLOBAL};\nexport { load };\n`,
 };
 
-/** What the host of a program without a system has beside Node's modules. */
-export const BESIDE_NODE = imageWith([...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS]);
-
+/** With what the host of a program without a system has beside Node's modules. */
 export const NODE_IMAGE: LibraryImageContent = {
-  holds: [...BESIDE_NODE.holds, NODE_ON_IMAGE.library.name],
-  globals: [...BESIDE_NODE.globals, LOAD_GLOBAL],
+  holds: [...WEB_IMAGE.holds, NODE_ON_IMAGE.library.name],
+  globals: [...WEB_IMAGE.globals, LOAD_GLOBAL],
   actsUnasked: true,
 };
 

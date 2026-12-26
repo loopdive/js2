@@ -46,6 +46,7 @@ What a library lacked for these programs:
   own uses. It is a mode of the realm's objects now, beside its siblings (`moduleBindings` in `realm-object-modes.ts`).
 - **Random numbers**: a fourth slot of the library (#9595), and a library's text counts as the compiler's own, whose
   `__js2b_random_bits()` is a call of the host (`isCompilerSource`).
+  With it web `crypto` goes on the library of the web classes (#9828) too.
 - **Calls with 16 arguments**, as `uuid` makes one for its 16 bytes (`WHOLE_RUNTIME_ARITIES`).
 - **A wait that only the library begins** (`deprecate`): such a program always exports what wakes it (`waits`).
 

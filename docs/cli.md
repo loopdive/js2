@@ -509,19 +509,25 @@ to the OS user cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux,
 With `--ir` the directory also keeps the optimized functions of a build, and
 later builds link them instead of making them again. The output is the same.
 
-With `--ir -O0`, a build for development, a program that prints objects is
-linked to a console library that is compiled once. The first such build takes
-about a minute longer, and later ones about half the time of a build without
-the cache. The module has about 2 MB, or 3 MB where the program picks
-built-ins by names made at run time (`Math[name]()`). `--emit-wat` compiles without the library.
+With `--ir` and `-O0` or `--prefer quick-build`, a build for development, a
+program that prints objects is linked to a compiled console library, and one
+that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
+`crypto`, `structuredClone` and so on) to a compiled library of these. Such a
+build takes less than half the time. The npm package brings both libraries; in
+a checkout of js2 the first build makes the one it needs, which takes about a
+minute. The module has 2 to 5 MB, more with the web classes or where the program
+picks built-ins by names made at run time (`Math[name]()`).
 
-A program that imports modules of Node (`node:util`, `node:crypto` and the like) is linked to a second library, which holds
-them all and ships with the package. Such a build takes about ten seconds instead of one to two minutes, without a
-first one that is slower. The module has about 17 MB, and always asks its host for the time, a wake-up and random
-numbers. WASI commands and programs whose first file neither imports nor exports anything are compiled without it.
+A program that imports modules of Node (`node:util`, `node:crypto` and the like)
+is linked to a third library, which holds them all and comes with the npm
+package only. Such a build takes about ten seconds instead of one to two
+minutes. The module has about 17 MB, and always asks its host for the time, a
+wake-up and random numbers. WASI commands get no library, nor does such a program
+whose first file neither imports nor exports anything.
 
-A program that does not fit on the library is compiled as without the cache,
-and a warning says why.
+`Temporal`, `Intl` and `--emit-wat` compile without a library. A program that
+does not fit on the library is compiled as without the cache, and a warning says
+why.
 
 ### `--host-bridge <auto|always|off>`
 

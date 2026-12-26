@@ -3,17 +3,35 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { holdsNodeLibrary } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
-import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
-import { CONSOLE_IMAGE } from "../compiler/library-image.js";
+import { DEFERRING_GLOBALS, LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
+import { CONSOLE_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
 import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
+import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 
-/** What needs a library that the image lacks. */
-const NEEDS_MORE = new RegExp(`\\b(?:${[...LIBRARY_GLOBALS].join("|")})\\b`);
+/** The globals whose library no image holds. */
+const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
+
+/**
+ * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
+ * the image is there a timer that the program does not name.
+ */
+const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
+  !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
+
+/** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
+function imageFor(ast: MultiTypedAST): LibraryImageSource | undefined {
+  const { sourceFiles, checker } = ast;
+  const own = ownSources(ast);
+  const names = spelledNames(own);
+  if (NEED_MORE.some((name) => names.has(name))) return undefined;
+  if (WEB_IMAGE.globals.some((name) => names.has(name))) return hidesTimers(own, checker) ? undefined : WEB_IMAGE;
+  return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
+}
 
 /** What the compile of a program on images has beside that of any other. */
 export type OnImage = Pick<Test262CompileOptions, "libraryImages" | "realmLibraries" | "needsImage"> & {
@@ -51,20 +69,25 @@ async function compileOnNode(ast: MultiTypedAST, compileWith: CompileWith): Prom
   return { result, warnings: result.success ? slowerBuild(ast, quick.errors[0]!.message) : [] };
 }
 
-async function compileOnConsole(ast: MultiTypedAST, compileWith: CompileWith): Promise<QuickCompile> {
+/** On the image of `source`, whose library this build makes where the store lacks it. */
+async function compileOn(
+  source: LibraryImageSource,
+  ast: MultiTypedAST,
+  compileWith: CompileWith,
+): Promise<QuickCompile> {
   let warnings: CompileError[] = [];
-  const library = await compiledLibrary(CONSOLE_IMAGE.text).catch((error: unknown) => {
+  const library = await compiledLibrary(source.text).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
-    warnings = slowerBuild(ast, `The console library does not compile, so this build takes longer (${reason}).`);
+    warnings = slowerBuild(ast, `A compiled library cannot be made, so this build takes longer (${reason}).`);
     return undefined;
   });
-  const libraryImages = library && [{ source: CONSOLE_IMAGE, load: () => library }];
+  const libraryImages = library && [{ source, load: () => library }];
   return { result: await compileWith({ libraryImages }), warnings };
 }
 
 /**
- * (#9263) The compile of a program with the compiled console library, where there is a library store and the program may
- * print objects, or (#9294) with Node's, where it imports a module of Node. A program that needs more than that, by the
+ * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
+ * may print objects, (#9828) need a class of the web platform or (#9294) import a module of Node. A program that needs more than that, by the
  * names it uses or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known
  * about it (`requiredPreparedUnsupportedCode`) hangs on that.
  */
@@ -75,8 +98,8 @@ export async function compileOnStoredImage(
 ): Promise<QuickCompile> {
   if (!fitsNone && hasLibraryStore()) {
     if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
-    if (!ownSources(ast).some(({ text }) => NEEDS_MORE.test(text)) && mayPrintObjects(ast.sourceFiles, ast.checker))
-      return compileOnConsole(ast, compileWith);
+    const source = imageFor(ast);
+    if (source) return compileOn(source, ast, compileWith);
   }
   return { result: await compileWith({}), warnings: [] };
 }

@@ -7,11 +7,12 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_LIBRARY, WHOLE_CONSOLE } from "./console-library.js";
 import { HOST_LIBRARIES } from "./global-libraries.js";
 import { globalConflict } from "../ir/realm-library/demand.js";
-import { DATE_SLOTS } from "../runtime/platform/embedder/host-services.js";
+import { DATE_SLOTS, TIME_SLOTS } from "../runtime/platform/embedder/host-services.js";
 import type { CompiledLibrary } from "./program-library.js";
-import type { SourceSupply } from "./realm-library-supply.js";
+import { type SourceSupply, withUses } from "./realm-library-supply.js";
 import { namesBuiltinsAtRunTime, obtainableGlobals } from "./run-time-names.js";
-import { joinWebLibrary } from "./web-library.js";
+import { PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
+import { CRYPTO_LIBRARY, joinWebLibrary, WEB_LIBRARY_PARTS } from "./web-library.js";
 
 export interface LibraryImageContent {
   /** The names of the libraries it holds. */
@@ -39,24 +40,38 @@ const inBlock = ({ text }: SourceSupply): string => `{\n${text.replaceAll("expor
 /** How a program prints objects. */
 export const CONSOLE_IMAGE: LibraryImageSource = { text: WHOLE_CONSOLE, holds: [CONSOLE_LIBRARY.name], globals: [] };
 
-/** The same, and `libraries`. */
-export const imageWith = (libraries: readonly SourceSupply[]): LibraryImageSource => ({
+/** The console library and `libraries`. */
+const imageWith = (libraries: readonly SourceSupply[]): LibraryImageSource => ({
   text: [WHOLE_CONSOLE, ...joinWebLibrary(libraries).map(inBlock)].join(""),
   holds: [CONSOLE_LIBRARY, ...libraries.map(({ library }) => library)].map(({ name }) => name),
   globals: libraries.flatMap(({ library }) => library.globals),
 });
 
-/** With what every host has beyond the language. */
-export const HOST_IMAGE: LibraryImageSource = imageWith(HOST_LIBRARIES);
+/** What every host has beyond the language. */
+export const HOST_IMAGE = imageWith(HOST_LIBRARIES);
+
+/** (#9828) The same, and the classes of the web platform. */
+const IMAGE_LIBRARIES = [...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS];
+export const WEB_IMAGE = imageWith(IMAGE_LIBRARIES);
+
+/** The globals of an image whose library, or one it uses, is as `matches` says. */
+const globalsThat = (matches: (supply: SourceSupply) => boolean): readonly string[] =>
+  IMAGE_LIBRARIES.filter((supply) => withUses(supply).some(matches)).flatMap(({ library }) => library.globals);
+
+/** What asks for random bits, for a wait or the monotonic clock, and for the date alone. */
+const NEED_ALL_SLOTS = globalsThat((used) => used === CRYPTO_LIBRARY);
+const NEED_TIME_SLOTS = ["Atomics", ...globalsThat((used) => used === TIMER_LIBRARY || used === PERFORMANCE_LIBRARY)];
+const NEED_DATE_SLOTS = ["Date", ...globalsThat(({ text }) => text.includes("Date.now()"))];
 
 /**
- * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells: the realm
- * brings a clock with things that never read it, such as every `constructor`. No library but Node's draws random numbers.
+ * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells, with what
+ * the libraries it can obtain ask: the realm brings a clock with things that never read it, such as every `constructor`.
  */
 function neededSlots({ sourceFiles, checker }: MultiTypedAST): number | undefined {
   const mayObtain = obtainableGlobals(sourceFiles, checker);
-  if (mayObtain("Atomics")) return undefined;
-  return mayObtain("Date") ? DATE_SLOTS : 0;
+  if (NEED_ALL_SLOTS.some(mayObtain)) return undefined;
+  if (NEED_TIME_SLOTS.some(mayObtain)) return TIME_SLOTS;
+  return NEED_DATE_SLOTS.some(mayObtain) ? DATE_SLOTS : 0;
 }
 
 /**
@@ -75,6 +90,7 @@ export function imageOf(
   if (conflict) throw new Error(conflict);
   if (!image) return undefined;
   if (image.source.actsUnasked) return { ...image.load(), globals: image.source.globals };
+  // The libraries pick no built-in by a value that the program has not obtained already, so only the program counts.
   const onlyReached = !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker);
   return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast) };
 }
