@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
+import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isInside } from "../analysis/loop-shape.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -70,11 +71,12 @@ export function forHeadShadowNames(
   let readsHead = false;
   for (const name of names) {
     const refs = ts.isIdentifier(rhs) ? (rhs.text === name.text ? [rhs] : []) : referencesNamed(name, rhs);
-    for (const id of refs) {
-      if (isNonReferenceName(id) || isDeclaredIn(rhs, id, cx)) continue;
-      if (isLexicalBindingWrite(id) || !readsForHeadTdz(id, cx)) refuseHeadName(cx.funcName);
-      readsHead = true;
-    }
+    const reads = refs.filter((id) => !isNonReferenceName(id) && !isDeclaredIn(rhs, id, cx));
+    if (reads.length === 0) continue;
+    // The oracle takes a read of the `var` that a block's function makes for one of the head's name.
+    if (hidesNameByBlockFunction(rhs, (text) => text === name.text) || reads.some((id) => !readsForHeadTdz(id, cx)))
+      refuseHeadName(cx.funcName);
+    readsHead = true;
   }
   if (!readsHead && !names.some((id) => cx.scope.has(id.text))) return [];
   if (!ts.isIdentifier(head) && !orderedDefaults(head, names))

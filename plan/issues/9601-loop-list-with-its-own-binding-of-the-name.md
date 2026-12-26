@@ -1,7 +1,8 @@
 ---
 id: 9601
 title: "A loop whose list is made by a function with the head's name, and jest's stand-in for the file system"
-status: in-progress
+status: done
+completed: 2026-12-26
 created: 2026-12-25
 updated: 2026-12-25
 priority: medium
@@ -38,15 +39,11 @@ Quality: no second walk of the right-hand side and no scope analysis of its own;
 Acceptance criteria: the cases of `tests/issue-9601-loop-list-names.test.ts` answer as Node does, a read of the head's
 own name still throws, and the tests of #9111 and the loop heads pass.
 
-## State 2026-12-25 (paused, no pull request yet)
+## Review
 
-Both parts are done on the branch `claude/npm-loop-list-names`. Left from the review with fresh context, before the pull
-request:
-
-1. In a sloppy script a function in a block also makes a `var` of its name (Annex B), which the oracle does not know. In
-   `for (const f of [3].map((f) => f + 1).filter(function () { { function f() { return true; } } return f(); }))` the last
-   `f` therefore counts as the head's, and the program throws a ReferenceError where Node answers 4. Before this change it
-   was refused by name. Without a second binding it already threw on main. `src/shared/annexb-block-functions.ts` has the
-   analysis (`annexBDeclaringRange`, `enclosingVarScope`): resolve such a name, or refuse it.
-2. Tests to add: a block, a catch clause and a nested loop as the inner binding, beside a real read of the head's name;
-   `{ k }`; a class and a function expression named like the head; a write of the head's name, which stays refused.
+A review with fresh context found one wrong answer. In a sloppy script a function in a block also makes a `var` of its
+name (Annex B), which the oracle does not know: in
+`for (const f of [3].map((f) => f + 1).filter(function () { { function f() { return true; } } return f(); }))` the last
+`f` counted as the head's, and the program threw a ReferenceError. Such a list is refused by name again, with
+`hidesNameByBlockFunction`. Lists inside `with`, and a write of the head's name, stay refused too. The other findings
+(`isInside` instead of a walk of its own, more tests) are done.
