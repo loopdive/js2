@@ -42,9 +42,11 @@ export function unboxed(builder: IrFunctionBuilder, value: IrValueId, type: IrTy
   if (type.kind === "dynamic" || builder.typeOf(value).kind !== "dynamic") return value;
   const operand = builder.boxOperand(value);
   if (operand !== undefined && isSameKind(builder.typeOf(operand), type)) return operand;
-  if (builder.numberContent(value) !== undefined) return builder.emitDynToNumber(value);
   if (type.kind === "string") return builder.emitDynToString(value);
-  return irTypeIsBoolean(type) ? builder.emitDynTruthy(value) : builder.emitUnbox(value, JS_TAG_IDS.NumberF64);
+  if (irTypeIsBoolean(type)) return builder.emitDynTruthy(value);
+  return builder.numberContent(value) === undefined
+    ? builder.emitUnbox(value, JS_TAG_IDS.NumberF64)
+    : builder.emitDynToNumber(value);
 }
 
 /** ToNumber of `value` as an f64, which the facts say is a number or undefined. */

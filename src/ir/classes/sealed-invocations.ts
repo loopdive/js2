@@ -2,7 +2,7 @@
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
  * prototypes, where it was before the first instance and stays. (#9117) Also a function that the program keeps at one
- * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
+ * place for good (`Vector.prototype.add(a, b)`, or (#9591) `add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -39,6 +39,8 @@ export interface SealedCall {
   readonly self: ts.Expression | "own" | undefined;
   /** The arguments, or "own" where the call hands on those of the function around it. */
   readonly args: readonly ts.Expression[] | "own";
+  /** (#9530) What then runs on the same object: the fields of the class whose constructor calls `super(…)`. */
+  readonly after?: SealedCallable;
 }
 
 type Form = Pick<SealedCall, "self" | "args"> & { readonly callee: ts.Expression; readonly isPlain: boolean };
@@ -55,7 +57,9 @@ export function sealedInvocations(
   { functionOf }: Pick<SealedLayouts, "functionOf">,
   constructors: SealedConstructors,
   accessAt: (node: Access) => SealedAccess | undefined,
-  callableOf: Callables,
+  callables: Callables,
+  /** (#9591) Whether a call of the function by its name can run its body for direct calls. */
+  tailsStayDirect: (fn: AbstractObject) => boolean,
 ): SealedInvocations {
   /** Whether it is the `arguments` of the function around it, which is no arrow function's. */
   const isOwnArguments = (node: ts.Expression | undefined): boolean => {
@@ -74,6 +78,7 @@ export function sealedInvocations(
 
   /** `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
+    if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
     if (!isAccess(callee)) return undefined;
     const path = builtInAt(callee);
     const [self, ...others] = args;
@@ -89,7 +94,9 @@ export function sealedInvocations(
     key,
     receivers,
     hasOtherReceivers,
-  }: SealedAccess): Pick<SealedCall, "targets" | "mayLackMethod"> | undefined => {
+  }: Pick<SealedAccess, "key" | "receivers" | "hasOtherReceivers">):
+    | Pick<SealedCall, "targets" | "mayLackMethod">
+    | undefined => {
     if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return undefined;
     const byFunction = new Map<AbstractObject | "none" | undefined, SealedConstructor[]>();
     for (const maker of receivers) {
@@ -100,16 +107,19 @@ export function sealedInvocations(
     }
     const mayLackMethod = byFunction.delete("none");
     const targets = [...byFunction].flatMap(([fn, makers]) => {
-      const callable = fn && fn !== "none" && callableOf(fn);
+      const callable = fn && fn !== "none" && callables.of(fn);
       return callable ? [{ receivers: makers, callable }] : [];
     });
     return targets.length > 0 && targets.length === byFunction.size ? { targets, mayLackMethod } : undefined;
   };
 
-  /** (#9150) `super(…)`, whose class keeps its parent. */
+  /** (#9150) `super(…)`, whose class keeps its parent. (#9530) Its fields have slots only where an instance is a struct. */
   const superCall = (node: ts.CallExpression): SealedCall | undefined => {
-    const parent = parentOf(known.flow.madeAt(functionAround(node)!.parent, "function"));
-    const callable = parent && callableOf(parent);
+    const around = functionAround(node)!.parent as ts.ClassLikeDeclaration;
+    if (!objectsOf(known.flow.functions.activation(around).self).some((made) => constructors.of(made)))
+      return undefined;
+    const parent = parentOf(known.flow.madeAt(around, "function"));
+    const callable = parent && callables.of(parent);
     if (!callable) return undefined;
     return {
       targets: [{ receivers: [], callable }],
@@ -118,15 +128,17 @@ export function sealedInvocations(
       mayBeNullish: false,
       self: "own",
       args: node.arguments,
+      after: callables.fieldsOf(around),
     };
   };
 
   const steadyCall = ({ callee, self, args, isPlain }: Form): SealedCall | undefined => {
     const fn = steadyObject(callee, known);
-    const callable = fn && functionOf({ types: new Set([fn]) }) && callableOf(fn);
+    const callable = fn && functionOf({ types: new Set([fn]) }) && callables.of(fn);
     if (!callable) return undefined;
     // The holder of a method that is at its place for good has no effect to keep.
     const isNeeded = !isPlain || callable.self !== undefined;
+    if (isPlain && !self && (isNeeded || !tailsStayDirect(fn))) return undefined;
     return {
       targets: [{ receivers: [], callable }],
       mayLackMethod: false,
@@ -157,7 +169,7 @@ export function sealedInvocations(
     const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
     for (const instance of instances) constructors.reach(instance, "toString");
     const receivers = instances.map((instance) => constructors.of(instance)!);
-    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false, mayBeNullish: false })?.targets;
+    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;
   };
   return { call: callAt, addend };
 }

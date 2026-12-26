@@ -6,6 +6,7 @@
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { FrameScope } from "../classes/derived-constructors.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 import { privateMember } from "../classes/private-elements.js";
 import {
   dynamicMemberRead,
@@ -64,8 +65,7 @@ function chainLinks(chain: ts.OptionalChain | ts.CallExpression): ChainLink[] {
 
 /** The member `link` names on `value`: (#9032) a private name is no property key, but an element of its class. */
 function readMember(link: MemberLink, value: IrValueId, cx: OptionalChainHost): IrValueId {
-  if (!ts.isPropertyAccessExpression(link) || !ts.isPrivateIdentifier(link.name))
-    return dynamicMemberRead(link, value, cx);
+  if (!isPrivateAccess(link) || cx.sealedSites?.member(link)) return dynamicMemberRead(link, value, cx);
   return (
     privateMember(link.name, () => value, cx)?.read() ??
     demoteToLegacy("property-access-unsupported", `ir/from-ast: ${link.name.text} without its class (${cx.funcName})`)

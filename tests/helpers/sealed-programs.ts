@@ -25,7 +25,7 @@ const structs = {
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   const real = sealedFacts(known);
-  if (structs.claims === "none") return { ...real, constructors: [] };
+  if (structs.claims === "none") return { ...real, constructors: [], arrays: { ...real.arrays, exist: false } };
   // A program that would get few structs gets none (`sealed-program.ts`).
   structs.names = real.areWorthStructs ? real.constructors.map(({ layout }) => layout.name).sort() : [];
   structs.hasArrays = real.arrays.exist;
@@ -33,8 +33,9 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
     const constructions = new Map(
       [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
     );
-    // `+` on a struct has no other way than its direct call.
-    const needed = new Set([...real.addends.values()].flat().map(({ callable }) => callable));
+    // `+` on a struct and the read of a getter have no other way than their direct calls.
+    const reading = [...real.accesses.values()].flatMap(({ getters }) => [...getters.values()]);
+    const needed = new Set([...reading, ...[...real.addends.values()].flat().map(({ callable }) => callable)]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
   }
@@ -73,21 +74,22 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   return result;
 }
 
-const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
-  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, emitWat } as never));
+const compiled = (source: string, claims: Claims, options: object = {}): Promise<Compiled> =>
+  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, ...options } as never));
 
-export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
-  (await compiled(source, claims)).binary;
+export const binaryOf = async (source: string, claims: Claims, options?: object): Promise<Uint8Array> =>
+  (await compiled(source, claims, options)).binary;
 
 /** The text of the program's function `name`. */
 export async function textOf(source: string, name: string): Promise<string> {
-  const { wat } = await compiled(source, "real", true);
+  const { wat } = await compiled(source, "real", { emitWat: true });
   const start = wat.indexOf(`(func $${name} `);
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
 /** What the compiled `test()` gives. */
-const answerOf = async (source: string, claims: Claims): Promise<string> => answerIn(await binaryOf(source, claims));
+const answerOf = async (source: string, claims: Claims, options?: object): Promise<string> =>
+  answerIn(await binaryOf(source, claims, options));
 
 async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
@@ -101,8 +103,12 @@ async function answerIn(binary: Uint8Array): Promise<string> {
 export const hadArrays = (): boolean => structs.hasArrays;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
-export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
-  return { answer: await answerOf(source, claims), sealed: structs.names };
+export async function run(
+  source: string,
+  claims: Claims = "real",
+  options?: object,
+): Promise<{ answer: string; sealed: string[] }> {
+  return { answer: await answerOf(source, claims, options), sealed: structs.names };
 }
 
 export const engineAnswerOf = (source: string): string => String(runInContext(`${source}\ntest()`, createContext({})));
@@ -140,11 +146,12 @@ async function engineAnswerOfModules(modules: Readonly<Record<string, string>>):
   }
 }
 
-/** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */
+/** The program answers as in the JS engine, with exactly the method calls of `calls` direct and with none. */
 export async function checkCalls(source: string, calls: readonly string[]): Promise<void> {
   const expected = engineAnswerOf(source);
   expect(await answerOf(source, "real")).toBe(expected);
-  expect(structs.calls).toEqual([...calls].sort());
+  // (#9591) Those of a plain name are direct in most programs.
+  expect(structs.calls.filter((callee) => /\W/.test(callee))).toEqual([...calls].sort());
   expect(await answerOf(source, "no-calls")).toBe(expected);
 }
 

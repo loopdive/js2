@@ -11,6 +11,7 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
@@ -54,6 +55,10 @@ export interface SealedProgram {
 export interface SealedBodyApart extends SealedBody {
   readonly identity: IrLiftedFunctionArtifactIdentity;
   readonly sites: SealedSites;
+  /** (#9530) `SealedCallable.before`. */
+  readonly before: SealedBody | undefined;
+  /** (#9530) The fields that the body gives their first values, where it is the code of a class's fields. */
+  readonly fields: readonly ts.PropertyDeclaration[];
 }
 
 export interface SealedTextBodies {
@@ -79,10 +84,15 @@ export interface SealedProgramStorage {
 
 /**
  * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something:
- * the source makes objects with a constructor of the program.
+ * the source makes objects with a constructor of the program or, (#9115) for `SealedArrays`, lists.
  */
 const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker));
+  contains(
+    source,
+    (node) =>
+      api.isArrayLiteralExpression(node) ||
+      (api.isNewExpression(node) && !isGlobalName(node.expression, source, checker)),
+  );
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
   isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
@@ -93,10 +103,10 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
   !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
 
 /**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sources` stand in
- * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
- * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
- * Nor has a build that guards keys (#9190): the analysis does not know that such a key misses a built-in.
+ * What is known of the program's sealed constructors and arrays; undefined where it has none, or too few to pay.
+ * `sources` stand in the order in which they run. (#9165) Several are analysed together, where the imports between them
+ * say all that each gets of the others. A library and a program on one (#8635) have none: the analysis would take the
+ * one for all of the program.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
@@ -110,15 +120,15 @@ export function sealedProgramFacts(
   exports: ModuleExports,
 ): SealedFacts | undefined {
   const entry = entrySource ?? sources[0];
-  if (libraryRole || guardsKeys || !entry || !sources.some((source) => mayHaveSealed(source, checker)))
-    return undefined;
+  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, checker))) return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
-  const assumptions = { isCompiled: true, isScript, modules };
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
-  return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
+  const hasSome = facts && (facts.constructors.length > 0 || facts.arrays.exist);
+  return hasSome && facts.areWorthStructs ? facts : undefined;
 }
 
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
@@ -129,8 +139,7 @@ export function prepareSealedProgram(
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
-  const unitOf = ({ layout }: SealedConstructor): IrUnitId =>
-    identity.unitIdByDeclaration.get(codeOf(layout.declaration)!)!;
+  const unitOf = ({ layout }: SealedConstructor): IrUnitId => unitOfCode(codeOf(layout.declaration), identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -150,16 +159,23 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf);
+  // Any unit that every program has will do.
+  const [startup] = identity.moduleInitUnitIdBySourceFile.values();
+  const shapes = sealedShapes(facts, unitOf, startup!);
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {
     const { shared, apart } = byText.get(callable.fn) ?? { shared: undefined, apart: [] };
-    const { isApart } = callable;
-    const own = isApart ? [{ ...body, sites: sitesOf(facts.bodies.get(callable)!) } as SealedBodyApart] : [];
-    byText.set(callable.fn, { shared: isApart ? shared : body, apart: [...apart, ...own] });
+    const { fn, isApart, before } = callable;
+    const bodyApart = (): SealedBodyApart => ({
+      ...(body as SealedBodyApart),
+      sites: sitesOf(facts.bodies.get(callable)!),
+      before: before && bodies.get(before),
+      fields: api.isClassLike(fn) ? classFields(fn, "instance") : [],
+    });
+    byText.set(fn, isApart ? { shared, apart: [...apart, bodyApart()] } : { shared: body, apart });
   }
   const allApart = [...byText.values()].flatMap(({ apart }) => apart);
   const derived = [...bodies.values()].filter(isDerived);
@@ -189,21 +205,28 @@ export function prepareSealedProgram(
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
 
+/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
+const unitOfCode = (
+  code: ts.Node,
+  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
+): IrUnitId =>
+  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
+
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
  * (#9410) The unit of a declaration is the code of its function object, so its body is a derived one too.
  */
 function bodyIdentities(
   { bodies }: SealedFacts,
-  { unitIdByDeclaration, unitByUnitId }: IrPlanningIdentityContext,
+  identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
   const others = new Map<ts.Node, SealedCallable[]>();
   const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || api.isFunctionDeclaration(fn);
   for (const callable of bodies.keys())
     if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {
-    const parentId = unitIdByDeclaration.get(callable.fn)!;
-    const { displayName } = unitByUnitId.get(parentId)!;
+    const parentId = unitOfCode(callable.fn, identity);
+    const { displayName } = identity.unitByUnitId.get(parentId)!;
     if (!isOther(callable)) return { unitId: parentId, name: displayName };
     const provenance = { parentId, role: "sealed-body", ordinal: others.get(callable.fn)!.indexOf(callable) } as const;
     return {

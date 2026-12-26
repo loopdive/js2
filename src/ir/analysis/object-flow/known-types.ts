@@ -37,6 +37,7 @@ export interface Assumptions {
   readonly isCompiled?: boolean;
   readonly isScript?: boolean;
   readonly modules?: ProgramModules;
+  readonly guardsKeys?: boolean;
   readonly audit?: Audit;
 }
 
@@ -50,6 +51,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * nor exports, as others may in a library, and what it exports as a function can only be called.
  * (#9045) `isScript`: the file is a script in spite of an `export`.
  * (#9165) `modules`: the program that the file is the entry of. Without it, the file counts as all of the program.
+ * (#9512) `guardsKeys`: a key that the source does not spell finds no built-in, but undefined (`CompileOptions.guardKeys`).
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
@@ -68,6 +70,7 @@ export function knownTypesWhile(
     isCompiled = false,
     isScript = !api.isExternalModule(source),
     modules = onlyModule(source),
+    guardsKeys = false,
     audit,
   }: Assumptions = {},
 ): KnownTypes | undefined {
@@ -87,6 +90,7 @@ export function knownTypesWhile(
     refine,
     (flow) => new Names(flow, checker, index, refine, isCompiled),
     isScript,
+    guardsKeys,
     audit,
   );
   const { flow, names } = evaluation;

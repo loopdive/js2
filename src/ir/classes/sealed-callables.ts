@@ -1,13 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9045) The functions of a program with sealed constructors that can have a body of their own for direct calls, with
+ * (#9045) The functions of a program with sealed constructors or proven arrays that can have a body of their own for direct calls, with
  * what reaches them over all of their calls. (#9117) A function object that a helper makes for each of its calls has a
  * body for each: one text is then several functions, told apart by the call.
  */
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
 import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
-import { findConstructorImplementation, isTopLevelClass } from "../../shared/class-syntax.js";
+import {
+  classFields,
+  classHeritage,
+  findConstructorImplementation,
+  isTopLevelClass,
+} from "../../shared/class-syntax.js";
+import { refersToPrivateName } from "../../shared/private-names.js";
 import { ts as api } from "../../ts-api.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
@@ -16,19 +22,31 @@ import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
+import { isPlainKey } from "./general-uses.js";
 import type { SealedCall } from "./sealed-invocations.js";
+import type { PrivateNames } from "./sealed-private-names.js";
 
-/** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
+/** (#9150) A constructor, method or (#9512) getter of a class too: `codeOf` a class is its constructor. */
 export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | ClassCode) & { readonly body: ts.Block };
-type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration;
+export type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
 
-/** The code that a call or `new` of the function or class runs, or undefined for a class without a constructor. */
-export const codeOf = (maker: ts.Node): ts.Node | undefined =>
-  api.isClassLike(maker) ? findConstructorImplementation(maker) : maker;
+/** (#9530) Or a class, for the code of its instance fields. */
+export type SealedSource = SealedFunction | ts.ClassDeclaration;
+
+/** The code that a call or `new` of the function or class runs: a class without a constructor only has its fields. */
+export const codeOf = (maker: ts.Node): ts.Node =>
+  (api.isClassLike(maker) ? findConstructorImplementation(maker) : undefined) ?? maker;
+
+/** What the facts about the program say of some code. */
+export interface CodeFacts {
+  /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
+  receivesObject(fn: ts.Node): boolean;
+  readonly privateNames: Pick<PrivateNames, "isFixed" | "isFixedIn">;
+}
 
 /** What a function gets and gives, over all its calls. */
 export interface SealedCallable {
-  readonly fn: SealedFunction;
+  readonly fn: SealedSource;
   /** The call of a helper that made the function, where the function is told apart from the others with its text. */
   readonly context: Context | undefined;
   /**
@@ -43,19 +61,30 @@ export interface SealedCallable {
   readonly parameters: readonly FieldType[];
   /** Undefined where the function gives no value. */
   readonly result: FieldType | undefined;
+  /**
+   * (#9530) What runs first, on the same object and with the same arguments: the fields of the class before the code of
+   * its constructor, and the parent's constructor before the fields of a class that has none.
+   */
+  readonly before?: SealedCallable;
 }
 
-export type Callables = (made: AbstractObject) => SealedCallable | undefined;
+export interface Callables {
+  /** The function, or the constructor of the class. */
+  of(made: AbstractObject): SealedCallable | undefined;
+  /** (#9530) The code of the class's instance fields, which `super(…)` runs once the parent is done. */
+  fieldsOf(node: ts.ClassLikeDeclaration): SealedCallable | undefined;
+}
 
 /** `callAt`: the direct call that `call` is in the current context. */
 export function sealedCallables(
   known: KnownTypes,
   { typeOfValue }: Pick<SealedLayouts, "typeOfValue">,
-  receivesObject: (fn: ts.Node) => boolean,
+  code: CodeFacts,
   callAt: (call: ts.CallExpression) => SealedCall | undefined,
 ): Callables {
   const { contexts, functions } = known.flow;
   const found = new Map<AbstractObject, SealedCallable | undefined>();
+  const fields = new Map<ts.Node, SealedCallable | undefined>();
 
   /** What the function hands on with `f.apply(…, arguments)`, or undefined where it uses `arguments` otherwise. */
   const handedOn = (fn: SealedFunction): readonly Known[] | undefined => {
@@ -76,7 +105,7 @@ export function sealedCallables(
     const passed = handedOn(fn);
     if (!passed) return undefined;
     const isApart = isAlwaysApart(fn, context) || passed.length > fn.parameters.length;
-    if (!canRunDirectly(fn, isApart, receivesObject)) return undefined;
+    if (!canRunDirectly(fn, isApart, code)) return undefined;
     const self = (): Known => join(...contexts.each(fn, () => functions.activation(fn).self));
     const result = known.declared(fn);
     const named = fn.parameters.map((parameter) => known.declared(parameter));
@@ -90,39 +119,44 @@ export function sealedCallables(
     };
   };
 
+  const describeFields = (fn: ts.ClassLikeDeclaration): SealedCallable | undefined => {
+    if (!isTypableClass(fn, known, code)) return undefined;
+    const self = join(...contexts.each(fn, () => functions.activation(fn).self));
+    return { fn, context: undefined, isApart: true, self: typeOfValue(self), parameters: [], result: undefined };
+  };
+  const fieldsOf = (node: ts.ClassLikeDeclaration): SealedCallable | undefined => {
+    if (!fields.has(node)) fields.set(node, describeFields(node));
+    return fields.get(node);
+  };
+  const constructorOf = (made: AbstractObject, node: ts.ClassLikeDeclaration): SealedCallable | undefined => {
+    const own = fieldsOf(node);
+    if (!classHeritage(node)) return own;
+    const parent = parentOf(made);
+    const before = parent && of(parent);
+    return own && before && { ...own, parameters: before.parameters, before };
+  };
+
   /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
   const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean => {
     if (!leadingSuper(fn)) return true;
     const parent = parentOf(made);
-    return parent !== undefined && callableOf(parent) !== undefined;
+    return parent !== undefined && of(parent) !== undefined;
   };
 
-  const callableOf = (made: AbstractObject): SealedCallable | undefined => {
+  const of = (made: AbstractObject): SealedCallable | undefined => {
     if (found.has(made)) return found.get(made);
     found.set(made, undefined); // for a function that hands its arguments on to itself
-    const { context } = made.origin;
-    const fn = codeOf(made.origin.at as ts.Node);
-    if (fn && isTypable(fn, known) && hasCallableParent(made, fn))
-      found.set(
-        made,
-        contexts.within(context, () => describe(fn, context)),
-      );
+    const { at, context } = made.origin;
+    const fn = codeOf(at as ts.Node);
+    if (api.isClassLike(fn)) found.set(made, constructorOf(made, fn));
+    else if (isTypable(fn, known, code) && hasCallableParent(made, fn)) {
+      const callable = contexts.within(context, () => describe(fn, context));
+      const before = startsWithFields(fn) ? fieldsOf(fn.parent as ts.ClassDeclaration) : undefined;
+      found.set(made, callable && { ...callable, before });
+    }
     return found.get(made);
   };
-  return callableOf;
-}
-
-/** Whether the function has a body for direct calls whatever other functions have: it does not use its `arguments`. */
-export function hasPlainBody(
-  made: AbstractObject,
-  known: KnownTypes,
-  receivesObject: (fn: ts.Node) => boolean,
-): boolean {
-  const { context } = made.origin;
-  const fn = codeOf(made.origin.at as ts.Node);
-  if (!fn || !isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
-  const canRun = (): boolean => canRunDirectly(fn, isAlwaysApart(fn, context), receivesObject);
-  return known.flow.contexts.within(context, canRun);
+  return { of, fieldsOf };
 }
 
 /** The class of the file that another one has as its parent for good. */
@@ -133,21 +167,45 @@ export function parentOf(maker: AbstractObject | undefined): AbstractObject | un
   return isClass ? parent : undefined;
 }
 
+/**
+ * Whether the function, or the constructor and the fields of the class, have bodies for direct calls whatever other
+ * functions have: they do not use their `arguments`.
+ */
+export function hasPlainBody(made: AbstractObject, known: KnownTypes, code: CodeFacts): boolean {
+  const { at, context } = made.origin;
+  const node = at as ts.Node;
+  const hasFields = api.isClassLike(node) && classFields(node, "instance").length > 0;
+  if (hasFields && !isTypableClass(node, known, code)) return false;
+  const fn = codeOf(node);
+  if (api.isClassLike(fn)) return hasFields;
+  if (!isTypable(fn, known, code) || ownNodesOf(fn.body, isArguments).length > 0) return false;
+  const canRun = (): boolean => canRunDirectly(fn, isAlwaysApart(fn, context), code);
+  return known.flow.contexts.within(context, canRun);
+}
+
 /** Whether a function that ends with `result` gives no value: undefined, or it always throws. */
 export const isNothing = ({ types, open }: Known): boolean => !open && [...types].every((type) => type === "undefined");
 
-const canRunDirectly = (fn: SealedFunction, isApart: boolean, receivesObject: (fn: ts.Node) => boolean): boolean =>
-  (!readsThis(fn) || receivesObject(fn)) && !(isApart && makesFunctions(fn));
+const canRunDirectly = (fn: SealedFunction, isApart: boolean, code: CodeFacts): boolean =>
+  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && makesFunctions(fn.body));
 
 /** Whether the body for direct calls is never the function object's. */
 const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolean =>
   context !== undefined || !hasNoOwnScope(fn);
 
-const readsThis = (fn: SealedFunction): boolean => bodyReferencesOwnThis(fn.body) || leadingSuper(fn) !== undefined;
+const readsThis = (fn: SealedFunction): boolean =>
+  bodyReferencesOwnThis(fn.body) || leadingSuper(fn) !== undefined || startsWithFields(fn);
+
+/** (#9530) Whether the code of the class's fields runs before that of its constructor. */
+const startsWithFields = (fn: SealedFunction): boolean =>
+  api.isConstructorDeclaration(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
+
+/** What a declaration can start with that says nothing of its body, unlike `async` and `static`. */
+const EXPORTING: ReadonlySet<ts.SyntaxKind> = new Set([api.SyntaxKind.ExportKeyword, api.SyntaxKind.DefaultKeyword]);
 
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
-const makesFunctions = ({ body }: SealedFunction): boolean =>
-  nodesOf(body, (node) => api.isFunctionLike(node) || api.isClassLike(node)).length > 0;
+const makesFunctions = (code: ts.Node): boolean =>
+  nodesOf(code, (node) => api.isFunctionLike(node) || api.isClassLike(node)).length > 0;
 
 const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
 
@@ -155,29 +213,59 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
  * Whether the function's body can be one of its own: it takes its parameters as they come, closes over nothing but the
  * top level's names, and does not look at how it was called.
  */
-function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
+function isTypable(fn: ts.Node, known: KnownTypes, { privateNames }: CodeFacts): fn is SealedFunction {
   return (
-    (hasNoOwnScope(fn) || isClassCode(fn)) &&
+    (hasNoOwnScope(fn) || (isClassCode(fn) && hasFixedNames(fn.body, privateNames))) &&
     !fn.asteriskToken &&
-    !fn.modifiers?.length &&
+    !fn.modifiers?.some(({ kind }) => !EXPORTING.has(kind)) &&
     fn.parameters.every(
       ({ name, initializer, dotDotDotToken, modifiers }) =>
         api.isIdentifier(name) && !initializer && !dotDotDotToken && !modifiers?.length,
     ) &&
     ownNodesOf(fn.body, looksAtItsCall).length === 0 &&
-    nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
+    closesOverNothing(fn.body, fn, known)
   );
 }
+
+/** (#9530) The same of the code of the class's instance fields, whose names nothing computes. */
+function isTypableClass(
+  node: ts.ClassLikeDeclaration,
+  known: KnownTypes,
+  { privateNames }: CodeFacts,
+): node is ts.ClassDeclaration {
+  const isPlainField = ({ name, initializer, modifiers }: ts.PropertyDeclaration): boolean =>
+    fieldKey(name) !== undefined &&
+    !modifiers?.length &&
+    (!initializer ||
+      (hasFixedNames(initializer, privateNames) &&
+        !makesFunctions(initializer) &&
+        nodesOf(initializer, isSuper).length === 0 &&
+        ownNodesOf(initializer, looksAtItsCall).length === 0 &&
+        closesOverNothing(initializer, node, known)));
+  const own = classFields(node, "instance");
+  return isTopLevelClass(node) && own.length > 0 && own.every(isPlainField);
+}
+
+/** The key of the slot for a field of a class; none for one that is computed or {@link isPlainKey} excludes. */
+export function fieldKey(name: ts.PropertyName): string | undefined {
+  if (api.isPrivateIdentifier(name)) return name.text;
+  return (api.isIdentifier(name) || api.isStringLiteral(name)) && isPlainKey(name.text) ? name.text : undefined;
+}
+
+const closesOverNothing = (code: ts.Node, fn: ts.Node, known: KnownTypes): boolean =>
+  nodesOf(code, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0;
+
+const hasFixedNames = (code: ts.Node, { isFixed }: CodeFacts["privateNames"]): boolean =>
+  !refersToPrivateName(code, (name) => !isFixed(name));
 
 /** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
 const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
   api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
-  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
+  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn) || api.isGetAccessorDeclaration(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
-  nodesOf(fn.body, api.isPrivateIdentifier).length === 0 &&
   nodesOf(fn.body, isSuper).every(({ parent }) => parent === leadingSuper(fn));
 
 const isSuper = ({ kind }: ts.Node): boolean => kind === api.SyntaxKind.SuperKeyword;
@@ -219,5 +307,5 @@ function nodesOf(
 }
 
 /** The same in the code itself and in the arrow functions in it, which share its `this` and its `arguments`. */
-const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): ts.Node[] =>
+export const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): ts.Node[] =>
   nodesOf(code, isSuch, (node) => api.isFunctionLike(node) && !api.isArrowFunction(node));

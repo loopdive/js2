@@ -26,6 +26,10 @@ export interface ProvenArrays {
   methodAt(call: ts.CallExpression): ArrayMethod | undefined;
 }
 
+/** Whether nothing found so far keeps `object` from being such an array. */
+export const mayBeProven = (object: AbstractObject): boolean =>
+  object.isIterable && !object.isBuiltIn && !object.isHandedOut && !object.enumerated && !object.indexed().open;
+
 export function provenArrays(known: KnownTypes): ProvenArrays {
   const { flow } = known;
   /** The arrays that a literal or `Array` makes. The other methods of the language make arrays at a call too. */
@@ -91,9 +95,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   }
 
   function kindHeldBy(array: AbstractObject): ElementKind | undefined {
-    if (array.isHandedOut || array.enumerated) return undefined;
-    const { types, open } = array.indexed();
-    if (open) return undefined;
+    if (!mayBeProven(array)) return undefined;
+    const { types } = array.indexed();
     return [...types].some(isNumber) && [...types].every(isNumberOrHole) ? "number" : "value";
   }
 

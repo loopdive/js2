@@ -2,7 +2,7 @@
 /**
  * (#8948) The objects that a program uses in a way the struct of a sealed instance does not answer. The analysis
  * (`analysis/object-flow/sealed-layouts.ts`) follows these uses, so its layouts hold for them too; but they look a
- * property up without an access that spells it (`then`, `Symbol.iterator`, `toString`), or run a getter.
+ * property up without an access that spells it (`then`, `Symbol.iterator`, `toString`).
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -12,15 +12,20 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, isIndexName, SYMBOL } from "../analysis/object-flow/objects.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
+import type { PrivateNames } from "./sealed-private-names.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
-/** The key that an access of an instance spells; none for an index, a private name, a computed key or `__proto__`. */
+/** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
+export const isPlainKey = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
+
+/** The key that an access of an instance spells; none for one that is computed or {@link isPlainKey} excludes. */
 export function spelledKey(node: Access): string | undefined {
   const key = api.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
-  const isSpelled =
-    api.isStringLiteralLike(key) || (key === (node as ts.PropertyAccessExpression).name && api.isIdentifier(key));
-  return !isSpelled || key.text === "__proto__" || isIndexName(key.text) ? undefined : key.text;
+  if (api.isPrivateIdentifier(key)) return key.text;
+  const isSpelled = api.isStringLiteralLike(key) || (api.isPropertyAccessExpression(node) && api.isIdentifier(key));
+  return isSpelled && isPlainKey(key.text) ? key.text : undefined;
 }
 
 /** The function whose `this` and `new.target` the code at `node` means. */
@@ -58,8 +63,8 @@ export interface GeneralUses {
   isAddend(object: AbstractObject): boolean;
 }
 
-export function generalUses(known: KnownTypes): GeneralUses {
-  const uses = new Uses(known);
+export function generalUses(known: KnownTypes, privateNames: Pick<PrivateNames, "isFixed">): GeneralUses {
+  const uses = new Uses(known, privateNames);
   uses.ofObjects();
   for (const source of known.sources) uses.visit(source);
   const { addends } = known.flow.conversions;
@@ -74,7 +79,10 @@ class Uses {
   /** Something is used so whose value the analysis does not give at a place of its own. */
   areAll = false;
 
-  constructor(private readonly known: KnownTypes) {}
+  constructor(
+    private readonly known: KnownTypes,
+    private readonly privateNames: Pick<PrivateNames, "isFixed">,
+  ) {}
 
   #add(value: Known): void {
     for (const object of objectsOf(value)) this.found.add(object);
@@ -111,7 +119,8 @@ class Uses {
   #access(node: Access): void {
     // A store through `super` goes into `this`.
     if (node.expression.kind === api.SyntaxKind.SuperKeyword) this.#add(this.#selfAt(node));
-    else if (spelledKey(node) === undefined) this.#addAt(node.expression);
+    else if (spelledKey(node) === undefined || (isPrivateAccess(node) && !this.privateNames.isFixed(node.name)))
+      this.#addAt(node.expression);
   }
 
   #selfAt(node: ts.Node): Known {
@@ -127,6 +136,7 @@ class Uses {
       this.#addAt(right);
       this.areAll ||= hasInnerPattern(left);
     }
+    if (api.isPrivateIdentifier(left)) this.#addAt(right);
     if (kind === api.SyntaxKind.InstanceOfKeyword && !this.#comparesPrototypes(this.known.expression(right)))
       this.#addAt(left);
   }

@@ -152,7 +152,7 @@ type LoweredSourceUnit = {
   readonly functions: readonly IrFunction[];
 };
 
-/** (#8948) What the lowering asks in a program with sealed constructors. */
+/** (#8948) What the lowering asks in a program with sealed constructors or proven arrays. */
 function sealedResolver(
   { sites: sealedSites, bodiesOf: sealedBodiesOf, changesType }: SealedProgram,
   closureCodeStrictness: CodeStrictness,
