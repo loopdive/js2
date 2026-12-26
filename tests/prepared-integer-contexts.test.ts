@@ -244,6 +244,31 @@ function specialize(caller: IrFunction, callees: IrFunction[], profile = false) 
   return result.blocks[0]!.instrs;
 }
 
+it.each([false, true])("never folds through the miss helper of a shared call (profile=%s)", (profile) => {
+  const b = new IrFunctionBuilder(ids.next("dispatch"), [ref]);
+  b.addParam("receiver", ref);
+  b.addParam("closure", ref);
+  b.openBlock();
+  const fallback = finish(b, b.emitIntrinsic("js.number.box", [lit(b, 5)]));
+  const test = new IrFunctionBuilder(ids.next("check"), [i32]);
+  const input = test.addParam("input", ref);
+  test.openBlock();
+  const predicate = finish(test, test.emitIntrinsic("js.value.is_number", [input]));
+  const c = new IrFunctionBuilder(ids.next("caller"), [i32]);
+  const recv = c.addParam("receiver", ref),
+    fn = c.addParam("method", ref);
+  c.openBlock();
+  const value = c.emitCall(irUnitFuncRef(fallback), [recv, fn], ref, "method");
+  const caller = finish(c, c.emitCall(irUnitFuncRef(predicate), [value], i32));
+  const block = caller.blocks[0]!;
+  const [first, ...rest] = block.instrs;
+  if (first?.kind !== "call") throw new Error("Missing dispatch");
+  const shared = { ...caller, blocks: [{ ...block, instrs: [{ ...first, sharedMethodArity: 0 }, ...rest] }] };
+  const run = (fn: IrFunction) => specialize(fn, [fallback, predicate], profile).at(-1);
+  expect(run(caller)).toMatchObject({ kind: "const", value: { value: true } });
+  expect(run(shared)).toMatchObject({ kind: "intrinsic", id: "js.value.is_number" });
+});
+
 it.each([false, true])(
   "folds only the bounded copy after an exact call and preserves its argument evaluation (profile=%s)",
   (profile) => {
