@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The operations on numbers that the words of their operands decide, by what the operands can be (#8891). */
 import { numberComparisonOf, numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
-import type { IrBinop, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
+import type { IrBinop, IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
 import {
   addRanges,
   int32Range,
@@ -12,6 +12,7 @@ import {
   uint32Range,
   type IntegerRange,
 } from "./integer-range.js";
+import { truthTestOf } from "./truth-tests.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 const ARITHMETIC_RANGES: ReadonlyMap<IrBinop, typeof addRanges> = new Map([
@@ -72,17 +73,11 @@ export class WordOperations {
     return operands.every(uint32Range) ? numberComparisonOperator(comparison.relation, "uint32") : undefined;
   }
 
-  /** `x` of `abs(x) > 0`, which is how the truth of a number is asked for (NaN is false). */
-  testedNumber({ op, lhs, rhs }: IrInstrBinary): IrValueId | undefined {
-    const magnitude = this.ranges.defs.get(lhs);
-    if (op !== "f64.gt" || !magnitude || !isMagnitude(magnitude)) return undefined;
-    const bound = this.ranges.defs.get(rhs);
-    // Either zero.
-    const isZero = bound?.kind === "const" && bound.value.kind === "f64" && bound.value.value === 0;
-    return isZero && this.isInWord(magnitude.rand) ? magnitude.rand : undefined;
+  /** The number whose truth `instr` asks for. */
+  testedNumber(instr: IrInstrBinary): IrValueId | undefined {
+    const number = truthTestOf(instr, this.ranges.defs)?.number;
+    return number !== undefined && this.isInWord(number) ? number : undefined;
   }
 
   readonly isTruthTest = (instr: IrInstr): boolean => instr.kind === "binary" && this.testedNumber(instr) !== undefined;
 }
-
-export const isMagnitude = (instr: IrInstr): instr is IrInstrUnary => instr.kind === "unary" && instr.op === "f64.abs";

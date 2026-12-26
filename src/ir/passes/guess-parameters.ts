@@ -10,8 +10,8 @@
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
-import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
+import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
+import type { IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
 import {
@@ -21,9 +21,9 @@ import {
   type PreparedPath,
   type PreparedValues,
 } from "../program/prepared-value-flow.js";
-import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import {
+  canHaveVersions,
   emitGuessedCall,
   entryOf,
   generalBody,
@@ -31,18 +31,11 @@ import {
   returningNumber,
   versionOf,
   type Version,
+  type VersionedFunctions,
 } from "./function-versions.js";
 import { NewValues } from "./new-values.js";
 
-/** The instructions of the greatest function worth a second version. */
-const MAX_INSTRUCTIONS = 600;
-
 type Versions = ReadonlyMap<IrUnitId, Version>;
-
-export interface GuessedModule {
-  readonly functions: readonly IrFunction[];
-  readonly derivedUnits: readonly IrDerivedUnitProvenance[];
-}
 
 /** Folds the tests of functions that the pass made or changed, and all that goes with them. */
 type Tidy = (functions: readonly IrFunction[]) => readonly IrFunction[];
@@ -52,9 +45,9 @@ export function guessParameters(
   functions: readonly IrFunction[],
   tidy: Tidy,
   registry?: AllocSiteRegistry,
-): GuessedModule {
+): VersionedFunctions {
   const versions = new Map<IrUnitId, Version>();
-  for (const [fn, guesses] of parameterGuesses(functions.filter(canHaveVersions), passedKinds(functions))) {
+  for (const [fn, guesses] of parameterGuesses(functions.filter(isGuessed), passedKinds(functions))) {
     const version = versionOf(fn, guesses);
     if (version) versions.set(fn.unitId, version);
   }
@@ -75,6 +68,9 @@ export function guessParameters(
   };
 }
 
+const isGuessed = (fn: IrFunction): boolean =>
+  fn.params.some(({ type }) => isPlainCarrier(type)) && canHaveVersions(fn);
+
 /** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */
 function passedKinds(functions: readonly IrFunction[]): PassedKinds {
   const passed = new Map<IrUnitId, Map<number, Set<string>>>();
@@ -94,18 +90,6 @@ function passedKinds(functions: readonly IrFunction[]): PassedKinds {
     }),
   );
   return passed;
-}
-
-function canHaveVersions(fn: IrFunction): boolean {
-  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
-  if (hasCountedStringAppend(fn) || !fn.params.some(({ type }) => isPlainCarrier(type))) return false;
-  let size = 0;
-  let isPlain = true;
-  forEachBodyInstruction(fn, ({ kind }) => {
-    size++;
-    isPlain &&= kind !== "raw.wasm";
-  });
-  return isPlain && size <= MAX_INSTRUCTIONS;
 }
 
 /**

@@ -15,6 +15,7 @@ import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { wholeNumberVersions } from "../passes/whole-number-versions.js";
 import { guessParameters } from "../passes/guess-parameters.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
@@ -131,9 +132,12 @@ export function optimizePreparedIrProgramIr(
   );
   const foldTests = (functions: readonly IrFunction[]) =>
     specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native");
-  const guessed =
+  const versioned =
     nativeNumbers && guessesParameters
-      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
+      ? wholeNumberVersions(
+          guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations),
+          allocations,
+        )
       : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
@@ -144,7 +148,7 @@ export function optimizePreparedIrProgramIr(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) {
+  for (const record of [...mono.cloneUnitProvenance.values(), ...versioned.derivedUnits]) {
     const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
     if (!owner)
       throw new PreparedIrProgramInvariantError(
@@ -154,7 +158,7 @@ export function optimizePreparedIrProgramIr(
     cloneOwners.set(record.id, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
-  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
+  const tagged = withCheckedUnions({ ...inlined, functions: versioned.functions });
   const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
   const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));

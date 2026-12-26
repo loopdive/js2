@@ -119,7 +119,7 @@ way back when that is wrong. So the kinds that the calls inside show now rule ou
 any kind shows nothing. A parameter whose length is read, but none of its text, is no text: before, a list was guessed as
 one. Acorn 8.16 alone goes from 25 guessed versions to 12. Most of those removed took lists and nodes for texts.
 Its module is 0.2 % smaller, and the time per parse stays within the noise (17 to 21 ms at best, six runs of each build in turn).
-The same 260 test262 files give the same verdicts.
+The same 260 test262 files give the same verdicts, run together with #9639.
 
 ## Not done
 

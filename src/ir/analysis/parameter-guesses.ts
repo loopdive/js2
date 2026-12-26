@@ -15,6 +15,7 @@ import {
   type IrInstrCall,
   type IrValueId,
 } from "../core/nodes.js";
+import { dividedParameters } from "./divided-parameters.js";
 
 export type GuessedKind = "number" | "string";
 /** By the position of a parameter: what it seems to be. */
@@ -122,6 +123,15 @@ class ParameterUses {
     });
     this.weight = callsItself ? REPEATED : 1;
     for (const { instrs } of fn.blocks) instrs.forEach(this.visit);
+    this.noteDivisions(fn);
+  }
+
+  /** A number that a loop divides is worth a guess even if it is tested once only: its version gets one for int32s (#9639). */
+  private noteDivisions(fn: IrFunction): void {
+    const numbers = [...this.tests].filter(([, byKind]) => byKind.has("number"));
+    if (numbers.length === 0) return;
+    const divided = dividedParameters(fn);
+    for (const [position] of numbers) if (divided.has(position)) add(this.tests, position, "number", MIN_TESTS);
   }
 
   /** The read of a field asks for a string too, and an array has a length and elements as a string has characters. */

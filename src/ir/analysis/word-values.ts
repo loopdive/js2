@@ -25,7 +25,8 @@ import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import type { WordCalls, WordSignature } from "./word-calls.js";
-import { isMagnitude, WordOperations } from "./word-operations.js";
+import { isMagnitude } from "./truth-tests.js";
+import { WordOperations } from "./word-operations.js";
 
 const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
   ["f64.add", "i32.add"],

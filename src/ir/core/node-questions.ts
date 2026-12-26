@@ -3,6 +3,7 @@
 import { bufferFields } from "./instruction-fields.js";
 import {
   forEachInstrDeep,
+  forEachNestedBuffer,
   type IrBranch,
   type IrFunction,
   type IrInstr,
@@ -37,6 +38,16 @@ export function suspendsFunction(fn: IrFunction): boolean {
 export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
   for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
   for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
+}
+
+/** The instructions that a loop of `fn` runs again. */
+export function forEachInLoops(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
+  const walk = (instr: IrInstr): void => {
+    if (isLoop(instr))
+      forEachNestedBuffer(instr, (buffer) => buffer.forEach((nested) => forEachInstrDeep(nested, visit)));
+    else forEachNestedBuffer(instr, (buffer) => buffer.forEach(walk));
+  };
+  for (const { instrs } of fn.blocks) instrs.forEach(walk);
 }
 
 /** Where a block goes on. */

@@ -18,7 +18,7 @@ import {
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
-import { isLoop } from "../core/node-questions.js";
+import { forEachInLoops } from "../core/node-questions.js";
 import { asVal } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { indexConversionsOf } from "./index-conversions.js";
@@ -213,15 +213,10 @@ function loopAccessesOf(fn: IrFunction): LoopAccesses {
   const accesses = new Set<IrInstr>();
   const operands = new Set<IrValueId>();
   const writtenSlots = new Set<number>();
-  const visit = (buffer: readonly IrInstr[], inLoop: boolean): void => {
-    for (const instr of buffer) {
-      forEachNestedBuffer(instr, (nested) => visit(nested, inLoop || isLoop(instr)));
-      if (!inLoop) continue;
-      for (const use of directUses(instr)) operands.add(use);
-      if (instr.kind === "slot.read" || instr.kind === "slot.write") accesses.add(instr);
-      if (instr.kind === "slot.write") writtenSlots.add(instr.slotIndex);
-    }
-  };
-  for (const { instrs } of fn.blocks) visit(instrs, false);
+  forEachInLoops(fn, (instr) => {
+    for (const use of directUses(instr)) operands.add(use);
+    if (instr.kind === "slot.read" || instr.kind === "slot.write") accesses.add(instr);
+    if (instr.kind === "slot.write") writtenSlots.add(instr.slotIndex);
+  });
   return { accesses, operands, writtenSlots };
 }
