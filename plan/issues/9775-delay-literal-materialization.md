@@ -47,3 +47,12 @@ module trapped on the first operation.
 tests/issue-9775-delay-literal-materialization.test.ts checks observable
 order, accessors, identity, exceptions and emitted tables.
 tests/issue-8530-local-records.test.ts covers early exits and shared writes.
+
+## Integration with shared writes
+
+On main f4a1cc3f1c0ca the typed entry in tests/issue-8530-local-records.test.ts
+failed before execution. It had a native read base but no owner to supply
+the named write helper introduced in #9768. Require the same owner as a
+shared computed access. Keep the existing per-kind writes otherwise.
+tests/issue-9768-shared-write.test.ts also checks that eligible programs
+still share the strict and sloppy helpers.
