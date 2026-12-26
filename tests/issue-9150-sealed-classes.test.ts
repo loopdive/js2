@@ -111,7 +111,7 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
        class L1 extends Array { constructor(a) { super(); this.b = a; } } class L2 extends L1 { constructor(a) { super(a); this.c = a; } }
        class G1 extends G { constructor(a) { super(); this.b = a; } } class G2 extends G1 { constructor(a) { super(a); this.c = a; } }`,
       "[new F2(1).a, new F2(2).b, new F2(3).c, new L2(4).b, new L2(5).c, new L2(6).length, new G2(7).b, new G2(8).c, s.x]",
-      ["S"],
+      ["G2", "S"],
     ],
     [
       "`super` after another statement",
