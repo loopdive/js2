@@ -1,9 +1,9 @@
 ---
 id: 3630
 title: "Runtime eval: compile the string via acorn + IR→codegen (no TS parser/checker), linked as a separate module"
-status: in-progress
+status: ready
 created: 2026-07-25
-updated: 2026-08-12
+updated: 2026-12-25
 priority: low
 horizon: xl
 feasibility: hard
@@ -147,3 +147,7 @@ sizes has been wrong repeatedly on this project.
 ES5 conformance caps at **8,419/8,931 = 94%** until real eval lands (#3626).
 CLAUDE.md's old claim that eval is skip-filtered was **stale** — those tests run
 and are counted (corrected in the same change as this filing).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-12. The open points above are unchanged.

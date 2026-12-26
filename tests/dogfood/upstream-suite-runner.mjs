@@ -648,17 +648,19 @@ test.skip = __upstreamSkip;
 test.todo = __upstreamTodo;
 describe.skip = __upstreamSkip;
 describe.todo = __upstreamSkip;
-function __upstreamRegisterHook(body) {
+function __upstreamCheckHook(body) {
   if (typeof body !== "function") throw new Error("Invalid first argument. It must be a callback function.");
+  return body;
 }
-function afterEach(body) { __upstreamRegisterHook(body); __upstreamAfterEach.push(body); }
-function beforeEach(body) { __upstreamRegisterHook(body); __upstreamBeforeEach.push(body); }
-function beforeAll(body) { __upstreamRegisterHook(body); __upstreamBeforeAll.push(body); }
-function afterAll(body) { __upstreamRegisterHook(body); __upstreamAfterAll.push(body); }
-Object.defineProperty(globalThis, "beforeEach", { configurable: true, writable: true, value: function(body) { __upstreamRegisterHook(body); __upstreamBeforeEach.push(body); } });
-Object.defineProperty(globalThis, "beforeAll", { configurable: true, writable: true, value: function(body) { __upstreamRegisterHook(body); __upstreamBeforeAll.push(body); } });
-Object.defineProperty(globalThis, "afterEach", { configurable: true, writable: true, value: function(body) { __upstreamRegisterHook(body); __upstreamAfterEach.push(body); } });
-Object.defineProperty(globalThis, "afterAll", { configurable: true, writable: true, value: function(body) { __upstreamRegisterHook(body); __upstreamAfterAll.push(body); } });
+function afterEach(body) { __upstreamAfterEach.push(__upstreamCheckHook(body)); }
+function beforeEach(body) { __upstreamBeforeEach.push(__upstreamCheckHook(body)); }
+// Suites may share a function, so whether a suite's hook ran belongs to the suite.
+function beforeAll(body) { __upstreamBeforeAll.push({ body: __upstreamCheckHook(body), ran: false }); }
+function afterAll(body) { __upstreamAfterAll.push({ body: __upstreamCheckHook(body), ran: false }); }
+Object.defineProperty(globalThis, "beforeEach", { configurable: true, writable: true, value: beforeEach });
+Object.defineProperty(globalThis, "beforeAll", { configurable: true, writable: true, value: beforeAll });
+Object.defineProperty(globalThis, "afterEach", { configurable: true, writable: true, value: afterEach });
+Object.defineProperty(globalThis, "afterAll", { configurable: true, writable: true, value: afterAll });
 function __upstreamCallNamedHook(name, body) {
   if (name === "beforeEach") return beforeEach(body);
   if (name === "beforeAll") return beforeAll(body);
@@ -811,7 +813,7 @@ const __qunitAssert = {
 function suiteModule(_name, body) { if (typeof body === "function") body(); }
 const QUnit = {
   module: suiteModule,
-  test(name, body) { __upstreamTests.push({ name: String(name), body }); },
+  test(name, body) { __upstreamRegister(name, body); },
 };
 `;
 
@@ -829,95 +831,39 @@ export function upstreamTestNames(): string[] {
   for (let i = 0; i < __upstreamTests.length; i++) names.push(__upstreamTests[i].name);
   return names;
 }
-export async function runUpstreamTest(index: number): Promise<number> {
-  __upstreamAssertion = 0;
-  __upstreamCurrentTestName = __upstreamTests[index].name;
-  let result;
-  try {
-    const beforeAllHooks = __upstreamTests[index].beforeAllHooks || [];
-    for (let hookIndex = 0; hookIndex < beforeAllHooks.length; hookIndex++) {
-      const hook = beforeAllHooks[hookIndex];
-      if (!hook.__upstreamRan) { hook(); hook.__upstreamRan = true; }
-    }
-    result = __upstreamTests[index].body(__qunitAssert);
-  } catch (error) {
-    __upstreamErrors[index] = error && error.message !== undefined ? String(error.message) : String(error);
-    return 0;
+/** Runs a suite's own hooks once each. One that fails is due again, so that it fails every test of its suite. */
+async function __upstreamRunOnce(hooks: any[]): Promise<void> {
+  for (const hook of hooks) {
+    if (hook.ran) continue;
+    const result = hook.body();
+    if (__upstreamIsThenable(result)) await result;
+    hook.ran = true;
   }
-  if (result && typeof result.then === "function") {
+}
+export async function runUpstreamTest(index: number): Promise<number> {
+  const test = __upstreamTests[index];
+  __upstreamAssertion = 0;
+  __upstreamCurrentTestName = test.name;
+  __upstreamErrors[index] = "";
+  let passed = 1;
+  try {
+    await __upstreamRunOnce(test.beforeAllHooks);
     // Await the test promise directly. Returning an anonymous object from the
     // Promise.then callbacks makes the harness result depend on that object's
     // inferred Wasm struct identity. In a large package graph (Hono's
     // trailing-slash tests), an unrelated same-shape carrier can then make
     // outcome.passed read as false even though the original callback and all
     // assertions completed successfully.
-    let outcomePassed = true;
-    let outcomeError = "";
-    try {
-      await result;
-    } catch (error) {
-      outcomePassed = false;
-      outcomeError = error && error.message !== undefined ? String(error.message) : String(error);
-    }
-    __upstreamErrors[index] = outcomeError;
-    if (index === __upstreamTests.length - 1) {
-      const afterAllHooks = __upstreamTests[index].afterAllHooks || [];
-      for (let hookIndex = afterAllHooks.length - 1; hookIndex >= 0; hookIndex--) {
-        const hook = afterAllHooks[hookIndex];
-        if (!hook.__upstreamRan) { hook(); hook.__upstreamRan = true; }
-      }
-    }
-    return outcomePassed ? 1 : 0;
+    const result = test.body(__qunitAssert);
+    if (__upstreamIsThenable(result)) await result;
+  } catch (error) {
+    passed = 0;
+    __upstreamErrors[index] = error && error.message !== undefined ? String(error.message) : String(error);
   }
-  __upstreamErrors[index] = "";
-  if (index === __upstreamTests.length - 1) {
-    const afterAllHooks = __upstreamTests[index].afterAllHooks || [];
-    for (let hookIndex = afterAllHooks.length - 1; hookIndex >= 0; hookIndex--) {
-      const hook = afterAllHooks[hookIndex];
-      if (!hook.__upstreamRan) { hook(); hook.__upstreamRan = true; }
-    }
-  }
-  return 1;
-}
-export function runUpstreamTests(): number[] {
-  const statuses: number[] = [];
-  __upstreamErrors.length = 0;
-  for (let i = 0; i < __upstreamTests.length; i++) {
-    __upstreamAssertion = 0;
-    __upstreamCurrentTestName = __upstreamTests[i].name;
-    let result;
-    try {
-      const beforeAllHooks = __upstreamTests[i].beforeAllHooks || [];
-      for (let hookIndex = 0; hookIndex < beforeAllHooks.length; hookIndex++) {
-        const hook = beforeAllHooks[hookIndex];
-        if (!hook.__upstreamRan) { hook(); hook.__upstreamRan = true; }
-      }
-      result = __upstreamTests[i].body(__qunitAssert);
-    } catch (error) {
-      statuses.push(0);
-      __upstreamErrors.push(error && error.message !== undefined ? String(error.message) : String(error));
-      continue;
-    }
-    if (result && typeof result.then === "function") {
-      // The per-test async entry point above is used by the native oracle and
-      // Wasm worker. Keep this legacy aggregate entry point synchronous for
-      // callers that only admit synchronous callbacks.
-      if (typeof result.catch === "function") result.catch(function() {});
-      statuses.push(0);
-      __upstreamErrors.push("async callback requires the per-test runner");
-    } else {
-      statuses.push(1);
-      __upstreamErrors.push("");
-    }
-    if (i === __upstreamTests.length - 1) {
-      const afterAllHooks = __upstreamTests[i].afterAllHooks || [];
-      for (let hookIndex = afterAllHooks.length - 1; hookIndex >= 0; hookIndex--) {
-        const hook = afterAllHooks[hookIndex];
-        if (!hook.__upstreamRan) { hook(); hook.__upstreamRan = true; }
-      }
-    }
-  }
-  return statuses;
+  // A suite ends where the next test does not belong to it.
+  const next = index + 1 < __upstreamTests.length ? __upstreamTests[index + 1].afterAllHooks : [];
+  await __upstreamRunOnce(test.afterAllHooks.filter(function(hook) { return !next.includes(hook); }).reverse());
+  return passed;
 }
 export function upstreamTestErrors(): string[] { return __upstreamErrors; }
 export function cleanupUpstreamTestEnvironment(): void {
@@ -989,10 +935,9 @@ function restoreHostConsole(snapshot) {
  *
  * Hono's `showRoutes()` suite is the motivating case (#5326): its `beforeAll`
  * swaps `console.log` for a collector array and its `afterAll` puts the real
- * one back — but the shim only runs a test's `afterAll` hooks when that test is
- * the module's LAST registered test, and hono's last test lives in a different
- * `describe`. The collector therefore outlived the file and swallowed every
- * later harness line, in this process, for the rest of the run. The suite kept
+ * one back — but a file that fails or hangs before that suite ends leaves the
+ * collector in place, which then swallows every later harness line, in this
+ * process, for the rest of the run. The suite kept
  * working; only the reporting went dark. Containment belongs here rather than
  * in the shim because the hazard is structural: upstream tests are guests in
  * the harness process and any of them may stub a global. Same policy as
@@ -1091,24 +1036,19 @@ async function runNative(generatedPath, source) {
     const count = Number(module.upstreamTestCount());
     const statuses = [];
     const errors = [];
-    if (typeof module.runUpstreamTest === "function") {
-      for (let index = 0; index < count; index++) {
-        let value;
-        let thrown = null;
-        try {
-          value = await module.runUpstreamTest(index);
-        } catch (error) {
-          thrown = error;
-        }
-        let passed = Number(value) === 1;
-        let error = thrown ? errorText(thrown) : String(module.upstreamTestErrors()[index] ?? "");
-        ({ passed, error } = attributeRejections({ reasons: await nativeRejections.drain(), passed, error }));
-        statuses.push(passed);
-        errors.push(error);
+    for (let index = 0; index < count; index++) {
+      let value;
+      let thrown = null;
+      try {
+        value = await module.runUpstreamTest(index);
+      } catch (error) {
+        thrown = error;
       }
-    } else {
-      statuses.push(...Array.from(module.runUpstreamTests(), (value) => Number(value) === 1));
-      errors.push(...Array.from(module.upstreamTestErrors(), String));
+      let passed = Number(value) === 1;
+      let error = thrown ? errorText(thrown) : String(module.upstreamTestErrors()[index] ?? "");
+      ({ passed, error } = attributeRejections({ reasons: await nativeRejections.drain(), passed, error }));
+      statuses.push(passed);
+      errors.push(error);
     }
     module.cleanupUpstreamTestEnvironment?.();
     const trailingRejections = await nativeRejections.drain();
@@ -1428,7 +1368,9 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
 
     for (let index = 0; index < native.count; index++) {
       const nativePassed = native.statuses[index] === true;
-      const wasmPassed = run.result.wasm?.statuses[index] === true;
+      // A module that registered other tests than the native run says nothing about this one.
+      const isSameTest = run.result.wasm?.names === undefined || run.result.wasm.names[index] === native.names[index];
+      const wasmPassed = isSameTest && run.result.wasm?.statuses[index] === true;
       const status = !nativePassed
         ? "harness-incompatible"
         : run.result.wasm?.fatal

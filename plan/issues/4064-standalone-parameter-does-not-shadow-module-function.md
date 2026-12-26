@@ -1,10 +1,11 @@
 ---
 id: 4064
 title: "A parameter does not shadow a module-level function of the same name in standalone — silently infinite-recurses"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-02
-updated: 2026-08-02
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -63,3 +64,7 @@ solo — contention flakes are live on this box.
 
 Allocate an id at pickup (`node scripts/claim-issue.mjs --allocate --by ttraenkler/<agent>`,
 CLAIM_ASSIGN_REMOTE=upstream, and EXPORT GIT_AUTHOR_NAME/EMAIL or it exits 6).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4064.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

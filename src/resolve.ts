@@ -13,6 +13,7 @@ import {
   parseModule,
   staticRequireSpecifiers,
 } from "./resolve/module-specifiers.js";
+import { isStaticFile, StaticFiles } from "./resolve/static-files.js";
 import { requestedCompileTarget } from "./target-profile.js";
 
 export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-project-graph.js";
@@ -52,8 +53,12 @@ export class ModuleResolver {
   private extensions: string[];
   private resolveCache = new Map<string, string | null>();
   private resolvedImports = new Map<string, Map<string, string>>();
-  private staticJsonSources = new Map<string, string>();
-  private diagnostics: ModuleResolutionDiagnostic[] = [];
+  private readonly diagnostics: ModuleResolutionDiagnostic[] = [];
+  private readonly staticFiles = new StaticFiles({
+    diagnostics: this.diagnostics,
+    canonicalize: (filePath) => this.canonicalize(filePath),
+    read: (filePath) => getFs()!.readFileSync(filePath, "utf-8"),
+  });
   /** Whether pure barrels may be expanded from their consumers' named demand. */
   readonly consumerDrivenBarrels: boolean;
   /**
@@ -239,14 +244,12 @@ export class ModuleResolver {
 
     // Static relative JSON requires are compile-time modules, not filesystem
     // capabilities exposed to Wasm. Handle them before TypeScript's script
-    // resolver, which intentionally ignores JSON without resolveJsonModule.
-    if ((specifier.startsWith("./") || specifier.startsWith("../")) && specifier.endsWith(".json")) {
-      const resolvedJson = this.resolveStaticJson(specifier, resolutionContainingFile);
-      this.resolveCache.set(cacheKey, resolvedJson);
-      if (resolvedJson !== null) {
-        this.recordResolvedImport(resolutionContainingFile, specifier, resolvedJson);
-      }
-      return resolvedJson;
+    // resolver, which intentionally ignores JSON without resolveJsonModule. (#9504) Nor does it know Python.
+    if (isStaticFile(specifier)) {
+      const resolvedFile = this.staticFiles.resolve(specifier, resolutionContainingFile);
+      this.resolveCache.set(cacheKey, resolvedFile);
+      if (resolvedFile !== null) this.recordResolvedImport(resolutionContainingFile, specifier, resolvedFile);
+      return resolvedFile;
     }
 
     // Use TypeScript's module resolution
@@ -310,6 +313,12 @@ export class ModuleResolver {
     }
   }
 
+  /** What a `require` in an ES module or a TypeScript file loads; only for a package do conditions tell it from an import. */
+  resolveRequireInModule(specifier: string, containingFile: string): string | null {
+    const inPackage = getBarePackageName(specifier) && this.resolveRequire(specifier, containingFile);
+    return inPackage || this.resolve(specifier, containingFile);
+  }
+
   /** The `type` of the package `filePath` belongs to, which tells Node how to load its `.js` files. */
   packageType(filePath: string): string | undefined {
     const type = this.packageScope(filePath)?.manifest?.type;
@@ -323,45 +332,6 @@ export class ModuleResolver {
       this.resolvedImports.set(containingFile, imports);
     }
     imports.set(specifier, resolved);
-  }
-
-  private resolveStaticJson(specifier: string, containingFile: string): string | null {
-    const jsonPath = this.canonicalize(path.resolve(path.dirname(containingFile), specifier));
-    let raw: string;
-    try {
-      raw = getFs()!.readFileSync(jsonPath, "utf-8");
-    } catch {
-      this.diagnostics.push({
-        message:
-          `Static JSON require '${specifier}' from '${containingFile}' could not read ` +
-          `'${jsonPath}': file not found`,
-        file: containingFile,
-        line: 1,
-        column: 1,
-        severity: "error",
-      });
-      return null;
-    }
-
-    let value: unknown;
-    try {
-      value = JSON.parse(raw);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      this.diagnostics.push({
-        message:
-          `Static JSON require '${specifier}' from '${containingFile}' could not parse ` + `'${jsonPath}': ${detail}`,
-        file: containingFile,
-        line: 1,
-        column: 1,
-        severity: "error",
-      });
-      return null;
-    }
-
-    const binding = `__js2wasm_json_module_value_${this.staticJsonSources.size}`;
-    this.staticJsonSources.set(jsonPath, `const ${binding} = ${JSON.stringify(value)};\nexport default ${binding};\n`);
-    return jsonPath;
   }
 
   /** Return the physical identity used for package-resolution and graph de-duplication. */
@@ -381,7 +351,7 @@ export class ModuleResolver {
 
   /** Return the synthesized JavaScript module for a parsed static JSON file. */
   getStaticJsonSource(filePath: string): string | undefined {
-    return this.staticJsonSources.get(this.canonicalize(filePath));
+    return this.staticFiles.jsonSource(this.canonicalize(filePath));
   }
 
   /** Return source-qualified resolver failures collected during graph expansion. */

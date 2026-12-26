@@ -5,8 +5,11 @@ import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import {
+  flatMapArray,
   forEachInstrDeep,
   forEachNestedBuffer,
+  mapArray,
+  mapNestedBuffers,
   type IrBlockId,
   type IrBranch,
   type IrFunction,
@@ -14,10 +17,19 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
+import { isBranch } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import { carrierKindOf, KIND_ORDER, typeofCanAnswer, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  admittedKinds,
+  carrierKindOf,
+  KIND_ORDER,
+  madeObjectKinds,
+  typeofCanAnswer,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { typeofComparisons } from "./typeof-comparisons.js";
 
@@ -53,11 +65,15 @@ function forEachBranch(
 
 function kindGraph(admitted: Kinds) {
   const known = new Map<number, Fact>();
+  /** What holds of a value by its type alone, where nothing else is known of it. */
+  const typed = new Map<number, Fact>();
   const joins = new Set<number>();
   const outgoing = new Map<number, Flow>();
   const unknown: Fact = { kinds: admitted };
+  const factOf = (value: number): Fact => known.get(value) ?? typed.get(value) ?? unknown;
   return {
     seed: (value: number, fact: Fact) => known.set(value, fact),
+    seedType: (value: number, fact: Fact) => typed.set(value, fact),
     seedUnknown: (value: number) => known.set(value, unknown),
     join: (value: number) => joins.add(value),
     edge(source: number, target: number, accepts?: KindFilter) {
@@ -70,7 +86,7 @@ function kindGraph(admitted: Kinds) {
       const pending = new Set([...outgoing.keys()].filter((value) => !joins.has(value) || known.has(value)));
       for (const value of pending) {
         pending.delete(value);
-        const source = known.get(value) ?? unknown;
+        const source = factOf(value);
         for (let flow = outgoing.get(value); flow; flow = flow.next) {
           const { target, accepts } = flow;
           const incoming = accepts ? source.kinds.filter(accepts) : source.kinds;
@@ -104,7 +120,7 @@ function kindGraph(admitted: Kinds) {
       return (offset: number): KnownKinds => {
         const learned = new Map<IrValueId, Kinds>();
         return {
-          kindsOf: (value) => learned.get(value) ?? known.get(offset + value)?.kinds ?? admitted,
+          kindsOf: (value) => learned.get(value) ?? factOf(offset + value).kinds,
           learn: (value, kinds) => learned.set(value, kinds),
           boundsOf: (value) => (learned.has(value) ? undefined : known.get(offset + value)?.bounds),
         };
@@ -128,6 +144,8 @@ interface FlowBody {
   readonly types: ValueTypes;
   readonly definitions: Definitions;
   readonly comparisons?: Comparisons;
+  /** What is known of a value made as an ordinary object. */
+  readonly madeObject?: Fact;
   /** Value `v` of the body is the graph node `offset + v`. */
   readonly offset: number;
   /** The node that joins what the body returns. */
@@ -225,7 +243,7 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 }
 
 /** What the definition alone says about a value. */
-function definedFact({ types, definitions, prepared }: FlowBody, i: IrInstr): Fact | undefined {
+function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: IrInstr): Fact | undefined {
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =
@@ -238,6 +256,7 @@ function definedFact({ types, definitions, prepared }: FlowBody, i: IrInstr): Fa
           : i.kind === "dyn.undefined"
             ? "undefined"
             : undefined;
+  if (kind === "object") return madeObject;
   if (kind && kind !== "dynamic") return onlyKind[kind];
 }
 
@@ -300,6 +319,8 @@ function addKindFlow(graph: KindGraph, body: FlowBody): void {
   const { fn, types, offset, returned } = body;
   const edges = bodyEdges(graph, body);
   const results = forwardedResults(graph, body, edges);
+  if (body.prepared)
+    for (const [value, type] of types) if (type.kind === "string") graph.seedType(offset + value, onlyKind.string);
   const returnValue = (value: IrValueId | null | undefined) => {
     if (returned === undefined) return;
     if (value === null || value === undefined || !edges.carrier(types.get(value))) graph.seedUnknown(returned);
@@ -331,11 +352,12 @@ export function knownKinds(
   fn: IrFunction,
   types: ValueTypes,
   definitions: Definitions,
-  admitted: Kinds,
+  program: LegalizationProgram,
   comparisons?: Comparisons,
 ): KnownKinds {
-  const graph = kindGraph(admitted);
-  addKindFlow(graph, { fn, types, definitions, comparisons, offset: 0 });
+  const graph = kindGraph(admittedKinds(program));
+  const madeObject = { kinds: madeObjectKinds(program) };
+  addKindFlow(graph, { fn, types, definitions, comparisons, madeObject, offset: 0 });
   return graph.solve()(0);
 }
 
@@ -367,7 +389,7 @@ export function preparedTagProbe(i: IrInstr): { value: IrValueId; tag: CarrierKi
   if (tag !== undefined) return { value: i.args[0]!, tag };
 }
 
-interface PreparedPath {
+export interface PreparedPath {
   branch(condition: IrValueId, taken: boolean): PreparedPath;
   kindsOf(value: IrValueId): Kinds;
   truthOf(value: IrValueId): boolean | undefined;
@@ -656,7 +678,7 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
   }
 }
 
-interface PreparedValues extends KnownKinds {
+export interface PreparedValues extends KnownKinds {
   readonly fn: IrFunction;
   readonly types: ValueTypes;
   readonly path: ReturnType<typeof preparedPath>;
@@ -703,4 +725,32 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
     const types = irValueTypes(fn);
     return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, valueDefinitions(fn), aliases) });
   });
+}
+
+/**
+ * The function of `values` with what `replace` answers in the place of an instruction. It is asked before the buffers in
+ * one, with the kinds as they are known on the way there, and `undefined` keeps the instruction. `valueCount` is that of
+ * the function afterwards.
+ */
+export function rewriteByPath(
+  { fn, path }: PreparedValues,
+  replace: (instr: IrInstr, scope: PreparedPath) => readonly IrInstr[] | undefined,
+  valueCount: () => number,
+): IrFunction {
+  const rewrite = (buffer: readonly IrInstr[], scope: PreparedPath): readonly IrInstr[] =>
+    flatMapArray(buffer, (instr) => {
+      if (isBranch(instr)) {
+        const arm = (ops: readonly IrInstr[], taken: boolean) =>
+          ops.length > 0 ? rewrite(ops, scope.branch(instr.cond, taken)) : ops;
+        const then = arm(instr.then, true);
+        const otherwise = arm(instr.else, false);
+        return then === instr.then && otherwise === instr.else ? instr : { ...instr, then, else: otherwise };
+      }
+      return replace(instr, scope) ?? mapNestedBuffers(instr, (nested) => rewrite(nested, scope));
+    });
+  const blocks = mapArray(fn.blocks, (block) => {
+    const instrs = rewrite(block.instrs, path(block.id));
+    return instrs === block.instrs ? block : { ...block, instrs };
+  });
+  return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: valueCount() };
 }

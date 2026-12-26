@@ -1,11 +1,12 @@
 ---
 id: 4437
 title: "ES5 standalone: per-function meta carrier — `name` as an own property + §15.1.5 `length` VALUE"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/claude-es5-standalone
 sprint: current
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -212,3 +213,7 @@ identical list, A/B-verified; pre-existing drift, not this change.
 | **R6** | `new function f(){ this.p = 1; }` (INLINE function expression as the `new` callee) traps. | #4436's R3, a construct-path defect unrelated to own properties. | **unowned** |
 | **R7** | The STATIC `<fn>.name` / `<fn>.length` fold does not observe a runtime `delete`+rewrite: after `delete f.length; f.length = 5`, the fold answers `2` while the dynamic read answers `5`. | Pre-existing and NOT caused here — **A/B'd against the pristine base copies: identical numbers (fold 2, dynamic 5) on `f5e2fa6`.** The fold is a compile-time answer for a typed receiver; making it defer would need a "this receiver may have been mutated" analysis. Found while writing this issue's tests, which is why the write-refusal test asserts the DYNAMIC read (the surface `verifyProperty` uses). | **unowned** |
 | **R8** | Two same-named nested function declarations in DIFFERENT enclosing scopes alias to one closure value: `outer(){function f(){return 1}}` / `outer2(){function f(){return 2}}` yields `p === q` and `q() === 1`. | Pre-existing and NOT caused here — **A/B'd: identical on `f5e2fa6`.** `nestedFnClosureArtifacts` / the `__fn_closure_<key>` cache key off the bare source NAME; `ensureFuncClosureSingleton` has a `$n` disambiguator (#4133) for the top-level case but the nested path does not. A correctness bug well beyond own properties — surfaced by a metadata test, worth its own issue. | **unowned — file separately** |
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `32a41d9465` (2026-08-15); the test262 file it names passes in the standalone baseline of 2026-12-25.

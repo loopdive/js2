@@ -1,10 +1,11 @@
 ---
 id: 7174
 title: "Native-first: reading a property after delete o.a prints NaN instead of undefined (diff-test object/06-delete)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -39,3 +40,7 @@ The object literal `{a: 1, b: 2}` lowers to a closed struct with an f64 field fo
 3. Tests: `tests/issue-7174-delete-property-read.test.ts` with the snippets on gc native-first and standalone vs node; the diff-test row must become `match`, then re-bank the diff-test baseline in the same PR with `scripts/diff-test-gate.ts --update` (improvement only).
 
 Acceptance: node output on both lanes; diff-test `object/06-delete` matches; host-assisted gc bytes unchanged; equivalence gate no new regressions.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7174.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

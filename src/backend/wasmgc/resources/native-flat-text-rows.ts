@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The source objects' rows that read the code units of one flat string ({@link FLAT_TEXT_ROWS}): the global functions
- * over a text (§19.2, §B.2.1) and Number's shortest exponential notation.
+ * over a text (§19.2, §B.2.1), Number's shortest exponential notation and its grouped digits.
  */
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
+import { buildNumberLocaleTextBody } from "../../../runtime/wasmgc/values/number-locale-text-body.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import {
   buildParseFloatDefinition,
@@ -72,7 +73,8 @@ export const FLAT_TEXT_ROWS: Readonly<
     | "js.object.encode-uri-component"
     | "js.object.decode-uri"
     | "js.object.decode-uri-component"
-    | "js.object.number-exponential-shortest",
+    | "js.object.number-exponential-shortest"
+    | "js.object.number-locale-text",
     NativeSourceObjectRow
   >
 > = {
@@ -104,5 +106,10 @@ export const FLAT_TEXT_ROWS: Readonly<
   "js.object.number-exponential-shortest": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: (dependencies, tx) => buildNumberShortestExponentialBody(flatStringBindings(dependencies, tx)),
+  },
+  // (#9242) toLocaleString(): ToString's digits rounded to three fraction digits and grouped.
+  "js.object.number-locale-text": {
+    signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildNumberLocaleTextBody(flatStringBindings(dependencies, tx)),
   },
 };

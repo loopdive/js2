@@ -73,6 +73,13 @@ describe("enumerating the standalone Script global object", () => {
     await agreesWithNode(program, true, runnerOptions(), scriptRealmOut);
   }, 120_000);
 
+  // Node lists `globalThis` before the declared names; the program lists it after them, so the row asks for the name only.
+  it("(#9199) lists globalThis once it is enumerable", async () => {
+    const program =
+      'Object.defineProperty(this,"globalThis",{enumerable:true}); var out=""; for(var k in this)if(k==="globalThis")out+=k;';
+    await agreesWithNode(program, true, runnerOptions(), scriptRealmOut);
+  }, 120_000);
+
   const unproved = {
     // (#9011, #9394) The keys are listed; the symbols alone are not.
     ownSymbols: "for(var k in this) {} Object.getOwnPropertySymbols(this);",

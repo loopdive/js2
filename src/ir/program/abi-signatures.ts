@@ -60,6 +60,18 @@ export function preparedIrClassLayoutKey(shape: IrClassShape): string {
 export function preparedIrCallableSignature(
   params: readonly IrType[],
   results: readonly IrType[],
+  typeKey: (type: IrType) => string = preparedIrTypeKey,
 ): ProgramAbiCallableSignature {
-  return { params: params.map(preparedIrTypeKey), results: results.map(preparedIrTypeKey) };
+  const keyOf = (type: IrType): string => typeKey(type);
+  return { params: params.map(keyOf), results: results.map(keyOf) };
+}
+
+/** {@link preparedIrTypeKey} for many signatures of types that do not change meanwhile: each type is spelled once. */
+export function preparedIrTypeKeys(): (type: IrType) => string {
+  const keys = new Map<IrType, string>();
+  return (type) => {
+    let key = keys.get(type);
+    if (key === undefined) keys.set(type, (key = preparedIrTypeKey(type)));
+    return key;
+  };
 }

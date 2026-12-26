@@ -1,7 +1,8 @@
 ---
 id: 5383
 title: "standalone: a real `Temporal` global for `--target standalone` — link the compiled polyfill provider into the standalone lane (baseline 170 / 4,603 Temporal rows pass; 1,506 `Temporal is not defined`, 454 `__temporal_*` host-import leaks); first blocker measured: the polyfill compiles under standalone but emits INVALID Wasm (`WeakMap.get(x)` as an `if` condition leaves an anyref where i32 is required)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/dev-5383
 sprint: current
 priority: high
@@ -12978,3 +12979,7 @@ pin becomes an unexpected pass and must be promoted. Keep the repair in the
 standalone/native class-value dispatch path. Do not reintroduce JS host
 semantics or copy the provider-owned class into a host-backed wrapper to make
 the test pass.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-18. The open points above are unchanged.

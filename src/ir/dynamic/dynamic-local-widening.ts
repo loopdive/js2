@@ -3,6 +3,8 @@
 import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
+import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
+import type { LocalDeclaration } from "./source-dynamic-locals.js";
 
 /**
  * #3795 — prove the narrow mutable-local shape needed by Acorn's
@@ -153,7 +155,7 @@ export function collectDynamicStringLocalWidening(
 
 /** The resolver question that puts an unannotated local in the dynamic carrier. */
 export interface CarrierLocalResolver {
-  localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
 }
 
 /**
@@ -163,13 +165,15 @@ export interface CarrierLocalResolver {
  * builder and never an i32 counter.
  */
 export function widensLocalToDynamic(
-  declaration: ts.VariableDeclaration,
+  declaration: LocalDeclaration,
   resolver: CarrierLocalResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
 ): boolean {
-  if (isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)) return false;
+  const list = bindingDeclarationList(declaration);
+  if (list && isConstantDeclarationList(list)) return false;
   return (
     (ts.isIdentifier(declaration.name) && widenedStringLocals?.has(declaration.name.text) === true) ||
-    (!declaration.type && resolver?.localNeedsDynamicCarrier?.(declaration) === true)
+    ((ts.isBindingElement(declaration) || !declaration.type) &&
+      resolver?.localNeedsDynamicCarrier?.(declaration) === true)
   );
 }

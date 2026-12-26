@@ -91,6 +91,7 @@ import {
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
 import { COOKIE_OPS } from "../tests/dogfood/cookie-ops.mjs";
 import {
+  checksumMismatch,
   failedPerfLane,
   measureStandalonePerf,
   mergeNpmPerfHistory,
@@ -591,19 +592,16 @@ async function measurePreparedLane(lane) {
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
-  if (!Object.is(actualChecksum, expectedChecksum)) {
-    return fail(
-      "result-mismatch",
-      `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-      { phase: "checksum", ...checked },
-    );
-  }
+  const mismatch = checksumMismatch(actualChecksum, expectedChecksum);
+  if (mismatch) return fail("result-mismatch", mismatch, { phase: "checksum", ...checked });
 
   try {
     if (profileRuntime === "wasm") await captureRuntimeProfile(() => invokeWasmBatch(1));
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
+    const result = measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode });
+    if (result.status !== "measured") return { ...checked, compilerPath: PREPARED_COMPILER_PATH, ...result };
     return {
-      ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode }),
+      ...result,
       ...(await measureLaneCold(lane, binary)),
       compilerPath: PREPARED_COMPILER_PATH,
       ...checked,
@@ -1195,7 +1193,6 @@ async function buildPackageEntry({
     shape,
     compile: report.compile,
     validation: report.validation,
-    capabilities: report.capabilities ?? null,
     // True when the published entry module is a re-export barrel with no
     // implementation of its own, so `compile`/`validation` above describe the
     // barrel rather than the package's code. Consumers must not present that

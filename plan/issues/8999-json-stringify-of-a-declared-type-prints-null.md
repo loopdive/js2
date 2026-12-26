@@ -1,10 +1,11 @@
 ---
 id: 8999
 title: "JSON.stringify of an object with a declared type prints null"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -59,3 +60,7 @@ its `null` answer.
 1. Every row answers as Node does on `standalone` and `wasi`, with a root test that fails on main.
 2. The function-local form no longer traps on the Prepared path.
 3. Quality: one arm for all record types, no new predicate per type kind.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/8999.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

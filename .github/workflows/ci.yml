@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
@@ -33,12 +34,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # (#7558) The merge queue is the only authoritative gate: on `pull_request`
-  # this workflow runs NOTHING. `changes` and `quality-lane` are its two root
-  # jobs besides the push-only cache job, and carry the same one condition,
-  # `github.event_name != 'pull_request'`;
-  # every other job needs one of them, so it is skipped by the `needs` cascade
-  # (`quality` repeats the condition next to its always()).
+  # (#7558) The merge queue is the only authoritative gate. On `pull_request`
+  # this workflow runs only the changed root test files (`quality-lane`, #9619).
+  # `changes` is skipped there, and with it every job that needs it; `quality`
+  # repeats the condition next to its always().
   # A job skipped by its `if:` or by a skipped need still publishes a
   # `skipped` check run, and a
   # skipped required check (`quality`, `equivalence-gate`) satisfies the
@@ -130,25 +129,25 @@ jobs:
   # classifier and the Node setup are shared. The lanes are balanced on the
   # merge_group medians measured in plan/issues/7563-*.md (~2 min each); the
   # changed root test files are split over three shards because one PR can
-  # change several slow ones. `speed` (#9322) takes ~4 min and only runs for a
-  # changed compiler; the test262 run beside it takes longer.
+  # change several slow ones. The lanes that name what else they `measures`,
+  # `speed` (#9322, ~4 min) and `npm` (#9679, ~6 min), only run for a changed
+  # compiler; the test262 run beside them takes longer.
+  #
+  # (#9619) A pull request that is not a draft runs the root-tests shards, on its merge with main: three of four red
+  # queue entries failed there, and each cost the entries behind it a round. The sweep waits for them.
   quality-lane:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     strategy:
       # A failed queue lane already prevents the group from landing.
       # Keep full diagnostics on main and on manual runs.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        include:
-          - lane: lint
-          - lane: ir
-          - lane: guards
-          - lane: ratchets
-          - { lane: root-tests, shard: 1/3 }
-          - { lane: root-tests, shard: 2/3 }
-          - { lane: root-tests, shard: 3/3 }
-          - lane: speed
+        # A pull request runs only the root-tests shards.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' &&
+          '[{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]' ||
+          '[{"lane":"lint"},{"lane":"ir"},{"lane":"guards"},{"lane":"ratchets"},{"lane":"speed","measures":"benchmarks/speed-guard"},{"lane":"npm","measures":"scripts/npm-corpus scripts/ir-census"},{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -180,7 +179,7 @@ jobs:
           echo "✓ ${{ github.event_name }} ref already includes base by construction"
 
       - name: Fetch main history without blobs (#7563)
-        if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && (github.event_name == 'merge_group' || inputs.queue_check)))
+        if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && github.event_name != 'push'))
         # The root-test selector diffs against the merge-base with a FRESH
         # origin/main, so every queue run covers everything between main and
         # its own commit — including the PRs ahead of it in the same group,
@@ -199,7 +198,7 @@ jobs:
 
       - name: Select changed root test files (#3008/#7558)
         id: root_tests
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && (github.event_name == 'merge_group' || inputs.queue_check)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && github.event_name != 'push'
         # A failed merge-base or diff fails this step (fail closed). Each shard
         # selects the same list and runs every third file of it (#7563).
         # (#7707) `--list` runs node (scripts/lib/prepared-agreement-pins.mjs)
@@ -218,36 +217,46 @@ jobs:
           echo "Shard $SHARD runs:"
           cat "$RUNNER_TEMP/changed-root-tests.txt"
 
-      - name: Does the compiler differ from the base? (#9322)
-        id: speed
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && github.event_name != 'push'
+      - name: Does the compiler, or what measures it, differ from the base? (#9322)
+        id: compiler
+        if: steps.npm_compat.outputs.only != 'true' && matrix.measures && github.event_name != 'push'
         # Main is the commit the queue has already measured.
+        env:
+          MEASURES: ${{ matrix.measures }}
         run: |
           rc=0
-          git diff --quiet HEAD^1 HEAD -- src benchmarks/speed-guard || rc=$?
+          # shellcheck disable=SC2086 # a list of paths
+          git diff --quiet HEAD^1 HEAD -- src $MEASURES || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           echo "run=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node and pnpm (cached)
-        if: steps.npm_compat.outputs.only != 'true' && (!contains(fromJSON('["root-tests", "speed"]'), matrix.lane) || steps.root_tests.outputs.run == 'true' || steps.speed.outputs.run == 'true')
+        if: steps.npm_compat.outputs.only != 'true' && (!(matrix.shard || matrix.measures) || steps.root_tests.outputs.run == 'true' || steps.compiler.outputs.run == 'true')
         uses: ./.github/actions/setup-node-pnpm
 
-      - if: steps.npm_compat.outputs.only != 'true' && (!contains(fromJSON('["root-tests", "speed"]'), matrix.lane) || steps.root_tests.outputs.run == 'true' || steps.speed.outputs.run == 'true')
+      - if: steps.npm_compat.outputs.only != 'true' && (!(matrix.shard || matrix.measures) || steps.root_tests.outputs.run == 'true' || steps.compiler.outputs.run == 'true')
         run: pnpm install --frozen-lockfile
 
       - name: Restore the Octane sources (#9404)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.speed.outputs.run == 'true'
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.compiler.outputs.run == 'true'
         uses: actions/cache/restore@v5
         with:
           path: .octane-cache
           key: octane-${{ hashFiles('benchmarks/octane/manifest.json') }}
 
       - name: Octane and Acorn are not much slower than on the base (#9322)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.speed.outputs.run == 'true'
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.compiler.outputs.run == 'true'
         # Compiles eight programs with the compiler of the base commit and with this one, and times both on this
         # runner. Every queue entry has its own base (the entry before it), so a red lane names the PR that caused it.
         # An intended loss goes under `speed-regression-allow:` in the PR's own issue file.
         run: pnpm run check:speed --base HEAD^1
+
+      - name: npm packages compile as before, and their calls give what Node gives (#9679)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'npm' && steps.compiler.outputs.run == 'true'
+        # The expected rows are committed, so a PR that changes them on purpose says so in its diff.
+        run: |
+          node scripts/npm-corpus/install.mjs
+          pnpm run check:npm
 
       - name: Compile and run the playground default example
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'lint'

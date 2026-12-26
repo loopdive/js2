@@ -9,7 +9,6 @@ import {
   type Initializer,
   type NativeModule,
   NativeUnsupportedError,
-  type Signature,
   type ValueType,
 } from "./decode-module.js";
 import {
@@ -25,6 +24,7 @@ import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
 import { libraryFor, RARELY, trap } from "./llvm-library.js";
 import { throwingFunctions } from "./throwing-functions.js";
+import { hostModule } from "../shared/contracts/system-calls.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
 
 const MOST_PAGES = 65536;
@@ -186,7 +186,7 @@ function systemCalls(module: NativeModule, names: ModuleNames): string[] {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
   const declared = new Set<string>();
   const functions = module.imports.map(({ module: from, name, type }, index) => {
-    const known = from === "wasi_snapshot_preview1" ? WASI_FUNCTIONS.get(name) : undefined;
+    const known = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
     const signature = module.types[type]!;
     const answers = name === "proc_exit" ? "" : "i32";
     if (!known) throw new NativeUnsupportedError(`the import ${from}.${name}`);

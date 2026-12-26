@@ -1,10 +1,11 @@
 ---
 id: 7756
 title: "Share the cold receiver dispatch for ordinary property reads in Prepared Standalone"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -96,3 +97,7 @@ BigInt and String indexing. The pinned full Acorn timings above describe that
 integration stack. The actual full Acorn compile on the clean projection
 refused the `TokenType` module binding before emitting Wasm. That storage
 work is in PR #7789.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7947 (`d4657a0312`, 2026-12-07).

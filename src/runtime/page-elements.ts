@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9168) The classes of a program that are custom elements of its page. `ir-option/page-classes.ts` describes them. */
+/** (#9613) The classes of a program that are custom elements of its page. `ir-option/page-classes.ts` describes them. */
 import type { Holder } from "./page-values.js";
 
 export interface ElementDescription {
@@ -46,6 +46,10 @@ export class ProgramElements {
     const made = this.classes.get(type);
     if (!made) throw new TypeError("Illegal constructor");
     this.isAsked = true;
-    return new made();
+    try {
+      return new made();
+    } finally {
+      this.isAsked = false;
+    }
   }
 }

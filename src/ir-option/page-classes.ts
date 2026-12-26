@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9168) The page's classes as a program has them, in JavaScript that is part of `page-library.ts`. */
-import { WINDOW } from "../shared/contracts/page-abi.js";
+/** (#9613) The page's classes as a program has them, in JavaScript that is part of `page-library.ts`. */
+import { operation, TAG, WINDOW } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
 
 /** `instanceof` for a class of the page, and for what the program derives from it. */
@@ -13,13 +13,34 @@ function knowInstances(member, object, name) {
     value(value) {
       if (this !== member) return Function.prototype[Symbol.hasInstance].call(this, value);
       return value instanceof PageObject
-        ? ask("instance", object.${B}id, name, toPage(value))
+        ? ask(${operation("instance")}, object.${B}id, name, [toPage(value)])
         : name === "DOMException" && value instanceof Error && value.${B}dom === true;
     },
   });
 }
 `,
+  /** The page's errors arrive as the program's, but for the class that only the page has. */
+  error: `  if (dom) Object.defineProperty(error, "${B}dom", { value: true });
+`,
 };
+
+/** All classes of the page share one prototype here, which has the members of them all, also those a program adds. */
+export const PROTOTYPE = `  member.prototype = PageObject.prototype;
+`;
+
+/**
+ * `'name' in X.prototype` is how a program asks what its page can do. The shared prototype loses a name that none of
+ * the asked classes has. Its objects get by without: a program that looks for names asks the page about each.
+ */
+export const probes = (probed: ReadonlyMap<string, ReadonlySet<string>>): string => `
+const lacks = (type, member) => {
+  if (!ask(${operation("has")}, ${WINDOW}, type, [])) return true;
+  const prototype = ask(${operation("get")}, ask(${operation("class")}, ${WINDOW}, type, []).${B}id, "prototype", []);
+  return !ask(${operation("has")}, prototype.${B}id, member, []);
+};
+for (const [member, types] of ${JSON.stringify([...probed].map(([member, types]) => [member, [...types]]))})
+  if (types.every((type) => lacks(type, member))) delete PageObject.prototype[member];
+`;
 
 /** What the page's classes have themselves. */
 export const STATICS = {
@@ -33,7 +54,8 @@ function addStatics(member, object, name) {
   for (const key of statics[name])
     Object.defineProperty(member, key, {
       configurable: true,
-      get: () => ask("get", (holder ??= ask("class", object.${B}id, name)).${B}id, key),
+      set: (value) => Object.defineProperty(member, key, { value, writable: true, enumerable: true, configurable: true }),
+      get: () => ask(${operation("get")}, (holder ??= ask(${operation("class")}, object.${B}id, name, [])).${B}id, key, []),
     });
 }
 `,
@@ -44,39 +66,36 @@ function addStatics(member, object, name) {
  * class. The page makes the elements of a custom element's class: when it does so by itself, as for the text of
  * `innerHTML`, it calls the class, whose constructor finds the element in `making`.
  */
-export const subclasses = (ofClass: string) => ({
+export const SUBCLASSES = {
   element: `  if (object.${B}id === ${WINDOW} && /^HTML\\w*Element$/.test(name)) return (elementClasses[name] ??= elementClass(object, name));
 `,
-  result: `new.target && value instanceof PageObject ? ofClass(value, new.target) : value`,
-  prototype: `  member.prototype = prototypeOf(member);
-`,
+  result: `new.target && value instanceof PageObject ? become(value, new.target) : value`,
   /** The method \`define\` of the page's registry. */
-  define: `  define(...args) { return define(this, ...args); }`,
-  helper: `
-const prototypeOf = (constructor) =>
-  Object.create(PageObject.prototype, { constructor: { value: constructor, configurable: true, writable: true } });
-
-const ofClass = (object, type) => Object.setPrototypeOf(object, type.prototype);
+  define: `
+  define(...args) { return define(this, ...args); }`,
+  helper: (memberSetup: string): string => `
+const become = (object, type) => Object.setPrototypeOf(object, type.prototype);
 
 const elementClasses = {};
+const elementNames = new Map();
 /** The element that the page is making of each class. */
 const making = new Map();
 
 function elementClass(object, name) {
   const member = function () {
     if (new.target === undefined) throw new TypeError("Illegal constructor");
-    const element = making.get(new.target) ?? ask("element", numberOf(new.target));
+    const element = making.get(new.target) ?? ask(${operation("element")}, numberOf(new.target), "", []);
     making.delete(new.target);
-    return ofClass(element, new.target);
+    return become(element, new.target);
   };
-  member.prototype = prototypeOf(member);
   Object.defineProperty(member, "name", { value: name });
-${ofClass}  return member;
+${memberSetup}  elementNames.set(member, name);
+  return member;
 }
 
 function elementClassBehind(type) {
   for (let at = type; at !== null; at = Object.getPrototypeOf(at))
-    for (const name of Object.keys(elementClasses)) if (elementClasses[name] === at) return name;
+    if (elementNames.has(at)) return elementNames.get(at);
   throw new TypeError("The class does not extend HTMLElement");
 }
 
@@ -106,7 +125,28 @@ function define(registry, name, type, options) {
     }
   };
   const description = { base, make, reactions, observed: observed ? [...observed].map(String) : [], forForms };
-  ask("define", registry.${B}id, String(name), numberOf(type), toPage(description), toPage(options));
+  ask(${operation("define")}, registry.${B}id, String(name), [numberOf(type), toPage(description), toPage(options)]);
 }
 `,
-});
+};
+
+/** An object that listens gets the call itself, with the `handleEvent` it has then. */
+export const LISTENERS = {
+  toPage: `  if (typeof value.handleEvent === "function") return new Tagged(${TAG.listener}, numberOf(value));
+`,
+  called: `typeof called === "function" ? called.apply(self, args) : called.handleEvent(...args)`,
+  /** Any object of the program can hold the options of a listener: lit passes the listener itself. */
+  options: `  if ((name === "addEventListener" || name === "removeEventListener") && args.length > 2) args[2] = listenerOptions(args[2]);
+`,
+  helper: `
+function listenerOptions(options) {
+  if ((typeof options !== "object" && typeof options !== "function") || options === null) return options;
+  const copy = {};
+  for (const name of ["capture", "once", "passive", "signal"]) {
+    const value = options[name];
+    if (value !== undefined) copy[name] = value;
+  }
+  return copy;
+}
+`,
+};

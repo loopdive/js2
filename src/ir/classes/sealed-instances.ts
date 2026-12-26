@@ -9,6 +9,8 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { type ArraySource, lowerArrayCall, makeProvenArray, ProvenArrayMember } from "./proven-array-sites.js";
@@ -16,7 +18,16 @@ import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addend
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
-import { kept, type MemberSite, namedKey, prototypeSlot, type SealedHomes, SealedMember } from "./sealed-members.js";
+import {
+  kept,
+  type MemberSite,
+  MissingMember,
+  namedKey,
+  prototypeSlot,
+  type SealedHomes,
+  SealedMember,
+} from "./sealed-members.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
@@ -41,6 +52,7 @@ export interface SealedConstructionSite extends SealedShape {
   /** With `run`: whether F itself is needed only for its `prototype`. */
   readonly isSteady: boolean;
   readonly mayReturnInstance: boolean;
+  readonly isTemporary: boolean;
 }
 
 /** What `new` gives: `instance`, unless the constructor's `result` is another one. */
@@ -69,21 +81,44 @@ export function allocateSealedInstance(
   if (!prototypeHome) return firstInstance(builder, site, readPrototype());
   if (![...slots.values()].some(({ field }) => field.isInherited))
     return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype));
-  const make = () => firstInstance(builder, site, readPrototype());
+  const make = () => firstInstance(builder, { ...site, isTemporary: false }, readPrototype());
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
   const contents = shape.fields.map(({ name, type }) => builder.emitClassGet(model, name, type));
-  return builder.emitBox(builder.emitClassNew(shape, contents), irDynamic());
+  return builder.emitBox(builder.emitClassNew(shape, contents, site.isTemporary), irDynamic());
 }
 
 /** An instance with what it finds on `prototype`. */
-function firstInstance(builder: IrFunctionBuilder, { shape, slots }: SealedShape, prototype: IrValueId): IrValueId {
+function firstInstance(
+  builder: IrFunctionBuilder,
+  { shape, slots, isTemporary }: SealedConstructionSite,
+  prototype: IrValueId,
+): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots.values()].map((slot) => initialContent(builder, slot, inherited));
   return builder.emitBox(
-    builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents]),
+    builder.emitClassNew(shape, [builder.emitCoerceToExternref(prototype), ...contents], isTemporary),
     irDynamic(),
   );
+}
+
+/** (#9530) Gives the fields of a class their first values on the object `readThis` gives. */
+export function storeFields(
+  builder: IrFunctionBuilder,
+  fields: readonly ts.PropertyDeclaration[],
+  sites: Pick<SealedSites, "member">,
+  readThis: () => IrValueId,
+  source: {
+    lower(initializer: ts.Expression): IrValueId;
+    box(value: IrValueId, initializer: ts.Expression): IrValueId;
+  },
+): void {
+  for (const field of fields) {
+    const { initializer } = field;
+    const value = initializer ? source.lower(initializer) : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    const operand = sealedStoreOperand(builder, value, () => (initializer ? source.box(value, initializer) : value));
+    sites.member(field)!.write(builder, readThis(), operand, false);
+  }
 }
 
 /** What the lowering of one source asks about its sites. */
@@ -98,6 +133,7 @@ export interface SealedSites {
   /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
+  isInitialized: SealedView["isInitialized"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
   /**
@@ -150,7 +186,8 @@ export function sealedSites(
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     member(node) {
       const access = accesses.get(node);
-      if (access) return new SealedMember(access, shapes, homes);
+      if (access) return new SealedMember(access, shapes, homes, bodies);
+      if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
       const array = arrays.accesses.get(node);
       return array && new ProvenArrayMember(node, array, shapes);
     },
@@ -159,6 +196,7 @@ export function sealedSites(
       return array && makeProvenArray(builder, expr, array, shapes, source);
     },
     constantOf: facts.constantOf,
+    isInitialized: facts.isInitialized,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);
       if (kind !== "int32" && kind !== "number") return undefined;
@@ -182,12 +220,12 @@ export function sealedSites(
     construction(node) {
       const known = constructions.get(node);
       if (!known) return undefined;
-      const { maker, callable, isSteady, mayReturnInstance } = known;
+      const { maker, callable, ...rest } = known;
       const body = callable && bodies.get(callable)!;
       const run: SealedConstructionSite["run"] =
         body && ((builder, instance, given) => runBody(builder, body, instance, given));
       const prototypeHome = homes.prototype(maker);
-      return { ...shapes.of.get(maker)!, prototypeHome, run, isSteady, mayReturnInstance };
+      return { ...shapes.of.get(maker)!, prototypeHome, run, ...rest };
     },
     isInstanceOf(builder, value, target, readPrototype) {
       const { header } = shapes;

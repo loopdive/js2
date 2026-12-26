@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8948) The places in some code that the facts about sealed constructors speak of. */
 import type { ts } from "../../ts-api.js";
+import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { functionAround } from "./general-uses.js";
 
@@ -11,6 +12,8 @@ export const isAccess = (node: ts.Node): node is Access =>
 
 export interface Places {
   readonly accesses: readonly Access[];
+  /** (#9530) The instance fields of classes. */
+  readonly fields: readonly ts.PropertyDeclaration[];
   readonly constructions: readonly ts.NewExpression[];
   readonly calls: readonly ts.CallExpression[];
   /** The operands of `+`. */
@@ -19,14 +22,16 @@ export interface Places {
   readonly newTargets: ReadonlySet<ts.Node>;
 }
 
-export function placesIn(code: ts.Node): Places {
+export function placesIn(...codes: readonly ts.Node[]): Places {
   const accesses: Access[] = [];
+  const fields: ts.PropertyDeclaration[] = [];
   const constructions: ts.NewExpression[] = [];
   const calls: ts.CallExpression[] = [];
   const addends: ts.Expression[] = [];
   const newTargets = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
     if (isAccess(node)) accesses.push(node);
+    else if (api.isClassLike(node)) fields.push(...classFields(node, "instance"));
     else if (api.isNewExpression(node)) constructions.push(node);
     else if (api.isCallExpression(node)) calls.push(node);
     else if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.PlusToken)
@@ -35,6 +40,6 @@ export function placesIn(code: ts.Node): Places {
       newTargets.add(functionAround(node)!);
     api.forEachChild(node, visit);
   };
-  visit(code);
-  return { accesses, constructions, calls, addends, newTargets };
+  codes.forEach(visit);
+  return { accesses, fields, constructions, calls, addends, newTargets };
 }

@@ -5,7 +5,7 @@ import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-
 import {
   STANDALONE_COMPILE_OVERRIDES,
   StandaloneHostImportError,
-  drainStandaloneMicrotasks,
+  initializeStandaloneProgram,
   instantiateStandaloneResult,
   runStandaloneUpstreamTests,
 } from "./upstream-standalone-lane.mjs";
@@ -41,7 +41,7 @@ async function suitePage() {
 }
 
 /**
- * (#7013) Instantiate a standalone binary with the embedder's services and run its tests
+ * (#7013) Instantiate a standalone binary with the suites' embedder and run its tests
  * through the numeric boundary. A retained host import is a compile-tier
  * finding (`hostImports`), never papered over with stub imports.
  */
@@ -55,9 +55,9 @@ async function runStandaloneLane(result, durationMs) {
     errors: [],
     target: "standalone",
   };
-  let instance;
+  let program;
   try {
-    instance = await instantiateStandaloneResult(result, await suitePage());
+    program = await instantiateStandaloneResult(result, await suitePage());
   } catch (error) {
     if (error instanceof StandaloneHostImportError) {
       emit({
@@ -69,9 +69,9 @@ async function runStandaloneLane(result, durationMs) {
     }
     return;
   }
+  const { instance } = program;
   try {
-    instance.exports.__module_init?.();
-    drainStandaloneMicrotasks(instance.exports);
+    initializeStandaloneProgram(program);
   } catch (error) {
     emit({
       compile,
@@ -81,7 +81,7 @@ async function runStandaloneLane(result, durationMs) {
   }
   let run;
   try {
-    run = await runStandaloneUpstreamTests(instance);
+    run = await runStandaloneUpstreamTests(program);
   } catch (error) {
     emit({ compile, wasm: { fatal: renderHarnessThrownText(error, instance), count: 0, statuses: [] } });
     return;
@@ -109,17 +109,8 @@ async function main() {
       // instead of inside WebAssembly.start, so a throw there is reported as a
       // module-init failure rather than an instantiation failure.
       deferTopLevelInit: true,
-      ...(process.env.DOGFOOD_PACKAGE_CACHE_DIR
-        ? {
-            packageCacheDir: process.env.DOGFOOD_PACKAGE_CACHE_DIR,
-            // A package-cache benchmark measures separate provider modules.
-            // Do not silently recompile their sources monolithically when the
-            // consumer itself has an unsupported compiler shape.
-            packageLinking: "separate",
-          }
-        : {}),
-      // (#7013, #8057) The standalone lane is the only lane: same module, the
-      // embedder's services, and the numeric test boundary.
+      // (#7013, #8057) The standalone lane is the only lane: same module, an
+      // empty import object, and the numeric test boundary.
       ...STANDALONE_COMPILE_OVERRIDES,
     };
     result = await compileProject(generatedPath, projectOptions);

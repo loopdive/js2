@@ -392,6 +392,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "i32.load":
     case "i32.load8_u":
     case "i32.load8_s":
+    case "i32.load16_s":
     case "i32.load16_u":
     case "i32.store":
     case "i64.load":

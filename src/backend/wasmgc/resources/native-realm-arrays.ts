@@ -7,6 +7,7 @@
  */
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
+import { denseArrayFieldIndex } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildDenseElements,
@@ -31,6 +32,10 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import {
+  buildBuiltInKeysDefinition,
+  buildBuiltInsDefinition,
+} from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
 import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -91,6 +96,25 @@ export interface NativeRealmArrays {
 }
 
 const EXTERNREF = { kind: "externref" } as const;
+
+/** What the reads of an array need: the type every array but %Array.prototype% has, and its field of `length`'s entry. */
+export interface ArrayReadSlots {
+  readonly type: number;
+  readonly lengthEntry: number;
+  readonly prototype?: number;
+}
+export function arrayReadSlots(
+  tx: PhysicalModuleReservations,
+  { dense }: NativeRealmArrays,
+  objects: readonly { readonly id: string; readonly global: GlobalReservation }[],
+): ArrayReadSlots {
+  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
+  return {
+    type: dense.type.typeIndex,
+    lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
+    ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
+  };
+}
 
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
@@ -261,8 +285,8 @@ type Requests = NativeBuiltinFunctionReservations["requests"];
 type PartialReceiverRow = OwnKeyListContract | "js.object.set-integrity" | "js.object.test-integrity";
 /**
  * The rows that refuse a partial receiver, their parameter 0, before they walk its own keys, each with the held
- * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) the realm does not hold all of. Omitted catalog keys
- * are non-enumerable: an enumerable list refuses none.
+ * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) it needs and the realm does not hold all of. Omitted
+ * catalog keys are non-enumerable: an enumerable list refuses none.
  */
 const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requests) => readonly string[]>> = {
   "js.object.own-names": (requests) => requests.partialOwnNames,
@@ -270,11 +294,11 @@ const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requ
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   // (#9394) The table of the global object knows its names.
   "js.object.own-keys": (requests) => requests.partialOwnKeys.filter((id) => id !== GLOBAL_OBJECT_ID),
-  // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do not
-  // carry their attributes is refused.
-  "js.object.set-integrity": ({ partialOwnKeys, requirements }) => {
-    const fixed = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
-    return partialOwnKeys.filter((id) => fixed.has(id));
+  // (#9249) A key the realm leaves out has a named stop at every access (`js.object.unheld`), a write past a frozen
+  // object too, so only a row whose stored keys do not carry their attributes is refused.
+  "js.object.set-integrity": ({ requirements, partialOwnKeys }) => {
+    const refused = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
+    return partialOwnKeys.filter((id) => refused.has(id));
   },
   "js.object.test-integrity": (requests) => requests.partialOwnKeys,
 };
@@ -292,8 +316,9 @@ const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow
  */
 const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
 
+export { STRING_KEY_LISTS };
 /** (#9011) Whether the operation `feature` lists the string keys of an object. */
-export const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
+const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
 
 /**
  * (#8781) The receivers each of `rows` that refuses a partial receiver must refuse where they are another realm's: its
@@ -341,7 +366,6 @@ export function nativeRealmOwnKeyListDefinition(
     partialReceivers: nativeRowPartialReceivers(d, kernel, contract),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
-    ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
     keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
     arrays: denseArrayOperations(arrays.dense),
@@ -428,11 +452,29 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
 
+/** (#9315) An operation that answers a new array over the built-ins as the realm stores them. */
+const builtInListRow = (
+  params: readonly ValType[],
+  build: (d: Parameters<typeof buildBuiltInsDefinition>[0]) => SourceObjectDefinition,
+): Row => ({
+  signature: { params, results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => {
+    if (!arrays) throw new Error("native realm arrays: a list over the built-ins requires the realm's arrays");
+    return build({
+      ...nativeBuiltinFunctionOperands(tx, kernel),
+      createArray: arrays.create.handle,
+      freshArray: denseArrayOperations(arrays.dense),
+    });
+  },
+});
+
 export const KEY_LIST_ROWS: Record<
   | "js.object.own-names"
   | "js.object.own-enumerable-names"
   | "js.object.own-symbols"
   | "js.object.own-keys"
+  | "js.object.built-ins"
+  | "js.object.built-in-keys"
   | "js.object.for-in-keys"
   | "js.object.key-list-length"
   | "js.object.key-list-get",
@@ -442,6 +484,8 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
+  "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
+  "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
@@ -450,7 +494,6 @@ export const KEY_LIST_ROWS: Record<
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
   "js.object.key-list-length": {

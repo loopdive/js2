@@ -1,7 +1,8 @@
 ---
 id: 6970
 title: "standalone: a `this.<m>` VALUE read inside a fnctor constructor (`this.init.apply(this, arguments)`) auto-registers `m` as an OWN struct field from the TS instance type, shadowing `F.prototype.m` → undefined (box2dweb `K.b2X.apply(this,arguments); this.constructor===K&&this.b2X.apply(this,arguments)` idiom, 48 sites in Octane box2d)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/claude-session-d
 sprint: current
 created: 2026-10-11
@@ -199,3 +200,7 @@ Out-of-scope observations while measuring (all fail on `main` before this change
 `NaN` (node 7); `function F(){var a=this.x; this.x=1; …}` reads the pre-write `this.x` as a
 number. `tests/issue-5162` standalone XFAIL rows and `tests/issue-2652` both lanes fail on
 `main` independently.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-12. The open points above are unchanged.

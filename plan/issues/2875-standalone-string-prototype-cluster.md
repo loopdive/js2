@@ -1,9 +1,9 @@
 ---
 id: 2875
 title: "Standalone: String.prototype.* cluster (159 host-pass/standalone-fail, de-masked from #2862)"
-status: suspended
+status: ready
 created: 2026-06-30
-updated: 2026-08-22
+updated: 2026-12-25
 priority: high
 task_type: bug
 area: codegen
@@ -804,3 +804,7 @@ RegExp (#1474), and `String.fromCodePoint` as a value.
 
 Resume from #4491's "Suspended Work" section — it carries the campaign-level
 state, the measurement recipe, and the row counts.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-24. The open points above are unchanged.

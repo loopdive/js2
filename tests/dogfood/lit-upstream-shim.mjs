@@ -2,10 +2,9 @@
 // plain JavaScript, so the SAME SOURCE is compiled into the Wasm module and evaluated for the native oracle.
 // A member of `assert` that is missing here fails on both sides, which counts as the harness's failure.
 
-/** Mocha's names for the registry of `UPSTREAM_TEST_SHIM`. Its `suiteTeardown` runs at the end, which no test here needs. */
+/** Mocha's names for the registry of `UPSTREAM_TEST_SHIM`. */
 export const LIT_MOCHA_SHIM = `
-var suite = describe, setup = beforeEach, teardown = afterEach, suiteSetup = beforeAll;
-function suiteTeardown() {}
+var suite = describe, setup = beforeEach, teardown = afterEach, suiteSetup = beforeAll, suiteTeardown = afterAll;
 function __objectIs(a, b) {
   if (a === b) return a !== 0 || 1 / a === 1 / b;
   return a !== a && b !== b;
@@ -14,6 +13,7 @@ function __deepEqual(a, b) {
   if (__objectIs(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (a instanceof Map || a instanceof Set || a instanceof Date) __fail("assert.deepEqual does not compare maps, sets and dates here");
   if (Array.isArray(a)) {
     if (a.length !== b.length) return false;
     for (var i = 0; i < a.length; i++) if (!__deepEqual(a[i], b[i])) return false;
@@ -105,6 +105,8 @@ var assert = {
     if (typeof expected === "string") {
       var text = error && error.message ? String(error.message) : String(error);
       __check(text.indexOf(expected) !== -1, m || ("expected error " + __show(text) + " to include " + __show(expected)));
+    } else if (expected instanceof RegExp) {
+      __check(expected.test(String(error && error.message)), m || ("expected error to match " + expected));
     } else if (typeof expected === "function") {
       __check(error instanceof expected, m || "expected error to be an instance of the given constructor");
     }

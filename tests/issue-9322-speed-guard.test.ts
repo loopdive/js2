@@ -81,8 +81,8 @@ it("#9322 the report has a row per program", () => {
 it("#9322 the merge queue runs the guard against the commit an entry is built on", () => {
   const ci = readFileSync(join(import.meta.dirname, "../.github/workflows/ci.yml"), "utf8");
   const lanes = ci.slice(ci.indexOf("\n  quality-lane:"), ci.indexOf("\n  quality:"));
-  expect(lanes).toMatch(/^ {10}- lane: speed$/m);
-  expect(lanes).toContain("matrix.lane == 'speed' && github.event_name != 'push'");
+  expect(lanes).toContain('{"lane":"speed","measures":"benchmarks/speed-guard"}');
+  expect(lanes).toContain("matrix.measures && github.event_name != 'push'");
   expect(lanes).toContain("run: pnpm run check:speed --base HEAD^1");
 });
 

@@ -37,23 +37,23 @@ object's names (#9011).
 
 ## Implementation Plan
 
+The suites' clock, timers and page came to main with #9596 first; its embedder is used, and the one built here is gone.
+
 | Where | Change |
 |---|---|
-| `tests/dogfood/upstream-standalone-host.mjs` | new: the services an embedder provides, named by the compiler's own contracts, and the wait for a module's next timer |
-| `tests/dogfood/upstream-standalone-lane.mjs` | uses it, on every way a module starts: linked, in-process, in a worker |
 | `upstream-suite-compile-worker.mjs`, `upstream-suite-runner.mjs` | **removed**: the `source` mode without a caller, the pin to the old path |
-| `clsx-upstream-suite.mjs`, `react-upstream-suite.mjs` | clsx's files are `.ts`; react's suite drops the pin to the old path |
+| `react-upstream-suite.mjs` | drops the pin to the old path |
 | `.prettierignore` | the generated `*.performance.json`, which the commit hook reformatted |
 | `own-key-walk-bodies.ts`, `realm-array-bodies.ts` | `eachGlobalObjectKey` serves each list of string keys through `eachOwnKey`, instead of its own loop for names |
 | `manifest.ts`, `native-realm-arrays.ts` | which operations list string keys is said once (`STRING_KEY_LISTS`), also for another realm's global object (#8781) |
 | `builtin-method-algorithms.ts`, `dynamic-copy-properties.ts` | copying asks whether a key is an enumerable own one, and no longer builds a descriptor object per key |
 
-Acceptance: the suites below pass again; a test in the merge queue fails when a program imports a service the suites do
-not have; the lists of the global object's string keys equal Node's.
+Acceptance: the lists of the global object's string keys equal Node's (`tests/issue-9011-global-own-names.test.ts`,
+`tests/issue-7609-global-object-for-in.test.ts`).
 
 ## Result
 
-Measured 2026-12-25 with Node 24 on this branch (main `552b9ba5a` merged):
+Measured 2026-12-25 with Node 24 on this branch before #9596 (main `552b9ba5a` merged); with its embedder, see that issue:
 
 | Package | Main | This branch |
 |---|---|---|
@@ -65,14 +65,8 @@ Measured 2026-12-25 with Node 24 on this branch (main `552b9ba5a` merged):
 What still fails there: `Buffer` (cookie, 4), two date rows of cookie, Node's `vm` (redux, 1, a matter of the test and not
 of the package), and `globalThis.console = undefined` (redux, 2).
 
-`tests/issue-9394-npm-suite-host.test.ts` runs a small suite with clock, timers and page in the merge queue. It fails on
-main with the three import names.
-
 Copying an object of 20 keys 20,000 times takes 43 ms instead of 80 (`Object.assign`), 34 instead of 76 (spread) and 40
 instead of 83 (`Object.entries`); `Object.keys` stays at 10. Best of 7 in Node 24, three runs of each tree in turn.
-
-A promise of a test that was given up no longer counts for the test that runs when it settles, and a timer that throws
-does not keep the others from running.
 
 Limits, unchanged: a program aborts at `Object.getOwnPropertySymbols(globalThis)`, `Object.getOwnPropertyDescriptors(globalThis)`,
 a proxy of `globalThis` whose keys it lists, and a list of the keys after `globalThis[5] = 1`.

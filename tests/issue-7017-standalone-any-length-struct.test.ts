@@ -15,15 +15,9 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import {
-  STANDALONE_COMPILE_OVERRIDES,
-  UPSTREAM_TEST_STANDALONE_EXPORTS,
-  instantiateStandaloneResult,
-  runStandaloneUpstreamTests,
-  // @ts-expect-error — .mjs dogfood lane has no declaration file
-} from "./dogfood/upstream-standalone-lane.mjs";
 // @ts-expect-error — .mjs dogfood runner has no declaration file
 import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM } from "./dogfood/upstream-suite-runner.mjs";
+import { runUpstreamLane } from "./helpers/upstream-lane.js";
 
 async function runStandalone(source: string): Promise<Record<string, number>> {
   const result = await compile(source, { target: "standalone", fileName: "any-length.ts", emitWat: false });
@@ -107,8 +101,7 @@ test("toEqual over equal arrays", () => {
   xs.push([1, 2]);
   expect(xs).toEqual([[1, 2]]);
 });
-${UPSTREAM_TEST_EXPORTS}
-${UPSTREAM_TEST_STANDALONE_EXPORTS}`;
+${UPSTREAM_TEST_EXPORTS}`;
 
 describe("#7017 standalone `.length` on an any user-struct receiver is the real Get", () => {
   it("absent lengths read undefined; present fields, getters and expandos keep their value", async () => {
@@ -116,17 +109,9 @@ describe("#7017 standalone `.length` on an any user-struct receiver is the real 
   }, 300_000);
 
   it("the upstream harness's toEqual compares pushed object literals by content", async () => {
-    const result = await compile(TO_EQUAL_SUITE, {
-      fileName: "to-equal.ts",
-      skipSemanticDiagnostics: true,
-      deferTopLevelInit: true,
-      ...STANDALONE_COMPILE_OVERRIDES,
-    });
-    expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
-    const instance = await instantiateStandaloneResult(result);
-    (instance.exports.__module_init as (() => void) | undefined)?.(); // deferTopLevelInit
-    const run = await runStandaloneUpstreamTests(instance);
-    expect(run.statuses, JSON.stringify(run.errors)).toEqual([true, false, false, true]);
+    const { result } = await runUpstreamLane(TO_EQUAL_SUITE);
+    const run = result.wasm;
+    expect(run?.statuses, JSON.stringify(result)).toEqual([true, false, false, true]);
     expect(run.errors[1]).toContain("toEqual mismatch");
     expect(run.errors[2]).toContain("toEqual mismatch");
   }, 300_000);

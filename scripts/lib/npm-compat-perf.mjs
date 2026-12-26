@@ -3,10 +3,19 @@ import { performance } from "node:perf_hooks";
 export const PERF_WARMUP_ROUNDS = 2;
 export const PERF_MEASURED_ROUNDS = 9;
 
-function timeIt(fn, iterations) {
+function timedBatch(batch, iterations) {
   const started = performance.now();
-  for (let index = 0; index < iterations; index++) fn();
-  return performance.now() - started;
+  const checksum = batch(iterations);
+  const elapsed = performance.now() - started;
+  return { checksum, us: (elapsed / iterations) * 1000 };
+}
+
+// The driver contract is a finite numeric checksum. Equal NaNs or infinities
+// cannot establish that the package performed the same work.
+export function checksumMismatch(actual, expected) {
+  if (Number.isFinite(actual) && Object.is(actual, expected)) return null;
+  const show = (value) => (Object.is(value, -0) ? "-0" : String(value));
+  return `checksum mismatch: Wasm ${show(actual)}, Node ${show(expected)}`;
 }
 
 function calibrate(fn, calibrationMs, targetMs) {
@@ -65,7 +74,6 @@ function timingConfig(options) {
   return {
     calibrationMs: options.calibrationMs ?? 100,
     targetMs: options.targetMs ?? 300,
-    prewarmIterations: options.prewarmIterations ?? 20,
     warmupRounds: options.warmupRounds ?? PERF_WARMUP_ROUNDS,
     measuredRounds: options.measuredRounds ?? PERF_MEASURED_ROUNDS,
   };
@@ -102,8 +110,8 @@ function measuredResult(sampleOp, placement, inputMode, iterations, wasmSamplesU
 /**
  * Wasm and Node each own the same repeated-call loop through their respective
  * batch functions. Both samples are divided by the same operation count. This
- * gives both optimizers the same loop scope; timing Node through `timeIt` would
- * hide its loop behind a callback while Wasm could optimize across its loop.
+ * gives both optimizers the same loop scope. Compare completed checksums
+ * outside the timers, before including either sample in the report.
  */
 export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = {}) {
   const config = timingConfig(options);
@@ -113,41 +121,41 @@ export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = 
     calibrate(() => wasmBatch(1), config.calibrationMs, config.targetMs),
     calibrate(() => nodeBatch(1), config.calibrationMs, config.targetMs),
   );
-  for (let round = 0; round < config.warmupRounds; round++) {
-    measurePair(
-      round,
-      () => wasmBatch(iterations),
-      () => nodeBatch(iterations),
-    );
-  }
+  const placement = options.placement ?? "standalone";
+  const inputMode = options.inputMode ?? inputModeForPlacement(placement);
   const wasmSamplesUs = [];
   const nodeSamplesUs = [];
-  for (let round = 0; round < config.measuredRounds; round++) {
-    const sample = measurePair(
-      round,
-      () => {
-        const started = performance.now();
-        wasmBatch(iterations);
-        return ((performance.now() - started) / iterations) * 1000;
-      },
-      () => {
-        const started = performance.now();
-        nodeBatch(iterations);
-        return ((performance.now() - started) / iterations) * 1000;
-      },
-    );
-    wasmSamplesUs.push(sample.wasm);
-    nodeSamplesUs.push(sample.node);
+  const runWasm = () => timedBatch(wasmBatch, iterations);
+  const runNode = () => timedBatch(nodeBatch, iterations);
+  for (const [phase, count] of [
+    ["warmup", config.warmupRounds],
+    ["measure", config.measuredRounds],
+  ]) {
+    for (let round = 0; round < count; round++) {
+      const { wasm, node } = measurePair(round, runWasm, runNode);
+      const mismatch = checksumMismatch(wasm.checksum, node.checksum);
+      if (mismatch) {
+        return failedPerfLane(
+          placement,
+          "result-mismatch",
+          `${phase} pair ${round + 1} (${iterations} calls): ${mismatch}`,
+          {
+            inputMode,
+            phase,
+            iters: iterations,
+            pair: round + 1,
+            expectedChecksum: node.checksum,
+            actualChecksum: wasm.checksum,
+          },
+        );
+      }
+      if (phase === "measure") {
+        wasmSamplesUs.push(wasm.us);
+        nodeSamplesUs.push(node.us);
+      }
+    }
   }
-  return measuredResult(
-    sampleOp,
-    options.placement ?? "standalone",
-    options.inputMode ?? inputModeForPlacement("standalone"),
-    iterations,
-    wasmSamplesUs,
-    nodeSamplesUs,
-    config,
-  );
+  return measuredResult(sampleOp, placement, inputMode, iterations, wasmSamplesUs, nodeSamplesUs, config);
 }
 
 export function skippedPerfLane(placement, inputMode = inputModeForPlacement(placement)) {
@@ -347,7 +355,8 @@ export function mergeNpmPerfHistory(history, points, { preserveDistinctMeasureme
   const existing = Array.isArray(history) ? history : (history?.runs ?? []);
   const merged = [];
   for (const point of [...existing, ...points]) {
-    if (!point?.generatedAt || !point?.packages) continue;
+    // (#9608) A lane that measured no speed, such as react-dom's, is no point of a speed chart.
+    if (!point?.generatedAt || Object.keys(point.packages ?? {}).length === 0) continue;
     const duplicateIndex = merged.findIndex(
       (candidate) =>
         candidate.generatedAt === point.generatedAt ||

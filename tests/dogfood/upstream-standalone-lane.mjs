@@ -1,8 +1,8 @@
 // (#7013) Standalone lane for the npm upstream unit suites.
 //
 // Every upstream suite measures its package in this lane: the generated test
-// module compiles with `target: "standalone"`, pure WasmGC, and gets the clocks, timers and page
-// any embedder has (`upstream-standalone-host.mjs`), nothing else. The JS-host lane (`target: "gc"`, a host import object,
+// module compiles with `target: "standalone"`, pure WasmGC, instantiated with
+// nothing but the services of `upstream-embedder.mjs`. The JS-host lane (`target: "gc"`, a host import object,
 // `wrapExports`) left main with #8057; `JS2WASM_UPSTREAM_TARGET` accepts only
 // `standalone` (or nothing) and rejects `gc` / `js-host`.
 //
@@ -20,20 +20,21 @@
 //   keeps the report's names and error texts.
 // - Async tests settle through the module's own native Promise job queue: the
 //   host calls the compiler-emitted `__drain_microtasks` export, which runs the
-//   Wasm-owned jobs, and then the module's timers as they fall due. A test that
-//   waits on host I/O stays pending and is reported as such — that is a genuine
-//   standalone gap, not harness noise.
-// - A binary that declares any import but the embedder's services is recorded as a `host-import` compile failure with the
-//   import names, never instantiated with stubs.
+//   Wasm-owned jobs, and enters the program again when its next timer is due.
+// - The compiled package code gets the capabilities an embedder provides and a
+//   program declares: the clocks, the alarm for timers, the web API and random
+//   bits (#9195, #9257, #9168, #9387). A binary that declares any other import is recorded as a
+//   `host-import` compile failure with the import names, never instantiated
+//   with stubs.
 
 import { realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { instantiateWithServices, isEmbedderService, runNextTimer } from "./upstream-standalone-host.mjs";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 import { jsHostModeRemovedError } from "../../src/target-profile.ts";
+import { UpstreamEmbedder } from "./upstream-embedder.mjs";
 
 export const UPSTREAM_TARGET_ENV = "JS2WASM_UPSTREAM_TARGET";
 
@@ -64,6 +65,13 @@ export const STANDALONE_COMPILE_OVERRIDES = Object.freeze({
   define: Object.freeze({ "process.env.NODE_ENV": '"test"' }),
 });
 
+/** Why `runUntil` of the embedder gave a test up. */
+const UNSETTLED = {
+  idle: "nothing is left to run that could settle it",
+  late: "its time on the page is over",
+  busy: "microtask queue did not go quiet",
+};
+
 /**
  * Source for the numeric standalone test boundary.
  *
@@ -90,8 +98,6 @@ export function standaloneHarnessExports({ count, run, name, error }, { language
 // ---- (#7013) standalone numeric test boundary (test-only) ----
 let __standaloneOutcome = 0;
 let __standaloneThrown = "";
-/** The test that runs: a promise of an earlier one, given up by now, says nothing about it. */
-let __standaloneRun = 0;
 ${doc("@param {any} value @returns {string}")}function __standaloneText(value${t(": any")})${t(": string")} {
   if (value === undefined || value === null) return "";
   return value && value.message !== undefined ? String(value.message) : String(value);
@@ -107,7 +113,6 @@ ${doc("@returns {number}")}export function upstreamStandaloneCount()${t(": numbe
 ${doc("@param {number} index @returns {number}")}export function upstreamStandaloneStart(index${t(": number")})${t(": number")} {
   __standaloneOutcome = 2;
   __standaloneThrown = "";
-  const __current = ++__standaloneRun;
   let result${t(": any")};
   try {
     result = ${run};
@@ -116,10 +121,7 @@ ${doc("@param {number} index @returns {number}")}export function upstreamStandal
     return __standaloneOutcome;
   }
   if (result && typeof result.then === "function") {
-    result.then(
-      (value${t(": any")}) => { if (__current === __standaloneRun) __standaloneSettle(value); },
-      (reason${t(": any")}) => { if (__current === __standaloneRun) __standaloneReject(reason); },
-    );
+    result.then(__standaloneSettle, __standaloneReject);
   } else {
     __standaloneSettle(result);
   }
@@ -175,9 +177,8 @@ const TEXT_NAME = 0;
 const TEXT_ERROR = 1;
 const TEXT_REJECTION = 2;
 const MAX_TEXT = 4000;
-const MAX_DRAIN_ROUNDS = 10_000;
-/** How long a test may wait for its own timers. */
-const TIMER_BUDGET_MS = 10_000;
+/** The program's own time that an async test may take. */
+const TEST_LIMIT_MS = 60_000;
 const STANDALONE_INIT_TIMEOUT_MS = 120_000;
 
 function readText(exports, kind, index) {
@@ -209,6 +210,9 @@ function trapFrames(thrown) {
   return frames.length > 0 ? ` @ ${frames.join(" < ")}` : "";
 }
 
+/** Imports that are no finding: the exception tag that linked modules share, and what the embedder provides. */
+const PROVIDED = new Set(["env.__exn:tag", ...UpstreamEmbedder.provides]);
+
 /**
  * Host imports a standalone module retained, as `module.name:kind`.
  *
@@ -220,13 +224,9 @@ function trapFrames(thrown) {
  */
 function standaloneHostImports(module, linkNamespaces) {
   return WebAssembly.Module.imports(module)
-    .filter(
-      ({ module: ns, name, kind }) =>
-        !linkNamespaces.has(ns) &&
-        !(ns === "env" && name === "__exn" && kind === "tag") &&
-        !isEmbedderService({ module: ns, name }),
-    )
-    .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`);
+    .filter(({ module: ns }) => !linkNamespaces.has(ns))
+    .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`)
+    .filter((entry) => !PROVIDED.has(entry));
 }
 
 export class StandaloneHostImportError extends Error {
@@ -241,68 +241,36 @@ export class StandaloneHostImportError extends Error {
 }
 
 /**
- * Validate and instantiate a standalone compile result with the embedder's
- * services as its only imports, on the page of `domRoot` if there is one. Throws `StandaloneHostImportError` when the consumer or any
- * linked provider declares a host import.
+ * Validate and instantiate a standalone compile result, with an embedder of its own as its only host, on the page
+ * of `document` if there is one. Throws
+ * `StandaloneHostImportError` when the consumer or any linked provider declares an import it does not provide.
+ * @returns {Promise<{ instance: WebAssembly.Instance, embedder: UpstreamEmbedder }>}
  */
-export async function instantiateStandaloneResult(result, domRoot) {
+export async function instantiateStandaloneResult(result, document) {
   const providers = result.linkedModules ?? [];
   const linkNamespaces = new Set(providers.map((provider) => provider.namespace));
-  const hostImports = [];
-  for (const binary of [result.binary, ...providers.map((provider) => provider.binary)]) {
-    hostImports.push(...standaloneHostImports(await WebAssembly.compile(binary), linkNamespaces));
-  }
+  const consumer = await WebAssembly.compile(result.binary);
+  const modules = [consumer, ...(await Promise.all(providers.map(({ binary }) => WebAssembly.compile(binary))))];
+  const hostImports = modules.flatMap((module) => standaloneHostImports(module, linkNamespaces));
   if (hostImports.length > 0) throw new StandaloneHostImportError([...new Set(hostImports)]);
-  if (providers.length > 0) {
-    // Loaded lazily: the JS-host runner imports this module without the compiler.
-    const { instantiateLinkedProject } = await import("../../src/index.ts");
-    return instantiateWithServices(
-      async (imports) => (await instantiateLinkedProject(result, imports)).instance,
-      domRoot,
-    );
-  }
-  return instantiateWithServices(
-    async (imports) => (await WebAssembly.instantiate(result.binary, imports)).instance,
-    domRoot,
-  );
+  const embedder = new UpstreamEmbedder(consumer, document);
+  const instance =
+    providers.length > 0
+      ? // Loaded lazily: a runner without linked modules needs no compiler.
+        (await (await import("../../src/index.ts")).instantiateLinkedProject(result, embedder.imports)).instance
+      : await WebAssembly.instantiate(consumer, embedder.imports);
+  embedder.attach(instance);
+  return { instance, embedder };
 }
 
-/** Run every queued native Promise job; `false` when the queue never went quiet. */
-export function drainStandaloneMicrotasks(exports) {
-  const drain = exports.__drain_microtasks;
-  if (typeof drain !== "function") return true;
-  const pending = exports.__microtasks_pending;
-  for (let round = 0; round < MAX_DRAIN_ROUNDS; round++) {
-    drain();
-    if (typeof pending !== "function" || Number(pending()) === 0) return true;
-  }
-  return false;
+/** Runs what the module does where it starts, up to its first timer. */
+export function initializeStandaloneProgram({ instance, embedder }) {
+  instance.exports.__module_init?.();
+  embedder.drain();
 }
-
-/** Runs the module's timers as they fall due until the test settles, and says why it did not. */
-async function waitForTimers(instance) {
-  const exports = instance.exports;
-  const deadline = performance.now() + TIMER_BUDGET_MS;
-  let thrown = "";
-  while (Number(exports.upstreamStandaloneOutcome()) === 2) {
-    try {
-      const next = await runNextTimer(exports, deadline);
-      if (next === "ran") continue;
-      if (thrown) return thrown;
-      return next === "late"
-        ? `standalone: async test never settled (its next timer is due after more than ${TIMER_BUDGET_MS} ms)`
-        : "standalone: async test never settled (its job queue drained empty; it awaits host I/O)";
-    } catch (error) {
-      thrown ||= renderTrap(error, instance);
-    }
-  }
-  return "";
-}
-
-const renderTrap = (thrown, instance) => `trap: ${renderHarnessThrownText(thrown, instance)}${trapFrames(thrown)}`;
 
 /** Run one registered test through the numeric boundary. */
-async function runStandaloneTest(instance, index, onStart) {
+async function runStandaloneTest({ instance, embedder }, index, onStart) {
   const exports = instance.exports;
   const name = readText(exports, TEXT_NAME, index);
   onStart?.(index, name);
@@ -311,19 +279,17 @@ async function runStandaloneTest(instance, index, onStart) {
   try {
     outcome = Number(exports.upstreamStandaloneStart(index));
     if (outcome === 2) {
-      const quiet = drainStandaloneMicrotasks(exports);
-      const waited = await waitForTimers(instance);
-      outcome = Number(exports.upstreamStandaloneOutcome());
-      if (outcome === 2)
-        error = quiet ? waited : "standalone: async test never settled (microtask queue did not go quiet)";
+      const settled = () => (outcome = Number(exports.upstreamStandaloneOutcome())) !== 2;
+      const end = await embedder.runUntil(settled, TEST_LIMIT_MS);
+      if (end !== "settled") error = `standalone: async test never settled (${UNSETTLED[end]})`;
     } else {
       // A synchronous outcome can still have queued jobs (fire-and-forget
       // promises inside the test); run them before the next test starts.
-      drainStandaloneMicrotasks(exports);
+      embedder.drain();
     }
   } catch (thrown) {
     outcome = 0;
-    error = renderTrap(thrown, instance);
+    error = `trap: ${renderHarnessThrownText(thrown, instance)}${trapFrames(thrown)}`;
   }
   const passed = outcome === 1;
   if (!passed && error === "") {
@@ -344,14 +310,15 @@ function assertBoundary(instance) {
  * shape the JS-host worker reports, so the suite summaries are lane-agnostic.
  * `startIndex` / `onResult` serve the isolated runner below.
  */
-export async function runStandaloneUpstreamTests(instance, { startIndex = 0, onStart, onResult } = {}) {
+export async function runStandaloneUpstreamTests(program, { startIndex = 0, onStart, onResult } = {}) {
+  const { instance } = program;
   assertBoundary(instance);
   const count = Number(instance.exports.upstreamStandaloneCount());
   const names = [];
   const statuses = [];
   const errors = [];
   for (let index = startIndex; index < count; index++) {
-    const result = await runStandaloneTest(instance, index, onStart);
+    const result = await runStandaloneTest(program, index, onStart);
     onResult?.(result);
     names.push(result.name);
     statuses.push(result.passed);
@@ -372,7 +339,7 @@ export async function runStandaloneUpstreamTestsIsolated(result, { testTimeoutMs
   if ((result.linkedModules ?? []).length > 0) {
     return runStandaloneUpstreamTests(await instantiateStandaloneResult(result));
   }
-  await instantiateStandaloneResult(result); // the import check, on this thread
+  await instantiateStandaloneResult(result); // the check of its imports, on this thread
   const names = [];
   const statuses = [];
   const errors = [];
@@ -405,7 +372,7 @@ function runWorkerFrom(binary, startIndex, testTimeoutMs, onMessage) {
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./upstream-standalone-run-worker.mjs", import.meta.url), {
       workerData: { binary, startIndex },
-      // The lane reads TypeScript modules of js2, whatever loads them in the process that asks.
+      // The embedder's modules are TypeScript, also where the caller's process has another loader for them.
       execArgv: ["--import", "tsx"],
     });
     let timer;
@@ -438,17 +405,17 @@ function runWorkerFrom(binary, startIndex, testTimeoutMs, onMessage) {
 
 /** Worker-thread body for `runStandaloneUpstreamTestsIsolated`. */
 export async function standaloneRunWorkerMain({ binary, startIndex }, post) {
-  const instance = await instantiateStandaloneResult({ binary });
+  const program = await instantiateStandaloneResult({ binary });
+  const { instance } = program;
   try {
-    instance.exports.__module_init?.();
-    drainStandaloneMicrotasks(instance.exports);
+    initializeStandaloneProgram(program);
     assertBoundary(instance);
   } catch (error) {
     post({ type: "init-error", error: renderHarnessThrownText(error, instance) });
     return;
   }
   post({ type: "count", count: Number(instance.exports.upstreamStandaloneCount()) });
-  await runStandaloneUpstreamTests(instance, {
+  await runStandaloneUpstreamTests(program, {
     startIndex,
     onStart: (index, name) => post({ type: "start", index, name }),
     onResult: (result) => post({ type: "result", ...result }),

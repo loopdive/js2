@@ -12,13 +12,15 @@ import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
   article,
+  crossesRealms,
   holdsFamily,
   isOrdinaryObject,
   sharesConverting,
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
+import { completedConstruction, failedConstruction } from "./construction-failure.js";
 import { bindsFunctions, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { unwrapConstructor } from "./dynamic-bound-construction.js";
+import { unwrapBound } from "./dynamic-bound-construction.js";
 import { builtinSuperTests, mayExtendBuiltin, type SuperOperands } from "./dynamic-builtin-construction.js";
 import {
   callWith,
@@ -35,7 +37,8 @@ import {
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessRevoked } from "./dynamic-proxy.js";
-import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { mayBindProxies, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { byProxy } from "./proxy-dispatch.js";
 import { sharedCall } from "./shared-function-family.js";
 import { SUPER_BUILTIN_HELPER } from "./to-primitive-variants.js";
 
@@ -117,10 +120,12 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`), unless there is none ({@link mayExtendBuiltin}).
+ * writes it once, as a shared function (`objects/shared-functions.ts`), unless there is none ({@link mayExtendBuiltin})
+ * or (#9218) the program makes realms, whose constructions also read new.target.
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
-  if (!mayExtendBuiltin(b) || !sharesConverting(b.program)) return builtinSuper(b, operands);
+  if (!mayExtendBuiltin(b) || !sharesConverting(b.program) || crossesRealms(b.program))
+    return builtinSuper(b, operands);
   const { instr, parent, prototype, list } = operands;
   return (r) => [sharedCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
 }
@@ -175,15 +180,32 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
       return [
         realmCall("js.object.get-prototype-of", [made], prototype),
         ...call.list(vector),
-        ...superOfBuiltin(b, { instr, parent: fn, prototype, list: vector })(r),
+        ...superOfBuiltin(b, {
+          instr,
+          parent: fn,
+          prototype,
+          list: vector,
+          ...(crossesRealms(b.program) && { newTarget: target }),
+        })(r),
       ];
     };
-    return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), builtin);
+    const refused: Arm = (r) => f.abort(instr, "super() of a class that extends a bound proxy", r);
+    const other = mayBindProxies(b)
+      ? byProxy(
+          b,
+          instr,
+          fn,
+          () => refused,
+          () => builtin,
+          CARRIER,
+        )
+      : builtin;
+    return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), other);
   };
   const constructed: Arm = (r) => {
     if (!bindsFunctions(b.program)) return construct(parent, newTarget, object, { invoke, list })(r);
     const [vector, same, made] = [f.fresh(), f.fresh(), f.fresh()];
-    const walk = unwrapConstructor(f, instr, parent, { list: vector, newTarget });
+    const walk = unwrapBound(f, instr, parent, { call: { list: vector, newTarget } });
     const args = walk.args!;
     const unbound = { invoke: callWithVector(args.list), list: (s: IrValueId) => [carried(args.list, s)] };
     return [
@@ -193,7 +215,7 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
       f.branch(
         same,
         (s) => [carried(object, s)],
-        ordinaryCreate(f, instr, (s) => getPrototype(f, args.newTarget, s)),
+        ordinaryCreate(f, instr, (s) => getPrototype(f, args.newTarget, s), args.newTarget),
         made,
         CARRIER,
       ),
@@ -202,24 +224,36 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
   };
   const whereParent = b.program.objects.setsPrototypeOf ? whereConstructor : whereFunction;
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
-  return whereParent(f, instr, parent, constructed, notConstructor)(instr.result!);
+  const completed = completedConstruction(b, instr, constructed);
+  return whereParent(f, instr, parent, completed, notConstructor)(instr.result!);
 }
 
 /**
- * `__ir_derived_result(result)`: the check of a derived constructor's completion value (§10.2.2 steps 10–11): an
- * object or `undefined` is answered, and the front end answers `this` for `undefined`; any other value is a TypeError.
+ * `__ir_derived_result(result, bound, record)`: the end of a derived construction (§10.2.2 steps 10–14): `result`, the
+ * constructor's completion value, where it is an object, and for `undefined` the `this` its frame's `record` holds, a
+ * ReferenceError where that is `undefined`, not bound; any other value is a TypeError.
  */
 export function derivedResult(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
-  const [result] = instr.args as readonly [IrValueId];
-  return f.kindChain(
+  const [result, bound, record] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+  const boundThis: Arm = (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      bound,
+      (kind) => kind === "undefined",
+      failedConstruction(b, instr, "unbound-this", record),
+      () => (s) => [carried(bound, s)],
+      r,
+      CARRIER,
+    );
+  return b.answeringProxies.kindChain(
     instr,
     result,
     instr.result!,
-    (kind, r) =>
-      IS_OBJECT[kind] || kind === "undefined"
-        ? [carried(result, r)]
-        : throwing(f, "Derived constructors may only return object or undefined", undefinedInto(f, instr))(r),
+    (kind, r) => {
+      if (IS_OBJECT[kind]) return [carried(result, r)];
+      return kind === "undefined" ? boundThis(r) : failedConstruction(b, instr, "invalid-result", record)(r);
+    },
     f.kinds.kindsOf(result),
     CARRIER,
   );

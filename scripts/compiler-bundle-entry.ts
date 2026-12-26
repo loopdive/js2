@@ -2,6 +2,7 @@
 // Used by `build:compiler-bundle` to produce scripts/compiler-bundle.mjs.
 export * from "../src/index.ts";
 export { optimizeBinaryAsync } from "../src/optimize.ts";
+export { moduleExceptionToHost } from "../src/runtime.ts";
 
 // (#5353) The compile-once `Temporal` provider (#4628/#5248). The SHARDED
 // test262 lane (`scripts/test262-worker.mjs`) runs against this bundle with no
@@ -59,6 +60,7 @@ export {
 // (#8759) The pre-warm step compiles a realm library, and the worker reads it.
 export { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
 export { decodeLibrary } from "../src/compiler/program-library.ts";
+export { wholeIntlLibraryText } from "../src/compiler/intl-library.ts";
 
 // (#8657) The worker turns the Prepared self-checks on for a fixed sample of the Test262 files.
 export { setPreparedValidation } from "../src/shared/contracts/prepared-validation.ts";

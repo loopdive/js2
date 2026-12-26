@@ -255,8 +255,8 @@ must not diverge (T4 acceptance).
 | kind     | operands                             | immediates     | result rule                                                                                                                                                | effects         | buffers        |
 | -------- | ------------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | -------------- |
 | `const`  | —                                    | `value: Const` | i32⇒`val:i32` · i64⇒`val:i64` · f32⇒`val:f32` · f64⇒`val:f64` · bool⇒`val:i32` · null⇒`value.ty` · undefined⇒producer-declared carrier (pinned by T4)      | pure            | —              |
-| `binary` | `lhs`, `rhs`                         | `op: IrBinop`  | per-op: `f64.*` arith⇒`val:f64`; all comparisons⇒`val:i32`; `i32.and/or`⇒`val:i32`; `js.*`⇒`val:f64` (or `val:i32` when both operands i32-narrowed, #1126) | pure            | —              |
-| `unary`  | `rand`                               | `op: IrUnop`   | `f64.*`⇒`val:f64` · `i32.eqz`⇒`val:i32` · `i32.trunc_sat_f64_s`⇒`val:i32` · `ref.is_null`⇒`val:i32`                                                        | pure            | —              |
+| `binary` | `lhs`, `rhs`                         | `op: IrBinop`  | per-op: `f64.*` arith⇒`val:f64`; `f64x2.*`⇒`val:v128` (#8495); all comparisons⇒`val:i32`; `i32.and/or`⇒`val:i32`; `js.*`⇒`val:f64` (or `val:i32` when both operands i32-narrowed, #1126) | pure            | —              |
+| `unary`  | `rand`                               | `op: IrUnop`   | `f64.*`⇒`val:f64` · `f64x2.splat`⇒`val:v128` · `i32.eqz`⇒`val:i32` · `i32.trunc_sat_f64_s`⇒`val:i32` · `ref.is_null`⇒`val:i32`                                                        | pure            | —              |
 | `select` | `condition`, `whenTrue`, `whenFalse` | —              | `τ(whenTrue) = τ(whenFalse)` ⇒ that type; condition `val:i32`; both arms evaluated (no short-circuit)                                                      | pure            | —              |
 | `if`     | `cond`, `thenValue`, `elseValue`     | —              | short-circuiting value if; `τ(thenValue) = τ(elseValue) = resultType`; carrier values defined inside the matching arm                                      | join of buffers | `then`, `else` |
 
@@ -353,7 +353,7 @@ the full f64 contract; a counted-native provider without this proof is invalid.
 | kind            | operands       | immediates            | result rule                                                             | effects      |
 | --------------- | -------------- | --------------------- | ----------------------------------------------------------------------- | ------------ |
 | `vec.len`       | `vec`          | —                     | ⇒ `val:f64` (JS Number semantics)                                       | reads heap   |
-| `vec.get`       | `vec`, `index` | —                     | `τ(index)=val:i32` ⇒ the vec's element type (= `resultType`)            | reads heap   |
+| `vec.get`       | `vec`, `index` | —                     | `τ(index)=val:i32` ⇒ the vec's element type (= `resultType`), or `val:v128` for two of its `f64` (#8495) | reads heap   |
 | `vec.new_fixed` | `elements[]`   | `elementType: IrType` | every `τ(element)` = `elementType` ⇒ the vec ref type for `elementType` | pure (alloc) |
 
 ### Iteration + structured statement loops (buffers per ADR-0018)

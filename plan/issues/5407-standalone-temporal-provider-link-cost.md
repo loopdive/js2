@@ -1,7 +1,8 @@
 ---
 id: 5407
 title: "standalone: linking the compiled Temporal provider still costs 1.8× a row's compile time (+214 functions, WAT doubled) — 8 of 360 measured rows time out, and this is the one thing keeping the test262 standalone Temporal artifact opt-in"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/temporal-new-size
 sprint: current
 priority: medium
@@ -184,3 +185,7 @@ S5 three-family sample to see whether the 8 linked timeouts are gone.
 - Artifacts: `.tmp/s2p-cost.mts`, `.tmp/{pd,du,zdt}-{base,link}.tsv`.
 - This issue is the *only* remaining blocker to the artifact being default-on;
   correctness blockers are tracked separately (#5406, #5408).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-24. The open points above are unchanged.

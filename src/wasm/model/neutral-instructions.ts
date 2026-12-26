@@ -8,6 +8,7 @@
 // neutral. A `TypeHandle` names a declared record or sequence type, not a layout. A reference type in a `ValType` is
 // read the same way: `ref` is an object of a declared type, `externref` a JavaScript value, `anyref` any object.
 
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type {
   BlockType,
   FuncHandle,
@@ -63,13 +64,15 @@ export type NestedInstr =
   | TryTable<NeutralInstr>;
 
 /**
- * (#8493) A loop over two sequences of one type that only reads them, for a backend that can look at several elements
- * at once. The elements are characters of 16 bits.
+ * (#8493) A loop over sequences of one type that only reads them, for a backend that can look at several elements at
+ * once. The elements are characters of 16 bits, and (#9490) those of `find` bytes.
  *
  * - `equal`: `[a, aStart, b, bStart, count] -> [i32]`, whether the `count` elements are the same. `count` is at least zero.
  * - `search`: `[a, aStart, b, bStart, length, from, last] -> [i32]`, the first place between `from` and `last`, both
  *   included and counted from `aStart`, where the `length` elements of `b` stand; -1 when there is none. `length` is at
  *   least one and `from` at least zero.
+ * - `find`: `[a, aStart, count, element] -> [i32]`, the first place among `count` ones, counted from `aStart`, where the
+ *   byte `element` stands; -1 when there is none. `count` is at least zero.
  *
  * Every element the operands name lies in its sequence; otherwise the scan traps, at the latest where it reads one
  * outside. When there is none to read, because `count` is zero or `from` lies behind `last`, a backend may still trap
@@ -78,9 +81,25 @@ export type NestedInstr =
  */
 export interface SequenceScan {
   op: "sequence.scan";
-  scan: "equal" | "search";
+  scan: "equal" | "search" | "find";
   type: TypeHandle;
   body: NeutralInstr[];
+}
+
+/** How many elements `sequence.matches` compares. */
+export const MATCHED_ELEMENTS = 16;
+
+/**
+ * (#9110) `[sequence, index, value] -> [i32]`: how many elements in turn are in `relation` to `value`, up to
+ * {@link MATCHED_ELEMENTS}. The first one is at `index`, and the next ones lie behind it, or before it for the
+ * `direction` -1. All of them lie in the sequence, and elements are of type i32, compared with their sign.
+ * Only a backend whose objects lie in linear memory has it.
+ */
+export interface SequenceMatches {
+  op: "sequence.matches";
+  relation: OrderRelation;
+  direction: 1 | -1;
+  type: TypeHandle;
 }
 
 /** Type handles of objects no program declares: any object, an object `object.same` compares, a 31-bit integer. */
@@ -99,7 +118,13 @@ export interface ElementAccess {
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
-  | { op: "record.new"; type: TypeHandle; sourceClosure?: { target: FuncHandle; method?: string } }
+  // (#9205) `isTemporary`: nothing reaches the record any more when the function that makes it ends.
+  | {
+      op: "record.new";
+      type: TypeHandle;
+      sourceClosure?: { target: FuncHandle; method?: string };
+      isTemporary?: true;
+    }
   | { op: "record.get"; type: TypeHandle; field: number }
   | { op: "record.set"; type: TypeHandle; field: number }
   // A sequence has a fixed length and elements of one type. Every access outside it traps.
@@ -107,10 +132,13 @@ export type ObjectOperation =
   | { op: "sequence.new_default"; type: TypeHandle }
   | { op: "sequence.new_fixed"; type: TypeHandle; length: number }
   | ElementAccess
+  // (#8495) As many elements side by side as a `v128` holds. The program has made sure that the sequence has them.
+  | { op: "sequence.get_lanes" | "sequence.set_lanes"; type: TypeHandle }
   | { op: "sequence.length" }
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }
   | SequenceScan
+  | SequenceMatches
   /** Without a type: the absent object of a field that can hold any object. */
   | { op: "object.null"; type?: TypeHandle }
   | { op: "object.is_null" }
@@ -122,8 +150,11 @@ export type ObjectOperation =
   | { op: "object.is"; type: TypeHandle; nullable?: undefined }
   /** Whether the operand is null or an object `object.same` compares. */
   | { op: "object.is"; type: typeof COMPARABLE_OBJECT; nullable: true }
-  /** The operand as an object of the type; traps when it is not one. Only a `nullable` cast lets null through. */
-  | { op: "object.as"; type: TypeHandle; nullable?: true }
+  /**
+   * The operand as an object of the type; traps when it is not one. Only a `nullable` cast lets null through.
+   * `proven`: the program has made sure that it is one, so a backend that would have to test it does not.
+   */
+  | { op: "object.as"; type: TypeHandle; nullable?: true; proven?: true }
   /** The null reference among JavaScript values. */
   | { op: "value.null" }
   /** The object a JavaScript value refers to, and back. */
