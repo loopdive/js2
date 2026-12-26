@@ -10,12 +10,10 @@ const inDirectory = (name: string) =>
   failingFiles(LIBRARY, new URL(`../test262/test/intl402/${name}/`, import.meta.url));
 
 describe("the files of test262 in node", () => {
-  it("pass for the functions of Intl, but for those that need other calendars", () => {
+  it("pass for the functions of Intl", () => {
     const { count, failures } = inDirectory("Intl");
     expect(count).toBeGreaterThan(60);
-    expect(Object.keys(failures).filter((file) => !/-accepted-by-/.test(file))).toEqual([
-      "supportedValuesOf/calendars-required-by-intl-era-monthcode.js",
-    ]);
+    expect(Object.keys(failures).filter((file) => !/-accepted-by-/.test(file))).toEqual([]);
   });
 
   it("pass for Intl.Locale, but for two", () => {

@@ -5,12 +5,16 @@
 
 import { ts } from "../../ts-api.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
+import { isLiteralDynamicCodeFile } from "../eval/literal-dynamic-code.js";
 import { moduleInitDynamicHome, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
 import type { IrSourceId, IrUnitId } from "../identity.js";
 import { irDynamic } from "../nodes.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/startup.js";
 
-/** The tagged templates of the sources with a module-init, which owns the homes; each source's in source order. */
+/**
+ * The tagged templates of the sources with a module-init, which owns the homes; each source's in source order. Each run
+ * of an eval's text is a site of its own, which one home cannot hold.
+ */
 export function templateSites(
   sources: readonly ts.SourceFile[],
   moduleInits: ReadonlyMap<ts.SourceFile, IrUnitId>,
@@ -20,7 +24,8 @@ export function templateSites(
     if (ts.isTaggedTemplateExpression(node)) sites.push(node);
     ts.forEachChild(node, visit);
   };
-  for (const source of sources) if (moduleInits.has(source) && source.text.includes("`")) visit(source);
+  for (const source of sources)
+    if (moduleInits.has(source) && !isLiteralDynamicCodeFile(source) && source.text.includes("`")) visit(source);
   return sites;
 }
 

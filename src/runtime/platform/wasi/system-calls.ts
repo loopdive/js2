@@ -7,7 +7,8 @@ import {
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
-import { localGet } from "../../wasmgc/values/emit-idioms.js";
+import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
+import { NANOSECONDS } from "./host-time.js";
 
 /** The module that a WASI host provides its functions in. */
 export const WASI = "wasi_snapshot_preview1";
@@ -25,10 +26,45 @@ export const SYSTEM_SIGNATURES = Object.fromEntries(
   }),
 ) as Readonly<Record<SystemHostCall, { readonly params: ValType[]; readonly results: ValType[] }>>;
 
-/** The body of each function; `flushed` hands the printed text over. */
+/**
+ * (#9503) `[] -> []`, behind `poll_oneoff(subscriptions, events, 2, size)`: where its second subscription alone came to
+ * an end, the time limit of `waitFor` in `src/stdlib/system/streams.ts`, `passBy` lets that time pass.
+ */
+const timePassed = (passBy: Instr[]): Instr[] => {
+  const [subscriptions, events, count, size] = [0, 1, 2, 3];
+  const load = (
+    address: number,
+    op: "i32.load" | "i32.load8_u" | "i64.load",
+    offset: number,
+    align: number,
+  ): Instr[] => [localGet(address), { op: "i32.trunc_sat_f64_s" }, { op, align, offset }];
+  return [
+    localGet(count),
+    { op: "f64.const", value: 2 },
+    { op: "f64.eq" },
+    ...load(size, "i32.load", 0, 2),
+    i32Const(1),
+    { op: "i32.eq" },
+    { op: "i32.and" },
+    // The type of the event: zero is a clock.
+    ...load(events, "i32.load8_u", 10, 0),
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    ifEmpty<Instr>([
+      ...load(subscriptions, "i64.load", 48 + 24, 3),
+      { op: "f64.convert_i64_u" },
+      { op: "f64.const", value: NANOSECONDS },
+      { op: "f64.div" },
+      ...passBy,
+    ]),
+  ];
+};
+
+/** The body of each function; `flushed` hands the printed text over, `passBy` lets time pass where a clock needs it. */
 export function systemBodies(
   call: (name: SystemHostCall) => FuncHandle,
   flushed: Instr[],
+  passBy?: Instr[],
 ): ReadonlyMap<SystemContract, Instr[]> {
   const asked = (name: SystemHostCall): Instr[] => [
     ...(AFTER_OUTPUT.has(name) ? flushed : []),
@@ -38,6 +74,7 @@ export function systemBodies(
     ]),
     { op: "call", funcIdx: call(name) },
     { op: "f64.convert_i32_u" },
+    ...(passBy && name === "poll_oneoff" ? timePassed(passBy) : []),
   ];
   const address: Instr[] = [localGet(0), { op: "i32.trunc_sat_f64_s" }];
   return new Map<SystemContract, Instr[]>([

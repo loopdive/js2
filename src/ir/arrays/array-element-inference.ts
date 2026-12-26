@@ -6,7 +6,7 @@ import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
-import type { SizedArray } from "../../shared/filled-arrays.js";
+import type { SizedArray } from "../../shared/sized-arrays.js";
 import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
 
 type ConcreteElementKind =

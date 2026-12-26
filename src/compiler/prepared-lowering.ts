@@ -102,13 +102,14 @@ export function lowerPreparedProgram(
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
+  const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
-  if (command) return { module: toWasiCommand(finish(passed)), started: false };
+  if (command) return { module: toWasiCommand(finish(passed), hidesTime), started: false };
   const services = options.hostServices;
   const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  return { module: services ? withHostServices(module) : module, started };
+  return { module: services ? withHostServices(module, hidesTime) : module, started };
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */

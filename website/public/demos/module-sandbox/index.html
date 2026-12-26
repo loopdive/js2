@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — module sandbox</title>
+    <meta
+      name="description"
+      content="An app and a package that it does not trust, compiled by js2 as separate WebAssembly modules and as one: what the package can reach, and what the walls cost."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>Module sandbox</h1>
+      <p>
+        An app uses a package that it does not trust. js2 can keep the two apart as separate WebAssembly modules, in one
+        module with a memory for each file, or merged into one memory, where reading the app's data costs no call.
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2>The program</h2>
+        <p>
+          <code>payments.js</code>
+          keeps its data to itself and offers accessors.
+          <code>report.js</code>
+          is the package: it adds up the payments, and it tries to do harm. All builds below come from these three
+          files.
+        </p>
+        <div id="program">Loading the program …</div>
+      </section>
+
+      <section>
+        <h2>What the package can do</h2>
+        <p>
+          Every field is a run of its own, here in your browser. It shows what the app sees after the package has tried.
+        </p>
+        <div class="actions">
+          <button id="attack" class="run" type="button" disabled>Run the attacks</button>
+          <span id="attack-status" class="facts" role="status"></span>
+        </div>
+        <div id="attacks"></div>
+      </section>
+
+      <section>
+        <h2>What the walls cost</h2>
+        <p>
+          The package adds up 1,000 payments, which takes about 2,000 calls of accessors. Cold is the time from the
+          program in memory to the first sum. Warm is one sum once the engine has optimized the code.
+        </p>
+        <div class="actions">
+          <button id="measure" type="button" disabled>Measure in this browser</button>
+          <span id="measure-status" class="facts" role="status"></span>
+        </div>
+        <div id="figures"></div>
+        <p>
+          Between boxes, every call copies its arguments and its result as a message. A package that gets its data in
+          one call, as one list, pays that once.
+        </p>
+      </section>
+
+      <section>
+        <h2>Accessors without a call</h2>
+        <p>
+          In the merged module the compiler puts the accessors into the loop of the package.
+          <code>count()</code>
+          becomes a read of a global.
+          <code>amountAt(i)</code>
+          becomes a load from memory, and the test that the index is inside the array comes with it. The package still
+          has no way to write there: its source cannot name the array, and an accessor only reads.
+        </p>
+        <div id="loop"></div>
+      </section>
+
+      <section>
+        <h2>What this does not do</h2>
+        <ul>
+          <li>
+            Nobody outside the project has reviewed it. Do not use it as the only barrier against hostile code. It does
+            not protect against side channels of the processor, such as Spectre.
+          </li>
+          <li>
+            In no build can the app tell a wrong result from a right one, or stop a package that never returns. Here the
+            page stops it, by ending the worker that it runs in.
+          </li>
+          <li>
+            Boxes hold even if the compiler makes a mistake in one of them: a check of the finished module proves that
+            no box names the memory of another. For separate modules the engine and the page see to it. The merged
+            module has one memory, so it depends on the compiler.
+          </li>
+          <li>
+            In the merged module the app and the package share the objects that they hand each other. Between boxes only
+            copies of plain data cross, and no functions or instances of classes.
+          </li>
+          <li>
+            The compiler does not put every accessor into the caller yet. Functions that return a number do well. A
+            getter of a class is still a call.
+          </li>
+        </ul>
+        <p>
+          All three WebAssembly builds use the options
+          <code>--guard-keys</code>
+          and
+          <code>--freeze-built-ins</code>
+          of the compiler. Boxes have no option on the command line yet. The repository
+          <a href="https://github.com/loopdive/js2/blob/main/docs/architecture/isolated-files.md">
+            describes how they work.
+          </a>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The builds and figures are made by
+        <code>scripts/module-sandbox/build.mts</code>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

@@ -9,45 +9,26 @@
  * floating-point additions must not be reordered. The sums of four `j` do not wait for each other, and
  * `a[i * n + k]`, the same in all four, is read once. `loop-dependence.ts` proves that the iterations are independent.
  */
-import type { SlotFacts } from "../analysis/affine-index.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
 import { type JammableNest, jammableNest } from "../analysis/loop-dependence.js";
-import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {
-  asValueId,
-  flatMapArray,
-  mapArray,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
   type IrSlotDef,
-  type IrType,
   type IrValueId,
 } from "../nodes.js";
-import { renameDirectOperands } from "./inline-small.js";
+import { groupIterations, groupLoop, IterationCopy } from "./iteration-groups.js";
 
 const COPIES = 4;
-const I32: IrType = { kind: "val", val: { kind: "i32" } };
 
 export function unrollAndJam(fn: IrFunction): IrFunction {
-  const ssa = slotSsaOf(fn);
-  if (!ssa) return fn;
-  const facts: SlotFacts = { defs: definitionsOf(fn), ssa };
   const slots = [...(fn.slots ?? [])];
-  let valueCount = fn.valueCount;
-  const fresh = (): IrValueId => asValueId(valueCount++);
-
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      const nest = instr.kind === "for.loop" ? jammableNest(instr, COPIES, facts) : undefined;
-      return nest ? [jam(instr as IrInstrForLoop, nest, slots, fresh), instr] : mapNestedBuffers(instr, rewrite);
-    });
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = rewrite(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
+  const grouped = groupIterations(fn, (loop, facts, fresh) => {
+    const nest = jammableNest(loop, COPIES, facts);
+    return nest && jam(loop, nest, slots, fresh);
   });
-  return blocks === fn.blocks ? fn : { ...fn, valueCount, slots, blocks };
+  return grouped === fn ? fn : { ...grouped, slots };
 }
 
 /** The loop over full groups. It adds the slots it needs to `slots`. */
@@ -65,35 +46,15 @@ function jam(
       ownSlot.set(slot, slots.length);
       slots.push({ ...slots[slot]!, index: slots.length });
     }
-    return { offset: copy * counter.step, ownSlot, values: new Map<IrValueId, IrValueId>() };
+    return new IterationCopy(counter, copy, fresh, ownSlot);
   });
 
-  /** `instr` as one iteration of the group runs it. */
-  const copyFor = (copy: (typeof copies)[number], instr: IrInstr): IrInstr[] => {
-    const { offset, ownSlot, values } = copy;
-    const nested = mapNestedBuffers(instr, (buffer) => buffer.flatMap((part) => copyFor(copy, part)));
-    let next = renameDirectOperands(nested, values);
-    if (next.kind === "slot.read" || next.kind === "slot.write")
-      next = { ...next, slotIndex: ownSlot.get(next.slotIndex) ?? next.slotIndex };
-    if (instr.result === null) return [next];
-    const result = fresh();
-    values.set(instr.result, result);
-    if (next.kind !== "slot.read" || next.slotIndex !== counter.slot || offset === 0) return [{ ...next, result }];
-    const lhs = fresh();
-    const rhs = fresh();
-    const { site } = instr;
-    return [
-      { ...next, result: lhs },
-      { kind: "const", value: { kind: "i32", value: offset }, result: rhs, resultType: I32, site },
-      { kind: "binary", op: "i32.add", lhs, rhs, result, resultType: I32, site },
-    ];
-  };
   /** Instruction by instruction: a slot the copies share holds the right value for each of them. */
   const copyForAll = (buffer: readonly IrInstr[]): IrInstr[] =>
     buffer.flatMap((instr) => {
       if (instr === inner) return [jamInner()];
-      if (varies(instr)) return copies.flatMap((copy) => copyFor(copy, instr));
-      const shared = copyFor(copies[0]!, instr);
+      if (varies(instr)) return copies.flatMap((copy) => copy.of(instr));
+      const shared = copies[0]!.of(instr);
       if (instr.result !== null)
         for (const { values } of copies) values.set(instr.result, copies[0]!.values.get(instr.result)!);
       return shared;
@@ -111,16 +72,10 @@ function jam(
     };
   };
 
-  // The group goes on while its last iteration would, and steps the counter as that one does.
-  const forLast = (buffer: readonly IrInstr[]): IrInstr[] => buffer.flatMap((instr) => copyFor(copies[last]!, instr));
-  const cond = outer.cond.flatMap((instr) => (varies(instr) ? forLast([instr]) : copyForAll([instr])));
-  const condValue = copies[last]!.values.get(outer.condValue)!;
-  return {
-    ...outer,
-    loopLabel: undefined,
-    cond,
-    condValue,
-    body: copyForAll(outer.body),
-    update: forLast(outer.update),
-  };
+  return groupLoop(
+    outer,
+    copies[last]!,
+    () => copyForAll(outer.body),
+    (instr) => (varies(instr) ? copies[last]!.of(instr) : copyForAll([instr])),
+  );
 }

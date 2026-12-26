@@ -20,7 +20,7 @@ import { lowerStatements } from "./lower-statement.js";
 import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
-import type { Node, Statement } from "./syntax.js";
+import type { ImportedNames, Node, Statement } from "./syntax.js";
 import { F64, irTypeOf, isNumeric, type ResultType, sharedStorage, type ValueType } from "./types.js";
 
 type UnitName = Pick<IrFunction, "unitId" | "name">;
@@ -38,8 +38,18 @@ export interface CodeHome {
   /** The host can call the functions of numbers. */
   readonly exportsFunctions: boolean;
   readonly raise?: ModuleStorage["raise"];
+  /** What the code can import from files in other languages. */
+  readonly foreign?: ForeignCode;
   /** The unit of the function `ordinal`. */
   unitId(ordinal: number): IrUnitId;
+}
+
+export interface ForeignCode {
+  /** What the foreign functions need before the first call. */
+  begin?(builder: IrFunctionBuilder): void;
+  readonly definitionsOf: ModuleStorage["definitionsOf"];
+  /** The function `id` for a definition that is `foreign`, called like one in Python. */
+  lower(signature: FunctionSignature, id: UnitName): IrFunction;
 }
 
 export interface PlacedFunction {
@@ -100,8 +110,18 @@ export class PythonCode implements ModuleStorage {
     for (const body of this.moduleBodies) checkModuleCalls(body);
   }
 
+  definitionsOf(statement: ImportedNames): ReturnType<ModuleStorage["definitionsOf"]> {
+    const { foreign } = this.home;
+    return foreign?.definitionsOf(statement) ?? refuse(`the module '${statement.module}' is not supported`, statement);
+  }
+
   functionRef(signature: FunctionSignature): IrFuncRef {
     const { module, name, definition, parameters, returns, element } = signature;
+    const { foreign } = this.home;
+    if (definition.foreign)
+      return this.place(name, definition, { exported: false, needsLayout: false }, (id) =>
+        foreign!.lower(signature, id),
+      ).ref;
     // A name of the prelude cannot be one of the program's.
     const display = module.isPrelude ? `python.${name}${element ? `[${element}]` : ""}` : name;
     const isPublic = !module.isPrelude && name === definition.name && !name.startsWith("_");
@@ -114,6 +134,7 @@ export class PythonCode implements ModuleStorage {
   }
 
   constructorRef(type: InstanceType): IrFuncRef {
+    if (type.isForeign) return type.method("__init__")!.ref;
     let placed = this.constructors.get(type);
     if (!placed) {
       const body = (id: UnitName): IrFunction => this.lowerConstructor(type, id);
@@ -185,6 +206,7 @@ export class PythonCode implements ModuleStorage {
     const { home, statements } = this;
     const builder = new IrFunctionBuilder(home.start, [], false, home.allocations);
     builder.openBlock();
+    home.foreign?.begin?.(builder);
     const body = this.moduleBody(builder);
     lowerStatements(body, statements, false);
     this.bound = body.bound ?? this.bound;

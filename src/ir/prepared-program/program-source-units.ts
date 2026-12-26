@@ -162,7 +162,8 @@ function sealedResolver(
     sealedSites,
     sealedBodiesOf,
     closureCodeStrictness,
-    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || changesType(local),
+    localNeedsDynamicCarrier: (local) =>
+      localNeedsDynamicCarrier?.(local) === true || (ts.isVariableDeclaration(local) && changesType(local)),
   };
 }
 
@@ -467,11 +468,6 @@ function lowerUnitOnce(
           ),
         }
       : { paramTypeOverrides: signature!.params, returnTypeOverride: lowering.bodyResults.get(unit.id)! }),
-    numericLocalScalarForDecl: (declaration) =>
-      checkerScalar(input.checker, declaration)?.kind === "val" &&
-      (input.checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.NumberLike) !== 0
-        ? "number"
-        : undefined,
   });
   const lowered = sealed ? sealed.withUnreached(unit.id, own, lowering.allocations) : own;
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
