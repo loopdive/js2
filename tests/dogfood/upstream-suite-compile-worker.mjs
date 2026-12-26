@@ -7,7 +7,7 @@ import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-
 import {
   STANDALONE_COMPILE_OVERRIDES,
   StandaloneHostImportError,
-  drainStandaloneMicrotasks,
+  initializeStandaloneProgram,
   instantiateStandaloneResult,
   runStandaloneUpstreamTests,
 } from "./upstream-standalone-lane.mjs";
@@ -37,7 +37,7 @@ function errorText(error, instance) {
 }
 
 /**
- * (#7013) Instantiate a standalone binary with no imports and run its tests
+ * (#7013) Instantiate a standalone binary with the suites' embedder and run its tests
  * through the numeric boundary. A retained host import is a compile-tier
  * finding (`hostImports`), never papered over with stub imports.
  */
@@ -51,9 +51,9 @@ async function runStandaloneLane(result, durationMs) {
     errors: [],
     target: "standalone",
   };
-  let instance;
+  let program;
   try {
-    instance = await instantiateStandaloneResult(result);
+    program = await instantiateStandaloneResult(result);
   } catch (error) {
     if (error instanceof StandaloneHostImportError) {
       emit({
@@ -65,9 +65,9 @@ async function runStandaloneLane(result, durationMs) {
     }
     return;
   }
+  const { instance } = program;
   try {
-    instance.exports.__module_init?.();
-    drainStandaloneMicrotasks(instance.exports);
+    initializeStandaloneProgram(program);
   } catch (error) {
     emit({
       compile,
@@ -77,7 +77,7 @@ async function runStandaloneLane(result, durationMs) {
   }
   let run;
   try {
-    run = runStandaloneUpstreamTests(instance);
+    run = await runStandaloneUpstreamTests(program);
   } catch (error) {
     emit({ compile, wasm: { fatal: renderHarnessThrownText(error, instance), count: 0, statuses: [] } });
     return;

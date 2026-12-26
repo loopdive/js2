@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
@@ -113,8 +114,7 @@ describe("actual native Boolean boundary through the public consumer", () => {
         const demands = collectNativeStringValueDemands(program, accepted.runtime);
         const box = demands.intrinsics.filter(
           (row) =>
-            row.instruction.id === "js.boolean.box" &&
-            demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection",
+            row.instruction.id === "js.boolean.box" && occurrenceBuffer(demands, row.occurrence).view === "projection",
         );
         expect(box).toHaveLength(1);
         expect(box[0]!.instruction.provider).toMatchObject({
