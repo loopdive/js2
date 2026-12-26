@@ -16,6 +16,8 @@
 
 /** (#9409) The largest `n` and `m` of `{n,m}`, which both pattern compilers expand into copies. */
 export const RE_MAX_REPEAT = 10_000;
+/** A count over the length of any string (`NATIVE_STRING_MAX_LENGTH`): no match repeats a node that takes input so often. */
+export const RE_UNREACHED_REPEAT = 1 << 29;
 
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;

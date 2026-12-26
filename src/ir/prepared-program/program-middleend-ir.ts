@@ -14,6 +14,7 @@ import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
+import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { guessParameters } from "../passes/guess-parameters.js";
@@ -29,6 +30,7 @@ import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
+import { separateUsualTurns } from "../passes/usual-turns.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
@@ -134,10 +136,12 @@ export function optimizePreparedIrProgramIr(
     },
     allocations,
   );
+  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
+  const truthTells = !mono.module.functions.some(makesUndefinedEmulation);
   const foldTests = (functions: readonly IrFunction[]) =>
-    specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native");
+    truthTells ? specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native") : functions;
   const guessed =
-    nativeNumbers && guessesParameters
+    nativeNumbers && guessesParameters && truthTells
       ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
       : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
@@ -162,7 +166,10 @@ export function optimizePreparedIrProgramIr(
   const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
   const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
   const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+  const folded = planned.map((fn) =>
+    // The tests of a copy bound its variables too, so it is made before the tested values are split.
+    splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
+  );
   const foldedRanges = new ProgramRanges(folded, exported);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;

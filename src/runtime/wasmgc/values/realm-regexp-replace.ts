@@ -40,19 +40,34 @@ export interface RegExpReplaceOperands extends Omit<RegExpBuiltinExecOperands, "
   readonly units: TypeHandle;
   /** The f64 parameter the core reads as `lastIndex`: the next search's start. */
   readonly position: number;
+  /** The most code units of a string, and the throw of a longer result. */
+  readonly longest: { readonly units: number; readonly exceeded: readonly NeutralInstr[] };
 }
 
 const add = (): PlainInstr => ({ op: "i32.add" });
 const sub = (): PlainInstr => ({ op: "i32.sub" });
 const I32 = { kind: "i32" } as const;
 const DOLLAR = "$".charCodeAt(0);
-const LOCALS = ["length", "next", "start", "end", "from", "count", "t", "step", "run", "index", "code"] as const;
+const LOCALS = [
+  "length",
+  "next",
+  "start",
+  "end",
+  "from",
+  "count",
+  "t",
+  "step",
+  "run",
+  "index",
+  "code",
+  "size",
+] as const;
 
 /**
  * The function's locals and its reads of them. `out[0, length)` is the result so far; `segment[from, from + count)`
  * the code units the next append copies; `start` / `end` the match; `next` the subject position the result has reached;
  * `t` / `step` GetSubstitution's position in the template and its advance; `run` the end of a `$`-free run; `index` /
- * `code` a reference's operands; `global` / `unicode` the RegExp's flags.
+ * `code` a reference's operands; `size` what an append needs; `global` / `unicode` the RegExp's flags.
  */
 function replaceFrame(
   d: RegExpReplaceOperands,
@@ -172,8 +187,8 @@ export function regExpReplaceResult(
   ];
 }
 
-/** Copy the segment to the end of `out`, which doubles first where it is too short. */
-function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): NeutralInstr[] {
+/** Copy the segment to the end of `out`, which first grows to the double, at most a string's length, where it is too short. */
+function append({ d, out, grown, segment, length, from, count, size }: ReplaceFrame): NeutralInstr[] {
   const copy: NeutralInstr = { op: "sequence.copy", to: d.units, from: d.units };
   return [
     get(length),
@@ -186,8 +201,18 @@ function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): 
       get(length),
       get(count),
       add(),
+      tee(size),
+      int(d.longest.units),
+      { op: "i32.gt_u" },
+      when([...d.longest.exceeded]),
+      get(size),
       int(1),
       { op: "i32.shl" },
+      int(d.longest.units),
+      get(size),
+      int(d.longest.units / 2),
+      { op: "i32.lt_u" },
+      { op: "select" },
       { op: "sequence.new_default", type: d.units },
       tee(grown),
       int(0),

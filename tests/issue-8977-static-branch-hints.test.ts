@@ -217,6 +217,76 @@ function trained(binary: Uint8Array): WasmBranchProfile {
   return { schema: "wasmgc-branch-hints-v1", functions };
 }
 
+describe("#9752 WasmGC reference checks", () => {
+  const ref: Instr = { op: "ref.null.eq" };
+  const test: Instr = { op: "ref.test", typeIdx: -20 }; // i31
+  const isNull: Instr = { op: "ref.is_null" };
+  const eqz: Instr = { op: "i32.eqz" };
+  const leave: Instr = { op: "br_if", depth: 0 };
+
+  it("keeps both outcomes, ignores unrelated integer tests and uses physical function indices", () => {
+    const binary = fixture(
+      [
+        ref,
+        test,
+        when(work),
+        get,
+        when(call),
+        ref,
+        test,
+        eqz,
+        when(work),
+        ref,
+        isNull,
+        when(work),
+        block([ref, ref, { op: "ref.eq" }, eqz, leave]),
+        block([ref, isNull, leave]),
+        block([ref, { op: "ref.test_null.eq" }, eqz, leave]),
+      ],
+      true,
+    );
+    const hinted = applyStaticBranchHints(binary, "wasmgc");
+    expect(hintsOf(hinted.binary)).toEqual([[1, 1, 0, 0, 0, 0, 0]]);
+    expect(withoutBranchHints(hinted.binary)).toEqual(binary);
+  });
+
+  it("keeps a field flag observable with either outcome of br_if", () => {
+    const mod = branchModule([
+      block([
+        get,
+        { op: "struct.new", typeIdx: 2 },
+        { op: "struct.get", typeIdx: 2, fieldIdx: 0 },
+        leave,
+        literal(9),
+        { op: "return" },
+      ]),
+    ]);
+    mod.types.push({ kind: "struct", fields: [{ type: i32, mutable: false }] });
+    const { binary } = applyStaticBranchHints(emitBinary(mod), "wasmgc");
+    expect(hintsOf(binary)).toEqual([[1, 0]]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+    expect([0, 1].map(exports.run as (flag: number) => number)).toEqual([9, 7]);
+  });
+
+  it("uses a matching profile instead and respects compact builds", async () => {
+    const input = fixture([ref, isNull, when(work)]);
+    const options = { staticBranchHints: "wasmgc" } as const;
+    await withFakeWasmOpt(copy, async () => {
+      const trainedResult = await optimizeBinaryAsync(input, { ...options, wasmBranchProfile: trained(input) });
+      expect(hintsOf(trainedResult.binary)).toEqual([[1, 1]]);
+      const compact = await optimizeBinaryAsync(input, { ...options, prefer: "compact" });
+      expect(hintsOf(compact.binary)).toEqual([]);
+    });
+  });
+
+  it("prefers an explicit rare arm and leaves a second application byte-identical", () => {
+    const binary = fixture([ref, test, { ...when(work, work), rare: "then" } as Instr, ref, test, when(work)]);
+    const hinted = applyStaticBranchHints(binary, "wasmgc");
+    expect(hintsOf(hinted.binary)).toEqual([[1, 0, 1]]);
+    expect(applyStaticBranchHints(hinted.binary, "wasmgc").binary).toEqual(hinted.binary);
+  });
+});
+
 describe("#8977 optimizeBinaryAsync", () => {
   const input = fixture([get, when(call)]);
   const staticBranchHints = true;
@@ -288,7 +358,7 @@ describe("#8977 optimizeBinaryAsync", () => {
     expect(result.branchHints).toBeUndefined();
   });
 
-  it("hints an optimized program on linear memory only, and keeps its results", async () => {
+  it("selects hints for each optimized target and keeps its results", async () => {
     const program = typedEntryProgram(
       `export function run(n) {
         const seen = [];
@@ -305,14 +375,16 @@ describe("#8977 optimizeBinaryAsync", () => {
     const plain = await build({ target: "linear" });
     const hinted = await build({ target: "linear", optimizeLevel: 1 });
     expect(hinted.branchHints).toBeGreaterThan(0);
-    expect((await build({ target: "standalone", optimizeLevel: 1 })).branchHints).toBeUndefined();
-    const [a, b] = [plain, hinted].map(({ binary }) => {
+    const standalone = await build({ target: "standalone", optimizeLevel: 1 });
+    expect(standalone.branchHints).toBeGreaterThan(0);
+    const [a, b, c] = [plain, hinted, standalone].map(({ binary }) => {
       const { run, __module_init } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))
         .exports as Record<string, (n?: number) => number>;
       __module_init?.();
       return [0, 1, 2, 50].map((n) => run!(n));
     });
     expect(b).toEqual(a);
+    expect(c).toEqual(a);
   });
 });
 

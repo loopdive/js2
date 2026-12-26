@@ -2,24 +2,13 @@
 //
 // (#7172) Writes the realm libraries that the compiler ships as JavaScript texts, `src/stdlib/generated/`: the modules of
 // the folders in `LIBRARIES` without types, imports, exports and comments. `--check` only says whether the files are current.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { writeGenerated } from "./lib/generated-library.mjs";
-import { SHARED_MODULES } from "./lib/temporal-library.mjs";
+import { linkedModule, SHARED_MODULES, TEMPORAL_MODULES } from "./lib/temporal-library.mjs";
 
 const STDLIB = fileURLToPath(new URL("../src/stdlib/", import.meta.url));
-
-/** The JavaScript of one module, its top-level names now names of the joined library. */
-function linkedModule(name) {
-  const compilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, removeComments: true };
-  return ts
-    .transpileModule(readFileSync(join(STDLIB, `${name}.ts`), "utf8"), { compilerOptions })
-    .outputText.replace(/^import [^;]*;\n/gm, "")
-    .replace(/^export \{\};\n/gm, "")
-    .replace(/^export /gm, "");
-}
 
 const declaredNames = (statement) =>
   ts.isVariableStatement(statement)
@@ -121,6 +110,7 @@ const LIBRARIES = {
     OUTPUT: ["output"],
     INPUT: ["input"],
   },
+  temporal: { TEMPORAL: TEMPORAL_MODULES.map((name) => `../${name}`) },
   webgpu: {
     WEBGPU: ["request", "values", "errors", "buffer", "pipelines", "commands", "device"],
   },
