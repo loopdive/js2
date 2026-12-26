@@ -121,8 +121,8 @@ export interface OptimizeOptions {
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
   /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
-   * them out. Only linear memory gains from them. */
-  staticBranchHints?: boolean;
+   * them out. Use true for the linear rules and "wasmgc" for reference checks. */
+  staticBranchHints?: boolean | "wasmgc";
   /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
@@ -153,7 +153,11 @@ export function requestedOptimization({
   readonly target?: string;
 }): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints"> | undefined {
   return optimize && buildLimits(prefer).optimizes
-    ? { level: optimize === true ? 3 : optimize, prefer, staticBranchHints: target === "linear" }
+    ? {
+        level: optimize === true ? 3 : optimize,
+        prefer,
+        staticBranchHints: target === "standalone" ? "wasmgc" : target === "linear",
+      }
     : undefined;
 }
 
@@ -356,7 +360,7 @@ async function withUntrainedHints(result: OptimizeResult, options: OptimizeOptio
   try {
     const { applyStaticBranchHints, withoutBranchHints } = await import("./emit/branch-hints.js");
     if (!hintsBranches) return withOtherHints(result, withoutBranchHints(result.binary));
-    const hinted = applyStaticBranchHints(result.binary);
+    const hinted = applyStaticBranchHints(result.binary, options.staticBranchHints === "wasmgc" ? "wasmgc" : "linear");
     return hinted.hints ? withHints(result, hinted) : result;
   } catch {
     return result;

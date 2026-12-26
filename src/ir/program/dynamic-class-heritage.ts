@@ -39,9 +39,9 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { mayBindProxies, proxyConstruct, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { linkFresh } from "./prototype-chain-links.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { byProxy } from "./proxy-dispatch.js";
-import { ordinarySetPrototype } from "./dynamic-set-prototype.js";
 import { sharedCall } from "./shared-function-family.js";
 import { SUPER_BUILTIN_HELPER } from "./to-primitive-variants.js";
 
@@ -55,9 +55,10 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * of the class's fresh `prototype` object to protoParent and of its `constructor` to constructorParent (step 13).
  * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
  * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
- * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
- * is the run-time abort: the realm links an ordinary object only. (#9317) %Function.prototype% has a link of its own.
- * (#9756) For a proxy of a constructor the Get of its `prototype` is the proxy's [[Get]], which may run a trap.
+ * constructor links to the heritage. (#9722) A protoParent that is a function or a proxy is a link of its own
+ * (`prototype-chain-links.ts`); where the program does not expect one, that is the run-time abort. (#9756) For a proxy of
+ * a constructor the Get of its `prototype` is the proxy's [[Get]], which may run a trap, and (#8254) throws for a revoked
+ * one. (#9317) %Function.prototype% has a link of its own.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
@@ -72,9 +73,10 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   ];
   const link = (parent: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
     if (kind === "null" || isOrdinaryObject(kind)) return linked(linkTo(parent), heritage)(r);
-    // (#9756) The fresh prototype object takes any link that a changed prototype may be.
-    if (kind === "proxy") return linked(ordinarySetPrototype(b, instr, prototype, parent)(f.fresh()), heritage)(r);
-    const unlinked: Arm = (s) => f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, s);
+    const exotic = linkFresh(b, kind, prototype, parent);
+    const unlinked: Arm = exotic
+      ? linked(exotic, heritage)
+      : (s) => f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, s);
     if (kind === "function" && holdsFamily(b.program, "function")) {
       const toFunctionPrototype = linked([realmCall("js.object.link-function-prototype", [prototype])], heritage);
       const heir = () => identityTest(f, instr, FUNCTION_PROTOTYPE_ID, parent, toFunctionPrototype);

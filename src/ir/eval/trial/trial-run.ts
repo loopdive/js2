@@ -10,6 +10,8 @@
 import { foldedEvalDeclarationNames } from "../../../shared/eval-declaration-names.js";
 import { ts } from "../../../ts-api.js";
 import { builtInGlobal, type Caller, iterated } from "./built-ins.js";
+import { type FunctionKeyword, sourceTextOfTexts } from "../function-kinds.js";
+import { validSloppyScript } from "../literal-eval-site.js";
 import { Expressions, type Run } from "./expressions.js";
 import { MAX_DEPTH, MAX_ROUNDS, MAX_STEPS } from "./limits.js";
 import { Scope } from "./scope.js";
@@ -17,8 +19,17 @@ import { type BuiltIn, type Fn, List, Obj, truth, type Unknown, UNKNOWN, type Va
 
 type DynamicCodeSite = ts.CallExpression | ts.NewExpression;
 
-/** What a run reports: the call `site` of the built-in `callee`, whose arguments `caller` can convert. */
-export type Reach = (site: DynamicCodeSite, callee: BuiltIn, args: readonly Value[], caller: Caller) => void;
+/**
+ * What a run reports: the call `site` of the built-in `callee`, whose arguments `caller` can convert. `isInner`: it is
+ * what `site` calls, a built-in, a bound function or one made of texts, that calls `callee`.
+ */
+export type Reach = (
+  site: DynamicCodeSite,
+  callee: BuiltIn,
+  args: readonly Value[],
+  caller: Caller,
+  isInner: boolean,
+) => void;
 
 /** How a statement ended, other than by going on to the next one. */
 interface Ending {
@@ -33,7 +44,7 @@ class Exhausted extends Error {}
 /** Runs `file`, and then each of its functions that nothing called. */
 export function tryOut(file: ts.SourceFile, reach: Reach): void {
   try {
-    new TrialRun(reach).runFile(file);
+    new TrialRun(reach, file).runFile();
   } catch (error) {
     // What was reached until then is worth as much.
     if (!(error instanceof Exhausted)) throw error;
@@ -42,16 +53,23 @@ export function tryOut(file: ts.SourceFile, reach: Reach): void {
 
 class TrialRun implements Run {
   private steps = 0;
-  private readonly expressions = new Expressions(this);
+  private readonly global = new Scope(undefined, true);
+  private readonly expressions: Expressions;
   private readonly uncalled = new Map<ts.Node, Fn>();
   private readonly called = new Set<ts.Node>();
   private depth = 0;
+  private readonly texts = new Map<string, ts.SourceFile | undefined>();
   private readonly varNames = new Map<ts.Node, ReadonlySet<string>>();
 
-  constructor(readonly reach: Reach) {}
+  constructor(
+    readonly reach: Reach,
+    private readonly file: ts.SourceFile,
+  ) {
+    this.expressions = new Expressions(this, file);
+  }
 
-  runFile(file: ts.SourceFile): void {
-    const scope = new Scope(undefined, true);
+  runFile(): void {
+    const { file, global: scope } = this;
     this.declareVars(file, scope);
     this.hoist(file.statements, scope);
     // The run goes on after a statement of the script that ends it.
@@ -74,6 +92,36 @@ class TrialRun implements Run {
   step(count = 1): void {
     this.steps += count;
     if (this.steps > MAX_STEPS) throw new Exhausted();
+  }
+
+  /** Undefined for a text that throws a SyntaxError. */
+  private parsed(text: string): ts.SourceFile | undefined {
+    if (!this.texts.has(text)) {
+      this.step(text.length);
+      this.texts.set(text, validSloppyScript(text));
+    }
+    return this.texts.get(text);
+  }
+
+  functionOfTexts(keyword: FunctionKeyword, texts: readonly string[]): Value {
+    const made = this.parsed(sourceTextOfTexts(texts, keyword))?.statements[0];
+    return made && ts.isFunctionDeclaration(made) ? this.expressions.functionValue(made, this.global) : UNKNOWN;
+  }
+
+  runText(text: string, scope = this.global): Value {
+    const file = this.parsed(text);
+    if (!file || this.depth >= MAX_DEPTH) return UNKNOWN;
+    this.depth++;
+    this.declareVars(file, scope);
+    const inner = new Scope(scope);
+    this.hoist(file.statements, inner);
+    let value: Value;
+    for (const statement of file.statements) {
+      if (ts.isExpressionStatement(statement)) value = this.expressions.value(statement.expression, inner);
+      else if (this.statement(statement, inner)) break;
+    }
+    this.depth--;
+    return value;
   }
 
   made(fn: Fn): Fn {

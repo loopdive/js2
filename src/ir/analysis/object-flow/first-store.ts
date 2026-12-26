@@ -4,6 +4,7 @@
  * never seen. The walk follows the order of evaluation. After a statement that a jump can leave (a loop, `switch`,
  * `try`, a label) only the stores before it count, so what follows a jump inside it needs no care.
  */
+import { isNonPropertyIdentifier } from "../../../shared/identifier-positions.js";
 import type ts from "typescript";
 import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
@@ -19,7 +20,10 @@ export function isStoredBeforeRead(
   const body = fn?.body;
   if (!body || !api.isIdentifier(declaration.name)) return false;
   const symbol = checker.getSymbolAtLocation(declaration.name);
-  const uses = mentions.filter((node) => isInside(node, body) && identifierValueSymbol(checker, node) === symbol);
+  if (!symbol) return false;
+  const uses = mentions.filter(
+    (node) => isNonPropertyIdentifier(node) && isInside(node, body) && identifierValueSymbol(checker, node) === symbol,
+  );
   const walk = new FirstStore(new Set(uses));
   walk.after(body, false);
   return !walk.isReadFirst;

@@ -357,6 +357,7 @@ function rewriteFunction(
             locals,
             rewrite,
             dispatch && { ...dispatch, checked: dispatchParent ?? temp + 2 },
+            nested?.plan,
           );
           if (region) {
             local({ kind: "anyref" });

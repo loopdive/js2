@@ -12,7 +12,7 @@ import {
   parsedDynamicCode,
   markLibrarySources,
   missesCompiledGlobal,
-  missesLibraryGlobal,
+  missesLibraryName,
   type RealmLibrarySupply,
   type SourceSupply,
   withLibrarySources,
@@ -674,7 +674,7 @@ function present(
     if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
-      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(analysis.libraries, diagnostic),
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),
     );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.

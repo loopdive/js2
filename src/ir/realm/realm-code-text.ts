@@ -55,15 +55,27 @@ export function withRealmCode(fileName: string, text: string, parse: ParseSloppy
         : functionArm(bound, kind, pieces, parse);
     if (arm !== undefined) arms.add(arm);
   }
-  if (arms.size === 0) return text;
-  return `${text}\nfunction ${REALM_CODE}(${PARAMETERS.join(", ")}) {\n${[...arms].join("\n")}\nreturn ${STOP};\n}\n`;
+  return arms.size === 0 ? text : text + realmCodeFunction([...arms]);
 }
 
+/** §19.2.1.1 PerformEval step 2: what is no string is the answer. */
+const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]} !== "string") return ${REALM_CODE_ARGUMENTS[0]};`;
+
+/** The function of the texts, which stands at the end of the Script. */
+export const realmCodeFunction = (arms: readonly string[]): string =>
+  `\nfunction ${REALM_CODE}(${PARAMETERS.join(", ")}) {\n${[EVAL_OF_VALUE, ...arms].join("\n")}\nreturn ${STOP};\n}\n`;
+
 /** `if` the call is of `kind` with `pieces`, which `file` parses, `then`. */
-function arm(kind: FunctionKind | "%eval%", pieces: readonly string[], file: ts.SourceFile, then: string): string {
+export function arm(
+  kind: FunctionKind | "%eval%",
+  pieces: readonly string[],
+  file: ts.SourceFile,
+  then: string,
+): string {
   const test = [
     `kind === ${JSON.stringify(kind)}`,
-    `${REALM_CODE_COUNT} === ${pieces.length}`,
+    // `eval` reads one argument.
+    ...(kind === "%eval%" ? [] : [`${REALM_CODE_COUNT} === ${pieces.length}`]),
     ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
   ].join(" && ");
   return `if (${test}) { ${holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;

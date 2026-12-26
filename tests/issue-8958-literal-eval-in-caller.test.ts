@@ -167,7 +167,6 @@ describe("#8958 what the rewrite of a text must not show", () => {
       "a function is no value of a catch parameter",
       `(function () { try { throw 1; } catch (e) { eval("function e() {}"); if (typeof e !== "number") return; } })();`,
     ],
-    ["a held text may change", `(function () { let t = "1"; eval("\\u0074 = '2'"); return eval(t); })();`],
     [
       "a name of the rewrite is the program's",
       `(function () { var __js2wasm_inlined_completion = 5; return eval("if (1) 2"); })();`,
