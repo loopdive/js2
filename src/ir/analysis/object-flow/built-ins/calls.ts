@@ -40,9 +40,9 @@ export const itself = ({ self, at }: Call): Known => asObject(self, at);
 
 /** Calls back with each element, its index or key and the array. */
 export const each =
-  (result: (call: Call, given: Known) => Known, key: (call: Call) => Known): Row =>
+  (result: (call: Call, given: Known) => Known, key: (call: Call) => Known, given = elementsOf): Row =>
   (call) => {
     const { args, at } = call;
-    const listed = [elementsOf(call), key(call), itself(call)];
+    const listed = [given(call), key(call), itself(call)];
     return result(call, call.in.machine.call(argument(args, 0), argument(args, 1), { listed }, at));
   };

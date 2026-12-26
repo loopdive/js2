@@ -58,8 +58,10 @@ const MAKES_ANOTHER =
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
 
-/** What an iterator is asked for. */
-const STEPS = ["next", "return", "throw"] as const;
+/** The properties of a built-in through which a file can reach a prototype, and change what all objects under it find. */
+const LEADS_ON = ["constructor", "prototype"];
+/** Those of the global object. */
+const CONSTRUCTORS_BY_NAME = engineProperties("").filter((name) => engineProperty(name, "prototype") !== undefined);
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
@@ -70,6 +72,7 @@ const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
 export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
 export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
+/** (#9700) Whether a store into the value can store in a global name. */
 export const mayBeGlobalObject = (value: Known): boolean =>
   ((value.open?.from ?? 0) & (From.global | From.code)) !== 0 || objectsOf(value).some(isGlobalObject);
 
@@ -115,13 +118,12 @@ export class BuiltIns {
   }
 
   globalObject(at: ts.Node): Known {
-    return this.machine.audit
-      ? only(this.#object(GLOBAL_OBJECT))
-      : open("the global object", at, From.reached | From.global);
+    const object = only(this.#object(GLOBAL_OBJECT));
+    // Without an audit, others may have changed what it holds.
+    return this.machine.audit ? object : join(open("the global object", at, From.reached | From.global), object);
   }
 
-  readonly prototypeOf = (owner: string): AbstractObject => this.#object(`${owner}.prototype`);
-  readonly prototype = (owner: string): Known => only(this.prototypeOf(owner));
+  readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
 
   /** A function that the language makes. */
   function(at: ts.Node, role: string, code: Code): Known {
@@ -172,18 +174,6 @@ export class BuiltIns {
     return match;
   }
 
-  /** (#9700) The file has stored methods of its own in a prototype that the iterators of the language inherit from. */
-  #hasOtherSteps(iterator: AbstractObject): boolean {
-    return [...iterator.chain()].some((above) => above.isBuiltIn && STEPS.some((step) => above.stores(step)));
-  }
-
-  /** (#9700) Iterating `iterable` runs code that the file has stored, for it or for the iterators of the language. */
-  iteratesOtherwise(iterable: AbstractObject): boolean {
-    return (
-      [...iterable.chain()].some((each) => each.stores(SYMBOL)) || this.#hasOtherSteps(this.prototypeOf("Iterator"))
-    );
-  }
-
   /** An iterator over `values`. */
   iterator(at: ts.Node, values: Known, generator?: Generator): Known {
     const { machine } = this;
@@ -192,9 +182,8 @@ export class BuiltIns {
       prototype: generator?.prototype ?? this.prototype("Iterator"),
       isIterable: true,
     });
-    if (this.#hasOtherSteps(iterator)) return open("iterator whose methods the file replaces", at);
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
-    for (const method of STEPS) {
+    for (const method of ["next", "return", "throw"]) {
       const call: Code["call"] = (_, args) => {
         if (method === "next") generator?.sent.add(argument(args, 0));
         else if (method === "return") iterator.elements.add(argument(args, 0));
@@ -205,6 +194,8 @@ export class BuiltIns {
         return generator?.isAsync ? this.promise(at, step) : step;
       };
       machine.store(only(iterator), method, this.function(at, method, { call }));
+      if (iterator.inheritsChanged(method))
+        machine.store(only(iterator), method, open("method of the iterators that the file changes", at));
       iterator.always(method);
     }
     return only(iterator);
@@ -251,9 +242,10 @@ export class BuiltIns {
       unspelled: () => {
         const { audit } = this.machine;
         if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        return NOTHING_OF_ITS_OWN.test(path)
-          ? undefined
-          : open("built-in property under a key that is not spelled", this.source);
+        if (NOTHING_OF_ITS_OWN.test(path)) return undefined;
+        const other = open("built-in property under a key that is not spelled", this.source);
+        const leadOn = path === GLOBAL_OBJECT ? CONSTRUCTORS_BY_NAME : LEADS_ON;
+        return join(other, ...leadOn.map((name) => this.#property(path, name) ?? NONE));
       },
     });
   }
@@ -265,7 +257,7 @@ export class BuiltIns {
     const values = engineProperties(path).filter((name) => engineProperty(path, name) !== "object");
     return join(
       only(this.#object(path + ANY_FUNCTION)),
-      ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
+      ...[...values, ...LEADS_ON].map((name) => this.#property(path, name) ?? NONE),
     );
   }
 

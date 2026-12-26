@@ -93,6 +93,8 @@ const joined: Row = (call) => {
 };
 
 const forEach = (result: (call: Call, given: Known) => Known): Row => each(result, () => NUMBER);
+/** Calls back for every index below the first length, with undefined where the function has taken the element away. */
+const search = (result: (call: Call) => Known): Row => each(result, () => NUMBER, element);
 
 export const ARRAYS: Record<string, Row> = {
   "Array.prototype.push": (call) => append(call, argumentsFrom(call.args, 0)),
@@ -141,10 +143,10 @@ export const ARRAYS: Record<string, Row> = {
   "Array.prototype.filter": forEach((call) => call.in.array(call.at, elementsOf(call))),
   "Array.prototype.some": forEach(() => BOOLEAN),
   "Array.prototype.every": forEach(() => BOOLEAN),
-  "Array.prototype.find": forEach(element),
-  "Array.prototype.findLast": forEach(element),
-  "Array.prototype.findIndex": forEach(() => NUMBER),
-  "Array.prototype.findLastIndex": forEach(() => NUMBER),
+  "Array.prototype.find": search(element),
+  "Array.prototype.findLast": search(element),
+  "Array.prototype.findIndex": search(() => NUMBER),
+  "Array.prototype.findLastIndex": search(() => NUMBER),
   "Array.prototype.reduce": reduce,
   "Array.prototype.reduceRight": reduce,
   "Array.prototype.values": (call) => call.in.iterator(call.at, elementsOf(call)),
