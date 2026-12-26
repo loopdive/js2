@@ -3,7 +3,7 @@
 // #8587 — on the Prepared path an optional chain (§13.3.9) is `undefined` where the value before a `?.` is `undefined`
 // or `null`, and skips the whole rest of the chain. Each compile takes seconds, so sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -91,11 +91,12 @@ var out = [skipped, log, parenthesized(null)].join("|");`),
 );
 
 it(
-  "`delete` of a chain is refused by name",
-  async () => {
-    for (const chain of ["o?.a", "o?.a.b", "o?.[0][0]", "(o?.a.b)", "o?.a[o = 1]"])
-      expect(await refusal(`function f(o) { return delete ${chain}; } f(null);`), chain).toContain("delete");
-  },
+  "`delete` of a chain skips its key and answers true where the chain is cut",
+  async () =>
+    agrees(`
+function f(o) { return [delete o?.a, delete o?.b.c, delete o?.[0][0], delete (o?.d.e), delete o?.g[o = 1], o === 1].join(); }
+var o = { a: 1, b: { c: 1 }, 0: [1], d: { e: 1 }, g: { 1: 1 } };
+var out = [f(null), f(o), JSON.stringify(o)].join("|");`),
   SLOW,
 );
 

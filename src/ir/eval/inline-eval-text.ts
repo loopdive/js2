@@ -15,7 +15,7 @@ import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-v
 import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
-import { furtherScript } from "./further-script.js";
+import { furtherScript, letsOfScripts } from "./further-script.js";
 import { fitsProgram, whereExpected } from "./expected-texts.js";
 import {
   ABORT,
@@ -54,7 +54,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   // The names the rewrite makes are no names of the program.
   if (!/eval|Function|\.constructor\b/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
-  const rewrite = newRewrite(file, facts, holders);
+  const rewrite = newRewrite(file, facts, holders, letsOfScripts(file, facts));
   const visit = (node: ts.Node): void => {
     if (facts.isOnlyScript && ts.isClassLike(node)) edits.push(...functionSubclassEdits(node, rewrite));
     const text = ts.isCallExpression(node) || ts.isNewExpression(node) ? writtenCall(node) : undefined;
