@@ -82,6 +82,9 @@ describe("#8832 — which writes leave Math.floor the built-in", () => {
   });
 });
 
+/** A sloppy `this` may lead to `Math`, so the writes decide (#9631). */
+const HOLDS_GLOBAL = "function sloppy() { return this === 1; }\n";
+
 describe("#8890 — a write to an array that a constructor made reaches no built-in", () => {
   it.each([
     ["a typed array", "const t = new Uint8Array(4); function set(i, v) { t[i] = v; }"],
@@ -94,7 +97,7 @@ describe("#8890 — a write to an array that a constructor made reaches no built
       "const h = new Int32Array(9), p = new Int32Array(9); let c = h[1]; c = p[c & 7]; p[c];",
     ],
   ])("Math.floor stays direct: %s", (_label, source) => {
-    expect(folds(source)).toBe(true);
+    expect(folds(`${HOLDS_GLOBAL}${source}`)).toBe(true);
   });
 
   it.each([
@@ -117,7 +120,7 @@ describe("#8890 — a write to an array that a constructor made reaches no built
       "globalThis.Uint8Array = F; var t = new Uint8Array(4); t.Array = G; new Array(4)[unknown] = 1;",
     ],
   ])("not: %s", (_label, source) => {
-    expect(folds(source)).toBe(false);
+    expect(folds(`${HOLDS_GLOBAL}${source}`)).toBe(false);
   });
 });
 

@@ -33,13 +33,16 @@ in V8. It is more than half of the matrix round.
 
 ## Implementation Plan
 
-- `sealed-facts.ts`: `readsBuiltIn` says from the object flow whether `Name.member` always reads what the language stored there. The
-  flow knows which objects a store reaches, and it already answers this for `push` and `pop` of proven arrays (`onlyBuiltIn`).
-- `source-program-facts.ts`: `foldsBuiltinMember` holds where the names show it or the flow does. All users of the rule profit; the
-  rule itself (`builtin-global-binding.ts`) stays as it is.
-- `function-returns.ts`: `hasTailCall` lets the caller name calls that run no function of the program; `sealed-calls.ts` names those
-  of `Math`.
+- `realm/unreached-math.ts` (new): whether any code can hold the object `Math`. Only its name and the global object lead there, unlike to
+  a constructor, so it is enough that the name stands before own members alone and that no code holds the global object.
+- `builtin-global-binding.ts`: every member of `Math` folds then, whatever the file stores. The rule stays one for the whole program.
+- `function-returns.ts`: `hasTailCall` lets the caller name calls that run no function of the program; `sealed-calls.ts` gets those of
+  `Math` from the rule above.
 - `object-flow/objects.ts`: a read of a built-in property that code deletes can also find nothing. Found by the tests.
+
+Not taken: the object flow as the proof that a member is unchanged. It loses a built-in that passes through a function without a row of
+its own (`Object(Math).sqrt = f`), and a fold of single `Object` statics breaks `mutableObjectStatics`, which asks for the whole program.
+The review of the first version found both.
 
 Acceptance: answers as in the engine where `Math` is changed in any way; the root in `length()` is one instruction and its result an
 f64; the other Octane programs and Acorn stay as fast.

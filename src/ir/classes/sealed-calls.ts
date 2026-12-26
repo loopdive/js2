@@ -22,7 +22,6 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { functionAround, spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
-import { numberMathCallee } from "../realm/math-method-table.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
 import type { Access } from "./sealed-places.js";
@@ -71,13 +70,12 @@ export function sealedBodies(
   shapes: SealedShapes,
   identityOf: (callable: SealedCallable) => IrFunctionIdentity,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+  isOperator: (call: ts.CallExpression) => boolean,
 ): SealedBodies {
   const passed = (type: FieldType): SlotStorage => passedStorage(type, shapes);
   // §15.10: strict code gives up its frame for a call it returns. A result that changed its form would need the frame.
-  const isMath = ({ expression }: ts.CallExpression): boolean =>
-    numberMathCallee(expression) !== undefined && facts.readsBuiltIn(expression);
   const kept = new Set(
-    [...facts.bodies.keys()].filter(({ fn }) => !api.isClassLike(fn) && hasTailCall(fn, isStrict(fn), isMath)),
+    [...facts.bodies.keys()].filter(({ fn }) => !api.isClassLike(fn) && hasTailCall(fn, isStrict(fn), isOperator)),
   );
   for (const { calls } of new Set([facts, ...facts.bodies.values()]))
     for (const [call, { targets }] of calls)

@@ -10,7 +10,7 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type ArrayMethod, onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
+import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
 import { type ElementKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -99,8 +99,6 @@ export interface SealedFacts extends SealedView {
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
-  /** Whether `node` is a `Name.member` that always reads what the language stored there. */
-  readsBuiltIn(node: ts.Node): boolean;
   /**
    * (#9445) Whether the structs are worth it: general objects with known fields have at most `MOST_GENERAL` times as many
    * accesses. The backends remember where the methods of a general object find its fields, but not in the bodies for
@@ -307,10 +305,6 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    readsBuiltIn: (node) =>
-      api.isPropertyAccessExpression(node) &&
-      api.isIdentifier(node.expression) &&
-      onlyBuiltIn(known.expression(node)) === `${node.expression.text}.${node.name.text}`,
     areWorthStructs: general.length <= MOST_GENERAL * all.accesses.size,
   };
 }

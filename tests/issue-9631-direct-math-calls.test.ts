@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** #9631: a method of a built-in is called directly where the analysis shows that nothing replaces it. */
+/** #9631: a method of Math is called directly where no code of the program can hold the object. */
 import { describe, expect, it } from "vitest";
 import { checkStructs } from "./helpers/sealed-claims.js";
 import { engineAnswerOf, run, textOf } from "./helpers/sealed-programs.js";
@@ -20,7 +20,7 @@ async function agrees(source: string): Promise<void> {
 
 const DIRECT = "a.length(), b.length(), a.larger(b), Math.sqrt(a.x + 1)";
 
-describe("#9631 methods of built-ins", { timeout: 120_000 }, () => {
+describe("#9631 methods of Math", { timeout: 120_000 }, () => {
   it("run directly beside stores under unknown names, and give their number as it is", async () => {
     const source = program("", DIRECT);
     await agrees(source);
@@ -38,6 +38,21 @@ describe("#9631 methods of built-ins", { timeout: 120_000 }, () => {
     ["Object.assign", "Object.assign(Math, { sqrt() { return 7; } });"],
     ["a definition", 'Object.defineProperty(Math, "sqrt", { value() { return 7; } });'],
     ["a deleted method", "delete Math.sqrt;"],
+    ["Object(Math)", "Object(Math).sqrt = function () { return 7; };"],
+    ["a method that Math inherits", "Math.valueOf().sqrt = function () { return 7; };"],
+    ["a proxy", "new Proxy(Math, {}).sqrt = function () { return 7; };"],
+    [
+      "a function that copies properties",
+      "function extend(t) { var to = Object(t); for (var i = 1; i < arguments.length; i++) for (var k in arguments[i]) to[k] = arguments[i][k]; return to; } extend(Math, { sqrt() { return 7; } });",
+    ],
+    [
+      "an accessor that Math inherits",
+      "Object.defineProperty(Object.prototype, 'me', { get() { return this; } }); Math.me[['sq', 'rt'].join('')] = Math.abs;",
+    ],
+    [
+      "a parent constructor that returns it",
+      "class P { constructor() { return Math; } } class C extends P { sqrt = Math.abs; } new C();",
+    ],
     ["a store after the first call", "var first = a.length(); Math.sqrt = Math.abs;"],
   ])("are looked up with %s", (_, before) =>
     agrees(
@@ -68,11 +83,11 @@ describe("#9631 methods of built-ins", { timeout: 120_000 }, () => {
       program("var list = [1]; delete Array.prototype.push;", "t(function () { return list.push(2); }), list.length"),
     ));
 
-  it("are other members too", () =>
+  it("stay direct beside a replaced static of Object", () =>
     agrees(
       program(
-        "",
-        "Object.keys({ a: 1, b: 2 }), Number.isInteger(a.x), String.fromCharCode(65, 66), JSON.stringify([a.x]), Math.PI",
+        "var keys = Object.keys({ q: 1 }).length; Object.values = function () { return 7; };",
+        `keys, Object.values({}), ${DIRECT}`,
       ),
     ));
 });
