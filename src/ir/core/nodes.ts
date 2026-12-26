@@ -1179,6 +1179,12 @@ export interface IrInstrBufferSet extends IrInstrBase {
   readonly newValue: IrValueId;
 }
 
+/** (#9472) The vector whose elements are the buffer's: always the same one. */
+export interface IrInstrBufferValue extends IrInstrBase {
+  readonly kind: "buffer.value";
+  readonly buffer: IrNumberBuffer;
+}
+
 /** Update the logical length of an already-allocated vector. */
 export interface IrInstrVecSetLength extends IrInstrBase {
   readonly kind: "vec.set_length";
@@ -1695,7 +1701,7 @@ export interface IrInstrLabeledBlock extends IrInstrBase {
  *
  *   block $exit            ;; breakLabel — `break` inside a case brs here
  *     block $b(N-1) … block $b0
- *       <dispatch: eq-chain (or br_table for dense-i32 disc) br k;
+ *       <dispatch: eq-chain (or tables for an i32 disc) br k;
  *        no-match: br to default clause's block, or $exit if none>
  *     end $b0
  *     <bodies[0]>          ;; falls into bodies[1]
@@ -1850,6 +1856,7 @@ export type IrInstr =
   | IrInstrVecSetLength
   | IrInstrVecNewFixed
   | IrInstrBufferGet
+  | IrInstrBufferValue
   | IrInstrBufferSet
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
