@@ -163,7 +163,7 @@ var out = c.w;`,
 it.each([
   [
     "a nested TDZ read",
-    "class C { m(a = b + 1, b) { return a; } }\nnew C().m(1, 2);",
+    "class C { m(a = b + 1, { b }) { return a; } }\nnew C().m(1, {});",
     "has a parameter that reads a binding in its TDZ",
   ],
   [
