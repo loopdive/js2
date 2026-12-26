@@ -68,6 +68,7 @@ import {
   lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   ITERATOR_DISPOSE_ID,
   ASYNC_ITERATOR_DISPOSE_ID,
   STRING_ITERATOR_ID,
@@ -221,7 +222,6 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
@@ -647,8 +647,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
-          // (#8994) The conversion of a Symbol object calls it.
-          ...(canMakeWrapper(objects, "Symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
+          // (#8994) The conversion of a Symbol object calls it, (#9723) or what reads its key.
+          ...(canMakeWrapper(objects, "Symbol") || readsSymbolKey(objects, "toPrimitive")
+            ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})]
+            : []),
           ...SYMBOL_STATICS.map((name) =>
             identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
               name,
@@ -833,15 +835,18 @@ const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId)
   };
 };
 
-/** Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site. */
+/**
+ * Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site, however often the
+ * program calls them. Those that look an entry up are longer, and share from more calls on (`objects/shared-names.ts`).
+ */
 const SITE_METHODS: ReadonlySet<string> = new Set([
   ...["apply", "bind", "call"],
   ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
 ]);
 
-/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program uses it often. */
+/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program calls it repeatedly. */
 const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
-  program.sharedNames?.has(name) === true &&
+  program.sharedNames?.methods.has(name) === true &&
   program.objects.functions &&
   !SITE_METHODS.has(name) &&
   heldBuiltinRungs(program).some((rung) => rung.name === name);
@@ -859,7 +864,7 @@ export function sharedMethodCall(
 
 /**
  * The legalized dispatcher call, where its callee may be a built-in the realm holds: (#9600) the call of the function
- * that the program's sites of a name used often share, or the site's rungs (the module
+ * that the program's calls of the method share, or the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
  * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */

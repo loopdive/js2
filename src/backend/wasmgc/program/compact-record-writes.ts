@@ -2,6 +2,7 @@
 
 import { i32Const as n, localGet as get, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -106,7 +107,7 @@ export function specializeSingleRecordWrites<M extends PhysicalModuleStorage<Neu
       memo.set(ops, rewritten);
       return rewritten;
     }
-    return { ...fn, body: rewrite(fn.body) };
+    return withBody(fn, rewrite(fn.body));
   });
   return extra.length ? { ...mod, functions: [...functions, ...extra] } : mod;
 }
