@@ -16,7 +16,7 @@ language_feature: node-builtins
 goal: node-compatibility
 sprint: current
 parent: 9038
-depends_on: [9468, 9482, 9580, 9595]
+depends_on: [9468, 9482, 9580, 9595, 9828]
 related: [8635, 9188, 9227, 9263, 9366]
 ---
 
@@ -32,7 +32,7 @@ print objects on a compiled library (#9263).
 
 | Part | Where |
 |---|---|
-| Every module that a program without a system can import, compiled as one image (#9482) with the console, the timers and the web classes, because a program is on one library only | `src/compiler/node-image.ts`; `imageWith` in `library-image.ts` makes it and `HOST_IMAGE` |
+| Every module that a program without a system can import, compiled as one image (#9482) with the console, the timers and the web classes, because a program is on one library only | `src/compiler/node-image.ts`, on top of `WEB_IMAGE` (#9828) |
 | The program's file with Node's library becomes two lines that take the loader from a global and delete it. Only a file that runs before the first import of a module of Node can find it | `FILES_ON_IMAGE` |
 | The one place that chooses an image for a program, for printing (#9263) and for Node's modules | `src/ir-option/on-stored-image.ts` |
 | A program that does not fit is compiled as ever, with a warning: its files are others then, so that compile begins anew | `needsImage` in `src/test262/test262-prepared-entry.ts` |
@@ -55,8 +55,8 @@ byte-identical.
 
 ## Result
 
-2026-12-26 on main `64ecbe033b5` with #9595, Node 22, a 4-core cloud container. The library holds 29 modules and compiles in 355 s
-with 9.3 GB of memory; it has 55.6 MB, 2.7 MB as shipped (Brotli). Compile times of one program, two or three at once:
+2026-12-26 on main `64ecbe033b5` with #9595, Node 22, a 4-core cloud container. The library holds 29 modules and compiles in 364 s
+with 8.7 GB of memory; it has 54.8 MB, 2.7 MB as shipped (Brotli). Compile times of one program, two or three at once:
 
 | A program with | without the library | on it |
 |---|---|---|
