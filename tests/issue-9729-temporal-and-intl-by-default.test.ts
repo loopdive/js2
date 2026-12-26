@@ -2,18 +2,14 @@
 //
 // #9729 — `compile` without an option gives a program Temporal and Intl, says where Intl lacks a language, and leaves a
 // program that names neither without them.
-import { setImmediate } from "node:timers/promises";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { compile, type CompileOptions, type CompileResult } from "../src/index.js";
+import { describe, expect, it } from "vitest";
+import type { CompileOptions, CompileResult } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
+import { compileApart } from "./helpers/child-compile.js";
 
 const SLOW = 240_000;
 /** More than the program, less than either library. */
 const SMALL = 200_000;
-
-// The tests of the direct path need it as their default.
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
-afterAll(() => void vi.unstubAllEnvs());
 
 async function load(result: CompileResult) {
   const imports = buildCompiledImports(result, { dateNow: () => 0 });
@@ -26,9 +22,7 @@ async function load(result: CompileResult) {
 }
 
 const build = async (source: string, options: CompileOptions = {}) => {
-  // A compile blocks the worker, which has to answer vitest in between.
-  await setImmediate();
-  const result = await compile(source, options);
+  const result = await compileApart(source, options);
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
   return result;
 };
@@ -93,7 +87,11 @@ export const none = (n: number): string => new Intl.NumberFormat(undefined).form
   SLOW,
 );
 
-it("a program that names neither has neither", async () => {
-  const { binary } = await build("export const next = (n: number): string => String(new Date(n).getTime() + 1);");
-  expect(binary.length).toBeLessThan(SMALL);
-});
+it(
+  "a program that names neither has neither",
+  async () => {
+    const { binary } = await build("export const next = (n: number): string => String(new Date(n).getTime() + 1);");
+    expect(binary.length).toBeLessThan(SMALL);
+  },
+  SLOW,
+);
