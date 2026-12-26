@@ -15,7 +15,8 @@ import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
-import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
+import { lowerArrayCall, provenElements, ProvenArrayMember } from "./proven-array-sites.js";
+import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
   passedStorage,
@@ -155,6 +156,8 @@ export interface SealedSites {
   member(access: ts.Node): MemberSite | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
+  /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
+  elementsInTurn(loop: ts.ForOfStatement, builder: IrFunctionBuilder, iterated: IrValueId): ElementsByIndex | undefined;
   /** (#9433) The object that the literal makes, where it is a struct. `lower` gives the value of a property. */
   literal(
     expr: ts.ObjectLiteralExpression,
@@ -221,8 +224,12 @@ export function sealedSites(
       return array && new ProvenArrayMember(node, array, shapes);
     },
     array(expr, builder, source) {
-      const array = arrays.madeAt(expr);
+      const array = arrays.calls.has(expr as ts.CallExpression) ? undefined : arrays.madeAt(expr); // `map` is a call of an array
       return array && makeProvenArray(builder, expr, array, shapes, source);
+    },
+    elementsInTurn(loop, builder, iterated) {
+      const array = arrays.iteratedBy(loop);
+      return array && provenElements(builder, iterated, array, shapes);
     },
     literal(expr, builder, lower) {
       const maker = facts.literals.get(expr);

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9115) Which arrays are only used as such: made by a literal or by `Array`, read and written under a number, asked
+// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts`, read and written under a number, asked
 // for or given their `length`, changed by the methods below, and otherwise handed from one place of the file to another.
 // Nothing can tell such an array from its elements and its length. It may have holes: a read then finds undefined,
 // because no index is found on its prototypes. (#9151) The elements are numbers, or any values whose types are known.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf, onlyBuiltIn } from "./array-uses.js";
+import { isArrayMaker } from "./array-makers.js";
+import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
@@ -36,19 +37,15 @@ export interface ProvenArrays {
 
 export function provenArrays(known: KnownTypes): ProvenArrays {
   const { flow } = known;
-  /** The arrays that a literal or `Array` makes. The other methods of the language make arrays at a call too. */
-  const isMaker = (node: ts.Node | string): node is ts.Expression => {
-    if (typeof node === "string") return false;
-    if (api.isArrayLiteralExpression(node)) return !node.elements.some(api.isSpreadElement);
-    if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;
-    // One argument is the length, or the element undefined; several are the elements.
-    const args = node.arguments ?? [];
-    return args.length <= 1 && args.every(isLength) && onlyBuiltIn(known.expression(node.expression)) === "Array";
+  const isOrdinary = iteratesByIndex();
+  const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => {
+    const method = methodOf(call, known);
+    return method === "map" && !mapsToArrays() ? undefined : method;
   };
-  function isLength(argument: ts.Expression): boolean {
-    const { types, open } = known.expression(argument);
-    return !open && !api.isSpreadElement(argument) && [...types].every(isNumberOrHole);
-  }
+  /** The arrays that a literal, `Array` or a call makes that an array of these can stand for. */
+  const isMaker = (at: ts.Node | string): at is ts.Expression =>
+    isArrayMaker(at, known, isOrdinary) ||
+    (typeof at !== "string" && api.isCallExpression(at) && methodAt(at) === "map");
   const madeAt = new Map<ts.Node, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
   for (const object of flow.objects()) {
@@ -58,8 +55,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     const elements = kindHeldBy(object);
     if (elements) accepted.set(object, { elements, form: "growing" });
   }
-  const uses = new ArrayUses(known, iteratesByIndex());
-  const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
+  const uses = new ArrayUses(known, isOrdinary, methodAt);
   if (accepted.size > 0) {
     for (const source of known.sources) uses.visit(source);
     uses.ofObjects(accepted);
@@ -70,6 +66,11 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   };
   if (uses.areAll || inheritsIndexes()) accepted.clear();
   uses.others.forEach(refuse);
+  // `map` passes a hole over, and nothing tells one from undefined here.
+  const mayLack = (array: AbstractObject): boolean =>
+    uses.shortened.has(array) || array.indexed().types.has("undefined");
+  const mapped = uses.mapped.map((call) => ({ call, on: known.expression(receiverOf(call)) }));
+  for (const { on } of mapped) if (objectsOf(on).some(mayLack)) objectsOf(on).forEach(refuse);
   for (const [array, { elements }] of accepted)
     if (api.isArrayLiteralExpression(array.origin.at as ts.Node) && !uses.changed.has(array))
       accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });
@@ -93,6 +94,12 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
         else refuse(array);
       }
     };
+    // What maps another array makes another one.
+    for (const { call, on } of mapped)
+      for (const made of kindOf(on) ? [] : (madeAt.get(call) ?? [])) {
+        isSettled &&= !accepted.has(made);
+        refuse(made);
+      }
     for (const objects of madeAt.values()) agree({ types: new Set(objects) });
     uses.receivers.forEach(agree);
   }
@@ -126,16 +133,23 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
    * analysis does not know can be a prototype of an array or of its iterator, as that of `JSON.parse("[1]")` is.
    */
   function iteratesByIndex(): boolean {
-    const isPlain = (prototype: Known, keys: readonly string[]): boolean =>
-      objectsOf(join(prototype, flow.outside.anyObject))
-        .flatMap((object) => [...object.chain()])
-        .every(
-          (each) => each.names()?.every((name) => !keys.includes(name)) && !keys.some((key) => each.isRemoved(key)),
-        );
     const { builtIns } = flow;
     return (
       isPlain(builtIns.prototype("Array"), [SYMBOL]) && isPlain(builtIns.prototype("%Iterator%"), ["next", "return"])
     );
+  }
+
+  /** Whether what `map` makes is an array of the language: no constructor of the file takes the place of `Array`. */
+  function mapsToArrays(): boolean {
+    const { builtIns } = flow;
+    return isPlain(builtIns.prototype("Array"), ["constructor"]) && isPlain(builtIns.global("Array")!, [SYMBOL]);
+  }
+
+  /** Whether the file leaves alone what stands under the `keys` in the object and in those it inherits from. */
+  function isPlain(object: Known, keys: readonly string[]): boolean {
+    return objectsOf(join(object, flow.outside.anyObject))
+      .flatMap((each) => [...each.chain()])
+      .every((each) => each.names()?.every((name) => !keys.includes(name)) && !keys.some((key) => each.isRemoved(key)));
   }
 
   function inheritsIndexes(): boolean {
@@ -151,6 +165,9 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     );
   }
 }
+
+const receiverOf = ({ expression }: ts.CallExpression): ts.Expression =>
+  (expression as ts.PropertyAccessExpression).expression;
 
 export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
   one.elements === other.elements && one.form === other.form;

@@ -4,7 +4,7 @@
 // the file spells.
 import { asOfArray } from "./engine-properties.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
-import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
+import { type AbstractObject, argument, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
 
@@ -31,23 +31,28 @@ const FIRST_INDEX: Readonly<Record<string, number>> = {
   slice: 0,
 };
 
+/** The objects that are only like an array: the length of one can be anything. */
+const likeArrays = (value: Known): Known => ({
+  types: new Set(objectsOf(value).filter(({ isIterable }) => !isIterable)),
+});
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
+  // (#9848) It hands the elements to the function and keeps what that gives.
+  if (path === "Array.from") return likeArrays(argument(args, 0));
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
-  // The length of an object that is only like an array can be anything.
-  const likeArray = { types: new Set(objectsOf(self).filter(({ isIterable }) => !isIterable)) };
   const indexes =
     method === "splice"
       ? join(...args.listed.slice(0, 2), args.more ?? NONE)
       : method in FIRST_INDEX
         ? argumentsFrom(args, FIRST_INDEX[method]!)
         : NONE;
-  return join(likeArray, indexes);
+  return join(likeArrays(self), indexes);
 }
 
 export class Conversions {
