@@ -26,6 +26,7 @@
  * `{ kind: "unresolvable" }` / `undefined` — never a guess.
  */
 import type { IdentifierWrite } from "../shared/binding-writes.js";
+import { TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
 import { perChecker } from "../shared/per-checker.js";
 import { ts } from "../ts-api.js";
 import { symbolShadowsBuiltinGlobal } from "./builtin-shadow.js"; // (#5096) intrinsic-shadow claim gate
@@ -222,18 +223,7 @@ export const BUILTIN_NAMES = new Set([
   "Symbol",
   "WeakMap",
   "WeakSet",
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float16Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
+  ...TYPED_ARRAY_NAMES,
 ]);
 
 const checkerOracles = new WeakMap<ts.TypeChecker, TsCheckerOracle>();
@@ -750,20 +740,7 @@ const unwrapExpr = (x: ts.Expression): ts.Expression =>
     ? unwrapExpr(x.expression)
     : x;
 
-const TYPED_ARRAY_NAMES = new Set([
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float16Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
-]);
+const TYPED_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_NAMES);
 
 /**
  * (#7156) May a value of this type be a class instance whose keys an unknown
@@ -783,7 +760,7 @@ function mayBeInstanceType(checker: ts.TypeChecker, t: ts.Type, depth = 0): bool
   if (!(f & ts.TypeFlags.Object)) return false;
   const c = checker as ts.TypeChecker & { isArrayType?(t: ts.Type): boolean; isTupleType?(t: ts.Type): boolean };
   if (c.isArrayType?.(t) || c.isTupleType?.(t)) return false;
-  if (t.symbol && TYPED_ARRAY_NAMES.has(t.symbol.name)) return false;
+  if (t.symbol && TYPED_ARRAYS.has(t.symbol.name)) return false;
   // An index-signature-only type is exempt only when its values cannot be
   // anything: a class instance converts to `Record<string, any>` implicitly.
   const indexTypes = [t.getStringIndexType(), t.getNumberIndexType()].filter((x): x is ts.Type => !!x);

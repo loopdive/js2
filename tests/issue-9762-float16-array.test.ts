@@ -3,6 +3,8 @@
 // (#9762) Float16Array beside the other TypedArrays, @@species of any constructor for a TypedArray's result, and
 // Test262's `$262` on the global object of a second realm.
 import { describe, expect, it } from "vitest";
+import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 import { agreesWithNode, runPrepared, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 import { agreesInTwoRealms } from "./helpers/two-realms.js";
 
@@ -92,3 +94,25 @@ describe("#9762 a second realm", () => {
     SLOW,
   );
 });
+
+it.each(["standalone", "linear"] as const)(
+  "#9762 a Float16Array crosses the exports of a module on %s",
+  async (target) => {
+    const result = await compile(
+      `export function make(n: number) { return new Float16Array([n, 2]); }
+      export function sum(x: Float16Array) { let s = 0; for (let i = 0; i < x.length; i++) s += x[i]!; return s; }
+      export function same(x: any) { return x; }`,
+      { ir: true, target },
+    );
+    expect(result.errors).toEqual([]);
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+    const { make, sum, same } = wrapCompiledExports(result, instance) as Record<string, (value: unknown) => unknown>;
+    // An engine without the type gets an array.
+    const Type = (globalThis as Record<string, any>).Float16Array ?? Array;
+    expect(make!(0.1)).toEqual(Type.from([0.0999755859375, 2]));
+    if (Type === Array) return;
+    expect(sum!(Type.from([1.5, 2]))).toBe(3.5);
+    expect(same!(Type.from([1.5, 2]))).toEqual(Type.from([1.5, 2]));
+  },
+  SLOW,
+);

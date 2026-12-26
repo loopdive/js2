@@ -5,8 +5,7 @@
 // code creates it fails (here: the program reads a prototype and hands the global object on). `typeof` of a missing
 // one is "undefined", any other read throws a ReferenceError, and a property code creates on Object.prototype is
 // found, as one it creates on the global object under a key no source spells. The names the realm does not hold include
-// the hosts' globals (`structuredClone`), as the test262 harness's feature tests expect. Node's answers come from a
-// fresh realm, which has no host's globals.
+// the hosts' globals (`alert`). Node's answers come from a fresh realm, which has none either.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -23,7 +22,7 @@ it(
     agrees(`${OPEN_WORLD}
 var list = [Float64Array];
 if (typeof Float16Array !== "undefined") list.push(Float16Array);
-var out = typeof Float16Array + "|" + typeof structuredClone + "|" + typeof setTimeout + "|" + typeof process + "|" +
+var out = typeof Float16Array + "|" + typeof alert + "|" + typeof document + "|" + typeof process + "|" +
   typeof notDeclaredAnywhere + "|" + list.length;`),
   SLOW,
 );
@@ -34,7 +33,7 @@ it(
     agrees(`${OPEN_WORLD}
 function t(f) { try { f(); return "ok"; } catch (e) { return e instanceof ReferenceError ? "R" : "?"; } }
 var out = t(function () { return Float16Array; }) + t(function () { return notDeclaredAnywhere; }) +
-  t(function () { return structuredClone; });`),
+  t(function () { return alert; });`),
   SLOW,
 );
 
@@ -53,8 +52,8 @@ it(
   async () =>
     agrees(`${OPEN_WORLD}
 function detach(buffer) {
-  if (typeof structuredClone !== "function") { buffer.detached = true; return; }
-  structuredClone(buffer, { transfer: [buffer] });
+  if (typeof alert !== "function") { buffer.detached = true; return; }
+  alert(buffer);
 }
 var b = {}; detach(b);
 P["shout" + "Name"] = function (x) { return x + "!"; };
@@ -81,7 +80,7 @@ var held = [];
 if (typeof BigInt64Array !== "undefined") held.push(BigInt64Array);
 if (typeof BigUint64Array !== "undefined") held.push(BigUint64Array);
 if (typeof Float16Array !== "undefined") held.push(Float16Array);
-var out = held.length;`),
+var out = "" + held.length;`),
   SLOW,
 );
 

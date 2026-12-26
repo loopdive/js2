@@ -600,7 +600,7 @@ export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, W
 export { BUFFER_CONSTRUCTORS, BUFFER_CREATION, SHARED_BUFFER_CONSTRUCTORS, SHARED_BUFFER_CREATION };
 /** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
 export { NATIVE_WRAPPER_CONSTRUCTORS };
-/** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
+/** (#7978) The TypedArray constructors of Number elements. */
 export { TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 /** (#8653) The constructors of the TypedArrays whose elements are BigInts, and the element types a realm holds. */
 export { BIGINT_ARRAY_CONSTRUCTORS, realmArrayElements, type BigIntArrayConstructor };

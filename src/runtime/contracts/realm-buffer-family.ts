@@ -58,12 +58,11 @@ export const TYPED_ARRAY_ELEMENTS = Object.freeze(
     (element): element is ViewElement => !BIGINT_ELEMENTS.some((bigint) => bigint === element),
   ),
 );
-export type TypedArrayElement = ViewElement;
 /**
  * The element types of a realm's TypedArrays, by position the selector its bodies and the IR read: (#8653) the BigInt
  * types last, where it holds them, so a selector past the Number types is a BigInt type's.
  */
-export const realmArrayElements = (bigints: boolean): readonly (TypedArrayElement | BigIntElement)[] =>
+export const realmArrayElements = (bigints: boolean): readonly (ViewElement | BigIntElement)[] =>
   bigints ? [...TYPED_ARRAY_ELEMENTS, ...BIGINT_ELEMENTS] : TYPED_ARRAY_ELEMENTS;
 export const DATA_VIEW_ELEMENTS = Object.freeze(TYPED_ARRAY_ELEMENTS.filter((element) => element !== "Uint8Clamped"));
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
@@ -181,7 +180,7 @@ export const DETACHED_BUFFER_MESSAGE = "Cannot perform this operation on a detac
 export const MAX_BYTE_LENGTH = 2 ** 30 - 2 ** 16;
 
 /** (#7978) The TypedArray constructors of Number elements, by element type. */
-export type TypedArrayConstructor = `${TypedArrayElement}Array`;
+export type TypedArrayConstructor = `${ViewElement}Array`;
 export const TYPED_ARRAY_CONSTRUCTORS = Object.freeze(
   TYPED_ARRAY_ELEMENTS.map((element): TypedArrayConstructor => `${element}Array`),
 );
