@@ -114,12 +114,47 @@ export function runLocals(operands: Operands): LocalDef[] {
   ];
 }
 
-// Copy caps -> a fresh array<i32> of length NSLOTS (snapshot).
-// (#3673 round 23) Both halves are guarded on `nSlots > 2`: group-free,
-// scratch-free programs (whole-match slots only) need neither the per-push
-// snapshot allocation nor the restore copy — the snapshot is the shared
-// `capsDummyGlobalIdx` array instead.
-function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
+// A popped frame owns its array exclusively. No other live slot can see
+// these writes, and restoreCaps copies only the current program's NSLOTS.
+// Frames without captures hold the zero-length dummy, which never fits.
+function frameStorage(operands: Operands, fresh: NeutralInstr[]): NeutralInstr[] {
+  const { frameTypeIdx, i32ArrayTypeIdx, capsDummyGlobalIdx } = operands;
+  const blockType = { kind: "val", type: { kind: "ref", typeIdx: i32ArrayTypeIdx } } as const;
+  return [
+    { op: "local.get", index: FRAME },
+    { op: "object.is_null" },
+    {
+      op: "if",
+      blockType,
+      then: [{ op: "global.get", index: capsDummyGlobalIdx }],
+      else: [
+        { op: "local.get", index: FRAME },
+        { op: "object.non_null" },
+        { op: "record.get", type: frameTypeIdx, field: 2 },
+        { op: "object.non_null" },
+      ],
+    },
+    { op: "local.tee", index: SNAP },
+    { op: "sequence.length" },
+    { op: "local.get", index: NSLOTS },
+    { op: "i32.ge_u" },
+    {
+      op: "if",
+      blockType,
+      then: [{ op: "local.get", index: SNAP }],
+      else: fresh,
+    },
+  ];
+}
+
+const needsSnapshot = (): NeutralInstr[] => [
+  { op: "local.get", index: NSLOTS },
+  { op: "i32.const", value: 2 },
+  { op: "i32.gt_s" },
+];
+
+// Assertions save their own private snapshot across a recursive VM entry.
+function snapshotCaps(operands: Operands, storage: "frame" | "fresh"): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, capsDummyGlobalIdx, typedLocalJoins } = operands;
   const copy: NeutralInstr[] = [
     // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
@@ -134,29 +169,29 @@ function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
     { op: "local.get", index: NSLOTS },
     { op: "sequence.new_default", type: i32Arr },
   ];
-  const guard: NeutralInstr[] = [{ op: "local.get", index: NSLOTS }, { op: "i32.const", value: 2 }, { op: "i32.gt_s" }];
   if (!typedLocalJoins)
     return [
-      ...guard,
+      ...needsSnapshot(),
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...fresh, { op: "local.set", index: intoLocal }, { op: "local.get", index: intoLocal }, ...copy],
+        then: [...fresh, { op: "local.set", index: SNAP }, { op: "local.get", index: SNAP }, ...copy],
         else: [
           { op: "global.get", index: capsDummyGlobalIdx },
-          { op: "local.set", index: intoLocal },
+          { op: "local.set", index: SNAP },
         ],
       },
     ];
+  const buffer = storage === "frame" ? frameStorage(operands, fresh) : fresh;
   return [
-    ...guard,
+    ...needsSnapshot(),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref", typeIdx: i32Arr } },
-      then: [...fresh, { op: "local.tee", index: intoLocal }, ...copy, { op: "local.get", index: intoLocal }],
+      then: [...buffer, { op: "local.tee", index: SNAP }, ...copy, { op: "local.get", index: SNAP }],
       else: [{ op: "global.get", index: capsDummyGlobalIdx }],
     },
-    { op: "local.set", index: intoLocal },
+    { op: "local.set", index: SNAP },
   ];
 }
 
@@ -165,9 +200,7 @@ function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
 export function restoreCaps(operands: Operands, fromLocal: number): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   return [
-    { op: "local.get", index: NSLOTS },
-    { op: "i32.const", value: 2 },
-    { op: "i32.gt_s" },
+    ...needsSnapshot(),
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -468,7 +501,6 @@ export function splitArm(operands: Operands): NeutralInstr[] {
   // push frame {pc:b, sp, caps:snapshot}; pc = a
   return [
     ...growStackIfFull(operands),
-    ...snapshotCaps(operands, SNAP),
     ...pushFrame(operands),
     // pc = a
     { op: "local.get", index: A },
@@ -966,7 +998,7 @@ export function backrefArm(operands: Operands): NeutralInstr[] {
 export function lookaroundArm(operands: Operands): NeutralInstr[] {
   const { runFuncIdx: funcIdx } = operands;
   return [
-    ...snapshotCaps(operands, SNAP),
+    ...snapshotCaps(operands, "fresh"),
     // ok = __regex_run(prog, ctab, nslots, sdata, soff, slen, sp, caps,
     //                  subPc=a, dir = (b&2) ? -1 : 1)
     { op: "local.get", index: PROG },
@@ -1080,12 +1112,24 @@ function pushFrame(operands: Operands): NeutralInstr[] {
     { op: "i32.add" },
     { op: "local.set", index: TOP },
   ];
-  if (!reuseFrames) return [...allocate, ...bump];
-  return [
+  if (!reuseFrames) return [...snapshotCaps(operands, "fresh"), ...allocate, ...bump];
+  const slot: NeutralInstr[] = [
     { op: "local.get", index: STACK },
     { op: "local.get", index: TOP },
     { op: "sequence.get", type: frameArrIdx },
-    { op: "local.tee", index: FRAME },
+  ];
+  // Keep the legacy module's ordering. Prepared reads the inactive slot
+  // before the copy so the same lookup serves the buffer and the frame.
+  const snapshot: NeutralInstr[] = operands.typedLocalJoins
+    ? [
+        ...slot,
+        { op: "local.set", index: FRAME },
+        ...snapshotCaps(operands, "frame"),
+        { op: "local.get", index: FRAME },
+      ]
+    : [...snapshotCaps(operands, "fresh"), ...slot, { op: "local.tee", index: FRAME }];
+  return [
+    ...snapshot,
     { op: "object.is_null" },
     {
       op: "if",
