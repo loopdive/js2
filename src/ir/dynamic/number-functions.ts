@@ -6,7 +6,8 @@
  *
  * A loop on Numbers may call them without giving up what it knows about its arrays (`analysis/number-loops.ts`). The
  * rule names what such a function is written in; anything else makes it another function. What it calls has to be such a
- * function too, itself included: a call that never comes back answers nothing wrong.
+ * function too, itself included: a call that never comes back answers nothing wrong, and neither does one that throws,
+ * for a constant that is not there yet, since no loop with a handler around it is copied.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import {
@@ -19,43 +20,34 @@ import {
 } from "../../shared/binding-writes.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
+import { leastFixpoint } from "../analysis/least-fixpoint.js";
 import {
-  isComparisonResultOperator,
+  isEqualityOperator,
   isNumberBinaryOperator,
+  isRelationalOperator,
   numberCompoundBinaryOperator,
 } from "../analysis/operand-admissibility.js";
-import { numberMathCallee } from "../realm/math-method-table.js";
+import { hasAsyncModifier } from "../async/promise-delay.js";
+import { alwaysEndsIn } from "../control-flow/jumps.js";
+import { realmMathPlan } from "../realm/realm-static-call.js";
 
 type Kind = "number" | "boolean";
 
 export interface NumberFunctionSources {
   readonly oracle: Pick<TypeOracle, "aliasedValueDeclarationOf">;
-  readonly isPristineGlobal: (name: ts.Identifier) => boolean;
+  /** A member of the global of this name is still the built-in one (`builtin-global-binding.ts`). */
+  readonly foldsBuiltinMember: (name: ts.Identifier) => boolean;
 }
 
 /** Of a declaration called with `count` arguments. */
 export type IsNumberFunction = (declaration: ts.Node, count: number) => boolean;
 
 export function numberFunctions(sources: NumberFunctionSources): IsNumberFunction {
-  const settled = new Map<ts.Node, boolean>();
-  // A function that one of these calls is taken for a number function: if it is none, neither is its caller.
-  const asked = new Set<ts.Node>();
-  const answersNumber = (node: ts.FunctionDeclaration): boolean => {
-    const known = settled.get(node);
-    if (known !== undefined) return known;
-    if (asked.has(node)) return true;
-    const isFirst = asked.size === 0;
-    asked.add(node);
-    const answers = new FunctionBody(sources, isNumberFunction).answersNumber(node);
-    if (!answers) settled.set(node, false);
-    if (isFirst) {
-      if (answers) for (const fn of asked) settled.set(fn, true);
-      asked.clear();
-    }
-    return answers;
-  };
+  const doesMore = leastFixpoint(
+    (fn: ts.FunctionDeclaration) => !new FunctionBody(sources, isNumberFunction).answersNumber(fn),
+  );
   const isNumberFunction: IsNumberFunction = (node, count) =>
-    ts.isFunctionDeclaration(node) && node.parameters.length === count && answersNumber(node);
+    ts.isFunctionDeclaration(node) && node.parameters.length === count && !doesMore(node);
   return isNumberFunction;
 }
 
@@ -70,15 +62,15 @@ class FunctionBody {
   ) {}
 
   answersNumber(fn: ts.FunctionDeclaration): boolean {
-    const { parameters, body, modifiers, asteriskToken } = fn;
+    const { parameters, body, asteriskToken } = fn;
     // A name may be a property of a `with` object, or a variable of evaluated code.
     if (hasDynamicScope(fn.getSourceFile())) return false;
-    if (!body || asteriskToken || modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return false;
+    if (!body || asteriskToken || hasAsyncModifier(fn)) return false;
     for (const parameter of parameters) {
       if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) return false;
       this.variables.set(parameter, "number");
     }
-    return this.runs(body) && endsInReturn(body);
+    return this.runs(body) && alwaysEndsIn(body, ts.isReturnStatement);
   }
 
   /** Whether `statement` only calculates. */
@@ -170,7 +162,7 @@ class FunctionBody {
     const [left, right] = [this.kindOf(node.left), this.kindOf(node.right)];
     if (!left || !right) return undefined;
     if (isCommaExpression(node)) return right;
-    if (isComparisonResultOperator(operator)) return "boolean";
+    if (isRelationalOperator(operator) || isEqualityOperator(operator)) return "boolean";
     if (isNumberBinaryOperator(operator)) return "number";
     const stored = numberCompoundBinaryOperator(operator)
       ? "number"
@@ -187,8 +179,7 @@ class FunctionBody {
 
   private isNumberCall(call: ts.CallExpression): boolean {
     if (call.questionDotToken || !call.arguments.every((argument) => this.isNumber(argument))) return false;
-    const math = numberMathCallee(call.expression);
-    if (math) return this.sources.isPristineGlobal(math.receiver);
+    if (realmMathPlan(call, this.sources.foldsBuiltinMember)) return true;
     const callee = skipOuterExpressions(call.expression);
     const declaration = ts.isIdentifier(callee) ? this.declarationOf(callee) : undefined;
     return (
@@ -210,12 +201,3 @@ class FunctionBody {
 
 const isNeverReplaced = (fn: ts.Declaration): boolean =>
   ts.isFunctionDeclaration(fn) && fn.name !== undefined && bindingIsUniqueAndNeverWritten(fn.name, fn);
-
-/** Whether `statement` never completes normally. */
-function endsInReturn(statement: ts.Statement | undefined): boolean {
-  if (statement === undefined) return false;
-  if (ts.isBlock(statement)) return endsInReturn(statement.statements.at(-1));
-  if (ts.isIfStatement(statement))
-    return endsInReturn(statement.thenStatement) && endsInReturn(statement.elseStatement);
-  return ts.isReturnStatement(statement);
-}

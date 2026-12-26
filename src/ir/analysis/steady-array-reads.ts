@@ -4,7 +4,7 @@
  *
  *     for (let i = 0; i < a.length; i++) s += a[i] * b[i];
  *
- * As long as nothing in the loop writes to an object or calls anything, a dense array stays the same dense array, so one
+ * As long as nothing in the loop writes to an object or calls code that might, a dense array stays the same dense array, so one
  * test in front of the loop decides about all its reads. And the loop may be left and begun again at any point: no one
  * has seen what it did.
  */

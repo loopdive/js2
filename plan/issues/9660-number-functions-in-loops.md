@@ -70,6 +70,13 @@ Same machine and method, µs per loop over 1,000 elements, 2026-12-26:
 
 Without step 4, `clamp` takes 12 to 16.
 
+### Review
+
+A reviewer with fresh context compared about 440 random and written programs with node on both backends. One was wrong: a
+method of `Math` that the program replaced through another name (`var M = Math; M.abs = …`) was taken for the built-in
+one inside a called function. The rule now asks what every direct call of `Math` asks (`realmMathPlan`), and the tests
+have the program. Also fixed: a solver, a walk over statements and a test for `async` that existed already.
+
 ## Not done
 
 - A call with more or fewer values than the function has parameters.

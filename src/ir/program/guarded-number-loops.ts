@@ -17,7 +17,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
   dynamicOperationOf,
   numberLoopOf,
-  type IsNumberFunction,
+  type AnswersNumber,
   type NumberLoop,
   type NumberLoopFacts,
 } from "../analysis/number-loops.js";
@@ -53,7 +53,7 @@ const MAX_COPIED = 400;
 export function guardNumberLoops(
   fn: IrFunction,
   allocations: AllocSiteRegistry,
-  isNumberFunction: IsNumberFunction,
+  isNumberFunction: AnswersNumber,
 ): IrFunction {
   const ssa = holdsDynamicLoop(fn) ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;

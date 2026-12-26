@@ -38,11 +38,11 @@ export interface NumberLoopFacts {
   readonly ssa: SlotSsa;
   /** How often the function reads each slot. */
   readonly slotReads: ReadonlyMap<number, number>;
-  readonly isNumberFunction: IsNumberFunction;
+  readonly isNumberFunction: AnswersNumber;
 }
 
 /** Of a function called with `count` Numbers: it answers a Number, and no one can tell that it ran. */
-export type IsNumberFunction = (unit: IrUnitId, count: number) => boolean;
+export type AnswersNumber = (unit: IrUnitId, count: number) => boolean;
 
 /** What comes into the loop: `unread` is a value that no pass reads, because each one stores its own first. */
 export type Incoming = "number" | "unknown" | "unread";
@@ -326,7 +326,8 @@ function boxesOf(body: LoopBody, { slots, reads }: Taken, numbers: ReadonlySet<I
       if (!numbers.has(use)) continue;
       if (!takesNumbers) boxed.add(use);
       // A function on Numbers takes them in their boxes, but need not test them.
-      if (isCall || (takesNumbers && (!body.isBoxedNumber(use) || instr.kind === "slot.write"))) saved++;
+      if (isCall) saved++;
+      else if (takesNumbers && (!body.isBoxedNumber(use) || instr.kind === "slot.write")) saved++;
     }
   }
   return { boxed, saved };

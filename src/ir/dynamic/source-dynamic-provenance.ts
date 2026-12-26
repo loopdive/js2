@@ -437,7 +437,7 @@ function provenanceWith(
     vectorNumberStaysDynamic: staysDynamic,
     ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
     localNeedsDynamicCarrier,
-    isNumberFunction: numberFunctions({ oracle: typeOracle, isPristineGlobal: pristine }),
+    isNumberFunction: numberFunctions({ oracle: typeOracle, foldsBuiltinMember }),
     ...objectAccess,
   };
 }

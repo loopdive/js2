@@ -39,6 +39,11 @@ const CALCULATES: Readonly<Record<string, readonly [string, string]>> = {
 const DOES_MORE: Readonly<Record<string, readonly [string, string]>> = {
   "counts its calls": ["var calls = 0; function calc(x) { calls++; return x; }", "calc(a[i])"],
   "answers undefined at times": ["function calc(x) { if (x > 1) return x; }", "calc(a[i])"],
+  "calls a method of Math that the program replaced": [
+    `var calls = 0, own = Math; own.abs = function (x) { calls++; return x > 1 ? NaN : "7"; };
+    function calc(x) { return Math.abs(x); }`,
+    "calc(a[i])",
+  ],
   "is called with fewer values": ["function calc(x, y) { return y; }", "calc(a[i])"],
   "reads a variable before it is stored": [
     "function calc(x) { for (var j = 0; j < 2; j++) { if (j) return y; if (x > 9) var y = 1; } return x; }",
