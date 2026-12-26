@@ -47,11 +47,11 @@ export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
 export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<string>): boolean {
   if (call.questionDotToken) return false;
   const callee = stripParens(call.expression);
-  // The object of a `with` may hold another `eval`, or give a function of another name a receiver.
-  if (ts.isIdentifier(callee))
-    return isInWithBody(call, true)
-      ? isEvalName(callee) && !resolvesToSourceBinding(callee) && !sourceWritesMemberNamed(call.getSourceFile(), "eval")
-      : holders.has(callee.text);
+  // The object of a `with` may hold another `eval`. A held one is an indirect eval whatever holds it, and the receiver
+  // that it gives a function of another name ends the program there (`guardedEvalCall`).
+  if (ts.isIdentifier(callee) && isEvalName(callee) && isInWithBody(call, true))
+    return !resolvesToSourceBinding(callee) && !sourceWritesMemberNamed(call.getSourceFile(), "eval");
+  if (ts.isIdentifier(callee)) return holders.has(callee.text);
   return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
 }
 

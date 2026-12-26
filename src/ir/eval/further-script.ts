@@ -2,13 +2,12 @@
 /** A Script that the test host runs in the realm of the program, written in place of the call that asks for it. */
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
-import { constantStringValue } from "../../shared/literal-string-value.js";
-import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { ownDescriptor } from "./eval-declaration-edits.js";
-import { namedOnlyAfter } from "./eval-name-places.js";
-import { codeMayName } from "./run-texts.js";
+import { namedOnlyAfter, statementRunningOnce } from "./eval-name-places.js";
+import { declaresOnly, furtherScriptSite, lexicalNames } from "./further-script-names.js";
+import { codeMayName, isDirectEval, runTexts, spellsIt } from "./run-texts.js";
 import { type EvalRewrite, heldBuiltin } from "./eval-rewrite.js";
 import { throwsSyntaxError } from "./invalid-text.js";
 import { ABORT } from "./guarded-eval-call.js";
@@ -24,8 +23,7 @@ const HELD_GLOBALS = ["Object", "SyntaxError", "TypeError"];
  * script is a SyntaxError (§16.1.7 steps 3 and 4).
  */
 export function furtherScript(call: ts.CallExpression, rewrite: EvalRewrite): string | undefined {
-  const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
-  const site = text === undefined ? undefined : evalTextSite(call, false, text);
+  const site = furtherScriptSite(call);
   if (!site) return undefined;
   const program = call.getSourceFile();
   const lexical = lexicalNames(site.script.sourceFile);
@@ -46,9 +44,6 @@ export function furtherScript(call: ts.CallExpression, rewrite: EvalRewrite): st
   for (const name of lexical) byScripts.set(name, "lexical");
   return lexical.length > 0 ? lexicalScript(call, site, lexical, rewrite) : inlinedText(call, site, rewrite, "script");
 }
-
-const lexicalNames = (script: ts.SourceFile): readonly string[] =>
-  scriptGlobalLexicalNames(script).map((name) => name.text);
 
 /**
  * A Script with lexical declarations. Its SyntaxError for a global property of such a name that is not configurable
@@ -78,10 +73,11 @@ function mayStandInProgram(
 ): boolean {
   const program = call.getSourceFile();
   const { runsScript, isHostsEval } = rewrite.facts;
+  const passesOver = (name: string) => (node: ts.Node) => isHostsEval(node) || declaresBefore(node, call, name);
   // Whether a text other than a further Script's names `name`: an `eval` may declare it, too.
   const evalNames = (node: ts.Node, name: string): boolean =>
     !(ts.isCallExpression(node) && runsScript(node)) &&
-    !isHostsEval(node) &&
+    !passesOver(name)(node) &&
     (codeMayName(node, name, program) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
   return (
     meansTheSameInCaller(call, site, rewrite) &&
@@ -91,7 +87,20 @@ function mayStandInProgram(
     scriptGlobalDeclarations(site.script.sourceFile).names.length === 0 &&
     lexical.every(
       (name) =>
-        !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name, isHostsEval) && !evalNames(program, name),
+        !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name, passesOver(name)) && !evalNames(program, name),
     )
+  );
+}
+
+/**
+ * Whether `node` is a direct eval that the script runs once before `call`, whose texts at most declare `name`: on the
+ * global object, where the Script's `let` does not stand yet (`eval-name-places.ts`).
+ */
+function declaresBefore(node: ts.Node, call: ts.CallExpression, name: string): boolean {
+  if (!ts.isCallExpression(node) || node.end > call.pos || !isDirectEval(node)) return false;
+  const declaresAtMost = (text: string) => !spellsIt(text, name) || declaresOnly(evalTextSite(node, true, text), name);
+  const texts = runTexts(node);
+  return (
+    texts.length > 0 && statementRunningOnce(call.getSourceFile(), node) !== undefined && texts.every(declaresAtMost)
   );
 }

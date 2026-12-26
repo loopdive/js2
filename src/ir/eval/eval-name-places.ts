@@ -10,6 +10,12 @@ import { isProvidedGlobalName } from "../../shared/contracts/provided-global-nam
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import type { InlineEvalFacts } from "./eval-rewrite.js";
+import {
+  declaresOnly,
+  furtherScriptLexicalNames,
+  isBareDeclaration,
+  namesOnlyInDeclarations,
+} from "./further-script-names.js";
 import { type EvalTextSite, evalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import {
   codeMayName,
@@ -31,7 +37,8 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  *   same ReferenceError;
  * - `own-eval`: the name `eval` as a `var` that starts as the global one, which the name means until the text runs;
  * - `global`: a property the text creates on the global object;
- * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4).
+ * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4), or the
+ *   `let` of a further Script that stands among the program's own (`further-script-names.ts`).
  */
 export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden";
 
@@ -47,7 +54,11 @@ export function placeNames(
   call: ts.CallExpression,
   site: EvalTextSite,
   freshBefore: ReadonlySet<string>,
-  { observesGlobalObject, isOnlyScript }: Pick<InlineEvalFacts, "observesGlobalObject" | "isOnlyScript">,
+  {
+    observesGlobalObject,
+    isOnlyScript,
+    runsScript,
+  }: Pick<InlineEvalFacts, "observesGlobalObject" | "isOnlyScript" | "runsScript">,
   atScript: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
@@ -58,6 +69,7 @@ export function placeNames(
   if (declared.size > 0 && isInWithBody(call, true)) return undefined;
   const owner = (direct && ts.findAncestor(call, opensVarScope)) || call.getSourceFile();
   const isGlobal = ts.isSourceFile(owner);
+  const byScripts = isGlobal && isOnlyScript ? furtherScriptLexicalNames(owner, runsScript) : undefined;
   const everyGlobalSeen = isGlobal && (observesGlobalObject || readsReceiver(script.sourceFile));
   const runsAgain = mayRunAgain(call, owner);
   const placeOf = (name: string): NamePlace | "text" | undefined => {
@@ -68,9 +80,12 @@ export function placeNames(
       callerDeclares(owner, call, name) ||
       (isGlobal && !isFunction && realmKeeps(owner, name));
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;
-    const isHidden = !atScript && nameBoundBelow(call, name, owner);
+    // A store through the global object means the same where no `let` of a further Script hides it yet.
+    const isScriptLexical = !isCallers && !!byScripts?.has(name) && declaresOnly(site, name);
+    const isHidden = isScriptLexical || (!atScript && nameBoundBelow(call, name, owner));
     // A function is stored into the variable environment, past the binding that the name means at the call.
-    if (isHidden && isFunction) return isGlobal && !isCallers && !blockFunctions.has(name) ? "hidden" : undefined;
+    if (isHidden && isFunction)
+      return isGlobal && !isCallers && (isScriptLexical || !blockFunctions.has(name)) ? "hidden" : undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
     // The text's own binding, a property of the global object apart, is none that `delete` can remove.
     const isDeleted = deletesName(script.sourceFile, name);
@@ -275,15 +290,8 @@ function namesOutside(
 function onlyDeclares(call: ts.CallExpression, name: string): boolean {
   const site = literalEvalSite(call);
   if (!site?.names.varNames.has(name)) return false;
-  const uses = (node: ts.Node): boolean =>
-    (ts.isIdentifier(node) && node.text === name && !isBareDeclaration(node.parent)) ||
-    ts.forEachChild(node, uses) === true;
-  return !uses(site.script.sourceFile);
+  return namesOnlyInDeclarations(site.script.sourceFile, name, isBareDeclaration);
 }
-
-/** `x` in `var x;`. */
-const isBareDeclaration = (node: ts.Node): boolean =>
-  ts.isVariableDeclaration(node) && !node.initializer && ts.isVariableStatement(node.parent.parent);
 
 /** Whether the caller's variable environment binds `name` before the call. */
 function callerDeclares(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
