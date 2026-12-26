@@ -213,10 +213,10 @@ export class BuiltIns {
 
   match(at: ts.Node): Known {
     const match = this.array(at, only("string", "undefined"));
-    this.machine.store(match, "index", only("number", "undefined"));
-    this.machine.store(match, "input", only("string", "undefined"));
+    this.machine.define(match, "index", only("number", "undefined"));
+    this.machine.define(match, "input", only("string", "undefined"));
     for (const name of ["groups", "indices"])
-      this.machine.store(match, name, open(`${name} of a match`, at, From.given));
+      this.machine.define(match, name, open(`${name} of a match`, at, From.given));
     return match;
   }
 
@@ -240,7 +240,7 @@ export class BuiltIns {
         const step = this.#step(method, self, args, at);
         return generator?.isAsync ? this.promise(at, step) : step;
       };
-      machine.store(only(iterator), method, this.function(at, method, { call }));
+      machine.define(only(iterator), method, this.function(at, method, { call }));
       iterator.always(method);
     }
     return only(iterator);
@@ -257,10 +257,10 @@ export class BuiltIns {
       if (!this.#iterators.has(iterator)) continue;
       if (method === "next") this.#iterators.get(iterator)?.sent.add(argument(args, 0));
       else if (method === "return") iterator.elements.add(argument(args, 0));
-      machine.store(step, "value", iterator.elements);
+      machine.define(step, "value", iterator.elements);
     }
     if (method === "throw") machine.thrown.add(argument(args, 0));
-    machine.store(
+    machine.define(
       step,
       "value",
       join(
@@ -269,7 +269,7 @@ export class BuiltIns {
         UNDEFINED,
       ),
     );
-    machine.store(step, "done", BOOLEAN);
+    machine.define(step, "done", BOOLEAN);
     return step;
   }
 
