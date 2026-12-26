@@ -73,6 +73,8 @@ export type LibraryPart =
   | "names"
   | "listeners"
   | "iterators"
+  /** By which `Object.prototype.toString` tells the classes of the page apart. */
+  | "tags"
   | "conversions"
   | "bigints";
 
@@ -301,8 +303,7 @@ export function pageLibrary(names: PageNames): string {
   // The program's `define` stands for the registry's.
   const members = new Map([...used].filter(([name]) => !(isExtended && name === "define")));
   const prototype = accessors(members) + when("subclasses", SUBCLASSES.define);
-  // `Object.prototype.toString` tells the classes of the page apart by their tags.
-  const symbols = symbolGetter("toStringTag") + when("iterators", ITERATORS.member);
+  const symbols = when("tags", symbolGetter("toStringTag")) + when("iterators", ITERATORS.member);
   const hasPrototypes = isExtended || parts.has("prototypes");
   const memberSetup = [when("classes", INSTANCES.member), when("statics", STATICS.member)].join("");
   const helpers = [

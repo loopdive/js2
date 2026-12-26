@@ -168,6 +168,17 @@ function addTo(sets: Map<string, Set<string>>, key: string, value: string): void
 
 const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "Uint8Array";
 
+/** Whether the program may ask what kind an object is, as with `Object.prototype.toString.call(value)`. */
+const readsTag = (name: ts.Identifier): boolean => {
+  if (name.text !== "toString") return name.text === "toStringTag";
+  const { parent } = name;
+  return !(
+    ts.isPropertyAccessExpression(parent) &&
+    ts.isCallExpression(parent.parent) &&
+    parent.parent.expression === parent
+  );
+};
+
 /** What the program uses of its page, or nothing when it needs none. */
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
@@ -213,6 +224,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
       if (isUint8(node.text)) parts.add("bytes");
       if (node.text === "handleEvent") parts.add("listeners");
       if (CONVERTED.has(node.text)) parts.add("conversions");
+      if (readsTag(node)) parts.add("tags");
     }
     ts.forEachChild(node, visit);
   };

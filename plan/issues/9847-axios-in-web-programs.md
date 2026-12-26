@@ -39,7 +39,7 @@ The files that compiled then showed three faults of the page's objects:
 | --- | --- |
 | `src/resolve/browser-files.ts` (new) | reads the field: other files, other modules, `false` for nothing, and a text for the main file unless `exports` names that |
 | `src/resolve/cjs-loader-graph.ts`, `src/resolve.ts` | each `import` and `require` of a web program asks it, at one place |
-| `src/shared/contracts/page-abi.ts`, `src/ir-option/page-library.ts`, `src/runtime/page-host.ts` | the page's objects have `Symbol.toStringTag`; one prefix names each member whose key is a symbol |
+| `src/shared/contracts/page-abi.ts`, `src/ir-option/page-library.ts`, `src/runtime/page-host.ts` | the page's objects have `Symbol.toStringTag` where the program may ask for it; one prefix names each member whose key is a symbol |
 | `src/ir-option/page-program.ts` | a method's name that the program assigns is a property, which each object of the page is asked for |
 | `src/ir-option/page-reads.ts` | an assignment declares no global |
 
@@ -49,6 +49,9 @@ Quality: the special case for `Symbol.iterator` became the general one for symbo
 
 - Programs for Node, for WASI and without a platform do not read the field, as Node does not.
 - A method's name that the program only asks for, and never assigns, still looks present on each of the page's objects.
+
+- A program that never names `toStringTag`, nor `toString` as a value, gets `[object Object]` for the text of a page's
+  object, as before. The tag costs 19 KB, so only programs that may ask for it carry it.
 
 ## Result
 
