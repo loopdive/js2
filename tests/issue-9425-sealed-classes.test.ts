@@ -204,7 +204,10 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
       "a default that makes a function",
       `class A { constructor(v, f = () => v) { this.v = f(); } get2() { return this.v; } }`,
     ],
-    ["a pattern", `class A { constructor({ length }) { this.v = length; } get2() { return this.v; } }`],
+    [
+      "a pattern with a default",
+      `class A { constructor({ length = 1 }) { this.v = length; } get2() { return this.v; } }`,
+    ],
     ["a class expression", `var A = class { constructor(v) { this.v = v; } get2() { return this.v; } };`],
     ["no constructor", `class A { get2() { return 2; } }`],
     [

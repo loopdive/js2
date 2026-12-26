@@ -10,7 +10,7 @@ import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf, onlyBuiltIn } fr
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, SYMBOL } from "./objects.js";
 
 /** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
 export type ElementKind = "int32" | "number" | "value";
@@ -58,7 +58,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     const elements = kindHeldBy(object);
     if (elements) accepted.set(object, { elements, form: "growing" });
   }
-  const uses = new ArrayUses(known);
+  const uses = new ArrayUses(known, iteratesByIndex());
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
   if (accepted.size > 0) {
     for (const source of known.sources) uses.visit(source);
@@ -119,6 +119,23 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     const { types, open } = array.indexed();
     if (open) return undefined;
     return [...types].some(isNumber) && [...types].every(isNumberOrHole) ? "number" : "value";
+  }
+
+  /**
+   * Whether the file leaves the iteration of arrays as it is, which reads one index after the other. An object that the
+   * analysis does not know can be a prototype of an array or of its iterator, as that of `JSON.parse("[1]")` is.
+   */
+  function iteratesByIndex(): boolean {
+    const isPlain = (prototype: Known, keys: readonly string[]): boolean =>
+      objectsOf(join(prototype, flow.outside.anyObject))
+        .flatMap((object) => [...object.chain()])
+        .every(
+          (each) => each.names()?.every((name) => !keys.includes(name)) && !keys.some((key) => each.isRemoved(key)),
+        );
+    const { builtIns } = flow;
+    return (
+      isPlain(builtIns.prototype("Array"), [SYMBOL]) && isPlain(builtIns.prototype("%Iterator%"), ["next", "return"])
+    );
   }
 
   function inheritsIndexes(): boolean {

@@ -219,6 +219,7 @@ type InstrBase =
       op: "call";
       funcIdx: FuncHandle;
       prototypeMethod?: string;
+      sharedMethodArity?: number;
       keptByArgument?: true;
       truthProfile?: { unitId: string; value: number };
       callTargetProfile?: { unitId: string; value: number };
