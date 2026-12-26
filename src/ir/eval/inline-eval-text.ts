@@ -197,7 +197,8 @@ function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, re
     const mayStay = kind === "eval" && !isHeld && !call.questionDotToken && !facts.mayReplaceEval;
     if (mayStay && rejectsEvalSite(call, given)) return undefined;
     if (isRejected(constant)) return throws() ?? INVALID_TEXT;
-    const site = siteOf(withOwnEvals(constant, rewrite, given.script.evalIsStrict ? "strict" : undefined));
+    const strict = given.script.evalIsStrict ? "strict" : undefined;
+    const site = siteOf(withOwnEvals(constant, { ...rewrite, caller: isDirect ? call : undefined }, strict));
     if (!site) return undefined;
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
