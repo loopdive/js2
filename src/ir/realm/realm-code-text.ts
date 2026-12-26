@@ -15,7 +15,7 @@ import { fitsFunctionSourceText } from "../../shared/contracts/function-source-t
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
-import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
@@ -115,7 +115,7 @@ function evalArm(
 ): string | undefined {
   const [text] = pieces;
   const file = text === undefined || pieces.length !== 1 ? undefined : parse(text);
-  if (!file || evalBodyHasUseStrictDirective(file.statements)) return undefined;
+  if (!file || hasUseStrictPrologue(file.statements)) return undefined;
   const statements = [...file.statements];
   const last = statements.at(-1);
   const answers = last !== undefined && ts.isExpressionStatement(last);
