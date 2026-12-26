@@ -3,6 +3,7 @@
 // (#8838) Which part of the program's source files a function of the final IR was written as.
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { COMMONJS_BODY } from "../../shared/contracts/cjs-loader-abi.js";
 import { isLiftedBodyRole } from "../../shared/contracts/identity-values.js";
 import type { IrClassRecord, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { forEachInstrDeep, type IrFunction, type IrSiteId } from "../core/nodes.js";
@@ -130,9 +131,6 @@ export class SourceUnits {
 /** What a function without a name of its own is assigned to, at the end of the text before it. */
 const ASSIGNED_TO = /([\p{ID_Continue}$.#]+)\s*[:=]\s*\(?\s*$/u;
 const LONGEST_NAME = 200;
-
-/** The function that the compiler puts around the code of a CommonJS module. */
-export const COMMONJS_BODY = "__cjs_body";
 
 /** `C.m`, `C.#m` and `new C`: the inventory puts the class, `ownerLength` long, and the kind of a member before its name. */
 function memberName({ kind, displayName }: IrUnitRecord, ownerLength: number, owner: string): string {

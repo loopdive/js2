@@ -54,9 +54,17 @@ it.each([
   expect(run()).toBe(7);
 });
 
+const PART = `typeof exports === "object" ? 1 : self.length`;
 it.each([
-  ["a parameter named exports", `((exports) => (typeof exports === "object" ? 1 : self.length))(undefined)`],
-  ["the part for a missing object", `(typeof globalThis === "undefined" ? 1 : self.length)`],
-])("#9710 keeps the page for %s", async (_name, value) => {
-  expect((await importsOf({ "main.js": `${HEAD} { return ${value}; }` })).imports).toContain("__page_exchange");
+  ["another value in exports", `exports = module.exports = function () {}; module.exports.value = ${PART};`],
+  ["a variable named exports", `function f() { var exports; return ${PART}; } module.exports = { value: f() };`],
+  ["a parameter named exports", `function f({ exports }) { return ${PART}; } module.exports = { value: f({}) };`],
+  [
+    "a parameter named globalThis",
+    `function f(globalThis) { return typeof globalThis === "object" ? 1 : self.length; } module.exports = { value: f() };`,
+  ],
+  ["the part for a missing object", `module.exports = { value: typeof exports === "undefined" ? 1 : self.length };`],
+])("#9710 keeps the page for %s", async (_name, lib) => {
+  const main = `import lib from "./lib.js"; ${HEAD} { return lib.value; }`;
+  expect((await importsOf({ "main.js": main, "lib.js": lib })).imports).toContain("__page_exchange");
 });

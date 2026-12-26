@@ -5,7 +5,7 @@
 //
 //     import { __cjs_load as __cjs_dep0 } from "./x";
 //     var __cjs_module = null;
-//     function __cjs_body(module, exports) { …const x = __cjs_dep0();… }
+//     function ${COMMONJS_BODY}(module, exports) { …const x = __cjs_dep0();… }
 //     export function __cjs_load() { … }
 //
 // So a module runs when Node runs it, a cycle sees the exports so far, and importers get the final `module.exports`.
@@ -13,10 +13,10 @@
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
-import { COMMONJS_BODY } from "./ir/text/source-units.js";
 import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
+import { isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
-import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { ts } from "./ts-api.js";
 
@@ -215,14 +215,14 @@ export function loadedCommonJs(
       ? ""
       : `import { __cjs_link } from ${JSON.stringify(cycleSpecifier)};\n__cjs_link(__cjs_load);\n`;
   return `${prelude}${link}var __cjs_module = null;
-function __cjs_body(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
+function ${COMMONJS_BODY}(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
 ${text}
 }
 export function __cjs_load() {
   if (__cjs_module === null) {
     __cjs_module = ${module};
     try {
-      __cjs_body(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
+      ${COMMONJS_BODY}(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
     } catch (error) {
       __cjs_module = null;
       throw error;
@@ -313,25 +313,25 @@ export function __cjs_load() {
 `;
 }
 
-const declaredNames = (statement: ts.Statement): readonly (ts.Node | undefined)[] =>
-  ts.isVariableStatement(statement)
-    ? statement.declarationList.declarations.map(({ name }) => name)
-    : ts.isFunctionDeclaration(statement)
-      ? [statement.name]
-      : [];
+/** The names that only a file has at its top which js2 made of a CommonJS module. */
+const COMMONJS_MARKS = [DEFAULT_EXPORT, LOADER_EXPORT];
 
-/** What only a file has that js2 made of a CommonJS module: `rewriteCjsRequire` or one of the loaders above. */
-const COMMONJS_MARKS: ReadonlySet<string> = new Set([DEFAULT_EXPORT, LOADER_EXPORT]);
-
-/** (#9710) Whether `name` is the `module` or `exports` that js2 gives a CommonJS module, and no parameter of its own. */
-export function isModuleObject(name: ts.Identifier): boolean {
+/**
+ * (#9710) Whether `name` is the `module` or `exports` that js2 gives a CommonJS module, in a file that puts nothing else
+ * in it: an object in every run.
+ */
+export function isModuleObject(name: ts.Identifier, checker: ts.TypeChecker): boolean {
   if (name.text !== "module" && name.text !== "exports") return false;
-  const hasParameter = (node: ts.Node): node is ts.SignatureDeclaration =>
-    ts.isFunctionLike(node) && node.parameters.some(({ name: of }) => ts.isIdentifier(of) && of.text === name.text);
-  const owner = ts.findAncestor(name, hasParameter);
-  if (owner && !(owner.name && ts.isIdentifier(owner.name) && owner.name.text === COMMONJS_BODY)) return false;
-  return name
-    .getSourceFile()
-    .statements.flatMap(declaredNames)
-    .some((of) => of !== undefined && ts.isIdentifier(of) && COMMONJS_MARKS.has(of.text));
+  const declarations = checker
+    .getSymbolAtLocation(name)
+    ?.declarations?.filter((of) => !isJsPropertyDeclarationTarget(of));
+  const [declaration, second] = declarations ?? [];
+  const file = name.getSourceFile();
+  if (!declaration || second || isStoredInto(file, name.text, ts.getNameOfDeclaration(declaration))) return false;
+  const owner = declaration.parent;
+  if (ts.isFunctionDeclaration(owner)) return owner.name?.text === COMMONJS_BODY;
+  return (
+    owner.parent.parent === file &&
+    COMMONJS_MARKS.some((mark) => checker.resolveName(mark, file, ts.SymbolFlags.Value, false))
+  );
 }
