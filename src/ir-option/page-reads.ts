@@ -18,7 +18,7 @@ interface PageReads {
   readonly globals: ReadonlySet<string>;
   /** The globals that the program may read as members of `globalThis`. */
   readonly mirrored: ReadonlySet<string>;
-  /** Those of them that the program may replace there, and then reads by their name alone too. */
+  /** The globals that the program may replace there, and reads by their name alone too. */
   readonly replaced: ReadonlySet<string>;
   /** The page's declaration of a global that a program can read. */
   readonly declarationOf: (name: string) => ts.Declaration | undefined;
@@ -59,11 +59,12 @@ class GlobalThisReads {
   /** The files that name `globalThis`; where one does more than read its members, another name may stand for it. */
   private readonly files = new Set<ts.SourceFile>();
   private isRenamed = false;
+  /** Texts of the program, each of which may be the key in `globalThis[key]`. */
+  private readonly texts = new Set<string>();
 
-  /** The members that `isGlobal` finds in the page, where they may be those of `globalThis`. */
-  private named(isGlobal: (name: string) => boolean, among = (_name: ts.Identifier): boolean => true): Set<string> {
-    const members = (this.isRenamed ? this.members : this.direct).filter(among);
-    return new Set(members.map(({ text }) => text).filter(isGlobal));
+  /** The page's names behind a dot that may be members of `globalThis`. */
+  private get own(): readonly ts.Identifier[] {
+    return this.isRenamed ? this.members : this.direct;
   }
 
   addGlobalThis(file: ts.SourceFile, node: ts.Identifier): void {
@@ -82,12 +83,17 @@ class GlobalThisReads {
 
   /** The names that need a copy of the page's value, of those that `isGlobal` finds in the page. */
   mirrored(isGlobal: (name: string) => boolean): Set<string> {
-    return this.named(isGlobal);
+    return new Set(this.own.map(({ text }) => text).filter(isGlobal));
   }
 
-  /** The names that the program may assign. */
+  /** The names that the program may assign, of those that `isGlobal` finds in the page. */
   replaced(isGlobal: (name: string) => boolean): Set<string> {
-    return this.named(isGlobal, ({ parent }) => isAssigned(parent as ts.Expression));
+    const assigned = this.own.filter(({ parent }) => isAssigned(parent as ts.Expression)).map(({ text }) => text);
+    return new Set([...assigned, ...(this.isRenamed ? this.texts : [])].filter(isGlobal));
+  }
+
+  addText(text: string): void {
+    this.texts.add(text);
   }
 
   get fileNames(): string[] {
@@ -143,6 +149,8 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const visit = (file: ts.SourceFile, node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "globalThis") {
       ofGlobal.addGlobalThis(file, node);
+    } else if (ts.isStringLiteralLike(node)) {
+      ofGlobal.addText(node.text);
     } else if (ts.isIdentifier(node) && symbolOf(node.text)) {
       const { text: name, parent } = node;
       if (ts.isPropertyAccessExpression(parent) && parent.name === node) {

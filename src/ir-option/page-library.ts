@@ -57,7 +57,7 @@ export interface PageNames {
   readonly probed: ReadonlyMap<string, ReadonlySet<string>>;
   /** The page's globals that the program may read as members of `globalThis`. */
   readonly mirrored: ReadonlySet<string>;
-  /** Those of them that the program may replace there, and then reads by their name alone too. */
+  /** The globals that the program may replace there, and reads by their name alone too. */
   readonly replaced: ReadonlySet<string>;
   readonly parts: ReadonlySet<LibraryPart>;
 }

@@ -274,10 +274,11 @@ function __jestRunFiles(ids, globals) {
     const first = __upstreamTests.length;
     describe(id, () => {
       beforeAll(begin);
+      // Only the tests after it have a hook.
+      afterAll(() => __jestSetGlobals(commonGlobals));
       begin();
       try { __jestRun(id); } catch (error) { test("the file loads", () => { throw error; }); }
       own = __jestGlobals(globals);
-      afterAll(() => __jestSetGlobals(commonGlobals));
     });
     __jestSetGlobals(commonGlobals);
     __jestMocks = commonMocks;

@@ -31,10 +31,20 @@ React's own CI runs its test files against the published builds (`scripts/jest/c
 | `tests/dogfood/react-jest-program.mjs` | joins whole test files, React's own test tools and the pinned packages into one program |
 | `tests/dogfood/react-jest-shim.mjs` | Jest's modules, mocks and timers for that program |
 | `tests/dogfood/react-jest-suite.mjs` | runs a package's files in Node, then compiled; replaces six older files |
-| `src/ir-option/page-library.ts`, `src/runtime/page-host.ts` | the page's copy of an object converts as the object does |
+| `src/ir-option/page-library.ts`, `src/runtime/page-host.ts` | the page's copy of an object converts as the object does; iterators, bytes given away |
+| `src/ir-option/page-reads.ts` | finds the page's classes that a program replaces |
 
 An object that a program gives to the page crosses as a copy of its own entries. Its inherited `toString` and `valueOf`
 now cross too, as functions that ask the object, and are no entries of the copy.
+
+What the suites (and hono's) showed beyond that, each with a row in `tests/issue-9760-objects-for-the-page.test.ts`:
+
+- A function that a program puts into `HTMLElement.prototype` is what the page's elements have.
+- A class of the page that a program replaces through `globalThis` (a polyfill does) is what its name alone stands for.
+- Bytes that the page gives away, as `controller.enqueue(view)` of a stream of bytes does, are gone in the program too.
+  Before, the call threw.
+- `for (const [name, value] of headers)` and `headers.entries()` work on what the page iterates itself: `Headers`,
+  `FormData`, `URLSearchParams`.
 
 ## Result
 

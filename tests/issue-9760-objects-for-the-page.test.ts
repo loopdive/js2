@@ -39,12 +39,13 @@ export function replaced() {
   return [seen, input.offsetHeight, document.activeElement === input].join();
 }
 export function ownGlobals() {
-  const out = [], { Headers: headers, Node: node } = globalThis;
+  const out = [], { Headers: headers, Node: node } = globalThis, params = URLSearchParams;
   class Own { constructor() { this.mine = 1; } }
   out.push(headers === Headers, node === Node);
-  globalThis.Headers = globalThis.Node = Own;
-  out.push(new Headers({}).mine, new Node().mine, globalThis.Headers === Own);
-  globalThis.Headers = headers; globalThis.Node = node;
+  const put = (name, value) => { globalThis[name] = value; };
+  globalThis.Headers = globalThis.Node = Own; put("URLSearchParams", Own);
+  out.push(new Headers({}).mine, new Node().mine, new URLSearchParams().mine, globalThis.Headers === Own);
+  globalThis.Headers = headers; globalThis.Node = node; put("URLSearchParams", params);
   out.push(Headers === headers, document.body instanceof Node);
   return out.join();
 }
@@ -76,7 +77,7 @@ describe.each(["standalone", "linear"] as const)("#9760 objects for the page on 
     expect(api.texts!()).toBe("2020-01-01|inherited|own|[object Object]|7|TypeError|RangeError");
     expect(api.details!()).toBe("text");
     expect(api.replaced!()).toBe("inputinput,77,true");
-    expect(api.ownGlobals!()).toBe("true,true,1,1,true,true,true");
+    expect(api.ownGlobals!()).toBe("true,true,1,1,1,true,true,true");
     expect(api.iterated!()).toBe("a1,b2,a1,b2,a,b,1,2,2,x,1,aa,bb,true,function,undefined");
     expect(api.givenAway!()).toBe("0,0,1");
     await vi.waitFor(() => expect(api.read!()).toBe("false,1,2,3"));
