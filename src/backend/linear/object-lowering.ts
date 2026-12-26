@@ -47,8 +47,11 @@ export interface FunctionLocals {
   fresh(kind: CoreKind): number;
   /** The variable that holds the field in the loops around. */
   kept(field: FieldOfLocal): number | undefined;
-  /** (#9205) A new local for a record that the function gives back when it returns, or undefined where it cannot. */
-  temporary(type: number): number | undefined;
+  /**
+   * (#9205) A new local for the address of a record that the function gives back when it returns, with that code; or
+   * undefined where it cannot.
+   */
+  temporary(giveBack: (address: number) => Instr[]): number | undefined;
 }
 
 const V128: ValType = { kind: "v128" };
@@ -128,8 +131,9 @@ export class ObjectLowering {
   /** `[fields…] -> [address]`. */
   #makeRecord({ type, isTemporary }: { readonly type: number; readonly isTemporary?: boolean }): Instr[] {
     const { heap } = this.#module;
-    const held = isTemporary ? this.#locals.temporary(type) : undefined;
-    return held === undefined ? heap.record(type) : [...heap.temporaryRecord(type), tee(held)];
+    const held = isTemporary ? this.#locals.temporary((address) => heap.giveBack(type, address)) : undefined;
+    if (held !== undefined) return [...heap.temporaryRecord(type), tee(held)];
+    return type === heap.reusedObject ? heap.temporaryRecord(type) : heap.record(type);
   }
 
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
@@ -235,6 +239,12 @@ export class ObjectLowering {
           of,
           known: { ...known, nonNull: true },
         });
+        break;
+      }
+      case "object.temporary": {
+        const { type } = stack.pop();
+        const held = this.#locals.temporary((address) => heap.giveBackObject(address));
+        stack.emit(held === undefined ? [op("drop")] : [...heap.addressOf(type), set(held)]);
         break;
       }
       case "object.same":

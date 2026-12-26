@@ -13,7 +13,7 @@ it.each([
   ["proves the type of a parameter", false, ["number"]],
   ["proves none where keys are guarded", true, []],
 ])("%s", (_name, guardsKeys, types) => {
-  const { entryFile, checker } = analyzeMultiSource({ "./a.js": SOURCE }, "./a.js", undefined, { allowJs: true });
-  const proven = standaloneSourceAnalysis({ guardsKeys }).provenTypes!(checker, [entryFile], entryFile);
+  const { entryFile, program } = analyzeMultiSource({ "./a.js": SOURCE }, "./a.js", undefined, { allowJs: true });
+  const proven = standaloneSourceAnalysis({ guardsKeys }).provenTypes!(program, [entryFile], entryFile);
   expect(proven.map(({ type }) => type)).toEqual(types);
 });

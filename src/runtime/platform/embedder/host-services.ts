@@ -29,6 +29,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import {
   askedPosition,
+  signatureAt,
   START_UP,
   contractPosition,
   defineFunction,
@@ -234,18 +235,14 @@ const OTHER_SERVICES: readonly Service[] = [
   },
 ];
 
-function paramsOf({ functions, types }: Module, at: number): readonly ValType[] {
-  const type = types[functions[at]!.typeIdx]!;
-  if (type.kind !== "func") throw new Error("host services: a function without a function type");
-  return type.params;
-}
-
 /** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
 export function withHostServices<M extends Module>(program: M, hidesTime: boolean): M {
   const services = [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...OTHER_SERVICES];
   const asked = services.flatMap((service) => {
     const at = askedPosition(program, service.contract);
-    return at === undefined ? [] : [{ ...service, at, hosts: service.hosts(paramsOf(program, at)) }];
+    return at === undefined
+      ? []
+      : [{ ...service, at, hosts: service.hosts(signatureAt(program, program.functions[at]!.typeIdx).params) }];
   });
   if (asked.length === 0) return program;
   const module = openModule(program);

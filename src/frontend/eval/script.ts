@@ -261,12 +261,13 @@ const usesCaller = (sourceFile: ts.SourceFile, { caller }: StaticEarlyErrorGoal)
   refersToPrivateName(sourceFile, (name) => !privateNameDeclaration(name) && caller.declaresPrivateName(name));
 
 /** (#9378) What the caller of an eval may allow in its text, and what only some hosts have. */
-const DEPENDS_ON_CALLER = /\bsuper\b|\bnew\s*\.|#|\bimport\s*\./;
+const DEPENDS_ON_CALLER = /\bsuper\b|\bnew\s*\.|\bimport\s*\./;
 
 /** (#9378) The parse says what the text is, wherever it runs. */
 const isReadAsScript = (sourceFile: ts.SourceFile): boolean =>
   parsesAsScript(sourceFile) &&
   !DEPENDS_ON_CALLER.test(sourceFile.text) &&
+  !refersToPrivateName(sourceFile, (name) => !privateNameDeclaration(name)) &&
   parseDiagnostics(sourceFile).every(({ code }) => OCTAL_CODES.has(code));
 
 /** (#9378) The Script has one of the early errors that a compile reports, which `isValidScript` knows. */
