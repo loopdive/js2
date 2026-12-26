@@ -114,3 +114,10 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
   in `machine-operators.ts` alone, with its folding in `fold-machine-operators.ts`.
 - **#9205 with #9471**: a function object is made at the first read and stays, and with it the memory of the first call from the
   host, once. The memory test starts with a small call.
+- **#9472 (typed arrays in module variables) with 9225**: both ways to read a module variable meet in `lowerPassedBuffer`. Its answer
+  is compared with `undefined`: the first value of a function has the id 0.
+- **#9545 (legacy statics of %RegExp%)**: on main plus #9545 alone, Acorn on linear memory grew with every parse the host called for
+  (32 MB, then 96 MB after 14). A realm that holds a static remembers the text of its last match, and Acorn counted as one because
+  it makes patterns, has a field `input` and spells the text `constructor`. A name read of `this` alone counts now only where the
+  source hands %RegExp% on, and a second selector of %RegExp% tells the realm that the source reads none of the statics.
+  `issue-9445-parser-gives-memory-back` holds that. `issue-3518-native-realm-requirements` and `issue-8157` know the new getters.
