@@ -294,18 +294,18 @@ export function branchOnBuiltinWhere(
     { op: "if", blockType: { kind: "empty" }, then: [...then, { op: "br_if", depth: 1 }] },
   ]);
 }
+/** Whether the builtin carrier in `candidate` is not an entry's own singleton. */
+export const isForgedBuiltin = (d: Pick<BuiltinFunctionBodyOperands, "match">, candidate: number): NeutralInstr[] => [
+  get(candidate),
+  { op: "value.from_object" },
+  call(d.match),
+  { op: "i32.eqz" },
+];
 /** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
-export function branchOnForgedBuiltin(
+export const branchOnForgedBuiltin = (
   d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
   candidate: number,
-): NeutralInstr[] {
-  return branchOnBuiltinWhere(d, candidate, [
-    get(candidate),
-    { op: "value.from_object" },
-    call(d.match),
-    { op: "i32.eqz" },
-  ]);
-}
+): NeutralInstr[] => branchOnBuiltinWhere(d, candidate, isForgedBuiltin(d, candidate));
 /** The immutable metadata id selects a bucket, never an ordinal. Keep the
  * complete identity check and original order even for colliding ids. Limit
  * branch depth independently of catalog size and the range of sparse ids. */

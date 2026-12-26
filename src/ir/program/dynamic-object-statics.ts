@@ -418,6 +418,7 @@ const PROXY_ANSWERS = [
   "preventExtensions",
   "getOwnPropertyDescriptor",
   "defineProperty",
+  "defineProperties",
   "setPrototypeOf",
   "getOwnPropertyDescriptors",
   "getOwnPropertyNames",
@@ -510,6 +511,8 @@ function proxyStatic(
       const define = defineOnProxy(b, instr, proxies, proxy, key, attributes);
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
+    case "defineProperties":
+      return defineProperties(b, instr, name, proxy, operands[0]!, proxies);
     case "setPrototypeOf": {
       const [proto] = operands as readonly [IrValueId];
       const set = orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));

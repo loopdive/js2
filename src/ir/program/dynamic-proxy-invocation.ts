@@ -12,6 +12,8 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
 import { constructBuiltin } from "./dynamic-builtin-construction.js";
+import { bindsFunctions } from "./dynamic-builtin-methods.js";
+import { holdsConstructors } from "./dynamic-held-constructors.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -87,12 +89,34 @@ const prototypeReader =
     return mayBeProxy(b, newTarget) ? byProxy(b, instr, newTarget, throughGet, ordinary, CARRIER) : ordinary(newTarget);
   };
 
+/** (#9676) Whether a function of the program may be a bound proxy, in one that shares its constructions. */
+export const mayBindProxies = (b: ObjectStaticBuilders): boolean =>
+  sharesConverting(b.program) && bindsFunctions(b.program) && b.functionOperations.admitted.includes("proxy");
+
+/**
+ * (#9676) `builtin`, but of the proxy that a bound target may end at, its [[Construct]]: where the program shares the
+ * construction, since a proxy without a trap goes on with its own target's.
+ */
+const boundProxyOr = (b: ObjectStaticBuilders, instr: IrInstr, builtin: ListConstruct): ListConstruct =>
+  mayBindProxies(b)
+    ? (target, list, newTarget) =>
+        byProxy(
+          b,
+          instr,
+          target,
+          (proxy) => proxyConstruct(b, instr, proxy, (then) => then(list), newTarget),
+          (fn) => builtin(fn, list, newTarget),
+          CARRIER,
+        )
+    : builtin;
+
 /** The body of {@link constructOverList}: `known` is the built-in the call spells as its target, if any. */
 const constructTarget =
   (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
   (target, list, newTarget) => {
     const readPrototype = prototypeReader(b, instr);
-    const builtin = constructBuiltin(b, instr, known, readPrototype);
+    const ofBuiltin = constructBuiltin(b, instr, known, readPrototype);
+    const builtin = known === undefined ? boundProxyOr(b, instr, ofBuiltin) : ofBuiltin;
     return constructList(b.functionOperations, instr, target, list, newTarget, builtin, { readPrototype });
   };
 
@@ -103,11 +127,11 @@ const sharedConstructList =
   (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)];
 
 /**
- * (#9097) The [[Construct]] of the built-in that a bound callee of `new` ends at. It holds a construction per built-in
- * the program names, so a program that names one calls the shared function at each site.
+ * (#9097) The [[Construct]] of the built-in, or (#9676) the proxy, that a bound callee of `new` ends at. It holds a
+ * construction per built-in the program names, so a program that names one calls the shared function at each site.
  */
 export const constructBoundBuiltin = (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
-  b.program.objects.newTargetConstructors !== undefined && sharesConverting(b.program)
+  mayBindProxies(b) || (b.program.objects.newTargetConstructors !== undefined && sharesConverting(b.program))
     ? sharedConstructList(instr)
     : constructBuiltin(b, instr, undefined, prototypeReader(b, instr));
 
@@ -236,7 +260,7 @@ export const constructInCalleesRealm = (
 /**
  * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
  * where it has one, else in place ({@link constructThroughProxies}); (#8781) any callee's by that one where the program
- * makes realms. `otherwise` answers a proxy of no constructor, the TypeError where left out.
+ * makes realms, (#9676) or may bind a proxy. `otherwise` answers a proxy of no constructor, the TypeError where left out.
  */
 function constructSharing(
   b: ObjectStaticBuilders,
@@ -246,13 +270,17 @@ function constructSharing(
   construct: (callee: IrValueId) => Arm,
   otherwise?: Arm,
 ): Arm {
-  if (crossesRealms(b.program)) return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
+  if (crossesRealms(b.program) || mayBindProxies(b))
+    return constructShared(b, instr, callee, args, otherwise ?? notConstructor(b, instr));
   if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
     return constructThroughProxies(b, instr, callee, args, construct, otherwise);
   return byProxy(b, instr, callee, (proxy) => constructShared(b, instr, proxy, args, otherwise), construct, CARRIER);
 }
 
-/** (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy. */
+/**
+ * (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy, or
+ * (#9676) a built-in constructor the program holds as a value, which the program's shared construction knows.
+ */
 export const constructAnyOr = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -260,14 +288,16 @@ export const constructAnyOr = (
   args: readonly IrValueId[],
   otherwise: Arm,
 ): Arm =>
-  constructSharing(
-    b,
-    instr,
-    callee,
-    args,
-    (ordinary) => constructOr(b.functionOperations, instr, ordinary, args, otherwise),
-    otherwise,
-  );
+  holdsConstructors(b.program) && sharesConverting(b.program)
+    ? constructShared(b, instr, callee, args, otherwise)
+    : constructSharing(
+        b,
+        instr,
+        callee,
+        args,
+        (ordinary) => constructOr(b.functionOperations, instr, ordinary, args, otherwise),
+        otherwise,
+      );
 
 /** (#9073) Construct(`species`, `args`) of a species constructor (ArraySpeciesCreate, a RegExp's species copy). */
 export const constructSpecies = (

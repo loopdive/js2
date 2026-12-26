@@ -535,8 +535,11 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
   const copyBatches = reserveFourCopySlots(mod, slots, tail);
   const tags = cursorMethodTags(mod, slots);
   const markers = new Map<number, number>();
+  // Only a group of inherited methods can publish a marker. Unused slots can
+  // push the whole view past the fixed-field budget.
   if (tags)
-    for (const id of slots.cursor!.functions) if (helpers.has(id)) markers.set(id, tail.reserve(-1 - id, false));
+    for (const id of slots.cursor!.functions)
+      if (helpers.get(id)?.hasMethodPair) markers.set(id, tail.reserve(-1 - id, false));
   const dispatchId = slots.cursor?.wordDispatch;
   const cursorPlans = new Map<number, Omit<CursorProof, "marker">>();
   for (const id of slots.cursor?.functions ?? []) {
