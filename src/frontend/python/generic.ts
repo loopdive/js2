@@ -11,7 +11,7 @@ import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
-import { isOwnCode } from "./library.js";
+import { isOwnCode, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
@@ -102,7 +102,7 @@ export function callInstance(
 function argumentOf(body: PythonBody, value: Expression, lower: (expression: Expression) => PythonValue): Argument {
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "ellipsis") return { kind: "sentinel", name: "..." };
-  return (value.kind === "name" && functionNamed(body, value)) || lower(value);
+  return (value.kind === "name" ? functionNamed(body, value) : methodOfText(body, value)) ?? lower(value);
 }
 
 /** The function or another constant that `value` stands for. */
@@ -114,6 +114,14 @@ function functionNamed(body: PythonBody, value: ExpressionOf<"name">): Constant 
   if (module.isOwnFunction(name)) body.useOfCallee({ module, name }, value);
   else if (!builtin(name)) return undefined;
   return { kind: "function", module, name };
+}
+
+/** The function that `str.lower` is. */
+function methodOfText(body: PythonBody, value: Expression): Constant | undefined {
+  if (value.kind !== "attribute" || value.object.kind !== "name" || value.object.name !== "str") return undefined;
+  if (body.isVariable("str") || body.module.isOwnFunction("str")) return undefined;
+  const module = body.module.library(TEXTS_MODULE)!;
+  return module.offered(value.name) && { kind: "function", module, name: value.name };
 }
 
 /** What `name` always is in a function without types, whose statement `name = value` this is; undefined for a variable. */

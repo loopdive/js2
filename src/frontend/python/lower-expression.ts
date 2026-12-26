@@ -17,6 +17,7 @@ import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeBy, type
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
+import { callTextMethod } from "./text-methods.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
@@ -419,6 +420,7 @@ function lowerAttributeCall(
   const given = lowerExpression(body, object);
   const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
+  if (receiver.type === "str") return callTextMethod(body, object, receiver, name, at);
   if (isList(receiver.type) && name === "sort") {
     sort(body, object, receiver, at);
     return undefined;

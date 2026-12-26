@@ -7,12 +7,17 @@ import { ITERABLES } from "./iterables.js";
 import { JSON_MODULE } from "./json-code.js";
 import { parsePython } from "./parser.js";
 import type { ImportedNames, Statement } from "./syntax.js";
+import { TEXTS } from "./text-code.js";
+import { TEXTWRAP_MODULE } from "./textwrap-code.js";
 
 /** The name of `iterables.ts`, which no program can write. */
 export const ITERABLES_MODULE = "<iterables>";
 
 /** The name of `dictionary-code.ts`. */
 export const DICTIONARIES_MODULE = "<dictionaries>";
+
+/** The name of `text-code.ts`. */
+export const TEXTS_MODULE = "<texts>";
 
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
@@ -21,7 +26,9 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [ITERABLES_MODULE, ITERABLES],
   [DICTIONARIES_MODULE, DICTIONARIES],
   [ANY_MODULE, ANY],
+  [TEXTS_MODULE, TEXTS],
   ["json", JSON_MODULE],
+  ["textwrap", TEXTWRAP_MODULE],
 ]);
 
 export const isOwnCode = (name: string): boolean => OWN.has(name);

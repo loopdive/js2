@@ -5,9 +5,9 @@ import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "../../ir/core/async-callables.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { BORDERS } from "./characters.js";
 import { isOwnCode } from "./library.js";
-import { PRINTABLE_BORDERS } from "./printable.js";
-import { EXTERNREF, F64, I32, STRING, type ValueType } from "./types.js";
+import { EXTERNREF, F64, I32, irTypeOf, STRING, type ValueType } from "./types.js";
 
 /** The shortest text that reads back as the number, as JavaScript writes it. */
 export const numberText = (body: PythonBody, number: IrValueId): IrValueId =>
@@ -37,6 +37,26 @@ const unary =
     id: body.builder.emitUnary(operation, value!, F64),
   });
 
+const searched =
+  (callee: "js.object.string-index-of" | "js.object.string-last-index-of"): RuntimeCall =>
+  ({ builder }, [text, part, start]) => {
+    const operands = [text!, part!].map((id) => builder.emitCoerceToExternref(id));
+    const from = builder.emitUnary("i32.trunc_sat_f64_s", start!, I32);
+    const place = builder.emitCall(irIntrinsicFuncRef(callee), [...operands, from], I32)!;
+    return { type: "int", id: builder.emitUnary("f64.convert_i32_s", place, F64) };
+  };
+
+const borders =
+  (property: keyof typeof BORDERS): RuntimeCall =>
+  ({ builder }) => ({ type: "str", id: builder.emitStringConst(BORDERS[property]) });
+
+const changed =
+  (callee: "js.object.string-to-lower" | "js.object.string-to-upper"): RuntimeCall =>
+  ({ builder }, [text]) => {
+    const result = builder.emitCall(irIntrinsicFuncRef(callee), [builder.emitCoerceToExternref(text!)], EXTERNREF)!;
+    return { type: "str", id: builder.emitFrameHeld(result, STRING) };
+  };
+
 const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   _number_text: (body, [value]) => ({
     type: "str",
@@ -62,6 +82,23 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
     const callee = irIntrinsicFuncRef("js.object.parse-float");
     return { type: "float", id: builder.emitCall(callee, [builder.emitCoerceToExternref(text!)], F64)! };
   },
+  // The first place of `part` from `start` on, which is within the text; -1 without one.
+  _index_of: searched("js.object.string-index-of"),
+  // The same for the last place up to `start`.
+  _last_index_of: searched("js.object.string-last-index-of"),
+  _repeat: ({ builder }, [text, count]) => {
+    const operands = [builder.emitCoerceToExternref(text!), builder.emitUnary("i32.trunc_sat_f64_s", count!, I32)];
+    const result = builder.emitCall(irIntrinsicFuncRef("js.object.string-repeat"), operands, EXTERNREF)!;
+    return { type: "str", id: builder.emitFrameHeld(result, STRING) };
+  },
+  _starts_with: ({ builder }, [text, part, place]) => {
+    const operands = [text!, part!].map((id) => builder.emitCoerceToExternref(id));
+    const at = builder.emitUnary("i32.trunc_sat_f64_s", place!, I32);
+    return {
+      type: "bool",
+      id: builder.emitCall(irIntrinsicFuncRef("js.object.string-starts-with"), [...operands, at], irTypeOf("bool"))!,
+    };
+  },
   // An `int` with the 32 bits of a hash, with a sign.
   _word: ({ builder }, [number]) => {
     const half = builder.emitConst({ kind: "f64", value: 2 ** 31 }, F64);
@@ -86,7 +123,15 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
     const [start, stop] = places.map((place) => body.builder.emitUnary("i32.trunc_sat_f64_s", place, I32));
     return { type: "str", id: partOfText(body, text!, start!, stop!) };
   },
-  _printable_borders: ({ builder }) => ({ type: "str", id: builder.emitStringConst(PRINTABLE_BORDERS) }),
+  _printable: borders("printable"),
+  _alpha: borders("alpha"),
+  _decimal: borders("decimal"),
+  _digit: borders("digit"),
+  _numeric: borders("numeric"),
+  _lower_alone: borders("lower"),
+  _upper_alone: borders("upper"),
+  _lower: changed("js.object.string-to-lower"),
+  _upper: changed("js.object.string-to-upper"),
   _size: unary("float", "f64.abs"),
   _floor: unary("float", "f64.floor"),
   _whole: unary("int", "f64.trunc"),

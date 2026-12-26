@@ -91,6 +91,15 @@ where the annotation says `C | int` without `None` ends the program at once.
 The values that a list or a dictionary is written with can be of several types: `[1, "a", None]` is a `list[int | str | None]`, and lists in a list have one
 type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`.
 
+## Texts
+
+The methods of `str` ([#9678](../../../plan/issues/9678-python-texts.md)) are Python code (`text-code.ts`): all but `casefold`, `encode`, `format`, `format_map`, `isidentifier`,
+`maketrans` and `translate`. `str.lower` and the others can be a `key` or the function of `map`. `title` and `capitalize` end the program for `ŉ`, `ǆ` and the Greek letters
+from U+1F80 on, whose title case is no capital letter.
+
+`textwrap` is our own code (`textwrap-code.ts`), since CPython's needs regular expressions: `wrap`, `fill`, `shorten`, `dedent` and `indent` with all their
+options, but not the class `TextWrapper`.
+
 ## Any and json
 
 `Any` ([#9669](../../../plan/issues/9669-python-json.md)) from `typing` is None or a `bool`, `int`, `float`, `str`, `list[Any]` or `dict[str, Any]`: a union that

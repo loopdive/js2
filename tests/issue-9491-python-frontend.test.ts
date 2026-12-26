@@ -20,6 +20,7 @@ const FIXTURES = [
   "iteration-rules",
   "iterators",
   "json-values",
+  "texts",
   "known-values",
   "library",
   "numbers",

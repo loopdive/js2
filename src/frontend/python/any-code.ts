@@ -205,6 +205,11 @@ def _list_with(value, method) -> list[Any]:
         return value
     raise AttributeError("'" + _type_name(value) + "' object has no attribute '" + method + "'")
 
+def _text_with(value, method) -> str:
+    if isinstance(value, str):
+        return value
+    raise AttributeError("'" + _type_name(value) + "' object has no attribute '" + method + "'")
+
 def _iterate(value):
     if not isinstance(value, (list, dict, str)):
         raise TypeError("'" + _type_name(value) + "' object is not iterable")

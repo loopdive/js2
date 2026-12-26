@@ -4,7 +4,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { nameOfType } from "./type-names.js";
-import { ANY_MODULE } from "./library.js";
+import { ANY_MODULE, TEXTS_MODULE } from "./library.js";
 import type { Node } from "./syntax.js";
 import { adapted, isAny } from "./unions.js";
 
@@ -31,7 +31,7 @@ export const hasAny = (...values: readonly PythonValue[]): boolean => values.som
 export const hasAnyOutside = ({ module }: PythonBody, ...values: readonly PythonValue[]): boolean =>
   module.name !== ANY_MODULE && hasAny(...values);
 
-/** The methods that only one of the types in an `Any` has here. */
+/** The methods that only one of the types in an `Any` has. */
 const DICT_METHODS: ReadonlySet<string> = new Set([
   "get",
   "items",
@@ -42,10 +42,19 @@ const DICT_METHODS: ReadonlySet<string> = new Set([
   "values",
 ]);
 const LIST_METHODS: ReadonlySet<string> = new Set(["append", "insert", "reverse", "sort"]);
+/** The methods that texts and lists have. */
+const LISTS_HAVE: ReadonlySet<string> = new Set(["count", "index"]);
 
 /** `value` as one of the type that has the method `name`; the code raises an exception for a value of another type. */
 export function withMethod(body: PythonBody, value: PythonValue, name: string, at: Node): PythonValue {
-  const ofType = DICT_METHODS.has(name) ? "_dict_with" : LIST_METHODS.has(name) ? "_list_with" : undefined;
+  const isOfTexts = !LISTS_HAVE.has(name) && body.module.library(TEXTS_MODULE)!.offered(name);
+  const ofType = DICT_METHODS.has(name)
+    ? "_dict_with"
+    : LIST_METHODS.has(name)
+      ? "_list_with"
+      : isOfTexts
+        ? "_text_with"
+        : undefined;
   if (!ofType) return refuse(`'${name}' of an Any needs a question for the type in front: if isinstance(…, dict)`, at);
   return askAny(body, ofType, [value, textConstant(body, name)], at);
 }

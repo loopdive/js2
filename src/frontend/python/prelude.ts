@@ -127,12 +127,6 @@ def _part(text: str, start: int, stop: int) -> str:
         part += text[place]
     return part
 
-def _has(text: str, char: str) -> bool:
-    for other in text:
-        if other == char:
-            return True
-    return False
-
 def _float_text(value: float) -> str:
     if value != value:
         return "nan"
@@ -142,9 +136,9 @@ def _float_text(value: float) -> str:
         return sign + "inf"
     text = _number_text(size)
     if size == 0.0 or 1e-4 <= size < 1e16:
-        return sign + (text if _has(text, ".") else text + ".0")
+        return sign + (text if "." in text else text + ".0")
     length = len(text)
-    if _has(text, "e"):
+    if "e" in text:
         # Python writes an exponent with at least two digits.
         if text[-2] == "-":
             text = _part(text, 0, length - 1) + "0" + text[-1]
@@ -172,7 +166,7 @@ def _list_text(items: list[T]) -> str:
 
 def _str_repr(text: str) -> str:
     quote = "'"
-    if _has(text, "'") and not _has(text, '"'):
+    if "'" in text and '"' not in text:
         quote = '"'
     result = quote
     for char in text:
@@ -185,7 +179,7 @@ def _str_repr(text: str) -> str:
             result += "\\\\r"
         elif char == "\\t":
             result += "\\\\t"
-        elif 32 <= code < 127 or code > 160 and _is_printable(char):
+        elif 32 <= code < 127 or code > 160 and _has_property(code, _printable()):
             result += char
         elif code < 256:
             result += "\\\\x" + _hex(code // 16) + _hex(code % 16)
@@ -196,13 +190,12 @@ def _str_repr(text: str) -> str:
 def _hex(digit: int) -> str:
     return "0123456789abcdef"[digit]
 
-def _is_printable(char: str) -> bool:
-    borders = _printable_borders()
+def _has_property(code: int, borders: str) -> bool:
     low = 0
     high = len(borders)
     while low < high:
         middle = (low + high) // 2
-        if char < borders[middle]:
+        if code < _code_at(borders, middle):
             high = middle
         else:
             low = middle + 1
@@ -236,11 +229,7 @@ def _contains(items: list[T], item: T) -> bool:
     return False
 
 def _text_contains(text: str, part: str) -> bool:
-    size = len(part)
-    for place in range(len(text) - size + 1):
-        if _part_of(text, place, place + size) == part:
-            return True
-    return False
+    return _index_of(text, part, 0) >= 0
 
 def _text_hash(text: str) -> int:
     hash = -2128831035
@@ -306,10 +295,7 @@ def _joined(left: list[T], right: list[T]) -> list[T]:
     return items
 
 def _repeated_text(text: str, count: int) -> str:
-    result = ""
-    for _ in range(count):
-        result += text
-    return result
+    return _repeat(text, count) if count > 0 else ""
 
 def _is_space(code: int) -> bool:
     if code < 128:
@@ -385,7 +371,7 @@ def _is_word(text: str, start: int, word: str) -> bool:
     return True
 
 def _without_underscores(text: str) -> str:
-    if not _has(text, "_"):
+    if "_" not in text:
         return text
     result = ""
     for char in text:
