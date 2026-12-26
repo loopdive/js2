@@ -68,6 +68,24 @@ describe("#9611 literals in a program without constructors", { timeout: 120_000 
     expect((await run(source)).answer).toBe(engineAnswerOf(source));
   });
 
+  const LENT = `function m(i) { return { a: i, b: 1 }; } function z(i) { return { z: i, y: "s" + i }; }
+    function* g() { yield m(1); yield m(2); } function* h(x) { x = yield z(x); yield z(x.z); }`;
+  it.each([
+    ["`call`", "return g().next.call(h(3)).value.z;"],
+    ["`bind`", "return g().next.bind(h(3))().value.y;"],
+    ["a variable", "var n = g().next, i = h(3), s = n.call(i).value.z; return s + n.call(i, z(4)).value.z;"],
+    [
+      "one function for both",
+      "var n = g().next; function v(i) { return n.call(i).value; } return v(g()).a + v(h(3)).z;",
+    ],
+    ["`return`", "return g().return.call(h(3), z(4)).value.z;"],
+    ["`throw`", "try { g().throw.call(h(3), z(5)); } catch (e) { return e.z; }"],
+    ["the iterator of an array", "return [m(1)].values().next.call([z(3)].values()).value.z;"],
+  ])("runs another iterator like node, by %s", async (_, code) => {
+    const source = `${LENT} function test() { ${code} }`;
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  });
+
   it("does not look for them in a build without optimizers", async () => {
     expect(await structLiterals(MAKER, "fast")).toHaveLength(1);
     expect(await structLiterals(MAKER, "quick-build")).toEqual([]);

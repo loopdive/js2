@@ -3,8 +3,8 @@ id: 9611
 title: "Object literals are structs in programs without a constructor of their own"
 status: done
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: s
 complexity: S
@@ -69,7 +69,15 @@ constructor `Test262Error`. The runs of one file differ by up to 14 %, so a smal
 argument of `resolve`, a `yield` of an async generator) became a struct, and settling looked `then` up in it and ended in the run-time
 abort. #9433 has the fault too, beside a constructor. `thenables` in `program-flow.ts` counts it as a general use, as `iterators` does.
 
+**Iterators (2026-12-26):** the analysis took `Object.getPrototypeOf(g()).next` for undefined, and did not see that a method of an
+iterator runs, or looks into, the object it is called on. A literal there became a struct that the method could not answer. Now
+`parentOf` in `built-ins.ts` is the one rule for what a built-in object inherits from, iterators have a prototype that holds `next`,
+and `#step` runs the iterators that a method is called on: `g().next.call(h())` gives what `h` yields.
+
 **Independent review** (agent with fresh context, 252 programs of its own): found that abort, a second copy of the rule for start-up
 code and the condition on empty literals; all three are fixed. 263 random programs with literals (all nine sampled ones got
 structs) answer as in node. An assignment pattern `({ a } = p)` counts as a literal for the question whether to analyse; that costs
 compile time only.
+
+**Second review** (fresh context, 2026-12-26, about 40 programs, on the join with PRs 9315 and 9356): the merges lost nothing.
+`next` lent to another generator ended the program; that is `#step` above, with seven tests. The two rules for parents are one now.
