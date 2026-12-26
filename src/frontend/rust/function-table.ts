@@ -7,12 +7,10 @@ import type { Signature } from "../addressed-module.js";
 import { irTypeOf } from "../machine-code.js";
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
+import { ONE_TABLE } from "../../ir/core/switch-table.js";
 import type { Address, RustProgram } from "./mir.js";
 import { Numbers } from "./numbers.js";
 import { keyOf, signatureOfFunction } from "./signature.js";
-
-/** So many numbers fit into one jump table of the IR. */
-const TABLE_SIZE = 128;
 
 export class FunctionTable {
   private readonly numbers = new Map<number, number>();
@@ -74,7 +72,7 @@ export function writeDispatcher(
     if (to - from === 1) {
       const isIt = numbers.binary("eq", "i32", callee, numbers.word(first + from));
       builder.emitIfStmt({ cond: isIt, then: inside(call(from)), else: [] });
-    } else if (to - from <= TABLE_SIZE) {
+    } else if (to - from <= ONE_TABLE) {
       const all = Array.from({ length: to - from }, (_, index) => from + index);
       builder.emitSwitch({
         disc: callee,
@@ -84,7 +82,7 @@ export function writeDispatcher(
         breakLabel: builder.freshLoopLabel(),
       });
     } else {
-      const middle = from + Math.ceil((to - from) / 2 / TABLE_SIZE) * TABLE_SIZE;
+      const middle = from + Math.ceil((to - from) / 2 / ONE_TABLE) * ONE_TABLE;
       const isBelow = numbers.binary("lt_u", "i32", callee, numbers.word(first + middle));
       const [then, otherwise] = [inside(() => choose(from, middle)), inside(() => choose(middle, to))];
       builder.emitIfStmt({ cond: isBelow, then, else: otherwise });

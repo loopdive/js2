@@ -34,7 +34,8 @@ A program prints and calculates what rustc's own Wasm does, or the compiler
 refuses it with the function it stopped at. Refused today: files, threads,
 sockets, inline assembly, SIMD, every other C function that
 `scripts/rust-toolchain/support/` lacks, and the compiler's functions that
-neither `intrinsics.ts` nor the standard library has.
+neither `intrinsics.ts` nor the standard library has. One known difference:
+`cbrt` can differ from rustc's in the last digit.
 
 ## Modules
 

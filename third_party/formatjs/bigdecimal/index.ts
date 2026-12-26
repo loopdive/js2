@@ -1,7 +1,7 @@
 // Division precision: 40 extra digits (matches decimal.js default)
 const DIV_PRECISION = 40
 const {log10: mathLog10, min: mathMin} = Math
-const {isInteger, isNaN, isSafeInteger} = Number
+const {isInteger, isNaN: numberIsNaN, isSafeInteger} = Number
 const NumberConstructor = Number
 const BigIntConstructor = BigInt
 const StringConstructor = String
@@ -204,7 +204,7 @@ export class BigDecimal {
     }
 
     if (typeof value === 'number') {
-      if (isNaN(value)) {
+      if (numberIsNaN(value)) {
         this._mantissa = 0n
         this._exponent = 0
         this._special = SpecialValue.NAN

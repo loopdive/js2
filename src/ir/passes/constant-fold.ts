@@ -15,51 +15,52 @@
 //
 //   3. `if(const cond, A, B)` → the instructions of `A` or of `B`, where the
 //      caller asks for it (#8891). The value of the arm takes the place of
-//      the result.
+//      the result. In the arms of an `if` its condition is as good as a
+//      constant (#9139).
 //
 // The pass walks block.instrs linearly, building up a value-id → IrConst
 // map as it goes. Use-def information is NOT persistent — we rebuild the
 // const-def map every call (see `lower.ts:293-326` `collectIrUses` /
 // `collectTerminatorUses` for the same pattern).
 //
-// Opcode-specific folding goes through a dispatch table (see
-// `BINARY_FOLD_TABLE`) so new Wasm ops can be added without bloating a
-// single switch.
+// What an operator answers is in `analysis/operator-results.ts`. What a call or
+// a global answers needs the whole program: `fold-program-constants.ts` passes
+// it in.
 //
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
 import {
   forEachInstrDeep,
   directUses,
-  type IrBinop,
   type IrBlock,
   type IrConst,
   type IrFunction,
   type IrInstr,
-  type IrInstrBinary,
   type IrInstrIf,
   type IrInstrIfStmt,
   type IrInstrStringConcat,
   type IrInstrStringConst,
-  type IrInstrUnary,
   type IrTerminator,
-  type IrType,
-  type IrUnop,
   type IrValueId,
   flatMapArray,
   mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
-import { MACHINE_BINARY, MACHINE_UNARY, type MachineBinop, type MachineUnop } from "../core/machine-operators.js";
-import { foldMachineBinary, foldMachineUnary } from "./fold-machine-operators.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { isWordOperator } from "../analysis/operator-ranges.js";
+import { foldNumberFunction, foldOperator, truthOf } from "../analysis/operator-results.js";
+import { isBranch } from "../core/node-questions.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
 /** What becomes of an `if` whose condition is constant. */
 export type DecidedBranches = "keep" | "take-arm";
+
+/** What an instruction answers that only the whole program can tell. */
+export type ProgramAnswers = (
+  instr: IrInstr,
+  constantOf: (value: IrValueId) => IrConst | undefined,
+) => IrConst | undefined;
 
 /**
  * Folds instructions of constants and branches on them. Returns the same reference when no changes are made.
@@ -71,6 +72,7 @@ export function constantFold(
   fn: IrFunction,
   registry?: AllocSiteRegistry,
   decidedBranches: DecidedBranches = "keep",
+  answers?: ProgramAnswers,
 ): IrFunction {
   const constDefs = new Map<IrValueId, IrConst>();
   const stringDefs = new Map<IrValueId, IrInstrStringConst>();
@@ -79,7 +81,8 @@ export function constantFold(
   const record = (instr: IrInstr): void => {
     if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
     if (instr.kind === "const") constDefs.set(instr.result, instr.value);
-    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
+    // The text of a message is not the function's own, see `functionStage`.
+    else if (instr.kind === "string.const" && !instr.message) stringDefs.set(instr.result, instr);
     else return;
     recorded.push(instr.result);
   };
@@ -89,6 +92,8 @@ export function constantFold(
 
   // The result of each `if` that is gone → the value of the arm it takes.
   const taken = new Map<IrValueId, IrValueId>();
+  /** The conditions whose arms the walk is in, and which arm it is. */
+  const decided = new Map<IrValueId, boolean>();
 
   let useCounts: ReadonlyMap<IrValueId, number> | undefined;
   /**
@@ -111,12 +116,12 @@ export function constantFold(
 
   // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
   const foldInstr = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
-    const folded = tryFoldInstr(instr, constDefs, stringDefs);
+    const folded = tryFoldInstr(instr, constDefs, stringDefs, answers);
     if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
     record(folded);
-    const isBranch = decidedBranches === "take-arm" && (folded.kind === "if" || folded.kind === "if.stmt");
-    const branch = isBranch ? decidedBranch(folded, constDefs) : undefined;
-    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return mapNestedBuffers(folded, foldBuffer);
+    if (decidedBranches === "keep" || !isBranch(folded)) return mapNestedBuffers(folded, foldBuffer);
+    const branch = decidedBranch(folded, decided.get(folded.cond) ?? truthOf(constDefs.get(folded.cond)));
+    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return foldArms(folded);
     for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
     const arm = flatMapArray(branch.arm, foldInstr);
     if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
@@ -135,6 +140,17 @@ export function constantFold(
       constDefs.delete(value);
       stringDefs.delete(value);
     }
+    return folded;
+  };
+
+  const foldArms = (branch: IrInstrIf | IrInstrIfStmt): IrInstr => {
+    const outside = decided.get(branch.cond);
+    const folded = mapNestedBuffers(branch, (arm) => {
+      decided.set(branch.cond, arm === branch.then);
+      return foldBuffer(arm);
+    });
+    if (outside === undefined) decided.delete(branch.cond);
+    else decided.set(branch.cond, outside);
     return folded;
   };
 
@@ -161,36 +177,18 @@ function tryFoldInstr(
   instr: IrInstr,
   constDefs: ReadonlyMap<IrValueId, IrConst>,
   stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
+  answers: ProgramAnswers | undefined,
 ): IrInstr {
-  if (instr.kind === "binary" || instr.kind === "unary") {
-    const value = foldOperator(instr, (operand) => constDefs.get(operand));
-    return value
-      ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site }
-      : instr;
-  }
+  const constantOf = (operand: IrValueId) => constDefs.get(operand);
+  const value =
+    instr.kind === "binary" || instr.kind === "unary"
+      ? foldOperator(instr, constantOf)
+      : ((instr.kind === "intrinsic" || instr.kind === "call" ? foldNumberFunction(instr, constantOf) : null) ??
+        answers?.(instr, constantOf));
+  if (value) return { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site };
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
   return instr;
 }
-
-/** What `operator` answers, where its constant operands decide it. */
-export function foldOperator(
-  operator: IrInstrBinary | IrInstrUnary,
-  constantOf: (operand: IrValueId) => IrConst | undefined,
-): IrConst | null {
-  if (operator.kind === "unary") {
-    const operand = constantOf(operator.rand);
-    return operand ? foldUnary(operator.op, operand) : null;
-  }
-  const { op, lhs, rhs, resultType } = operator;
-  const [left, right] = [constantOf(lhs), constantOf(rhs)];
-  // With NaN, arithmetic and comparisons of f64 answer the same whatever the other operand is.
-  const nan = isWordOperator(op) ? undefined : [left, right].find(isNaNConstant);
-  const [l, r] = [left ?? nan, right ?? nan];
-  return l && r ? foldBinary(op, l, r, resultType) : null;
-}
-
-const isNaNConstant = (constant: IrConst | undefined): boolean =>
-  constant?.kind === "f64" && Number.isNaN(constant.value);
 
 function tryFoldStringConcat(
   instr: IrInstrStringConcat,
@@ -219,10 +217,8 @@ function tryFoldStringConcat(
 const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
 
 /** The arm that `branch` always takes, with its value, unless it jumps away from what follows the branch. */
-function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap<IrValueId, IrConst>) {
-  const cond = constDefs.get(branch.cond);
-  const truthy = cond === undefined ? null : isConstTruthy(cond);
-  if (truthy === null) return undefined;
+function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, truthy: boolean | undefined) {
+  if (truthy === undefined) return undefined;
   const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
   if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
   if (branch.kind === "if.stmt") return { arm, dropped };
@@ -232,269 +228,8 @@ function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap
 
 function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {
   if (t.kind !== "br_if") return t;
-  const cond = constDefs.get(t.condition);
-  if (cond === undefined) return t;
-  const truthy = isConstTruthy(cond);
-  if (truthy === null) return t; // unknown truthiness (e.g., f64 NaN edge case)
+  const truthy = truthOf(constDefs.get(t.condition));
+  if (truthy === undefined) return t;
   const taken = truthy ? t.ifTrue : t.ifFalse;
   return { kind: "br", branch: taken, site: t.site };
-}
-
-/**
- * Extract a boolean from a const used as a condition. Conditions are i32 —
- * `null` means we can't decide (shouldn't happen in well-typed IR, but being
- * defensive).
- */
-function isConstTruthy(c: IrConst): boolean | null {
-  switch (c.kind) {
-    case "bool":
-      return c.value;
-    case "i32":
-      return c.value !== 0;
-    case "f64":
-      // Wasm br_if expects i32; f64-typed conditions shouldn't reach here in
-      // well-typed IR. If they do, treat as undecidable.
-      return null;
-    case "i64":
-    case "f32":
-    case "null":
-    case "undefined":
-      return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Opcode dispatch tables
-// ---------------------------------------------------------------------------
-
-type BinaryFolder = (l: IrConst, r: IrConst, resultType: IrType | null) => IrConst | null;
-
-const BINARY_FOLD_TABLE: Readonly<Record<Exclude<IrBinop, MachineBinop>, BinaryFolder>> = {
-  // f64 arithmetic — IEEE-754 semantics match JS number math, so plain
-  // JS operators give the right result including NaN / Infinity cases.
-  "f64.add": (l, r) => f64Arith(l, r, (a, b) => a + b),
-  "f64.sub": (l, r) => f64Arith(l, r, (a, b) => a - b),
-  "f64.mul": (l, r) => f64Arith(l, r, (a, b) => a * b),
-  "f64.div": (l, r) => f64Arith(l, r, (a, b) => a / b),
-  // Preserve the sign bit of NaN as well as ordinary numbers. The constant
-  // lattice does not retain NaN payload/sign bits, so leave this to Wasm.
-  "f64.copysign": () => null,
-  // f64 comparison → bool. JS comparison returns the right values for NaN
-  // (always false) except for f64.ne, which must be true for NaN != NaN.
-  "f64.eq": (l, r) => f64Cmp(l, r, (a, b) => a === b),
-  "f64.ne": (l, r) => f64Cmp(l, r, (a, b) => a !== b),
-  "f64.lt": (l, r) => f64Cmp(l, r, (a, b) => a < b),
-  "f64.le": (l, r) => f64Cmp(l, r, (a, b) => a <= b),
-  "f64.gt": (l, r) => f64Cmp(l, r, (a, b) => a > b),
-  "f64.ge": (l, r) => f64Cmp(l, r, (a, b) => a >= b),
-  // i32 comparison (bool === / !==) → bool.
-  "i32.eq": (l, r) => i32Cmp(l, r, (a, b) => a === b),
-  "i32.ne": (l, r) => i32Cmp(l, r, (a, b) => a !== b),
-  // i32 logical (bool && / bool ||, operands are 0|1).
-  "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
-  "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
-  "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
-  "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
-  "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
-  // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
-  // `emitI32PureArithmetic`) for operands already proven int32-range under a
-  // guard that keeps the true result f64-exact, so folding via plain JS
-  // arithmetic + `| 0` wrap is exact here (see `i32Arith`'s doc comment).
-  "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
-  "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
-  "i32.mul": (l, r) => i32Arith(l, r, Math.imul),
-  "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 2 ? i32Arith(l, r, (a, b) => a / b) : null),
-  "i64.rem_s": (l, r) => {
-    if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
-    if (l.value === -(1n << 63n) && r.value === -1n) return null;
-    return { kind: "i64", value: l.value % r.value };
-  },
-  // #1126 Stage 3 — i32 magnitude compares. Signed ops compare values as
-  // signed 32-bit integers; unsigned ops as unsigned. We coerce constants
-  // to i32 first then compare in the appropriate domain. JS `>>>0` gives
-  // the unsigned 32-bit interpretation of an i32 bit pattern.
-  "i32.lt_s": (l, r) => i32CmpSigned(l, r, (a, b) => a < b),
-  "i32.le_s": (l, r) => i32CmpSigned(l, r, (a, b) => a <= b),
-  "i32.gt_s": (l, r) => i32CmpSigned(l, r, (a, b) => a > b),
-  "i32.ge_s": (l, r) => i32CmpSigned(l, r, (a, b) => a >= b),
-  "i32.lt_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a < b),
-  "i32.le_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a <= b),
-  "i32.gt_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a > b),
-  "i32.ge_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a >= b),
-  // Slice 11 (#1169n) — JS bitwise ops over f64 operands. ToInt32 each
-  // operand (JS coerces) and apply the i32 op; result is the int32 value
-  // re-coerced to f64. Uses native JS operators which already implement
-  // ToInt32 and ToUint32 — so the constants we produce match what the
-  // backend would produce at runtime.
-  "js.bitand": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a & b),
-  "js.bitor": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a | b),
-  "js.bitxor": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a ^ b),
-  "js.shl": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a << b),
-  "js.shr_s": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >> b),
-  // `>>>` returns a Uint32 in JS — wrap explicitly so TS doesn't widen
-  // the lambda return to `number` ambiguously, and so the const f64 we
-  // produce is the unsigned interpretation.
-  "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
-  // References are never constants.
-  "ref.eq": () => null,
-};
-
-function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {
-  if (Object.hasOwn(MACHINE_BINARY, op)) return foldMachineBinary(op as MachineBinop, l, r);
-  return BINARY_FOLD_TABLE[op as Exclude<IrBinop, MachineBinop>](l, r, resultType);
-}
-
-function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
-  switch (op) {
-    case "f64.neg":
-      if (rand.kind !== "f64") return null;
-      return { kind: "f64", value: -rand.value };
-    case "i32.eqz": {
-      const v = toI32(rand);
-      if (v === null) return null;
-      return { kind: "bool", value: v === 0 };
-    }
-    case "i32.trunc_sat_f64_s": {
-      // Slice 12 (#1169o) — saturating f64 → i32. Match Wasm semantics:
-      //   NaN → 0, +∞ → INT32_MAX, -∞ → INT32_MIN, otherwise truncate
-      //   toward zero with saturation at int32 range.
-      if (rand.kind !== "f64") return null;
-      const v = rand.value;
-      if (Number.isNaN(v)) return { kind: "i32", value: 0 };
-      if (v >= 2147483647) return { kind: "i32", value: 2147483647 };
-      if (v <= -2147483648) return { kind: "i32", value: -2147483648 };
-      return { kind: "i32", value: Math.trunc(v) };
-    }
-    case "i64.trunc_f64_s":
-      if (rand.kind !== "f64" || !Number.isFinite(rand.value) || !Number.isInteger(rand.value)) return null;
-      if (rand.value < -(2 ** 63) || rand.value >= 2 ** 63) return null;
-      return { kind: "i64", value: BigInt(rand.value) };
-    case "f64.convert_i64_s":
-      if (rand.kind !== "i64") return null;
-      return { kind: "f64", value: Number(rand.value) };
-    // (#1392) `ref.is_null` is non-foldable — we don't track ref-typed
-    // constants in the IrConst lattice, so we can't statically decide
-    // whether a Wasm reference is null at compile time. The runtime
-    // Wasm `ref.is_null` instruction handles this dynamically.
-    case "ref.is_null":
-      return null;
-    default:
-      return Object.hasOwn(MACHINE_UNARY, op) ? foldMachineUnary(op as MachineUnop, rand) : null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Const-operand helpers
-// ---------------------------------------------------------------------------
-
-function f64Arith(l: IrConst, r: IrConst, fn: (a: number, b: number) => number): IrConst | null {
-  if (l.kind !== "f64" || r.kind !== "f64") return null;
-  return { kind: "f64", value: fn(l.value, r.value) };
-}
-
-function f64Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  if (l.kind !== "f64" || r.kind !== "f64") return null;
-  return { kind: "bool", value: fn(l.value, r.value) };
-}
-
-function i64Arith(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => bigint): IrConst | null {
-  if (l.kind !== "i64" || r.kind !== "i64") return null;
-  return { kind: "i64", value: BigInt.asIntN(64, fn(l.value, r.value)) };
-}
-
-function i64Cmp(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => boolean): IrConst | null {
-  if (l.kind !== "i64" || r.kind !== "i64") return null;
-  return { kind: "bool", value: fn(l.value, r.value) };
-}
-
-function i32Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la, ra) };
-}
-
-function i32Bool(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la, ra) };
-}
-
-/**
- * (#3758) Fold native i32 arithmetic — WRAPS modulo 2^32 like real
- * `i32.add`/`i32.sub`/`i32.mul`, via `| 0` (JS bitwise ops coerce through
- * ToInt32, matching Wasm i32 wraparound exactly). This must NOT use
- * `i32.trunc_sat_f64_s`-style saturation — that was the exact bug (#3745's
- * revert) this op exists to avoid; the constant folder has to reproduce the
- * same wrap semantics the runtime instruction has, not saturate.
- */
-function i32Arith(l: IrConst, r: IrConst, fn: (a: number, b: number) => number): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "i32", value: fn(la, ra) | 0 };
-}
-
-function toI32(c: IrConst): number | null {
-  if (c.kind === "i32") return c.value;
-  if (c.kind === "bool") return c.value ? 1 : 0;
-  return null;
-}
-
-/**
- * #1126 Stage 3 — fold a signed i32 magnitude compare over two i32 / bool
- * constants. JS `<`, `<=`, etc. on signed `number`s match Wasm `i32.lt_s`
- * etc. directly because the values fit in [-2^31, 2^31).
- */
-function i32CmpSigned(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  // Sign-extend by `| 0` to ensure values are interpreted as signed Int32
-  // even if a const slipped through with the bit-pattern of a Uint32.
-  return { kind: "bool", value: fn(la | 0, ra | 0) };
-}
-
-/**
- * #1126 Stage 3 — fold an unsigned i32 magnitude compare. `>>> 0` reads the
- * bit pattern as a Uint32 (range [0, 2^32)); the comparison then works on
- * the unsigned interpretation.
- */
-function i32CmpUnsigned(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la >>> 0, ra >>> 0) };
-}
-
-/**
- * Slice 11 (#1169n) — fold a `js.bit*` op over two f64 constants. JS
- * coerces each operand to ToInt32/ToUint32, applies the i32 op, and the
- * result is a 32-bit integer that we re-coerce to f64 for IR const land.
- *
- * Native JS `&`, `|`, `^`, `<<`, `>>`, `>>>` implement ToInt32/ToUint32 by
- * spec, so applying the JS operator inside the lambda gives a correct
- * result; we just box it back as `kind: "f64"` so downstream IR sees an
- * f64-typed constant matching the result type the lowerer will emit.
- */
-function jsBitwise(
-  l: IrConst,
-  r: IrConst,
-  resultType: IrType | null,
-  fn: (a: number, b: number) => number,
-): IrConst | null {
-  const left = jsNumericConst(l);
-  const right = jsNumericConst(r);
-  if (left === null || right === null || resultType?.kind !== "val") return null;
-  const value = fn(left, right);
-  if (resultType.val.kind === "f64") return { kind: "f64", value };
-  if (resultType.val.kind === "i32") return { kind: "i32", value: value | 0 };
-  return null;
-}
-
-function jsNumericConst(value: IrConst): number | null {
-  if (value.kind === "f64" || value.kind === "i32") return value.value;
-  if (value.kind === "bool") return value.value ? 1 : 0;
-  return null;
 }

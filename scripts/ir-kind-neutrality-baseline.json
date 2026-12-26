@@ -6,11 +6,11 @@
     "jsInCore": 0
   },
   "counts": {
-    "total": 109,
-    "neutral": 63,
+    "total": 111,
+    "neutral": 65,
     "js": 43,
     "unresolved": 3,
-    "core": 66,
+    "core": 68,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -81,12 +81,26 @@
       "why": "A planned in-bounds load of a number at an i32 index into memory that the program allocates once. The surrounding IR compares the index with the length and answers a missing element.",
       "evidence": ["src/ir/core/nodes.ts#752005cf8af0"]
     },
+    "buffer.matches": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferMatches",
+      "why": "Counts how many of the next int32 elements, which all lie in the buffer, are in an ordered relation to an i32. The surrounding IR proves that they do and that the loop asks for nothing else.",
+      "evidence": ["src/ir/core/nodes.ts#499980345599"]
+    },
     "buffer.set": {
       "verdict": "neutral",
       "where": "core",
       "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferSet",
       "why": "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
       "evidence": ["src/ir/core/nodes.ts#485e9afa13f2"]
+    },
+    "buffer.value": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferValue",
+      "why": "The address of a vector that the program allocates once over the memory of a buffer. It reads no element and creates no object, so nothing of a language can be observed.",
+      "evidence": ["src/ir/core/nodes.ts#d0064270b087"]
     },
     "call": {
       "verdict": "neutral",

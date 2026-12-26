@@ -34,7 +34,8 @@ export function toAddressedCommand<M extends PhysicalModuleStorage>(
   if (!start) throw new Error("addressed command: the program has no start-up");
   module.dataSegments = [...module.dataSegments, ...segments];
   module.exports = [
-    { name: "memory", desc: { kind: "memory", index: 0 } },
+    // A library that only calculates has none.
+    ...module.memories.map((_, index) => ({ name: "memory", desc: { kind: "memory" as const, index } })),
     { name: "_start", desc: start.desc },
     ...exports.map((exported) => ({
       name: exported,

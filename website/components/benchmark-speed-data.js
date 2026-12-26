@@ -41,12 +41,12 @@ function smallProgramRows(rows) {
   const javascript = new Map(rows.filter(({ strategy }) => strategy === "js").map((row) => [row.name, row]));
   return rows
     .filter(({ strategy }) => SMALL_PROGRAM_BUILDS[strategy])
-    .map(({ name, strategy, medianMs, coldMs, error, pausedUntil }) => ({
+    .map(({ name, strategy, medianMs, coldMs, error }) => ({
       program: name.replace("/", " / "),
       build: SMALL_PROGRAM_BUILDS[strategy],
       warm: relative(javascript.get(name)?.medianMs, medianMs),
       cold: relative(javascript.get(name)?.coldMs, coldMs),
-      problem: pausedUntil ? "Not measured yet" : stops(error),
+      problem: stops(error),
     }));
 }
 

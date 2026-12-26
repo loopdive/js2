@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The kernels as functions that Python code can call: C functions, whose numbers become Python's. */
+import type { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
+import { IrFunctionBuilder } from "../../../ir/builder.js";
+import type { ModuleHome } from "../../addressed-module.js";
+import { Code, type CValue } from "../../c/code.js";
+import { CModule } from "../../c/module.js";
+import { cUnits } from "../../c/program.js";
+import type { TranslationUnit } from "../../c/syntax.js";
+import { type CType, DOUBLE, kindOf, type PointerType, type ScalarType, UNSIGNED } from "../../c/types.js";
+import { irTypeOf } from "../../machine-code.js";
+import type { ForeignCode } from "../code.js";
+import { refuse } from "../diagnostics.js";
+import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syntax.js";
+import { F64 } from "../types.js";
+import { KERNELS } from "./torch/kernels.js";
+
+const FILE = "<kernels>";
+
+export class KernelCode implements ForeignCode {
+  readonly module: CModule;
+  private readonly unit: TranslationUnit;
+  private readonly allocations: AllocSiteRegistry;
+
+  constructor(home: ModuleHome) {
+    const units = cUnits({ name: FILE, text: KERNELS });
+    this.unit = units[0]!;
+    this.module = new CModule(units, home);
+    this.allocations = home.allocations;
+  }
+
+  begin(builder: IrFunctionBuilder): void {
+    this.module.begin(builder);
+  }
+
+  definitionsOf({ names }: ImportedNames): readonly FunctionDefinition[] {
+    return names.map((imported) => {
+      const { name, position } = imported;
+      const type = this.module.functionType(name, this.unit) ?? refuse(`there is no ${name}`, imported);
+      const parameters = type.parameters.map((parameter, index) => ({
+        name: `arg${index}`,
+        annotation: annotationOf(parameter, imported),
+        standard: undefined,
+        position,
+      }));
+      const returns = annotationOf(type.returns, imported);
+      return { kind: "function", foreign: "kernel", name, parameters, returns, body: [], position };
+    });
+  }
+
+  /** The C function behind the conversions of its numbers. */
+  lower: ForeignCode["lower"] = ({ name, definition, returns }, id) => {
+    const at = { position: { ...definition.position, file: FILE } };
+    const { type, ref } = this.module.function(name, this.unit, at);
+    const hasResult = returns !== "None";
+    const builder = new IrFunctionBuilder(id, hasResult ? [F64] : [], false, this.allocations);
+    const given = type.parameters.map((_, index) => builder.addParam(`arg${index}`, F64));
+    builder.openBlock();
+    const code = new Code(builder);
+    const converted = (value: CValue, to: CType) => code.converted(value, to, at);
+    const args = type.parameters.map((parameter, index) => {
+      const number: CValue = { type: DOUBLE, id: given[index]! };
+      return converted(isAddress(parameter) ? converted(number, UNSIGNED) : number, parameter).id;
+    });
+    if (hasResult) {
+      const result = {
+        type: type.returns,
+        id: builder.emitCall(ref, args, irTypeOf(kindOf(type.returns as ScalarType))),
+      };
+      const number = isAddress(type.returns) ? converted(result, UNSIGNED) : result;
+      builder.terminate({ kind: "return", values: [converted(number, DOUBLE).id] });
+    } else {
+      builder.emitCall(ref, args, null);
+      builder.terminate({ kind: "return", values: [] });
+    }
+    return builder.finish();
+  };
+}
+
+const isAddress = (type: CType): type is PointerType => type.kind === "pointer";
+
+function annotationOf(type: CType, { position }: Node): Annotation {
+  if (type.kind === "void") return { kind: "none", position };
+  return { kind: "name", name: type.kind === "floating" ? "float" : "int", position };
+}

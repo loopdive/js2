@@ -44,7 +44,7 @@ export function dynamicArrayConstruction(
     const length = b.fresh();
     return [...b.toNumber(instr, value, length), realmCall("js.object.create-array", [length], r)];
   };
-  return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+  return b.answeringProxies.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /** (#8663) `Array(…)` of a call's two or more arguments, which the realm's built-in caller may hold in its vector. */

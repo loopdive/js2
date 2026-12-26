@@ -28,7 +28,7 @@ import {
 } from "./module-init-vars.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
-import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
+import { declarationListKind, type ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 import type {
@@ -41,7 +41,6 @@ import type {
   IrModuleInitEvaluationKind,
   IrModuleInitEvaluationEntry,
   IrModuleInitExportIntent,
-  IrModuleInitPlanGapCode,
   IrModuleInitPlanGap,
   IrModuleInitPlan,
 } from "../program/startup.js";
@@ -167,12 +166,6 @@ function bindingNames(name: ts.BindingName): string[] {
     names.push(...bindingNames(element.name));
   }
   return names;
-}
-
-function declarationKind(list: ts.VariableDeclarationList): IrModuleBindingDeclarationKind {
-  if ((list.flags & ts.NodeFlags.Const) !== 0) return "const";
-  if ((list.flags & ts.NodeFlags.Let) !== 0) return "let";
-  return "var";
 }
 
 function hasExportModifier(node: ts.Node): boolean {
@@ -404,7 +397,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       );
     };
     if (ts.isVariableStatement(statement)) {
-      const kind = declarationKind(statement.declarationList);
+      const kind = declarationListKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
         if (
@@ -683,7 +676,7 @@ function nestedVarBindings(
     const name = binding.name as ts.Identifier;
     // A leaf of a top-level `let`/`const` pattern is lexical; every other binding here is a `var`.
     const list = bindingDeclarationList(binding);
-    const kind = list ? declarationKind(list) : "var";
+    const kind = list ? declarationListKind(list) : "var";
     const objectProperty = objectPropertyOf(binding);
     return [
       frozen({

@@ -21,10 +21,6 @@
 // callers can decide whether to bail or fall back to the legacy path.
 
 import type {
-  IrInstrBufferGet,
-  IrInstrBufferSet,
-  IrInstrVecGet,
-  IrInstrVecSet,
   IrBlock,
   IrInstr,
   IrInstrClassCall,
@@ -63,9 +59,10 @@ import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
-import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
-import { binopOperandKind, binopResultKind, unopOperandKind, unopResultKind } from "./operator-kinds.js";
+import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
+import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import { memoryOperandMismatches } from "./verify-memory.js";
+import { describeKind, elementAccessMismatches } from "./element-access-verification.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -662,12 +659,6 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
   // `extern.convert_any` re-tags any anyref subtype into externref, and an
   // externref result accepts every reference IrType.
   return true;
-}
-
-function describeKind(t: IrType): string {
-  const v = asVal(t);
-  if (v) return v.kind;
-  return t.kind;
 }
 
 /**
@@ -1721,8 +1712,10 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.new_fixed": "checked",
   "vec.set": "checked",
   "vec.set_length": "checked",
+  "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
+  "buffer.matches": "checked",
   "memory.load": "checked",
   "memory.store": "checked",
   "memory.bulk": "checked",
@@ -2138,10 +2131,10 @@ function checkCallableProjection(
     closureSignatureEquals(input.signature, result.signature)
   )
     return;
+  const isExternal = input?.kind === "val" && !input.typeRef && input.val.kind === "externref";
+  if (isExternal && instr.isKnownCallable) return;
   if (
-    input?.kind === "val" &&
-    !input.typeRef &&
-    input.val.kind === "externref" &&
+    isExternal &&
     definition?.kind === "call" &&
     definition.args.length === 3 &&
     definition.target.binding.kind === "intrinsic" &&
@@ -2559,30 +2552,6 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
   }
 }
 
-/** The index is an i32, and the element read or stored has the type the array has them in. */
-function elementAccessMismatches(
-  instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
-  typeOf: ReadonlyMap<IrValueId, IrType>,
-): string[] {
-  const mismatches: string[] = [];
-  const indexKind = valKindOf(typeOf, instr.index);
-  if (indexKind !== null && indexKind !== "i32") mismatches.push(`${instr.kind} index must be i32, got ${indexKind}`);
-  const arrayType = "vec" in instr ? typeOf.get(instr.vec) : undefined;
-  const elementType =
-    "buffer" in instr
-      ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value })
-      : arrayType?.kind === "vec"
-        ? arrayType.elementType
-        : undefined;
-  const [role, accessed] =
-    "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
-    mismatches.push(
-      `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
-    );
-  return mismatches;
-}
-
 function verifyInstrTypeRules(
   func: IrFunction,
   typeOf: ReadonlyMap<IrValueId, IrType>,
@@ -2627,80 +2596,29 @@ function verifyInstrTypeRules(
         }
         break;
       }
-      case "binary": {
-        const want = binopOperandKind(instr.op);
-        for (const [label, v] of [
-          ["lhs", instr.lhs],
-          ["rhs", instr.rhs],
-        ] as const) {
-          if (isDynamicValue(v)) {
-            errors.push({
-              message: `${instr.op} ${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${v})`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        if (want) {
-          for (const [label, v] of [
-            ["lhs", instr.lhs],
-            ["rhs", instr.rhs],
-          ] as const) {
-            const k = valKindOf(typeOf, v);
-            if (k !== null && k !== want) {
-              errors.push({
-                message: `${instr.op} ${label} must be ${want}, got ${k} (value ${v})`,
-                func: func.name,
-                block: blockId,
-              });
-            }
-          }
-        }
-        // resultType must match the op's fixed result kind, when both known.
-        const rk = binopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
+      case "binary":
       case "unary": {
-        // #2949 R4 — see the binary case; unary scalar ops (and ref.is_null,
-        // conservatively, until a slice needs it) reject dynamic operands.
-        if (isDynamicValue(instr.rand)) {
-          errors.push({
-            message: `${instr.op} operand is dynamic — requires an explicit unbox (#2949) (value ${instr.rand})`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        const want = unopOperandKind(instr.op);
-        if (want) {
-          const k = valKindOf(typeOf, instr.rand);
-          if (k !== null && k !== want) {
-            errors.push({
-              message: `${instr.op} operand must be ${want}, got ${k} (value ${instr.rand})`,
-              func: func.name,
-              block: blockId,
-            });
+        const { operand, result } = NUMBER_OPERATORS[instr.op];
+        const operands =
+          instr.kind === "unary"
+            ? ([["operand", instr.rand]] as const)
+            : ([
+                ["lhs", instr.lhs],
+                ["rhs", instr.rhs],
+              ] as const);
+        const mismatches: string[] = [];
+        for (const [label, value] of operands) {
+          const kind = valKindOf(typeOf, value);
+          if (isDynamicValue(value)) {
+            mismatches.push(`${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${value})`);
+          } else if (operand && kind !== null && kind !== operand) {
+            mismatches.push(`${label} must be ${operand}, got ${kind} (value ${value})`);
           }
         }
-        const rk = unopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
+        const got = instr.result === null || !instr.resultType ? null : asVal(instr.resultType)?.kind;
+        if (result && got && got !== result) mismatches.push(`resultType must be ${result}, got ${got}`);
+        for (const mismatch of mismatches) {
+          errors.push({ message: `${instr.op} ${mismatch}`, func: func.name, block: blockId });
         }
         break;
       }
@@ -2781,10 +2699,17 @@ function verifyInstrTypeRules(
       }
       case "vec.get":
       case "vec.set":
+      case "buffer.value":
       case "buffer.get":
       case "buffer.set": {
         for (const message of elementAccessMismatches(instr, typeOf))
           errors.push({ message, func: func.name, block: blockId });
+        break;
+      }
+      case "buffer.matches": {
+        const kinds = [valKindOf(typeOf, instr.index), valKindOf(typeOf, instr.value)];
+        if (BUFFER_LAYOUTS[instr.buffer.element].storage !== "i32" || kinds.some((kind) => kind && kind !== "i32"))
+          errors.push({ message: `buffer.matches compares i32 elements`, func: func.name, block: blockId });
         break;
       }
       case "memory.load":

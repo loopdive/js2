@@ -52,6 +52,7 @@ import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
 import type { SealedProgram } from "./classes/sealed-program.js";
+import type { LocalDeclaration } from "./dynamic/source-dynamic-locals.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
@@ -858,7 +859,9 @@ export interface IrFromAstResolver
    */
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
-  localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
+  /** (#9382) A later store may be of another type than `first`, the type of the lowered initializer. */
+  localStoresOther?(declaration: LocalDeclaration, first: "number" | "boolean"): boolean;
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend
@@ -1047,6 +1050,10 @@ export interface IrFromAstResolver
    * (`source-dynamic-contracts.ts`). A lane without it keeps the annotated-closure rule.
    */
   dynamicClosureSignature?(expression: ts.FunctionLikeDeclaration): IrClosureSignature | undefined;
+  /** (#9173) What every function that `call` can reach gets and gives, where the compiler knows them all. */
+  knownCallSignature?(call: ts.CallExpression): IrClosureSignature | undefined;
+  /** (#9173) Every call of the function is such a call, so no other one has to find it. */
+  isOnlyCalledDirectly?(expression: ts.Node): boolean;
   /** (#7354 Fa) The script `var` holds its function-expression initializer from its declaration on. */
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties
@@ -1100,6 +1107,8 @@ export interface IrFromAstResolver
    * the dynamic carrier is not an externref.
    */
   dynamicDeleteSymbol?(site: ts.DeleteExpression): string | undefined;
+  /** (#9190) The texts that the source spells for a computed key. Only a build with `guardKeys` answers. */
+  spelledKeys?(key: ts.Expression): readonly string[];
   /**
    * (#7471) The delete boxes a raw externref receiver (a Prepared function-local object) onto the carrier, as a read
    * and a write do. Only the Prepared native lane answers, so the ordinary pipeline's delete keeps the dynamic

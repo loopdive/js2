@@ -3,8 +3,8 @@ id: 9561
 title: "Rust on the shared IR: rustc's MIR as a front end"
 status: done
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: medium
 horizon: l
 feasibility: medium
@@ -80,3 +80,13 @@ numbers go through memory, and `pow` is that of the library.
 A review by an agent with fresh context found two wrong results (alignment above 16 bytes, `size_of_val` of a struct
 that ends in a `dyn` value), two crashes (`async`, functions with more than 1,500 blocks in a row), missing functions of
 the compiler and arithmetic copied from C. All are fixed; `corners.rs` and `shapes.rs` cover them.
+
+**Merge of main, 2026-12-26.** Python's kernels (#9550) use the C module as a part of a program of their own, so
+`AddressedModule` takes the program it is in (`ModuleHome`), and a C or Rust program passes `wholeProgramHome`. The Wasm
+of the C and evaluated Python fixtures and of the 805 prepared programs is byte-identical to that of main. A second
+review compared about 20 more programs with rustc's and random jumps with an interpreter. It found two crashes, both
+fixed: the variant of an `enum` whose numbers have 128 bits (and of an `Option` of one), and a library that needs no
+memory. A library function named `memory` or `_start` is now refused.
+
+Open: a function with thousands of branches compiles slowly (89 s for 9,000), nearly all of it in
+`src/ir/analysis/slot-ssa.ts`, which all languages share.

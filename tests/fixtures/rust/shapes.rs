@@ -174,3 +174,27 @@ pub extern "C" fn misplaced(depth: usize) -> usize {
 fn stop(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
 }
+
+#[repr(u128)]
+#[derive(Clone, Copy)]
+enum Wide {
+    Small = 1,
+    Large = 1 << 100,
+}
+
+/// 1 or the place of the only bit of a discriminant; -1 for none.
+#[unsafe(no_mangle)]
+pub extern "C" fn discriminant(which: u32) -> i32 {
+    let option = match which {
+        0 => Some(Wide::Small),
+        1 => Some(Wide::Large),
+        _ => None,
+    };
+    match core::hint::black_box(option) {
+        Some(wide) => match wide as u128 {
+            1 => 1,
+            other => other.trailing_zeros() as i32,
+        },
+        None => -1,
+    }
+}

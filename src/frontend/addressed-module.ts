@@ -9,8 +9,9 @@ import { IrFunctionBuilder } from "../ir/builder.js";
 import { irUnitFuncRef } from "../ir/core/callable-bindings.js";
 import type { NumberKind } from "../ir/core/machine-operators.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/core/value-references.js";
+import type { TypedIrProgramGlobal } from "../ir/program/input-contracts.js";
 import { createIrSourceId } from "../shared/contracts/identity-values.js";
-import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import type { IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
 import { I32, irTypeOf } from "./machine-code.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "./program-input.js";
 
@@ -45,46 +46,80 @@ interface NewFunction {
 /** Its code is there once the module is translated. */
 type PlacedFunction = Omit<ProgramFunction, "code"> & { code?: ProgramFunction["code"] };
 
-const START = "<start>";
+/** The program that a module is in, which can have functions of another language beside it. */
+export interface ModuleHome {
+  readonly sourceId: IrSourceId;
+  /** The function that starts the program. */
+  readonly start: ProgramFunction["id"];
+  readonly allocations: AllocSiteRegistry;
+  /** The identity of the module's function with that place in its list. */
+  unitId(ordinal: number): IrUnitId;
+}
+
+/** That of a module that is the whole program. */
+export function wholeProgramHome(fileName: string): ModuleHome {
+  const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
+  return {
+    sourceId,
+    start: { unitId: sourceUnitId(sourceId, "module-init", 0), name: "<start>" },
+    allocations: new AllocSiteRegistry(),
+    unitId: (ordinal) => sourceUnitId(sourceId, "top-level-function", ordinal),
+  };
+}
 
 export abstract class AddressedModule {
   readonly hosts: HostStub[] = [];
   /** The address behind the frame of the function that runs. */
   readonly stackPointer: IrGlobalRef;
-  private readonly sourceId: IrSourceId;
-  private readonly allocations = new AllocSiteRegistry();
+  readonly globals: readonly TypedIrProgramGlobal[];
   private readonly made: PlacedFunction[] = [];
   private readonly waiting: (() => void)[] = [];
 
-  constructor(private readonly fileName: string) {
-    this.sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
-    this.stackPointer = irModuleGlobalRef(this.sourceId, 0, "stack pointer");
+  constructor(private readonly home: ModuleHome) {
+    const { sourceId, start } = home;
+    this.stackPointer = irModuleGlobalRef(sourceId, 0, "stack pointer");
+    this.globals = [
+      {
+        binding: { globalRef: this.stackPointer, tdzGlobalRef: null, type: I32 },
+        identity: { sourceId, storageOwnerUnitId: start.unitId },
+      },
+    ];
+  }
+
+  /** What the program does before it calls one of the functions. */
+  begin(builder: IrFunctionBuilder): void {
+    builder.emitGlobalSet(this.stackPointer, builder.emitConst({ kind: "i32", value: STACK_SIZE }, I32));
+  }
+
+  /** Translates the functions that were asked for, with all that they call. */
+  finish(): void {
+    for (let next = this.waiting.pop(); next; next = this.waiting.pop()) next();
+  }
+
+  /** They have their code once `finish` has run. */
+  get functions(): readonly ProgramFunction[] {
+    return this.made as readonly ProgramFunction[];
   }
 
   /** The program that does what `write` writes, with everything that this can reach. */
   protected startingWith(
+    fileName: string,
     position: ProgramFunction["position"],
     write: (builder: IrFunctionBuilder) => void,
   ): ProgramInput {
-    const { sourceId, fileName, allocations, stackPointer } = this;
-    const id = { unitId: sourceUnitId(sourceId, "module-init", 0), name: START };
-    const builder = new IrFunctionBuilder(id, [], false, allocations);
+    const { sourceId, start, allocations } = this.home;
+    const builder = new IrFunctionBuilder(start, [], false, allocations);
     builder.openBlock();
-    builder.emitGlobalSet(stackPointer, builder.emitConst({ kind: "i32", value: STACK_SIZE }, I32));
+    this.begin(builder);
     write(builder);
     builder.terminate({ kind: "return", values: [] });
-    for (let next = this.waiting.pop(); next; next = this.waiting.pop()) next();
+    this.finish();
     return programInput({
       sourceId,
       fileName,
-      start: { id, position, exported: false, code: builder.finish() },
-      functions: this.made as readonly ProgramFunction[],
-      globals: [
-        {
-          binding: { globalRef: stackPointer, tdzGlobalRef: null, type: I32 },
-          identity: { sourceId, storageOwnerUnitId: id.unitId },
-        },
-      ],
+      start: { id: start, position, exported: false, code: builder.finish() },
+      functions: this.functions,
+      globals: this.globals,
       allocations,
     });
   }
@@ -94,11 +129,11 @@ export abstract class AddressedModule {
     { name, position, result, exported = false }: NewFunction,
     write: (builder: IrFunctionBuilder) => void,
   ): IrFuncRef {
-    const id = { unitId: sourceUnitId(this.sourceId, "top-level-function", this.made.length), name };
+    const id = { unitId: this.home.unitId(this.made.length), name };
     const placed: PlacedFunction = { id, position, exported };
     this.made.push(placed);
     this.waiting.push(() => {
-      const builder = new IrFunctionBuilder(id, result ? [irTypeOf(result)] : [], false, this.allocations);
+      const builder = new IrFunctionBuilder(id, result ? [irTypeOf(result)] : [], false, this.home.allocations);
       write(builder);
       placed.code = builder.finish();
     });

@@ -27,7 +27,7 @@ times slower than the vector that `[]` and a loop of pushes become.
 
 ## Implementation Plan
 
-- `src/shared/filled-arrays.ts` (new) names the shape: `new Array(n)` or `Array(n)` as the receiver of a `fill`
+- `src/shared/sized-arrays.ts` (new) names the shape: `new Array(n)` or `Array(n)` as the receiver of a `fill`
   with one argument. Before the `fill` the array has holes, so nothing else may see it.
 - It counts as an allocation where literals do: `array-element-inference.ts` gives it a group, and
   `source-number-vectors.ts` asks for a length that is a number and for the `Array` of the realm. `fill` itself stays

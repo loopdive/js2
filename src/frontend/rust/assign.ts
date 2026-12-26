@@ -8,6 +8,7 @@ import { isFloat } from "../machine-code.js";
 import { carrierOf, type Integer, type Numbers } from "./numbers.js";
 import { binaryValue, unaryValue } from "./operators.js";
 import type { Location, Value } from "./places.js";
+import { calculatedWide, comparedWide, type Wide, wideOf } from "./wide.js";
 
 export function lowerAssignment(fn: FunctionBody, to: Place, value: Rvalue): void {
   const { places } = fn;
@@ -35,7 +36,7 @@ function calculated(fn: FunctionBody, type: RustType, value: Calculated): Value 
   if ("binary" in value) return binaryValue(fn, value);
   if ("unary" in value) return unaryValue(fn, value);
   if ("cast" in value) return castValue(fn, fn.value(value.cast), fn.type(value.from), type);
-  return [variantOf(fn, value, type)];
+  return variantOf(fn, value, type);
 }
 
 export function castValue({ numbers }: FunctionBody, value: Value, from: RustType, to: RustType): Value {
@@ -56,18 +57,26 @@ export function castValue({ numbers }: FunctionBody, value: Value, from: RustTyp
 }
 
 /** The number of the variant that a value of an `enum` has. */
-function variantOf(fn: FunctionBody, { tag, niche }: Extract<Rvalue, { tag: Place }>, result: RustType): IrValueId {
+function variantOf(fn: FunctionBody, { tag, niche }: Extract<Rvalue, { tag: Place }>, result: RustType): Value {
   const { numbers, places } = fn;
   const type = fn.type(tag.type);
-  const [found] = places.read(places.find(tag));
+  const value = places.read(places.find(tag));
+  if (!niche) return castValue(fn, value, type, result);
+  const [found] = value;
   const integer = integerOf(type)!;
-  const [to] = result.pieces![0]!.slice(1) as [Integer["kind"]];
-  if (!niche) return numbers.integerAs(found!, integer, to);
+  const to = result.pieces![0]![1];
   const { start, first, last, otherwise } = niche;
   const carrier = carrierOf(integer.kind);
   const word: Integer = { kind: "i32", signed: false };
-  const answer = (isOther: IrValueId, own: IrValueId): IrValueId =>
-    numbers.integerAs(numbers.select(isOther, own, numbers.word(otherwise), "i32"), word, to);
+  const answer = (isOther: IrValueId, own: IrValueId): Value => [
+    numbers.integerAs(numbers.select(isOther, own, numbers.word(otherwise), "i32"), word, to),
+  ];
+  if (value.length === 2) {
+    const wide = (bits: bigint): Wide => [numbers.constant("i64", bits), numbers.constant("i64", bits >> 64n)];
+    const relative = calculatedWide(numbers, "Sub", false, wideOf(value), wide(BigInt(start)))!;
+    const isOther = comparedWide(numbers, "Le", false, relative, wide(BigInt(last - first)));
+    return answer(isOther, numbers.moved(numbers.integerAs(relative[0], { kind: "i64", signed: false }, "i32"), first));
+  }
   if (first === last)
     return answer(numbers.binary("eq", carrier, found!, numbers.constant(integer.kind, start)), numbers.word(first));
   const unsigned = unsignedKind(integer);

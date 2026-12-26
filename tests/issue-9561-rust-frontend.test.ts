@@ -26,6 +26,7 @@ interface Shapes {
   element(index: number): number;
   polls(rounds: number): number;
   misplaced(depth: number): number;
+  discriminant(which: number): number;
 }
 
 async function instantiate(program: RustProgram): Promise<Shapes> {
@@ -53,6 +54,23 @@ describe("#9561 a stored program", () => {
   it("stops at an index outside of the list", async () => {
     const { element } = await instantiate(stored());
     expect(() => element(5)).toThrow(WebAssembly.RuntimeError);
+  });
+
+  it("compiles a library that needs no memory", async () => {
+    const module = compileRust({ ...stored(), exports: [], data: [] }, "empty.rs");
+    const { instance } = await WebAssembly.instantiate(module as BufferSource, {});
+    expect(Object.keys(instance.exports)).toEqual(["_start"]);
+  });
+
+  it("reads a discriminant of 128 bits, also where None is one of its unused numbers", async () => {
+    const { discriminant } = await instantiate(stored());
+    expect([0, 1, 2].map(discriminant)).toEqual([1, 100, -1]);
+  });
+
+  it("refuses an exported function that is called as the memory is", () => {
+    const program = stored();
+    const exports = [{ ...program.exports[0]!, name: "memory" }];
+    expect(() => compileRust({ ...program, exports }, "shapes.rs")).toThrow(/memory: .*not supported/);
   });
 
   it("refuses a function that is not in Rust, with its name", () => {

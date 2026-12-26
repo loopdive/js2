@@ -117,7 +117,32 @@ async fn sum(count: u32) -> u32 {
     sum
 }
 
+#[repr(u128)]
+#[derive(Clone, Copy)]
+enum Wide {
+    Small = 1,
+    Large = 1 << 100,
+}
+#[repr(i128)]
+enum Signed {
+    Below = -1,
+    Above = 1 << 64,
+}
+fn wide_discriminants() {
+    for option in [Some(Wide::Small), Some(Wide::Large), None] {
+        match std::hint::black_box(option) {
+            Some(wide) => print!("{} ", wide as u128),
+            None => print!("none "),
+        }
+    }
+    for signed in [Signed::Below, Signed::Above] {
+        print!("{} ", std::hint::black_box(signed) as i128);
+    }
+    println!();
+}
+
 fn main() {
+    wide_discriminants();
     arrays_and_atomics();
     floats_and_names();
     let boxed: Box<Tail<dyn Named>> = Box::new(Tail { _align: [], tail: 1u8 });

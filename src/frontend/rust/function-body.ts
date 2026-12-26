@@ -83,10 +83,6 @@ export class FunctionBody {
     });
   }
 
-  write(to: Location, value: Value): void {
-    this.places.write(to, value);
-  }
-
   /** Whoever comes here has done what the program must not do. */
   trap(): void {
     this.numbers.builder.emitRawWasm([{ op: "unreachable" }], 0);

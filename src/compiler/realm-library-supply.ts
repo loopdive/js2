@@ -14,6 +14,7 @@ import {
 } from "../ir/realm-library/demand.js";
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import type { CompiledLibrary } from "./program-library.js";
 
 export interface SourceSupply {
@@ -23,6 +24,8 @@ export interface SourceSupply {
   readonly text: string;
   /** The supplies whose keys the text names. */
   readonly uses?: readonly SourceSupply[];
+  /** (#9262) What the library makes and none of its globals leads to, as expressions, for a build that freezes. */
+  readonly inner?: readonly string[];
 }
 
 interface CompiledSupply {
@@ -49,8 +52,8 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], uses = [] }: { members?: readonly string[]; uses?: readonly SourceSupply[] } = {},
-): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, uses });
+  { members = [], ...more }: { members?: readonly string[] } & Pick<SourceSupply, "uses" | "inner"> = {},
+): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, ...more });
 
 /** `supply` after everything it uses. */
 export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
@@ -58,8 +61,12 @@ export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
   supply,
 ];
 
-/** The library's name in the graph, which no file system path and no dynamic-code source has. */
-const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
+/**
+ * The library's name in the graph, which no file system path and no dynamic-code source has. Startup runs sources that
+ * nothing imports by name, so the name begins with the library's place: one that reads another's global is after it.
+ */
+const libraryFileName = ({ name }: RealmLibrary, place: number): string =>
+  `<realm-library:${String(place).padStart(2, "0")}:${name}>.js`;
 
 /** A literal dynamic-code text of a program, parsed to look for the names of libraries. */
 export interface ParsedDynamicCode extends Pick<LiteralDynamicCodeText, "isComposed"> {
@@ -89,17 +96,23 @@ export function demandedLibraries(
   dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
-  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...codes];
+  const files = [
+    ...sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName)),
+    ...codes,
+  ];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
     absent: absentGlobals([...sourceFiles, ...codes]),
     isHeld: () => (isHeld ??= holdsGlobalObjectIn(files)),
   };
+  // Node's library reads the globals it needs by their names: `'AbortSignal'` in it is part of an error's text.
+  const nodesGlobalObject: GlobalObjectUse = { ...globalObject, isHeld: () => false };
   const named = supplies.filter(({ library }) => {
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
-    return sourceFiles.some((source) =>
-      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
-    );
+    return sourceFiles.some((source) => {
+      const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
+      return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
+    });
   });
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
@@ -117,19 +130,51 @@ export function demandedLibraries(
   return { sources, compiled: { ...compiled.load(), globals: compiled.library.globals }, asSources };
 }
 
+/**
+ * (#9262) Freezes `values`, expressions, with all that their properties and those of their prototypes lead to. The
+ * prototypes that the realm made are left to the realm, which freezes them when the libraries have run.
+ */
+const freezing = (values: readonly string[]): string => `{
+  const ofRealm = [Object.prototype, Function.prototype, Error.prototype, Error];
+  const freeze = (made) => {
+    if ((typeof made !== "object" && typeof made !== "function") || made === null) return;
+    if (Object.isFrozen(made) || ofRealm.includes(made)) return;
+    Object.freeze(made);
+    for (const key of Reflect.ownKeys(made)) {
+      const { value, get, set } = Object.getOwnPropertyDescriptor(made, key);
+      [value, get, set].forEach(freeze);
+    }
+    freeze(Object.getPrototypeOf(made));
+  };
+  [${values.join(", ")}].forEach(freeze);
+}
+`;
+
 /** `files` with the libraries' sources, whose types are checked where they are written. */
-export const withLibrarySources = (
+export function withLibrarySources(
   files: Record<string, string>,
   supplies: readonly SourceSupply[],
-): Record<string, string> => ({
-  ...files,
-  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), `// @ts-nocheck\n${text}`])),
-});
+  freezeBuiltIns = false,
+): Record<string, string> {
+  const texts = supplies.map(
+    ({ text, inner }) => `// @ts-nocheck\n${text}${freezeBuiltIns && inner?.length ? freezing(inner) : ""}`,
+  );
+  if (freezeBuiltIns && supplies.length > 0) {
+    // One library may add to what another made, so the globals are frozen after the last one.
+    texts.push(
+      texts.pop()! + freezing(supplies.flatMap(({ library }) => library.globals.map((name) => `globalThis.${name}`))),
+    );
+  }
+  return {
+    ...files,
+    ...Object.fromEntries(supplies.map(({ library }, place) => [libraryFileName(library, place), texts[place]!])),
+  };
+}
 
 /** Tell the front end which of `sources` are libraries'. */
 export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly SourceSupply[]): void {
-  for (const { library } of supplies) {
-    const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library)));
+  for (const [place, { library }] of supplies.entries()) {
+    const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library, place)));
     if (source === undefined)
       throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
     markLibrarySource(source, library);

@@ -2,7 +2,7 @@
 /** The functions of a Rust program, each of which is translated when something can call it. */
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
-import { AddressedModule, type Signature } from "../addressed-module.js";
+import { AddressedModule, type ModuleHome, type Signature } from "../addressed-module.js";
 import { I32, irTypeOf } from "../machine-code.js";
 import type { ProgramInput } from "../program-input.js";
 import { refuse } from "./diagnostics.js";
@@ -34,9 +34,9 @@ export class RustModule extends AddressedModule {
 
   constructor(
     private readonly program: RustProgram,
-    fileName: string,
+    home: ModuleHome,
   ) {
-    super(fileName);
+    super(home);
     this.table = new FunctionTable(program);
     this.inliner = new Inliner(program);
     this.image = new MemoryImage(program.data, (index) => this.table.numberOf(index));
@@ -51,8 +51,8 @@ export class RustModule extends AddressedModule {
   }
 
   /** Translates everything that the program can reach. */
-  translate(): ProgramInput {
-    return this.startingWith(POSITION, (builder) => {
+  translate(fileName: string): ProgramInput {
+    return this.startingWith(fileName, POSITION, (builder) => {
       if (this.program.start) this.callMain(new Numbers(builder), this.program.start);
       for (const { function: index } of this.program.exports) this.function(index);
     });

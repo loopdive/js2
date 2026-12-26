@@ -2,7 +2,7 @@
 /** The functions and variables of a C program and of the library it uses, each of which is made when it is asked for. */
 import type { NumberKind } from "../../ir/core/machine-operators.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
-import { AddressedModule, type DataSegment } from "../addressed-module.js";
+import { AddressedModule, type DataSegment, type ModuleHome } from "../addressed-module.js";
 import type { ProgramInput } from "../program-input.js";
 import { refuse } from "./diagnostics.js";
 import { lowerFunction } from "./lower-function.js";
@@ -34,14 +34,14 @@ export class CModule extends AddressedModule {
   /** The first unit is the program, whose functions replace those of the same names in the library behind it. */
   constructor(
     private readonly units: readonly TranslationUnit[],
-    fileName: string,
+    home: ModuleHome,
   ) {
-    super(fileName);
+    super(home);
   }
 
-  /** Translates everything that the program can reach. */
-  translate(at: Node): ProgramInput {
-    return this.startingWith(at.position, (builder) => {
+  /** The program of the file that `at` is in, with everything that it can reach. */
+  translate(fileName: string, at: Node): ProgramInput {
+    return this.startingWith(fileName, at.position, (builder) => {
       builder.emitCall(this.function(START, this.units[0]!, at).ref, [], null);
     });
   }
