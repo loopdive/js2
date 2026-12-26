@@ -121,6 +121,37 @@ it("threads the receiver through a call of a function value, retaining scalar en
   expect(changed.types[changed.functions[3]!.typeIdx]).toMatchObject({ params: [i32] });
   expect(base.types[0]).toMatchObject({ params: [i32] });
 });
+it("saves and restores nothing where no function reads the context", () => {
+  const base = example();
+  base.functions[0]!.body = [{ op: "local.get", index: 0 }];
+  const changed = liftInvocationContext(base);
+  const scope = JSON.stringify(changed.functions[2]!.body);
+  expect(JSON.stringify(base.functions[2]!.body)).toMatch(/try_table.*global\.set/);
+  expect(scope).not.toMatch(/try|global/);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32] });
+  expect(execute(base)).toEqual([4, 7, 4, 7]);
+  expect(execute(changed)).toEqual(execute(base));
+});
+it("keeps a field that an export reads in its global, where no function called in the adapter reads the context", () => {
+  const observed = (fields: readonly number[]) => {
+    const m = example();
+    m.functions[0]!.body = [{ op: "local.get", index: 0 }];
+    m.functions[3]!.body = [
+      ...fields.flatMap((index): NeutralInstr[] => [{ op: "global.get", index }, { op: "drop" }]),
+      { op: "global.get", index: 1 },
+    ];
+    return m;
+  };
+  const count = observed([]);
+  const changed = liftInvocationContext(count);
+  const scope = JSON.stringify(changed.functions[2]!.body);
+  expect(scope).toMatch(/try_table/);
+  expect(scope.match(/"global.set","index":\d/g)?.every((write) => write.endsWith("1"))).toBe(true);
+  expect(execute(count)).toEqual([-1, 7, -1, 7]);
+  expect(execute(changed)).toEqual(execute(count));
+  const all = observed([0, 2]);
+  expect(liftInvocationContext(all)).toBe(all);
+});
 it("keeps an unscoped publication visible to the next sibling call", () => {
   const base = example();
   base.types.push({ kind: "func", params: [i32], results: [] });
@@ -264,6 +295,11 @@ it("lifts an adapter that clears the construct record on a throw, and keeps that
   const changed = liftInvocationContext(base);
   expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, any] });
   expect([cleared(base), cleared(changed)]).toEqual([2, 2]);
+  const unread = constructScope([3, 4]);
+  unread.functions[0]!.body = [{ op: "local.get", index: 0 }];
+  const lifted = liftInvocationContext(unread);
+  expect(lifted).not.toBe(unread);
+  expect([cleared(unread), cleared(lifted)]).toEqual([2, 2]);
 });
 it("leaves an adapter alone whose throw clears globals that the runtime did not state", () => {
   for (const base of [constructScope([]), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);

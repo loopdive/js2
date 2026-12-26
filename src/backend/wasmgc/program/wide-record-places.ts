@@ -18,7 +18,7 @@ import {
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -151,7 +151,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       }
       return out;
     });
-    return { ...fn, body: rewrite(fn.body) };
+    return withBody(fn, rewrite(fn.body));
   });
   return { ...mod, globals, functions };
 }

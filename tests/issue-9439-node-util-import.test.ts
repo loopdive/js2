@@ -75,7 +75,7 @@ describe("#9439 what comes with a member", () => {
 
   it("holds a file and a binding only for who asks for them", () => {
     const { files, bindings } = held("util", "types");
-    expect(files).toEqual(["internal/util", "internal/util/debuglog", "internal/util/types", "util"]);
+    expect(files).toEqual(["internal/util/debuglog", "internal/util/types", "util"]);
     expect(bindings).not.toContain("config");
     expect(held("util", "inspect").files).toContain("internal/util/inspect");
   });

@@ -74,6 +74,8 @@ export const TAG = {
   thrown: 18,
   /** In a request: a number below zero, or -0, whose opposite follows. */
   negative: 19,
+  /** In a request: an object of the program that listens to events. The value that follows is its number. */
+  listener: 20,
 } as const;
 
 /** Which texts get a number, and how many numbers there are in each direction. */
@@ -111,6 +113,8 @@ export type Wire =
   | { readonly p: number }
   /** A function of the program. */
   | { readonly f: number }
+  /** An object of the program that listens to events. */
+  | { readonly l: number }
   /** An error: its name and message, and whether it is a `DOMException`. */
   | { readonly e: readonly [name: string, message: string, dom: boolean] }
   | { readonly b: ArrayBuffer | Uint8Array }
@@ -133,7 +137,13 @@ export const OPERATIONS = [
   "keys",
   "owns",
   "delete",
+  "class",
+  "define",
+  "element",
 ] as const;
+
+/** An operation as the program sends it. */
+export const operation = (name: (typeof OPERATIONS)[number]): number => OPERATIONS.indexOf(name);
 
 /** What became of the reply before a request: there was none, the program read it, or it stopped before the end. */
 export const REPLY = { none: 0, read: 1, lost: 2 } as const;
@@ -161,7 +171,13 @@ export type PageRequest =
    */
   | readonly [operation: "has" | "takes" | "owns" | "delete", object: number, member: string]
   /** The names of the members that the object lists as its own. */
-  | readonly [operation: "keys", object: number, member: string];
+  | readonly [operation: "keys", object: number, member: string]
+  /** The object's member, a class, as an object with members of its own. */
+  | readonly [operation: "class", object: number, member: string]
+  /** Registers a class of the program, its function `type`, as the custom element `member`. */
+  | readonly [operation: "define", registry: number, member: string, type: number, description: Wire, options: Wire]
+  /** A new element of such a class, for the class's own constructor. */
+  | readonly [operation: "element", type: number, member: string];
 
 /** What the request answers or throws. `written` has the bytes after a call, for each argument that has any. */
 export type PageReply =
