@@ -64,6 +64,10 @@ several processes in turns:
 Acorn's conditional branches go down from 31.2 to 28.8 million per parse. All 23 programs of the Acorn corpus give the
 right tree. The six Octane programs keep their bytes on WasmGC.
 
+An optimized build takes longer: Acorn 28.3 instead of 24.2 seconds, raytrace 7.2 instead of 6.4 (one run each). The
+analysis itself takes 2.4 seconds for Acorn and looks at each of 2,015 functions 1.7 times on average. Other orders
+(newest first, by index in rounds) take longer.
+
 Tried and left out: claims about the elements of sequences, about calls of function values, and about what an exception
 carries gave no branch in Acorn and nothing in deltablue, splay and raytrace. "This call never comes back" as a fact
 saved 0.1 % more branches for twice the time in the compiler.
