@@ -40,8 +40,9 @@
 //     allocation would change object identity).
 //   - What may throw is the exception (#9857): the first one has run without
 //     throwing, but `deadCode` would keep the duplicate, so it goes here. All
-//     its uses stand behind it and are renamed, except in the frame of a
-//     function that suspends, where such an instruction is not numbered.
+//     its uses stand behind it and are renamed; the results of an arm and the
+//     condition of a loop once their buffer is done. It is not numbered in the
+//     frame of a function that suspends, nor where it holds an `alloc` site.
 //   - `rename` is chain-free: a value becomes a merge SOURCE only if its key
 //     was already present, and it becomes a merge TARGET only if it was the
 //     first of its key or was stored by a write whose own operands are
@@ -54,8 +55,9 @@
 //   - `effectsOf` says that it does nothing but answer a value: it writes no
 //     memory, touches no slot, is no control and creates no object (merging
 //     two allocations would merge two identities; so would merging two `alloc`
-//     sites). It may throw (#9857): then its duplicate goes at once. A NEW instruction kind is a full barrier there until classified,
+//     sites). A NEW instruction kind is a full barrier there until classified,
 //     so it is inert here by default,
+//   - it cannot throw, or its duplicate may go at once (#9857, see above),
 //   - it has no nested buffers, or is an `if` with a value (`keyOfChoice`)
 //     that no later pass takes apart (`branches-taken-apart.ts`),
 //   - it reads no memory, or only memory of known kinds,
@@ -257,6 +259,13 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
     return mapped;
   };
 
+  /** Whether a duplicate may go here: nothing else could name it, and there is no `alloc` site to retire. */
+  const mayRemove = (instr: IrInstr): boolean => {
+    let holdsSite = false;
+    forEachInstrDeep(instr, ({ alloc }) => (holdsSite ||= alloc !== undefined));
+    return reusesReads && !holdsSite;
+  };
+
   const processBuffer = (instrs: readonly IrInstr[]): readonly IrInstr[] => {
     const out: IrInstr[] = [];
     let bufferChanged = false;
@@ -271,7 +280,8 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
         if (isLoop(instr)) memory.overwrite(effectsOf(instr, fxCache).writes);
         const mapped = startsWithCondition(instr) ? processLoop(instr) : mapNestedBuffers(instr, processScope);
         if (mapped !== instr) {
-          instr = mapped;
+          // It names results of its buffers too, and a duplicate among them may be gone.
+          instr = renameDirectOperands(mapped, rename);
           bufferChanged = true;
         }
         if (instr.kind !== "if" || isTakenApart(instr)) {
@@ -283,7 +293,7 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
       }
 
       const effects = effectsOf(instr, fxCache);
-      if (instr.result !== null && numberable(instr, effects) && (reusesReads || !effects.throws)) {
+      if (instr.result !== null && numberable(instr, effects) && (!effects.throws || mayRemove(instr))) {
         const key = numberOf(instr);
         if (key !== null) {
           const canonical = lookup(key);

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9857) What a call does is what its function does, whatever that one calls in turn. */
 import { describe, expect, it } from "vitest";
+import { describeCalls } from "../src/ir/passes/describe-calls.js";
 import { callEffectsIn, type ProgramCode } from "../src/ir/analysis/program-effects.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrCallEffects } from "../src/ir/core/call-effects.js";
@@ -23,6 +24,11 @@ const operation = (symbol: string, ...args: number[]): IrInstrCall =>
 const functionValue = (name: string): IrInstr =>
   instr("closure.new", { liftedFunc: callOf(name).target, captures: [] });
 const text = (id: number, value: string): IrInstr => instr("string.const", { result: asValueId(id), value });
+/** A key, as the producer hands it over. */
+const key = (id: number, value: string): IrInstr[] => [
+  text(id + 100, value),
+  instr("coerce.to_externref", { result: asValueId(id), value: asValueId(id + 100) }),
+];
 const store = instr("refcell.set", { cell: asValueId(1), value: asValueId(1) });
 const load = instr("refcell.get", { cell: asValueId(1), result: asValueId(70) });
 
@@ -99,11 +105,21 @@ describe("#9857 — calls that do not name a function", () => {
 
   it("include the `valueOf` of a new array length, unless the key is another one", () => {
     const makes = named("makes", [functionValue("writes")]);
-    const runs = (symbol: string, key?: string) =>
-      told([...functions, makes], operation(symbol, 1, 2, 3, 1), KNOWN, key === undefined ? [] : [text(2, key)])!
+    const runs = (symbol: string, name?: string) =>
+      told([...functions, makes], operation(symbol, 1, 2, 3, 1), KNOWN, name === undefined ? [] : key(2, name))!
         .runsClosures;
     for (const symbol of ["js.object.set", "js.object.define-data"])
       expect([runs(symbol), runs(symbol, "length"), runs(symbol, "x")], symbol).toEqual([true, true, false]);
+  });
+
+  it("are written on an operation too, where it may run code of the program", () => {
+    const makes = named("makes", [functionValue("writes")]);
+    const caller = named("caller", [operation("js.object.define-data", 1, 2, 3, 1), operation("js.object.has", 1, 2)]);
+    const [defines, has] = describeCalls([...functions, makes, caller], KNOWN).at(-1)!.blocks[0]!.instrs;
+    expect([effectsOf(defines!).writes, (has as IrInstrCall).effects]).toEqual([
+      new Set(["cell", ...PROPERTIES]),
+      undefined,
+    ]);
   });
 });
 
@@ -153,6 +169,18 @@ describe("#9857 — compiled programs answer what JavaScript answers", () => {
     "two results that are different objects": `
       function make(x) { return { x }; } function same(o) { return o; }
       export function run(n) { const a = make(n), b = make(n); a.x++; const c = same(a), d = same(a); d.x++; return (a === b ? 1 : 0) + (c === d ? 10 : 0) + b.x * 100 + c.x * 1000; }`,
+    "a call repeated in an arm": `
+      function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+      export function run(n) { const a = fib(n + 9); const b = n > 2 ? fib(n + 9) : 0; return a * 100 + b; }`,
+    "a call repeated in the condition of a loop": `
+      function odd(n) { return n === 0 ? false : !odd(n - 1); }
+      export function run(n) { const a = odd(n); let s = 0; while (odd(n)) { s++; if (s > 5) break; } return s * 10 + (a ? 1 : 0); }`,
+    "a call repeated in the condition of a do loop": `
+      function odd(n) { return n === 0 ? false : !odd(n - 1); }
+      export function run(n) { const a = odd(n); let s = 0; do { s++; } while (s < 5 && odd(n)); for (let i = 0; odd(n) && i < 3; i++) s += 10; return s * 10 + (a ? 1 : 0); }`,
+    "arms that make texts, repeated": `
+      function size(s, k) { return k > 0 ? size(s, k - 1) : s.length; }
+      export function run(n) { const c = n > 2; const a = c ? size("abc" + n, n) : 1; const b = c ? size("abc" + n, n) : 1; return a * 10 + b; }`,
     "a valueOf that runs for a new length": `
       let g = 0; const len = { valueOf() { g++; return 1; } };
       export function run(n) { const a = [1, 2, 3]; const before = g; a.length = len; return (g > before ? 1 : 0) * 10 + a.length + n; }`,

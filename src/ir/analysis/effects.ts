@@ -39,7 +39,7 @@ import {
   touchesMemory,
   type IrMemory,
 } from "./memory-kinds.js";
-import { runtimeOperation } from "./runtime-operations.js";
+import { closedOperation } from "./runtime-operations.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -230,13 +230,13 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // trigger a host getter; iterator ops advance host iterator state.
     case "call": {
       const { effects } = instr;
-      const operation = effects ? undefined : runtimeOperation(instr);
+      const operation = effects ? undefined : closedOperation(instr);
       if (effects) {
         fx.reads = memoryOf(...effects.reads);
         fx.writes = memoryOf(...effects.writes);
         fx.throws = effects.throws;
         fx.creates = effects.creates;
-      } else if (operation && !operation.runs) {
+      } else if (operation) {
         fx.reads = operation.reads;
         fx.writes = operation.writes;
         fx.throws = operation.throws;

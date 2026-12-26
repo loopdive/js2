@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { callEffectsIn, type ProgramCode } from "../analysis/program-effects.js";
-import { runtimeOperation } from "../analysis/runtime-operations.js";
+import { closedOperation } from "../analysis/runtime-operations.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { mapArray, mapNestedBuffers, type IrFunction, type IrInstr } from "../core/nodes.js";
 
@@ -15,9 +15,7 @@ export function describeCalls(functions: readonly IrFunction[], program: Program
     if (suspendsFunction(fn)) return fn;
     const describe = (instr: IrInstr): IrInstr => {
       const nested = mapNestedBuffers(instr, (buffer) => mapArray(buffer, describe));
-      const operation = runtimeOperation(nested);
-      // An operation that runs no code of the program is known without it.
-      if (nested.kind !== "call" || (operation && !operation.runs)) return nested;
+      if (nested.kind !== "call" || closedOperation(nested)) return nested;
       const effects = effectsOf(fn, nested);
       return effects ? { ...nested, effects } : nested;
     };

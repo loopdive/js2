@@ -9,13 +9,7 @@
  * does to its slots and how it jumps ends with it, so no caller hears of that.
  */
 import type { IrCallEffects, IrMemoryKind } from "../core/call-effects.js";
-import {
-  calledIntrinsic,
-  forEachBodyInstruction,
-  isLoop,
-  successorsOf,
-  suspendsFunction,
-} from "../core/node-questions.js";
+import { forEachBodyInstruction, isLoop, successorsOf, suspendsFunction } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { strongComponents } from "../../shared/contracts/strong-components.js";
 import { ownEffectsOf } from "./effects.js";
@@ -59,9 +53,6 @@ interface Deed {
   readonly runs: readonly Runnable[];
 }
 
-/** The runtime operations that convert the new length of an array, with a `valueOf` of the program too. */
-const SETS_LENGTH: ReadonlySet<string | undefined> = new Set(["js.object.set", "js.object.define-data"]);
-
 /** `functions` are all of the program. The answers are for its calls: nothing for one that may do anything. */
 export function callEffectsIn(functions: readonly IrFunction[], program: ProgramCode) {
   const { units, unitOf } = indexCallUnits(functions);
@@ -73,8 +64,10 @@ export function callEffectsIn(functions: readonly IrFunction[], program: Program
     return known.get(args[1]!);
   };
   const runsClosure = (fn: IrFunction, call: IrInstrCall, { runs }: RuntimeOperation): boolean => {
-    if (runs === "closures" || (runs === "accessors" && program.hasAccessors)) return true;
-    return SETS_LENGTH.has(calledIntrinsic(call)) && (keyOf(fn, call) ?? "length") === "length";
+    const usesAccessors = runs === "accessors" || runs === "accessors or length conversion";
+    if (runs === "closures" || (usesAccessors && program.hasAccessors)) return true;
+    const converts = runs === "length conversion" || runs === "accessors or length conversion";
+    return converts && (keyOf(fn, call) ?? "length") === "length";
   };
   const deedOf = (fn: IrFunction, instr: IrInstr): Deed => {
     if (instr.kind === "call") {
@@ -159,7 +152,11 @@ const loopsByJumps = ({ blocks }: IrFunction): boolean =>
 function stringsIn(fn: IrFunction): ReadonlyMap<IrValueId, string> {
   const strings = new Map<IrValueId, string>();
   forEachBodyInstruction(fn, (instr) => {
-    if (instr.kind === "string.const" && instr.result !== null) strings.set(instr.result, instr.value);
+    if (instr.result === null) return;
+    // A key is handed over as a value of any type.
+    const text = instr.kind === "coerce.to_externref" ? strings.get(instr.value) : undefined;
+    if (instr.kind === "string.const") strings.set(instr.result, instr.value);
+    else if (text !== undefined) strings.set(instr.result, text);
   });
   return strings;
 }

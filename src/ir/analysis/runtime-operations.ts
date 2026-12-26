@@ -21,10 +21,11 @@ export interface RuntimeOperation {
   readonly creates: boolean;
   readonly throws: boolean;
   /**
-   * (#9857) Which functions of the program it runs on top: any that is a value, or a getter or setter, if the program
-   * has one. What those do, only an analysis of the program can tell (`call-effects.ts`).
+   * (#9857) Which functions of the program it runs on top: any that is a value, a getter or setter, if the program has
+   * one, or the `valueOf` of what becomes the length of an array. What those do, only an analysis of the program can
+   * tell (`program-effects.ts`).
    */
-  readonly runs?: "closures" | "accessors";
+  readonly runs?: "closures" | "accessors" | "length conversion" | "accessors or length conversion";
 }
 
 /** It answers the same for the same operands whenever it is asked. */
@@ -47,7 +48,10 @@ const FINDS_PROPERTY: RuntimeOperation = { ...CONSTANT, reads: PROPERTIES };
 /** The getters of the realm throw for a receiver that is not theirs. */
 const GETS_PROPERTY: RuntimeOperation = { ...FINDS_PROPERTY, throws: true, runs: "accessors" };
 const DEFINES_PROPERTY: RuntimeOperation = { ...CONSTANT, reads: PROPERTIES, writes: PROPERTIES, throws: true };
+const DEFINES_ANY_PROPERTY: RuntimeOperation = { ...DEFINES_PROPERTY, runs: "length conversion" };
+/** The key is an index, or the value is no object, so no length is converted. */
 const SETS_PROPERTY: RuntimeOperation = { ...DEFINES_PROPERTY, runs: "accessors" };
+const SETS_ANY_PROPERTY: RuntimeOperation = { ...DEFINES_PROPERTY, runs: "accessors or length conversion" };
 
 const READS_FRAME: RuntimeOperation = { ...CONSTANT, reads: memoryOf("call frame") };
 const LEAVES_FRAME: RuntimeOperation = { ...READS_FRAME, writes: memoryOf("call frame") };
@@ -126,10 +130,10 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.wrapper-data": { ...FINDS_PROPERTY, throws: true },
   "js.object.get": GETS_PROPERTY,
   "js.object.get-index": GETS_PROPERTY,
-  "js.object.set": SETS_PROPERTY,
+  "js.object.set": SETS_ANY_PROPERTY,
   "js.object.set-index": SETS_PROPERTY,
   "js.object.set-primitive": SETS_PROPERTY,
-  "js.object.define-data": DEFINES_PROPERTY,
+  "js.object.define-data": DEFINES_ANY_PROPERTY,
   "js.object.create-index": DEFINES_PROPERTY,
   "js.object.init-function": DEFINES_PROPERTY,
   "js.object.init-source-function": DEFINES_PROPERTY,
@@ -163,6 +167,12 @@ export function runtimeOperation(instr: IrInstr): RuntimeOperation | undefined {
   if (Object.hasOwn(RUNTIME_OPERATIONS, symbol)) return RUNTIME_OPERATIONS[symbol];
   const invocation = closureInvocationKind(symbol);
   return invocation && CLOSURE_OPERATIONS[invocation];
+}
+
+/** An operation of the runtime that runs no code of the program, so it is known without asking what a function does. */
+export function closedOperation(instr: IrInstr): RuntimeOperation | undefined {
+  const operation = runtimeOperation(instr);
+  return operation?.runs ? undefined : operation;
 }
 
 /** Whether it only asks for the kind of a value, or its brand. */
