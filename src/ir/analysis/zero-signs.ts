@@ -19,6 +19,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
+import { definitionsOf, type IrDefinitions } from "./value-ranges.js";
 import { signedRemainderOf } from "./integer-divisions.js";
 import { numberChoiceOf } from "./number-choices.js";
 import {
@@ -47,7 +48,7 @@ const REMAINDERS: ReadonlySet<string | undefined> = new Set([FMOD_FN, FMOD_EARLY
 
 /** The numbers of one function. */
 class FunctionZeros {
-  private readonly defs = new Map<IrValueId, IrInstr>();
+  private readonly defs: IrDefinitions;
   readonly reads = new Set<PlaceKey>();
   readonly writes = new Map<PlaceKey, IrValueId[]>();
   private readonly parameters: ReadonlyMap<IrValueId, PlaceKey>;
@@ -56,29 +57,28 @@ class FunctionZeros {
   constructor(
     private readonly fn: IrFunction,
     private readonly known: KnownFunctions,
-    private readonly tellPlace: (place: PlaceKey) => void,
+    private readonly tellPlace: (place: PlaceKey, writer: FunctionZeros) => void,
   ) {
     const { unitId, params } = fn;
     this.parameters = new Map(
       known.has(unitId) ? params.map(({ value }, i) => [value, parameterPlace(unitId, i)]) : [],
     );
+    // Async states also define values. Their users observe all operands directly.
+    const states = fn.asyncPlan && new Map<IrValueId, IrInstr>();
+    this.defs = states ?? definitionsOf(fn);
+    const suspends = suspendsFunction(fn);
+    const roots: IrValueId[] = [];
     forEachBodyInstruction(fn, (instr) => {
-      if (instr.result !== null) this.defs.set(instr.result, instr);
+      if (states && instr.result !== null) states.set(instr.result, instr);
       const read = placeReadBy(instr, known);
       if (read !== undefined) this.reads.add(read);
-      this.writesOf(instr).forEach(this.addWrite);
+      const writes = this.writesOf(instr);
+      writes.forEach(this.addWrite);
+      const uses = suspends ? directUses(instr) : this.usesOf(instr, writes.length === 0).tells;
+      for (const value of uses) roots.push(value);
     });
     placesReturnedTo(fn, known).forEach(this.addWrite);
-  }
-
-  /** Nobody can tell whether `value` is `-0` or `0`. */
-  readonly areAlike = (value: IrValueId): boolean => !this.told.has(value);
-
-  /** Tells what the instructions of the function tell apart themselves. */
-  tellUses(): void {
-    const { fn, known } = this;
-    const suspends = suspendsFunction(fn);
-    forEachBodyInstruction(fn, (instr) => this.tell(suspends ? directUses(instr) : this.usesOf(instr).tells));
+    this.tell(roots);
     for (const block of fn.blocks)
       if (block.terminator.kind !== "return" || !known.has(fn.unitId)) this.tell(collectTerminatorUses(block));
     for (const state of fn.asyncPlan?.states ?? []) {
@@ -86,6 +86,9 @@ class FunctionZeros {
       this.tell(terminatorUses(state.terminator));
     }
   }
+
+  /** Nobody can tell whether `value` is `-0` or `0`. */
+  readonly areAlike = (value: IrValueId): boolean => !this.told.has(value);
 
   /** Someone who reads `place` tells its zeros apart. */
   tellWrites(place: PlaceKey): void {
@@ -99,7 +102,7 @@ class FunctionZeros {
       this.told.add(value);
       const def = this.defs.get(value);
       const place = def ? this.readBy(def) : this.parameters.get(value);
-      if (place !== undefined) this.tellPlace(place);
+      if (place !== undefined) this.tellPlace(place, this);
       if (def) waiting.push(...this.usesOf(def).passes);
     }
   }
@@ -120,7 +123,7 @@ class FunctionZeros {
     return instr.kind === "slot.read" ? this.slotPlace(instr.slotIndex) : placeReadBy(instr, this.known);
   }
 
-  private usesOf(instr: IrInstr): ZeroUses {
+  private usesOf(instr: IrInstr, observesInputs = false): ZeroUses {
     switch (instr.kind) {
       case "unary":
         if (instr.op === "i64.reinterpret_f64") return { tells: [instr.rand], passes: NONE };
@@ -141,7 +144,7 @@ class FunctionZeros {
         break;
     }
     // Who reads the place tells or does not.
-    return { tells: this.writesOf(instr).length > 0 ? NONE : directUses(instr), passes: NONE };
+    return { tells: observesInputs ? directUses(instr) : NONE, passes: NONE };
   }
 
   private usesOfBinary(instr: IrInstrBinary): ZeroUses {
@@ -203,7 +206,6 @@ export class ProgramZeros {
         else writers.set(place, [zeros]);
       }
     }
-    for (const zeros of this.functions.values()) zeros.tellUses();
     ofHost.forEach(tellPlace);
     for (let place = waiting.pop(); place !== undefined; place = waiting.pop())
       for (const writer of writers.get(place) ?? []) writer.tellWrites(place);
@@ -222,13 +224,12 @@ export class ProgramZeros {
 
   /** A function of the program that a pass has rewritten since: it reads and writes the same places. */
   private addRewritten(fn: IrFunction): FunctionZeros {
-    const zeros: FunctionZeros = new FunctionZeros(fn, this.known, (place) => {
+    const zeros = new FunctionZeros(fn, this.known, (place, writer) => {
       if (this.told.has(place)) return;
       this.told.add(place);
-      zeros.tellWrites(place);
+      writer.tellWrites(place);
     });
     this.functions.set(fn, zeros);
-    zeros.tellUses();
     for (const place of zeros.writes.keys()) if (this.told.has(place)) zeros.tellWrites(place);
     return zeros;
   }

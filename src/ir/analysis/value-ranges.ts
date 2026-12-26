@@ -12,6 +12,7 @@
 //
 // Behind a branch, its condition bounds the slots that it compared.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import {
   forEachNestedBuffer,
   type IrFunction,
@@ -47,8 +48,13 @@ import type { SlotTest } from "./slot-tests.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
+// Rewrites replace the function. Only its block definitions survive across passes, never the inferred ranges.
+const definitions = new WeakMap<IrFunction, IrDefinitions>();
+
 /** The instruction defining each value of a function, in the order in which they get their values. */
 export function definitionsOf(fn: IrFunction): IrDefinitions {
+  const cached = definitions.get(fn);
+  if (cached && !preparedValidationEnabled()) return cached;
   const defs = new Map<IrValueId, IrInstr>();
   const walk = (buffer: readonly IrInstr[]): void => {
     for (const instr of buffer) {
@@ -57,6 +63,15 @@ export function definitionsOf(fn: IrFunction): IrDefinitions {
     }
   };
   for (const { instrs } of fn.blocks) walk(instrs);
+  if (cached) {
+    const order = cached.keys();
+    if (
+      cached.size !== defs.size ||
+      [...defs].some(([id, instr]) => order.next().value !== id || cached.get(id) !== instr)
+    )
+      throw new Error(`value definitions: ${fn.name} changed in place`);
+  }
+  definitions.set(fn, defs);
   return defs;
 }
 
