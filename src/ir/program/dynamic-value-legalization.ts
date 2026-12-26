@@ -127,6 +127,7 @@ import {
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
   CREATE_INDEX_HELPER,
+  START_COROUTINE_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -261,6 +262,7 @@ import {
   asyncFunction,
   asyncFunctionRejected,
   asyncFunctionStart,
+  sharedStartCoroutine,
   asyncOutcome,
   settledPromise,
 } from "./dynamic-async-functions.js";
@@ -441,6 +443,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
+  [START_COROUTINE_HELPER, sharedStartCoroutine],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
