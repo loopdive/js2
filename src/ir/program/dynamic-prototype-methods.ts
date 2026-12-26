@@ -33,7 +33,7 @@ import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { KEYED_ELEMENT_ALGORITHMS } from "./dynamic-promise-statics.js";
-import { bufferSlice } from "./dynamic-buffer-slice.js";
+import { bufferSlice, immutableSlice } from "./dynamic-buffer-slice.js";
 import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
@@ -67,6 +67,8 @@ import {
   lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   DATE_TO_PRIMITIVE_ID,
+  ITERATOR_DISPOSE_ID,
+  ASYNC_ITERATOR_DISPOSE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
@@ -78,7 +80,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   BUFFER_RESIZE_METHODS,
-  BUFFER_TRANSFER_METHODS,
+  BUFFER_TRANSFER_MODE,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -97,6 +99,7 @@ import {
   wrapperMethodId,
   type NativeObjectPrototypeMethod,
   heldGlobalFunction,
+  type BufferTransferMethod,
 } from "./builtin-prototype-keys.js";
 import {
   functionHasInstance,
@@ -128,7 +131,14 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
+import {
+  heldSpelledValues,
+  spelledValuesRead,
+  symbolFor,
+  symbolKeyFor,
+  symbolOf,
+  symbolToPrimitive,
+} from "./dynamic-symbol.js";
 import { consoleMethod } from "./dynamic-console.js";
 import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
@@ -185,6 +195,7 @@ import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
 import { regexpInputRungs, spelledLegacyGetters } from "./regexp-legacy-statics.js";
+import { asyncIteratorDispose, iteratorDispose } from "./iterator-disposers.js";
 import { dateToPrimitive } from "./date-to-primitive.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
@@ -436,11 +447,14 @@ const ARRAY_ALGORITHMS = {
 const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
   bufferSliceRung("ArrayBuffer"),
   bufferResizeRung("ArrayBuffer"),
-  ...BUFFER_TRANSFER_METHODS.map((name) =>
+  ...(Object.keys(BUFFER_TRANSFER_MODE) as BufferTransferMethod[]).map((name) =>
     identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
       name,
     }),
   ),
+  identityRung(realmMethodId("ArrayBuffer.prototype", "sliceToImmutable"), immutableSlice, {
+    name: "sliceToImmutable",
+  }),
   identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
     name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
     thisless: true,
@@ -499,6 +513,21 @@ const dateRungs = (): BuiltinRung[] => [
     identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateFieldMethod(b, call, name, r), { name }),
   ),
 ];
+
+/** (#8589) The algorithm of each function under a well-known symbol that a realm holds where the source reads its key. */
+const SPELLED_VALUE_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [HAS_INSTANCE_ID, functionHasInstance],
+  [DATE_TO_PRIMITIVE_ID, dateToPrimitive],
+  [ITERATOR_DISPOSE_ID, iteratorDispose],
+  [ASYNC_ITERATOR_DISPOSE_ID, asyncIteratorDispose],
+]);
+
+/** A rung asks for a callee, so the program has functions (`heldSpelledValues`). */
+const spelledValueRungs = (program: LegalizationProgram): BuiltinRung[] =>
+  spelledValuesRead(heldSpelledValues(program, ["function"]), program.objects).flatMap((id) => {
+    const algorithm = SPELLED_VALUE_ALGORITHMS.get(id);
+    return algorithm === undefined ? [] : [identityRung(id, algorithm, {})];
+  });
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
@@ -714,13 +743,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
-    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
-    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
-    // (#8903) Date.prototype's @@toPrimitive alike.
-    ...(holdsFamily(program, "date") && readsSymbolKey(objects, "toPrimitive")
-      ? [identityRung(DATE_TO_PRIMITIVE_ID, dateToPrimitive, {})]
-      : []),
-    // (#8129) String.prototype[@@iterator] alike.
+    ...spelledValueRungs(program),
+    // (#8129) String.prototype[@@iterator], where the source spells its key.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),

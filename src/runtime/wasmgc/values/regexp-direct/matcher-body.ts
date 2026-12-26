@@ -37,7 +37,7 @@ import {
   type X,
 } from "../regexp-pattern-compiler/dsl.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
-import { DATA, LENGTH, matcherFrame, OFFSET, START, STICKY, type DirectMatcherOperands } from "./matcher-frame.js";
+import { LENGTH, matcherFrame, OFFSET, START, STICKY, type DirectMatcherOperands } from "./matcher-frame.js";
 import { stepCode } from "./matcher-steps.js";
 import {
   enteredSteps,
@@ -56,7 +56,7 @@ export function buildDirectMatcherBody(
   slots: number,
   operands: DirectMatcherOperands,
 ): RegExpVmBody {
-  const { words, units, stack, growStack, outOfSteps } = operands;
+  const { words, stack, growStack, outOfSteps } = operands;
   const frame = matcherFrame(operands, slots);
   const { locals, from, at, end, unit, state, top, work, budget, frames, slotLocals, reloadStack } = frame;
   const entered = enteredSteps(steps);
@@ -90,7 +90,7 @@ export function buildDirectMatcherBody(
   });
 
   const first = firstUnits(steps, 0);
-  const unitAt = (place: X): X => [...get(DATA), ...place, { op: "sequence.get_unsigned", type: units }];
+  const { unitAt } = frame;
   const lastTry = matchesOnlyAtStart(steps) ? c(1) : get(STICKY);
   const window = searchWindow(steps);
   const none = ret(c(0));

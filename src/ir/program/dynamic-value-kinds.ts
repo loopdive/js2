@@ -275,8 +275,9 @@ export interface ProgramObjects {
   /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
   readonly storesIntoIterators?: true;
   /**
-   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, @@unscopables where a
-   * `with` statement's HasBinding reads it (§9.1.1.2.1), and (#8323) @@toPrimitive where it holds `Symbol` and Dates.
+   * (#8589) The well-known symbols the source reads: each `Symbol.<name>` it spells, @@unscopables where a `with`
+   * statement's HasBinding reads it (§9.1.1.2.1), (#8323) @@toPrimitive where it holds `Symbol` and Dates, and (#8791)
+   * @@dispose and @@asyncDispose where it declares a resource or holds a disposable stack.
    */
   readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
@@ -379,6 +380,8 @@ export interface ProgramObjects {
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
   readonly resizableBuffers?: true;
+  /** (#9725) The source names a method that makes an immutable buffer, which every write asks for then. */
+  readonly immutableBuffers?: true;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
