@@ -201,3 +201,6 @@ function resolveModuleName(
     extension: multiFileExtension(key),
   };
 }
+
+/** The name by which the checker, which drops the root, and the caller mean the same file. */
+export const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, "");

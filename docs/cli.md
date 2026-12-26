@@ -265,6 +265,59 @@ command with status 1. An exported function that a host calls first runs the mod
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
 
+### `--guard-keys`
+
+`object[key]` finds only what the program stored. With a key that the source does not
+spell, it never gives `__proto__`, `constructor`, `prototype` or a member of a built-in,
+but `undefined`, and a store under `"__proto__"` makes an ordinary property. So data
+such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
+program shares (prototype pollution). It always compiles on the IR path; from JavaScript: `{ guardKeys: true }`.
+
+- A key is spelled where a text stands in the brackets, or the name of a `const`, also an
+  imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
+  always. A `let`, a member of an `enum` or of a namespace import (`N.K`),
+  a default import and `const A = B` spell nothing.
+- In a called method `object[key]()`, `key` may also be a parameter, where every call of its function passes a
+  text: `first("toUpperCase")` for `function first(name) { return (s) => s[name](); }`. The function must
+  be a declaration that is only ever called by its name, and must not be exported.
+- An index, a Symbol, the own `length` and `name` of the program's functions, and methods of
+  its own classes and prototypes work as always.
+- A store under `"prototype"` of any function, also one without a prototype, fails: a
+  TypeError in strict code.
+- A program that picks a built-in by a computed name stops working: `list[method]()`,
+  `Math[name]`, `globalThis[name]`, `error[name]` for `name`, also for what the program itself put on a built-in.
+- `Reflect.get`, `Reflect.set`, `Object.assign` and the other functions of the language are
+  not guarded, nor is code that names a built-in: `Array.prototype.x = 1` still works.
+
+```bash
+js2wasm main.js --guard-keys
+```
+
+### `--freeze-built-ins`
+
+Freezes the built-ins before the program's own code runs: `Array.prototype`, `Object.prototype`,
+`Function`, `Math`, `Promise`, the iterators' prototypes and all others. No code of the program, a
+package it uses included, can then change what all its code shares. A write fails as on any frozen
+object: a TypeError in strict code, nothing in sloppy code. It always compiles on the IR path; from JavaScript:
+`{ freezeBuiltIns: true }`.
+
+- An object may still have its own property of a built-in's name: `o.toString = f`, `this.name = "MyError"`
+  in a subclass of Error. With `Object.freeze(Object.prototype)` in JavaScript, both would fail.
+- A program that extends or replaces a built-in stops working: a polyfill, `Array.prototype.last = …`.
+- The global object takes new properties, but the built-ins on it cannot be replaced or deleted.
+  Its prototype can be replaced, which adds or hides names that it inherits.
+- The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
+- The globals that the program itself adds, and the objects that its modules share, are not frozen.
+
+It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
+
+A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
+[`lockdown` and `harden`](hardened-javascript.md).
+
+```bash
+js2wasm main.js --freeze-built-ins --guard-keys
+```
+
 ### `--js-string-builtins`
 
 On the IR path with `--target standalone`: a string that JavaScript passes to an export
@@ -610,8 +663,10 @@ app.js:22:10: result `find`: Point | null
 After the names without one known type come the places that unknown types start from, with the number of expressions that
 depend on each, then the constructors whose objects cannot have fixed fields.
 
-- Each file counts as the whole program, unless it imports others. A function that nothing in the file calls or exports
-  has no types. What an import gives is unknown.
+- Each file counts as a program with the ES modules that it imports, also from packages, and the report shows all of them.
+  So the types in a library are those that this program uses it with. A function that nothing calls or exports has none.
+- Unknown stays what comes from CommonJS files, from modules of Node, through `import * as`, from imports in a cycle and
+  from what goes beyond the first million characters of a program.
 - A known type is what the compiler **can** use. Whether the compiled code uses it is in the performance report.
 - `--json` prints an array with one report per file, for scripts and agents.
 - The exit code is 1 for a syntax error and 2 for a wrong command. Unknown types are no error.

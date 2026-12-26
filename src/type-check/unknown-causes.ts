@@ -22,7 +22,7 @@ export function unknownCauses({ places }: TypeCheck): UnknownCause[] {
   return [...causes.values()].sort((a, b) => b.expressions - a.expressions || b.names - a.names);
 }
 
-export const causeKey = ({ reason, from }: Unknown): string => `${from?.start ?? ""} ${reason}`;
+export const causeKey = ({ reason, from }: Unknown): string => `${from ? `${from.file} ${from.start}` : ""} ${reason}`;
 
 /** Names and results, where a type can be told once for all uses. */
 export const isDeclared = ({ kind }: CheckedPlace): boolean => kind !== "expression";

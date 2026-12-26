@@ -188,6 +188,15 @@
         "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
+        "src/ir/analysis/known-callers.ts",
+        "src/ir/analysis/word-calls.ts",
+        "src/ir/analysis/index-conversions.ts",
+        "src/ir/analysis/wide-values.ts",
+        "src/ir/analysis/search-loops.ts",
+        "src/ir/analysis/zero-signs.ts",
+        "src/ir/analysis/number-choices.ts",
+        "src/ir/analysis/number-places.ts",
+        "src/ir/analysis/integer-divisions.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
@@ -487,6 +496,7 @@
         "src/backend/wasmgc/resources/native-object-descriptors.ts",
         "src/backend/wasmgc/resources/native-object-get.ts",
         "src/backend/wasmgc/resources/native-source-function-rows.ts",
+        "src/backend/wasmgc/resources/native-string-unit-rows.ts",
         "src/backend/wasmgc/resources/native-source-objects.ts",
         "src/backend/wasmgc/program/native-primitive-boundary-abi.ts",
         "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
@@ -636,6 +646,8 @@
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
         "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
+        "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+        "src/runtime/wasmgc/values/frozen-built-ins-body.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
@@ -2220,6 +2232,10 @@
   ],
   "nonModules": [
     {
+      "path": "src/frontend/c/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/frontend/python/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2517,6 +2533,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Python source to typed IR (#9491) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
+    },
+    {
+      "path": "src/frontend/c",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "C source to typed IR (#9535) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
@@ -3540,6 +3564,11 @@
     },
     {
       "path": "src/ir/core/instruction-fields.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/labels.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -4727,6 +4756,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/passed-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9324",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/program-flow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5639,7 +5676,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/bridge-calls.ts",
+      "path": "src/ir/realm/compiler-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -5951,6 +5988,14 @@
       "nextBoundary": "Move the complete branch-on-operands implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
     },
     {
+      "path": "src/ir/passes/branches-taken-apart.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete branches-taken-apart implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/constant-fold.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6069,6 +6114,14 @@
       "destination": "ir-passes",
       "owner": "8036",
       "nextBoundary": "The projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/read-flat-strings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9133",
+      "nextBoundary": "The pass writes realm calls and position arithmetic with the builders of src/ir/program. Move those builders below the passes first."
     },
     {
       "path": "src/ir/passes/static-arrays.ts",
@@ -6886,6 +6939,14 @@
       "nextBoundary": "Names a declaration of the TS tree with its proven type (#9065); moves with src/checker/declared-types.ts."
     },
     {
+      "path": "src/shared/known-closures.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9173",
+      "nextBoundary": "Names calls and function literals of the TS tree with what they pass (#9173); moves with src/shared/proven-types.ts."
+    },
+    {
       "path": "src/shared/contracts/source-origin.ts",
       "state": "clean",
       "layer": "foundation"
@@ -7113,6 +7174,16 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/frozen-built-ins-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/kernel-get-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -7282,6 +7353,11 @@
     },
     {
       "path": "src/runtime/wake-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/console-output.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
@@ -7769,6 +7845,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-string-unit-rows.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-source-objects.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -7904,6 +7985,14 @@
       "destination": "compiler",
       "owner": "9365",
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: rewrites a declaration TypeScript cannot parse before the program is compiled (#9365)."
+    },
+    {
+      "path": "src/ir-option/ses-package.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9315",
+      "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
     },
     {
       "path": "src/test262/prepared-inlined-evals.ts",
@@ -8154,6 +8243,14 @@
       "nextBoundary": "Checker-and-source proof of which code surely completes normally (#8666); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/vector-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9302",
+      "nextBoundary": "Checker-and-source answer where an array goes from one function to another (#9302); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/source-number-buffers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8330,6 +8427,14 @@
       "nextBoundary": "Checker-and-source proof that every call gives a parameter a number (#8886); moves under frontend/ts."
     },
     {
+      "path": "src/ir/functions/known-closures.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9173",
+      "nextBoundary": "Object-flow proof of which function literals a call reaches (#9173); moves under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/proven-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8368,6 +8473,14 @@
       "destination": "frontend-ts",
       "owner": "9091",
       "nextBoundary": "The syntax that allocates memory of numbers (#8886, #9091); moves with source-number-buffers.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/function-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9302",
+      "nextBoundary": "Syntax of a value that goes into a function or comes out of it (#9091, #9302); moves with calls-in-sight.ts under frontend/ts."
     },
     {
       "path": "src/ir/functions/typed-array-flow.ts",
@@ -8695,6 +8808,11 @@
       "layer": "standalone-platform"
     },
     {
+      "path": "src/runtime/platform/wasi/addressed-command.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/wasi/host-area.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -8807,6 +8925,19 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/dynamic/guarded-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9190",
+      "nextBoundary": "Decides which computed keys the source spells and lowers the key operand. Move the recognition with the frontend and retain symbolic key lowering in IR."
+    },
+    {
+      "path": "src/ir/program/dynamic-guarded-keys.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -8983,6 +9114,16 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/known-callers.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/word-calls.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/value-ranges.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -8994,6 +9135,21 @@
     },
     {
       "path": "src/ir/analysis/word-values.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/index-conversions.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/search-loops.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/wide-values.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -9309,6 +9465,11 @@
     },
     {
       "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/element-matches.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
@@ -9780,6 +9941,14 @@
       "destination": "backend-wasmgc",
       "owner": "8948",
       "nextBoundary": "Collection and reservation of the struct types of sealed classes (#8948); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/frontend/program-input.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The program input of every source that is not TypeScript (#9535); it follows src/ir/abi-bindings.ts."
     },
     {
       "path": "src/ir/passes/rewriting.ts",

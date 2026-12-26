@@ -7,8 +7,8 @@ Shows, while you write JavaScript, which types the js2 compiler can tell, and ma
 - **Dots under a name:** several types are possible.
 - **Hover:** the type of any expression.
 
-The checker is the analysis that the compiler itself uses. It looks at one file at a time and takes the file for the whole
-program: a function that nothing in the file calls or exports has no types. On the command line, `js2wasm types <file.js>`
+The checker is the analysis that the compiler itself uses. It takes the file with the ES modules that it imports for the
+whole program: a function that nothing there calls or exports has no types. On the command line, `js2wasm types <file.js>`
 prints the same.
 
 ## Build

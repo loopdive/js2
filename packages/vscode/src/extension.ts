@@ -21,6 +21,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         { scheme: "file", language },
         { scheme: "untitled", language },
       ]),
+      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/*.{js,mjs,jsx,ts,mts,tsx}") },
     },
   );
   await client.start();

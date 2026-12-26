@@ -47,6 +47,16 @@ const ROWS: readonly (readonly [string, string])[] = [
 });`,
   ],
   [
+    "a jump past the code behind the loop",
+    `each(function (x, y) {
+  past: {
+    for (var i = 0; i < 6; i++) { x = x - 1; y = y + x; if (x < 1) break past; }
+    x = x + 100;
+  }
+  return x + "/" + y;
+});`,
+  ],
+  [
     "jumps out of and between nested loops",
     `each(function (x, y) {
   outer: for (var i = 0; i < 6; i++) {

@@ -2,17 +2,23 @@
 //
 // (#9622) `js2wasm lsp`: a language server on stdin and stdout that shows the types the compiler can tell while a file is
 // written.
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { TypeCheck } from "../check-types.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Lines, type Position } from "../lines.js";
-import { CheckerThread, type RunningCheck } from "./checker-thread.js";
-import { diagnosticsOf, hoverOf, inlayHintsOf } from "./editor-view.js";
+import { type CheckedProgram, CheckerThread, type RunningCheck } from "./checker-thread.js";
+import { diagnosticsOf, hoverOf, inlayHintsOf, type View } from "./editor-view.js";
 import { Connection } from "./json-rpc.js";
 
 interface OpenDocument {
+  readonly path: string;
+  readonly version: number | undefined;
   readonly lines: Lines;
-  /** Undefined where a newer text took the place of this one, or the file has a syntax error. */
-  readonly check: Promise<TypeCheck | undefined>;
+  /** Undefined where a newer check took the place of this one, or a file has a syntax error. */
+  readonly view: Promise<View | undefined>;
+  /** The files that the document's last check read. */
+  files: ReadonlySet<string>;
   cancel(): void;
 }
 
@@ -37,46 +43,46 @@ export function serveLanguage(input: Readable, output: Writable): Promise<number
     const end = (): void => void checker.stop().then(() => exit(isShutDown ? 0 : 1));
 
     const open = (uri: string, version: number | undefined, text: string, pause: number): void => {
-      documents.get(uri)?.cancel();
+      const before = documents.get(uri);
+      before?.cancel();
+      const path = before?.path ?? pathOf(uri);
       const lines = new Lines(text);
       let running: RunningCheck | undefined;
       let isWanted = true;
-      const check = delay(pause).then(async () => {
+      const view = delay(pause).then(async () => {
         if (!isWanted) return undefined;
-        running = checker.check(fileNameOf(uri), text);
-        const result = await running.result;
-        return isWanted && result?.syntaxProblems.length === 0 ? result : undefined;
+        running = checker.check(path, new Map([...documents.values()].map((each) => [each.path, each.lines.text])));
+        const checked = await running.result;
+        if (!isWanted || !checked) return undefined;
+        document.files = new Set(checked.paths.values());
+        const hasProblems = [...checked.check.values()].some(({ syntaxProblems }) => syntaxProblems.length > 0);
+        return hasProblems ? undefined : viewOf(uri, lines, checked);
       });
       const cancel = (): void => {
         isWanted = false;
         running?.cancel();
       };
-      documents.set(uri, { lines, check, cancel });
-      check
+      const document: OpenDocument = { path, version, lines, view, files: before?.files ?? new Set([path]), cancel };
+      documents.set(uri, document);
+      view
         .then((result) => {
           if (!result) return;
-          connection.notify("textDocument/publishDiagnostics", {
-            uri,
-            version,
-            diagnostics: diagnosticsOf(uri, lines, result),
-          });
+          connection.notify("textDocument/publishDiagnostics", { uri, version, diagnostics: diagnosticsOf(result) });
           if (refreshesHints) connection.request("workspace/inlayHint/refresh");
         })
-        .catch((error: Error) =>
-          connection.notify("window/logMessage", {
-            type: 1,
-            message: error.message,
-          }),
-        );
+        .catch((error: Error) => connection.notify("window/logMessage", { type: 1, message: error.message }));
     };
 
-    const answer = async <T>(
-      { textDocument: { uri } }: AtDocument,
-      view: (lines: Lines, check: TypeCheck) => T,
-    ): Promise<T | undefined> => {
-      const document = documents.get(uri);
-      const check = await document?.check;
-      return check && view(document!.lines, check);
+    /** Checks the documents again that use the file, or all of them. */
+    const recheck = (changed?: OpenDocument): void => {
+      for (const [uri, document] of [...documents])
+        if (document !== changed && (!changed || document.files.has(changed.path)))
+          open(uri, document.version, document.lines.text, PAUSE_MS);
+    };
+
+    const answer = async <T>({ textDocument: { uri } }: AtDocument, of: (view: View) => T): Promise<T | undefined> => {
+      const view = await documents.get(uri)?.view;
+      return view && of(view);
     };
 
     const connection: Connection = new Connection(input, output, {
@@ -103,20 +109,25 @@ export function serveLanguage(input: Readable, output: Writable): Promise<number
       "textDocument/didChange": ({
         textDocument: { uri, version },
         contentChanges,
-      }: AtDocument & { contentChanges: readonly { text: string }[] }) =>
-        open(uri, version, contentChanges.at(-1)!.text, PAUSE_MS),
+      }: AtDocument & { contentChanges: readonly { text: string }[] }) => {
+        open(uri, version, contentChanges.at(-1)!.text, PAUSE_MS);
+        recheck(documents.get(uri));
+      },
+      "workspace/didChangeWatchedFiles": () => recheck(),
       "textDocument/didClose": ({ textDocument: { uri } }: AtDocument) => {
-        documents.get(uri)?.cancel();
+        const closed = documents.get(uri);
+        closed?.cancel();
         documents.delete(uri);
+        if (closed) recheck(closed);
         connection.notify("textDocument/publishDiagnostics", {
           uri,
           diagnostics: [],
         });
       },
       "textDocument/hover": (at: AtDocument & { position: Position }) =>
-        answer(at, (lines, check) => hoverOf(lines, check, at.position)),
+        answer(at, (view) => hoverOf(view, at.position)),
       "textDocument/inlayHint": (at: AtDocument & { range: { start: Position; end: Position } }) =>
-        answer(at, (lines, check) => inlayHintsOf(lines, check, at.range)),
+        answer(at, (view) => inlayHintsOf(view, at.range)),
     });
     input.on("end", end);
   });
@@ -130,8 +141,26 @@ interface ClientCapabilities {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The analysis goes by the extension: a document that was never saved is JavaScript. */
-function fileNameOf(uri: string): string {
-  const name = decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1)).replace(/[^\w.-]/g, "_");
-  return /\.[cm]?[jt]sx?$/.test(name) ? name : `${name}.js`;
+function viewOf(uri: string, lines: Lines, { entry, paths, check }: CheckedProgram): View {
+  return {
+    lines,
+    check: check.get(entry)!,
+    fileOf: ({ file }) => {
+      const isOther = file !== entry;
+      return { uri: isOther ? pathToFileURL(paths.get(file)!).href : uri, text: check.get(file)!.text, isOther };
+    },
+  };
+}
+
+/** With links resolved. The analysis goes by the extension: a document that was never saved is JavaScript. */
+function pathOf(uri: string): string {
+  const path = uri.startsWith("file:")
+    ? fileURLToPath(uri)
+    : resolve(decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1)).replace(/[^\w.-]/g, "_"));
+  const named = /\.[cm]?[jt]sx?$/.test(path) ? path : `${path}.js`;
+  try {
+    return realpathSync(named);
+  } catch {
+    return named;
+  }
 }

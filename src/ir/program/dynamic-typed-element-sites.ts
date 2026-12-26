@@ -9,7 +9,7 @@ import { numberOrNaN, whereNumber } from "./dynamic-index-operations.js";
 import type { MemberAccessBuilders, MemberSite } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, F64, booleanConst, booleanOf } from "./dynamic-value-types.js";
+import { BOOLEAN, booleanConst, booleanOf } from "./dynamic-value-types.js";
 
 /**
  * Whether `site` may be an element read or a plain write of a Number. A receiver of its own (Reflect.get, Reflect.set)

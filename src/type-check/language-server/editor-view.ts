@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9622) What an editor shows of a type check, in the terms of the Language Server Protocol.
-import type { CheckedPlace, Range, TypeCheck, Unknown } from "../check-types.js";
-import type { Lines, Position } from "../lines.js";
+import type { CheckedPlace, FilePlace, Range, TypeCheck, Unknown } from "../check-types.js";
+import { Lines, type Position } from "../lines.js";
 import { causeKey, isDeclared, unknownCauses } from "../unknown-causes.js";
 
 interface LspRange {
@@ -22,6 +22,14 @@ export interface Diagnostic {
   }[];
 }
 
+/** One file of a checked program. */
+export interface View {
+  readonly lines: Lines;
+  readonly check: TypeCheck;
+  /** The file that the place is in, as the editor names it. */
+  fileOf(place: FilePlace): { readonly uri: string; readonly text: string; readonly isOther: boolean };
+}
+
 const Severity = { warning: 2, hint: 4 } as const;
 const TYPE_HINT = 1;
 
@@ -34,10 +42,15 @@ const rangeIn = (lines: Lines, { start, end }: Range): LspRange => ({
  * A warning at each name whose type is unknown and at each other place that unknown types come from, and a hint at each
  * name with several types. An expression that is unknown because of one of these gets none: there are too many.
  */
-export function diagnosticsOf(uri: string, lines: Lines, check: TypeCheck): Diagnostic[] {
+export function diagnosticsOf({ lines, check, fileOf }: View): Diagnostic[] {
   const names = check.places.filter(isDeclared);
   const marked = new Set(names.flatMap(({ state, start }) => (state === "unknown" ? [start] : [])));
   const uses = new Map(unknownCauses(check).map((cause) => [causeKey(cause), cause.expressions]));
+  const locationOf = (from: FilePlace) => {
+    const { uri, text, isOther } = fileOf(from);
+    return { uri, range: rangeIn(isOther ? new Lines(text) : lines, from) };
+  };
+  const isElsewhere = (from: FilePlace, start: number): boolean => fileOf(from).isOther || from.start !== start;
   const unknown = (range: Range, what: string, cause: Unknown): Diagnostic => ({
     range: rangeIn(lines, range),
     severity: Severity.warning,
@@ -45,10 +58,10 @@ export function diagnosticsOf(uri: string, lines: Lines, check: TypeCheck): Diag
     code: "unknown-type",
     message: `The compiler cannot tell the type of ${what}: ${cause.reason}.`,
     relatedInformation:
-      cause.from && cause.from.start !== range.start
+      cause.from && isElsewhere(cause.from, range.start)
         ? [
             {
-              location: { uri, range: rangeIn(lines, cause.from) },
+              location: locationOf(cause.from),
               message: `It comes from here, as do ${uses.get(causeKey(cause))} expressions without a known type.`,
             },
           ]
@@ -72,7 +85,7 @@ export function diagnosticsOf(uri: string, lines: Lines, check: TypeCheck): Diag
       ];
     }),
     ...unknownCauses(check).flatMap((cause) => {
-      if (!cause.from || marked.has(cause.from.start)) return [];
+      if (!cause.from || fileOf(cause.from).isOther || marked.has(cause.from.start)) return [];
       return [unknown(cause.from, `${cause.expressions} expressions that depend on this`, cause)];
     }),
   ];
@@ -86,7 +99,7 @@ const capitalized = (text: string): string => text[0]!.toUpperCase() + text.slic
 const MAX_HINT = 40;
 
 /** The type behind each name that has a known one, `?` behind the others. */
-export function inlayHintsOf(lines: Lines, { places }: TypeCheck, { start, end }: LspRange) {
+export function inlayHintsOf({ lines, check: { places } }: View, { start, end }: LspRange) {
   const [from, to] = [lines.offsetAt(start), lines.offsetAt(end)];
   return places.flatMap(({ annotationAt: at, state, type }) => {
     if (at === undefined || at < from || at > to || state === "unused") return [];
@@ -104,7 +117,9 @@ export function inlayHintsOf(lines: Lines, { places }: TypeCheck, { start, end }
 }
 
 /** The type of the innermost place around `position`. */
-export function hoverOf(lines: Lines, { places }: TypeCheck, position: Position) {
+export function hoverOf(view: View, position: Position) {
+  const { lines, check } = view;
+  const { places } = check;
   const at = lines.offsetAt(position);
   let found: CheckedPlace | undefined;
   for (const place of places)
@@ -112,13 +127,19 @@ export function hoverOf(lines: Lines, { places }: TypeCheck, position: Position)
       found = place;
   return (
     found && {
-      contents: { kind: "markdown", value: explain(found, lines) },
+      contents: { kind: "markdown", value: explain(found, view) },
       range: rangeIn(lines, found),
     }
   );
 }
 
-function explain({ state, type, unknown }: CheckedPlace, lines: Lines): string {
+function originOf(from: FilePlace, { lines, fileOf }: View): string {
+  const { text, isOther } = fileOf(from);
+  const { line } = (isOther ? new Lines(text) : lines).positionAt(from.start);
+  return isOther ? `${from.file}, line ${line + 1}` : `line ${line + 1}`;
+}
+
+function explain({ state, type, unknown }: CheckedPlace, view: View): string {
   const intro = "**js2 compiler:**";
   switch (state) {
     case "one":
@@ -126,9 +147,9 @@ function explain({ state, type, unknown }: CheckedPlace, lines: Lines): string {
     case "several":
       return `${intro} one of \`${type}\``;
     case "unused":
-      return `${intro} no value ever gets here, because nothing in this file runs the code`;
+      return `${intro} no value ever gets here, because nothing in this program runs the code`;
     case "unknown": {
-      const from = unknown!.from ? `, from line ${lines.positionAt(unknown!.from.start).line + 1}` : "";
+      const from = unknown!.from ? `, from ${originOf(unknown!.from, view)}` : "";
       return `${intro} unknown type (${unknown!.reason}${from})${type ? `, among others \`${type}\`` : ""}`;
     }
   }

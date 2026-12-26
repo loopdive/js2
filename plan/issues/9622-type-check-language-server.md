@@ -4,7 +4,7 @@ title: "js2wasm types and a language server: show which types the compiler can t
 status: in-progress
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 priority: high
 horizon: m
 feasibility: medium
@@ -48,8 +48,19 @@ compiler's output changes.
   56 % of the time; at those with 36 % the source shows exactly one type, with another 13 % one type besides null and
   undefined. So for Acorn the types are found but not used.
 
+## Imports across files (2026-12-26)
+
+Built on PR 9356, whose analysis takes all modules of a program together (#9165, `program-modules.ts`).
+
+- `program-files.ts` reads the entry and what it imports, with the resolver of the compiler and with the text that an editor
+  holds. It rewrites nothing, so places stay places of the files.
+- New for the analysis: `allowsMissing` takes a program in which an import is not among the modules. A compile never sets it.
+- The server checks a document again when a file that it imports changes.
+- `import { parse } from "acorn"` with one call: 0 of 19,225 expressions of Acorn 8.16 unknown, instead of 60 % for Acorn
+  alone as a library. 4.3 s for the command.
+
 ## Limits
 
-- One file at a time. Types from imports are unknown.
+- What comes from CommonJS files, from modules of Node, through `import * as` and from cycles of imports is unknown.
 - A value with several unknown sources names the first.
 - The time of a function is split evenly among its slow operations.

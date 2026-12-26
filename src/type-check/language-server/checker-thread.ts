@@ -3,19 +3,29 @@
 // (#9622) Checks files in a thread of its own, so that the server can answer meanwhile, and ends a check whose text is
 // out of date: a large file takes seconds, and the next key press makes the result useless.
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { type TypeCheck, checkTypes } from "../check-types.js";
+import { readFileSync } from "node:fs";
+import { checkTypes, type ProgramCheck } from "../check-types.js";
+import { loadProgram } from "../program-files.js";
+
+/** A program and what is known of it; a name in `check` stands for a path in `paths`. */
+export interface CheckedProgram {
+  readonly entry: string;
+  readonly paths: ReadonlyMap<string, string>;
+  readonly check: ProgramCheck;
+}
 
 interface Job {
   readonly id: number;
-  readonly fileName: string;
-  readonly text: string;
+  readonly path: string;
+  /** What the editor holds of files, by path with links resolved; it can differ from the disk. */
+  readonly open: ReadonlyMap<string, string>;
   /** Not 0 once nobody wants the result. */
   readonly cancelled: Int32Array;
 }
 
 interface Done {
   readonly id: number;
-  readonly check?: TypeCheck;
+  readonly checked?: CheckedProgram;
   readonly error?: string;
 }
 
@@ -23,7 +33,7 @@ const ROLE = "js2wasm type checker";
 
 export interface RunningCheck {
   /** Undefined where the check was cancelled. */
-  readonly result: Promise<TypeCheck | undefined>;
+  readonly result: Promise<CheckedProgram | undefined>;
   cancel(): void;
 }
 
@@ -40,13 +50,15 @@ export class CheckerThread {
     this.#worker.on("error", onExit);
   }
 
-  check(fileName: string, text: string): RunningCheck {
+  check(path: string, open: ReadonlyMap<string, string>): RunningCheck {
     const id = ++this.#ids;
     const cancelled = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-    const result = new Promise<TypeCheck | undefined>((resolve, reject) => {
-      this.#waiting.set(id, ({ check, error }) => (error === undefined ? resolve(check) : reject(new Error(error))));
+    const result = new Promise<CheckedProgram | undefined>((resolve, reject) => {
+      this.#waiting.set(id, ({ checked, error }) =>
+        error === undefined ? resolve(checked) : reject(new Error(error)),
+      );
     });
-    this.#worker.postMessage({ id, fileName, text, cancelled } satisfies Job);
+    this.#worker.postMessage({ id, path, open, cancelled } satisfies Job);
     return { result, cancel: () => void Atomics.store(cancelled, 0, 1) };
   }
 
@@ -55,14 +67,29 @@ export class CheckerThread {
   }
 }
 
+function checkProgram(
+  path: string,
+  open: ReadonlyMap<string, string>,
+  isWanted: () => boolean,
+): CheckedProgram | undefined {
+  const { program, paths } = loadProgram(path, (file) => open.get(file) ?? readText(file));
+  const check = checkTypes(program, isWanted);
+  return check && { entry: program.entry, paths, check };
+}
+
+function readText(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 if (!isMainThread && workerData === ROLE)
-  parentPort!.on("message", ({ id, fileName, text, cancelled }: Job) => {
+  parentPort!.on("message", ({ id, path, open, cancelled }: Job) => {
     const isWanted = (): boolean => Atomics.load(cancelled, 0) === 0;
     try {
-      parentPort!.postMessage({
-        id,
-        check: isWanted() ? checkTypes(fileName, text, isWanted) : undefined,
-      });
+      parentPort!.postMessage({ id, checked: isWanted() ? checkProgram(path, open, isWanted) : undefined });
     } catch (error) {
       parentPort!.postMessage({ id, error: (error as Error).message });
     }

@@ -3,7 +3,8 @@
 // (#9622) Which types the compiler can tell, on the command line and in an editor.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PerformanceReport } from "../src/ir/text/performance-report.js";
 import { type CheckedPlace, checkTypes } from "../src/type-check/check-types.js";
@@ -29,7 +30,10 @@ function never(x) {
 }
 `;
 
-const check = (text: string, file = "a.js") => checkTypes(file, text)!;
+const programOf = (files: Record<string, string>, entry = Object.keys(files).at(-1)!) => checkTypes({ files, entry })!;
+const check = (text: string, file = "./a.js") => programOf({ [file]: text }).get(file)!;
+const report = (text: string, performance?: PerformanceReport) =>
+  typeReport("./a.js", programOf({ "./a.js": text }), () => "a.js", performance);
 
 /** `kind name: state type` of each declared name and result. */
 const declared = (text: string): string[] =>
@@ -57,7 +61,7 @@ describe("the types of a file (#9622)", () => {
   });
 
   it("names the place that unknown types come from", () => {
-    const { causes } = typeReport("a.js", SOURCE, check(SOURCE));
+    const { causes } = report(SOURCE);
     expect(causes).toEqual([
       expect.objectContaining({
         reason: "what a JSON text holds",
@@ -77,7 +81,7 @@ describe("the types of a file (#9622)", () => {
 
   it("goes by what a TypeScript file does and not by its annotations", () => {
     const text = 'export function id(x: number) { return x; }\nid("a" as any);\n';
-    const { places } = check(text, "a.ts");
+    const { places } = check(text, "./a.ts");
     const parameters = places.filter(({ kind }) => kind === "parameter");
     // The entry for the host converts what it gets to a number, and is no code of the file.
     expect(parameters).toMatchObject([
@@ -90,8 +94,32 @@ describe("the types of a file (#9622)", () => {
     ]);
   });
 
+  const LIBRARY = "export function area(w, h) { return w * h; }\nexport const read = (text) => JSON.parse(text);\n";
+
+  it("follows what the entry imports into the other files and back", () => {
+    const program = programOf({
+      "./lib.js": LIBRARY,
+      "./main.js": 'import { area, read } from "./lib.js";\nconst a = area(2, 3);\nconst b = read("1");\n',
+    });
+    const named = (file: string) => program.get(file)!.places.filter(({ kind }) => kind !== "expression");
+    expect(named("./lib.js").slice(0, 3)).toMatchObject(["area", "w", "h"].map((name) => ({ name, type: "number" })));
+    expect(named("./main.js")).toMatchObject([
+      { name: "a", state: "one", type: "number" },
+      { name: "b", state: "unknown", unknown: { from: { file: "./lib.js", start: LIBRARY.indexOf("JSON") } } },
+    ]);
+  });
+
+  it("knows the rest where one of the imports is missing", () => {
+    const main = 'import { area } from "./lib.js";\nimport { x } from "missing";\nconst a = area(2, 3), b = x;\n';
+    const { places } = programOf({ "./lib.js": LIBRARY, "./main.js": main }).get("./main.js")!;
+    expect(places.filter(({ kind }) => kind === "variable")).toMatchObject([
+      { name: "a", state: "one", type: "number" },
+      { name: "b", state: "unknown" },
+    ]);
+  });
+
   it("gives up as soon as nobody wants the result", () => {
-    expect(checkTypes("a.js", SOURCE, () => false)).toBeUndefined();
+    expect(checkTypes({ files: { "./a.js": SOURCE }, entry: "./a.js" }, () => false)).toBeUndefined();
   });
 
   it("ranks names by the time that a run measured", () => {
@@ -127,7 +155,7 @@ describe("the types of a file (#9622)", () => {
       work: [],
       unproven: [],
     };
-    const { costly } = typeReport("a.js", SOURCE, check(SOURCE), performance);
+    const { costly } = report(SOURCE, performance);
     expect(costly).toEqual({
       names: [
         {
@@ -181,6 +209,21 @@ describe("js2wasm types (#9622)", () => {
       unused: 2,
     });
     expect(reports[1].names).toEqual([]);
+  });
+
+  it("shows each file of a program once, also where it is given too", () => {
+    fileOf("package.json", '{ "type": "module" }');
+    const lib = fileOf("lib.js", "export const twice = (n) => n * 2;");
+    fileOf("old.cjs", "module.exports = 1;");
+    const main = fileOf(
+      "main.js",
+      'import { twice } from "./lib.js";\nimport old from "./old.cjs";\nconst n = twice(old);',
+    );
+    const reports = JSON.parse(typesCommand([lib, main, "--json"]).output);
+    expect(reports.map(({ file }: { file: string }) => basename(file))).toEqual(["lib.js", "main.js"]);
+    // A CommonJS file is not read, and what it gives is unknown.
+    expect(reports[0].names[0]).toMatchObject({ text: "n", state: "unknown", from: { text: "old" } });
+    expect(reports[0].names[0].from.file).toMatch(/main\.js$/);
   });
 
   it("fails for a file with a syntax error", () => {
@@ -267,6 +310,34 @@ describe("js2wasm lsp (#9622)", () => {
     const versions = client.received.map(({ params }) => (params as { version?: number } | undefined)?.version);
     expect(versions).not.toContain(2);
     expect(versions).not.toContain(3);
+  });
+
+  it("checks a document again when a file that it imports changes in the editor", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "js2-lsp-"));
+    const [lib, main] = ["lib.mjs", "main.mjs"].map((name) => join(folder, name));
+    writeFileSync(lib!, "export const f = () => 1;");
+    writeFileSync(main!, "");
+    const libUri = pathToFileURL(lib!).href;
+    const mainUri = pathToFileURL(main!).href;
+    const open = (uri: string, text: string) =>
+      client.notify("textDocument/didOpen", {
+        textDocument: { uri, languageId: "javascript", version: 1, text },
+      });
+    const found = (message: RegExp | undefined) =>
+      client.waitFor(({ method, params }) => {
+        const { uri, diagnostics } = (params ?? {}) as { uri?: string; diagnostics?: { message: string }[] };
+        if (method !== "textDocument/publishDiagnostics" || uri !== mainUri) return false;
+        return message ? diagnostics!.some((each) => message.test(each.message)) : diagnostics!.length === 0;
+      });
+    open(mainUri, 'import { f } from "./lib.mjs";\nconst a = f();\n');
+    await found(undefined);
+    open(libUri, "export const f = () => 1;");
+    client.notify("textDocument/didChange", {
+      textDocument: { uri: libUri, version: 2 },
+      contentChanges: [{ text: 'export const f = () => JSON.parse("1");' }],
+    });
+    await found(/the variable `a`: what a JSON text holds/);
+    rmSync(folder, { recursive: true });
   });
 
   it("ends when the editor says so", async () => {

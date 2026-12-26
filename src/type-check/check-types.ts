@@ -4,13 +4,17 @@
 // expression that `object-flow` finds, or the reason why it finds none. Data only, for the command line and an editor.
 import type ts from "typescript";
 import { analyzeMultiSource } from "../checker/index.js";
+import { withoutRoot } from "../checker/multi-file-paths.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { type KnownTypes, knownTypesWhile } from "../ir/analysis/object-flow/known-types.js";
 import type { Known } from "../ir/analysis/object-flow/known.js";
 import { sealedLayouts } from "../ir/analysis/object-flow/sealed-layouts.js";
-import { type Binding, importsFiles, isBinding, isFunction } from "../ir/analysis/object-flow/source-index.js";
+import { onlyModule, programModules } from "../ir/analysis/object-flow/program-modules.js";
+import { type Binding, isBinding, isFunction } from "../ir/analysis/object-flow/source-index.js";
 import { typeName } from "../ir/analysis/object-flow/type-name.js";
+import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import { ts as api } from "../ts-api.js";
+import type { SourceProgram } from "./program-files.js";
 
 /** `unused`: no value ever gets there, because nothing in the file runs the code. */
 export type TypeState = "one" | "several" | "unknown" | "unused";
@@ -21,10 +25,15 @@ export interface Range {
   readonly end: number;
 }
 
+export interface FilePlace extends Range {
+  /** The name of the file in the program. */
+  readonly file: string;
+}
+
 export interface Unknown {
   readonly reason: string;
-  /** The place that the unknown value comes from; undefined where it is no place of the file. */
-  readonly from?: Range;
+  /** The place that the unknown value comes from; undefined where it is no place of the program. */
+  readonly from?: FilePlace;
 }
 
 export interface CheckedPlace extends Range {
@@ -50,54 +59,69 @@ export interface SyntaxProblem extends Range {
   readonly message: string;
 }
 
+/** Of one file of a program. */
 export interface TypeCheck {
+  readonly text: string;
   /** In the order of the text, the outer one first. Empty where the file has a syntax error. */
   readonly places: readonly CheckedPlace[];
   readonly constructors: readonly CheckedConstructor[];
   readonly syntaxProblems: readonly SyntaxProblem[];
 }
 
+/** By the names of the files in the program, the entry last. */
+export type ProgramCheck = ReadonlyMap<string, TypeCheck>;
+
 /** The front end of a compile, without what only the lowering asks for. */
 const ANALYSIS = {
-  ...standaloneSourceAnalysis(false),
+  ...standaloneSourceAnalysis(),
   provenTypes: undefined,
   skipSemanticDiagnostics: true,
   allowJs: true,
 };
 
-/** The file counts as the whole program unless it imports others. Undefined once `isWanted` denies the result. */
+/**
+ * The files that the entry imports count as the whole program with it, as in a compile. Undefined once `isWanted` denies
+ * the result. Where the analysis cannot take the modules together, as in a cycle of imports, it takes only the entry.
+ */
 export function checkTypes(
-  fileName: string,
-  text: string,
+  { files, entry, resolutions }: SourceProgram,
   isWanted: () => boolean = () => true,
-): TypeCheck | undefined {
-  const entry = `./${fileName}`;
-  const {
-    entryFile: source,
-    checker,
-    syntacticDiagnostics,
-  } = analyzeMultiSource({ [entry]: text }, entry, {}, ANALYSIS);
-  if (syntacticDiagnostics.length > 0)
-    return {
-      places: [],
-      constructors: [],
-      syntaxProblems: syntacticDiagnostics.map(syntaxProblem),
-    };
-  const known = knownTypesWhile(isWanted, source, checker, {
-    isCompiled: !importsFiles(source),
+): ProgramCheck | undefined {
+  const ast = analyzeMultiSource(files, entry, undefined, ANALYSIS, resolutions);
+  const { entryFile, checker, sourceFiles, syntacticDiagnostics } = ast;
+  const names = new Map(Object.keys(files).map((name) => [withoutRoot(name), name]));
+  const nameOfFile = ({ fileName }: ts.SourceFile): string => names.get(withoutRoot(fileName))!;
+  if (syntacticDiagnostics.length > 0) return new Map(sourceFiles.map((file) => [nameOfFile(file), unread(file, ast)]));
+  const isScript = !api.isExternalModule(entryFile);
+  const order = { sources: sourceFiles, entry: entryFile, isScript, allowsMissing: true };
+  const modules = programModules(order, checker, createModuleExports(checker, sourceFiles)) ?? onlyModule(entryFile);
+  const known = knownTypesWhile(isWanted, entryFile, checker, { isCompiled: modules.isComplete, modules });
+  if (!known) return undefined;
+  const constructors = sealedLayouts(known).all;
+  const checkOf = (source: ts.SourceFile): TypeCheck => ({
+    text: source.text,
+    places: placesOf(source, known, nameOfFile),
+    constructors: constructors.flatMap((layout) => constructorIn(source, layout)),
+    syntaxProblems: [],
   });
-  return (
-    known && {
-      places: placesOf(source, known),
-      constructors: constructorsOf(source, known),
-      syntaxProblems: [],
-    }
-  );
+  return new Map([...modules.sources].map((source) => [nameOfFile(source), checkOf(source)]));
 }
+
+const unread = (
+  source: ts.SourceFile,
+  { syntacticDiagnostics }: { readonly syntacticDiagnostics: readonly ts.Diagnostic[] },
+): TypeCheck => ({
+  text: source.text,
+  places: [],
+  constructors: [],
+  syntaxProblems: syntacticDiagnostics.filter(({ file }) => file === source).map(syntaxProblem),
+});
 
 type Named = Range & Pick<CheckedPlace, "name">;
 
-function placesOf(source: ts.SourceFile, known: KnownTypes): CheckedPlace[] {
+type NameOfFile = (source: ts.SourceFile) => string;
+
+function placesOf(source: ts.SourceFile, known: KnownTypes, nameOfFile: NameOfFile): CheckedPlace[] {
   const places: CheckedPlace[] = [];
   const add = (kind: CheckedPlace["kind"], { name, ...range }: Named, what: Known, annotationAt?: number): void => {
     places.push({
@@ -105,7 +129,7 @@ function placesOf(source: ts.SourceFile, known: KnownTypes): CheckedPlace[] {
       name,
       ...range,
       ...stateOf(what),
-      unknown: unknownOf(source, what),
+      unknown: unknownOf(what, nameOfFile),
       annotationAt,
     });
   };
@@ -168,20 +192,21 @@ function stateOf(known: Known): Pick<CheckedPlace, "state" | "type"> {
   return { state: type.includes(" | ") ? "several" : "one", type };
 }
 
-function unknownOf(source: ts.SourceFile, { open }: Known): Unknown | undefined {
+function unknownOf({ open }: Known, nameOfFile: NameOfFile): Unknown | undefined {
   if (!open) return undefined;
-  return {
-    reason: open.reason,
-    from: open.at === source ? undefined : headOf(source, open.at),
-  };
+  const { at, reason } = open;
+  const source = at.getSourceFile();
+  return { reason, from: at === source ? undefined : { file: nameOfFile(source), ...headOf(source, at) } };
 }
 
-const constructorsOf = (source: ts.SourceFile, known: KnownTypes): CheckedConstructor[] =>
-  sealedLayouts(known).all.map((layout) => ({
-    name: layout.name,
-    ...headOf(source, layout.declaration),
-    refused: "refused" in layout ? layout.refused : undefined,
-  }));
+function constructorIn(
+  source: ts.SourceFile,
+  layout: ReturnType<typeof sealedLayouts>["all"][number],
+): CheckedConstructor[] {
+  const { name, declaration } = layout;
+  if (declaration.getSourceFile() !== source) return [];
+  return [{ name, ...headOf(source, declaration), refused: "refused" in layout ? layout.refused : undefined }];
+}
 
 const rangeOf = (source: ts.SourceFile, node: ts.Node): Range => ({
   start: node.getStart(source),

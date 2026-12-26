@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9622) A type check as data for other programs and as lines of text: `js2wasm types`.
+import { withoutRoot } from "../checker/multi-file-paths.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
-import type { CheckedConstructor, CheckedPlace, Range, TypeCheck, TypeState } from "./check-types.js";
+import type { CheckedConstructor, CheckedPlace, FilePlace, ProgramCheck, Range, TypeState } from "./check-types.js";
 import { Lines } from "./lines.js";
 import { isDeclared, unknownCauses } from "./unknown-causes.js";
 import { type CostlyNames, costlyNames } from "./unused-types.js";
@@ -16,6 +17,11 @@ interface Place {
   readonly text: string;
 }
 
+/** `file` is there where it is another one than that of the report. */
+interface Origin extends Place {
+  readonly file?: string;
+}
+
 export interface TypeReport {
   readonly schemaVersion: 1;
   readonly file: string;
@@ -25,7 +31,7 @@ export interface TypeReport {
   /** What makes types unknown, the one that most expressions depend on first; `from` is no place for a built-in. */
   readonly causes: readonly {
     readonly reason: string;
-    readonly from?: Place;
+    readonly from?: Origin;
     readonly names: number;
     readonly expressions: number;
   }[];
@@ -35,7 +41,7 @@ export interface TypeReport {
     readonly state: TypeState;
     readonly type: string;
     readonly reason?: string;
-    readonly from?: Place;
+    readonly from?: Origin;
   })[];
   /** The constructors whose objects cannot have fixed fields. */
   readonly looseConstructors: readonly (Place & {
@@ -48,22 +54,26 @@ export interface TypeReport {
 
 const MAX_TEXT = 60;
 
-export function typeReport(file: string, text: string, check: TypeCheck, performance?: PerformanceReport): TypeReport {
-  const lines = new Lines(text);
-  const place = ({ start, end }: Range): Place => {
-    const { line, character } = lines.positionAt(start);
-    return {
-      line: line + 1,
-      column: character + 1,
-      text: excerpt(text.slice(start, end)),
-    };
+/** Of the file `name` of the program. `pathOf` gives the path to show for a file. */
+export function typeReport(
+  name: string,
+  program: ProgramCheck,
+  pathOf: (name: string) => string,
+  performance?: PerformanceReport,
+): TypeReport {
+  const check = program.get(name)!;
+  const lines = new Lines(check.text);
+  const place = (range: Range): Place => placeIn(lines, range);
+  const from = (origin?: FilePlace): Origin | undefined => {
+    if (!origin) return undefined;
+    if (origin.file === name) return place(origin);
+    return { file: pathOf(origin.file), ...placeIn(new Lines(program.get(origin.file)!.text), origin) };
   };
-  const from = (range?: Range): Place | undefined => range && place(range);
   const names = check.places.filter(isDeclared);
   const isLoose = (each: CheckedConstructor): each is Required<CheckedConstructor> => each.refused !== undefined;
   return {
     schemaVersion: 1,
-    file,
+    file: pathOf(name),
     syntaxErrors: check.syntaxProblems.map((problem) => ({
       ...place(problem),
       message: problem.message,
@@ -92,8 +102,18 @@ export function typeReport(file: string, text: string, check: TypeCheck, perform
       name,
       reason: refused,
     })),
-    costly: performance && costlyNames(performance, check, lines),
+    costly: performance && costlyNames(program.size > 1 ? ofFile(name, performance) : performance, check, lines),
   };
+}
+
+const ofFile = (name: string, report: PerformanceReport): PerformanceReport => ({
+  ...report,
+  functions: report.functions.filter(({ file }) => withoutRoot(file) === withoutRoot(name)),
+});
+
+function placeIn(lines: Lines, { start, end }: Range): Place {
+  const { line, character } = lines.positionAt(start);
+  return { line: line + 1, column: character + 1, text: excerpt(lines.text.slice(start, end)) };
 }
 
 const excerpt = (text: string): string => {
@@ -114,10 +134,12 @@ const SMALLEST_SHOWN = 0.001;
 /** One `file:line:column: message` for each finding, which editors and agents can follow. */
 export function formatTypeReport(report: TypeReport): string {
   const { file, counts, syntaxErrors } = report;
-  const at = ({ line, column }: Place): string => `${file}:${line}:${column}`;
+  const at = ({ line, column, file: other = file }: Origin): string => `${other}:${line}:${column}`;
   if (syntaxErrors.length > 0) return syntaxErrors.map((error) => `${at(error)}: error: ${error.message}\n`).join("");
   const origin = ({ line, column, from }: TypeReport["names"][number]): string =>
-    from && (from.line !== line || from.column !== column) ? `, from ${from.line}:${from.column} \`${from.text}\`` : "";
+    from && (from.file || from.line !== line || from.column !== column)
+      ? `, from ${from.file ? `${from.file}:` : ""}${from.line}:${from.column} \`${from.text}\``
+      : "";
   const sections = [
     names(report, at, origin),
     listed(
@@ -143,7 +165,7 @@ export function formatTypeReport(report: TypeReport): string {
 
 function names(
   report: TypeReport,
-  at: (place: Place) => string,
+  at: (place: Origin) => string,
   origin: (name: TypeReport["names"][number]) => string,
 ): string[] {
   const found = report.names
