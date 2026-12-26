@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #3975 — the literal Test262 runtime now routes `$262.detachArrayBuffer` to
-// the native detached-buffer marker when no JS host provides structuredClone.
+// the native detached-buffer marker.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -42,7 +42,8 @@ describe("#3975 Test262 detachArrayBuffer runtime", () => {
     expect(context.__result).toBe(true);
   });
 
-  it("keeps the host structuredClone transfer path", () => {
+  // (#9703) Naming `structuredClone` would give every test the part of the web library that defines it.
+  it("leaves structuredClone alone where the program has it", () => {
     const calls: unknown[][] = [];
     const context: Record<string, unknown> = {
       structuredClone: (...args: unknown[]) => {
@@ -53,9 +54,8 @@ describe("#3975 Test262 detachArrayBuffer runtime", () => {
       `${runtimeSource}\nvar __buffer = {}; $262.detachArrayBuffer(__buffer); __marker = __buffer.__detached__;`,
       context,
     );
-    expect(context.__marker).toBeUndefined();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.[1]).toEqual({ transfer: [calls[0]?.[0]] });
+    expect(context.__marker).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("detaches the native buffer in standalone with zero host imports", async () => {

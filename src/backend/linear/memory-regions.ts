@@ -11,6 +11,11 @@
 // Variables of the functions that called this one were filled before the region began, and so were the operands below a
 // loop: a loop takes none, so none is pushed between two of its passes.
 //
+// Whatever a write needs noted is noted before it: the stack may end in between, and what the write reached must stay.
+//
+// (#9205) The block of a record that is no longer in use can hold a new one. The lists of these blocks are emptied when a
+// start moves up and when memory is given back, so such a block lies behind the innermost start like any other new one.
+//
 // Regions lie inside each other, and each has a small block of memory that names the one around it. A branch, a return
 // or an exception may leave one without a word. That only delays giving back: whoever ends a region first ends the ones
 // that are still open inside it, and until then writes are compared with a start that is too high, which finds more of
@@ -25,6 +30,7 @@ import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
+import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
 import { addressOf, type WeakRecords } from "./weak-records.js";
@@ -75,6 +81,7 @@ export class MemoryRegions {
   readonly #types: DeclaredTypes;
   readonly #allocator: BumpAllocator;
   readonly #globals: readonly Root[];
+  readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
   readonly #variables = new Map<Variable, number>();
 
@@ -83,12 +90,14 @@ export class MemoryRegions {
     types: DeclaredTypes,
     allocator: BumpAllocator,
     globals: readonly Root[],
+    free: FreeRecords,
     caches: WeakRecords,
   ) {
     this.#sink = sink;
     this.#types = types;
     this.#allocator = allocator;
     this.#globals = globals.filter(({ type }) => types.isReference(type));
+    this.#free = free;
     this.#caches = caches;
   }
 
@@ -126,17 +135,21 @@ export class MemoryRegions {
   cached(target: number, type: number): Instr[] {
     return [this.#read("innermost"), when([get(target), this.#caches.written(type)])];
   }
-  /** `[] -> []`: a value of `type` went into the global that `read` reads. */
-  wroteGlobal(global: Root): Instr[] {
-    if (!this.#types.isReference(global.type)) return [];
+  /** `[] -> []`: the reference `value` goes into a global. */
+  writtenToGlobal(value: Root): Instr[] {
     const newest = this.#read("newestInGlobal");
     const body = (): Instr[] => [get(0), newest, op("i32.gt_u"), when([get(0), this.#write("newestInGlobal")])];
-    return [...this.#address(global), call(this.#sink.helper("__note_global", [I32], [], [], body))];
+    return [...this.#address(value), call(this.#sink.helper("__note_global", [I32], [], [], body))];
   }
 
   /** `[] -> []`: no region is open any more, and what they hold stays. */
   abandon(): Instr[] {
     return [i32(0), this.#write("innermost")];
+  }
+  /** `[] -> []`: the same where what they hold goes: no write matters to one any more, and no block is free. */
+  forget(): Instr[] {
+    const noRegion = this.#variables.has("innermost") ? [...this.abandon(), i32(0), this.#write("start")] : [];
+    return [...noRegion, ...this.#free.clear()];
   }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
   begin(region: number): Instr[] {
@@ -150,6 +163,7 @@ export class MemoryRegions {
       ...put(region, "start", [this.#allocator.top]),
       this.#allocator.top,
       this.#write("start"),
+      ...this.#free.clear(),
     ];
   }
 
@@ -184,6 +198,7 @@ export class MemoryRegions {
       when([i32(0), op("return")]),
       ...this.#caches.forget(start),
       ...this.#allocator.release(start),
+      ...this.#free.clear(),
       // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
       this.#read("newestInGlobal"),
       ...start,

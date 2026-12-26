@@ -30,7 +30,9 @@ import { IS_OBJECT_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-cal
 import { emitThrowTypeErrorAlways, emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import { classRecordName, privateElementsKey } from "./class-record.js";
 import type { FrameScope } from "./derived-constructors.js";
+import type { IrFromAstResolver } from "../ast-lowering-plans.js";
 import { findPrivateField, type FoundPrivateElement } from "./private-fields.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 
 /** The record slot of a private method's or accessor's function object: a getter and a setter may share their name. */
 export const privateMethodSlot = (member: PrivateMethodDeclaration): string =>
@@ -86,6 +88,7 @@ export function addPrivateMethods(b: IrFunctionBuilder, receiver: IrValueId, rec
 
 /** Where a private name is referred to: the scope that binds the class's record, and the shared reference forms. */
 export interface PrivateReferenceHost extends ReferenceFormHost {
+  readonly resolver?: Partial<Pick<IrFromAstResolver, "sealedSites">>;
   readonly builder: IrFunctionBuilder;
   readonly scope: FrameScope;
 }
@@ -127,10 +130,11 @@ export function privateMember(
 
 /**
  * The Reference `operand` makes with a private name (`o.#x`, §13.3.2 MakePrivateReference), its `o` evaluated now;
- * `undefined` for any other operand, (#9032) an optional chain's link among them (`optional-chain.ts`).
+ * `undefined` for any other operand, among them (#9032) an optional chain's link (`optional-chain.ts`) and (#9530) a
+ * name that is a slot of a struct, which is read and written as an ordinary field.
  */
 export const privateReference = (operand: ts.Expression, host: PrivateReferenceHost): CallableReference | undefined =>
-  ts.isPropertyAccessExpression(operand) && ts.isPrivateIdentifier(operand.name) && !ts.isOptionalChain(operand)
+  isPrivateAccess(operand) && !ts.isOptionalChain(operand) && !host.resolver?.sealedSites?.member(operand)
     ? privateMember(operand.name, () => host.operand(operand.expression), host)
     : undefined;
 

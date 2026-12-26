@@ -102,6 +102,18 @@ const BUFFERS: Record<string, Program> = {
     `let r = 0; function early() { try { return X[0]; } catch (e) { return e instanceof ReferenceError ? 7 : 8; } } r = early(); const X = new Int32Array(1);`,
     `return r * 10 + early();`,
   ],
+  variables: [
+    `var X = new Int32Array(4), T = [3, 4]; let Y = new Float64Array(2);`,
+    `X[1] = 5; Y[0] = 0.5; return X[1] + Y[0] + T[1] * 10;`,
+  ],
+  "a `let` that is not there yet": [
+    `let r = 0; function early() { try { return X[0]; } catch (e) { return e instanceof ReferenceError ? 7 : 8; } } r = early(); let X = new Int32Array(1);`,
+    `return r * 10 + early();`,
+  ],
+  "a function called only after a `var`": [
+    `function get() { return X[0]; } function twice() { return get() * 2; } var X = new Int32Array([4]); var r = twice();`,
+    `return r + get();`,
+  ],
   "a length from constants": [
     `const N = 4; const M = N * (N + 1); const X = new Uint8Array(M);`,
     `X[M - 1] = 3; return X.length * 10 + X[19];`,
@@ -142,6 +154,22 @@ const REALM: Record<string, Program> = {
     `X[1] = 5; return sum(X);`,
   ],
   "it has another name": [`const X = new Int32Array(4); const Y = X;`, `Y[1] = 5; return X[1] * 1;`],
+  "a `var` read before its declaration": [
+    `function early() { return X === undefined ? 7 : X[0]; } var r = early(); var X = new Int32Array([4]);`,
+    `return r * 10 + early();`,
+  ],
+  "a `var` declared again": [
+    `var X = new Int32Array([4]); X[0]++; var X = new Int32Array([6]);`,
+    `return X[0] + X.length;`,
+  ],
+  "a `var` that is stored into": [
+    `var X = new Int32Array([4]);`,
+    `X = new Int32Array([5, 6]); return X[1] * X.length;`,
+  ],
+  "a `let` that is stored into": [
+    `let X = new Int32Array([4]);`,
+    `X = new Int32Array([5, 6]); return X[1] * X.length;`,
+  ],
   "a method": [`const X = new Int32Array(4);`, `X[0] = 3; X.reverse(); return X[3] * 1;`],
   "a key that may be a string": [`const X = new Int32Array(4); const k = ["length"];`, `return X[k[0]];`],
   "a stored table": [`const T = [1, 2];`, `T[5] = 3; return T.length;`],

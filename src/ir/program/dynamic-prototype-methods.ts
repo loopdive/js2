@@ -67,6 +67,8 @@ import {
   lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   DATE_TO_PRIMITIVE_ID,
+  ITERATOR_DISPOSE_ID,
+  ASYNC_ITERATOR_DISPOSE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
@@ -128,7 +130,14 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
+import {
+  heldSpelledValues,
+  spelledValuesRead,
+  symbolFor,
+  symbolKeyFor,
+  symbolOf,
+  symbolToPrimitive,
+} from "./dynamic-symbol.js";
 import { consoleMethod } from "./dynamic-console.js";
 import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
@@ -181,10 +190,12 @@ import { regexpSymbolMatchAll } from "./regexp-match-all.js";
 import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "../../runtime/contracts/program-accessors.js";
+import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
+import { regexpInputRungs, spelledLegacyGetters } from "./regexp-legacy-statics.js";
+import { asyncIteratorDispose, iteratorDispose } from "./iterator-disposers.js";
 import { dateToPrimitive } from "./date-to-primitive.js";
-import { regexpLegacyStaticRungs } from "./regexp-legacy-statics.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -196,6 +207,7 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { realmCodeRungs } from "./dynamic-realm-code.js";
 import { iteratorSetter } from "./dynamic-iterator-setters.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { protoGetter, protoSetter } from "./dynamic-proto-accessor.js";
@@ -350,6 +362,7 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       ({ id }) => id,
     ),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+    ...(holdsFamily(program, "regexp") ? spelledLegacyGetters(program.objects) : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
   // through the concrete constructors, not through a global of its own.
@@ -497,6 +510,21 @@ const dateRungs = (): BuiltinRung[] => [
   ),
 ];
 
+/** (#8589) The algorithm of each function under a well-known symbol that a realm holds where the source reads its key. */
+const SPELLED_VALUE_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [HAS_INSTANCE_ID, functionHasInstance],
+  [DATE_TO_PRIMITIVE_ID, dateToPrimitive],
+  [ITERATOR_DISPOSE_ID, iteratorDispose],
+  [ASYNC_ITERATOR_DISPOSE_ID, asyncIteratorDispose],
+]);
+
+/** A rung asks for a callee, so the program has functions (`heldSpelledValues`). */
+const spelledValueRungs = (program: LegalizationProgram): BuiltinRung[] =>
+  spelledValuesRead(heldSpelledValues(program, ["function"]), program.objects).flatMap((id) => {
+    const algorithm = SPELLED_VALUE_ALGORITHMS.get(id);
+    return algorithm === undefined ? [] : [identityRung(id, algorithm, {})];
+  });
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
@@ -567,6 +595,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
+    ...realmCodeRungs(program),
     ...abstractConstructorRungs(program),
     // (#9249) A setter stores into any object, and a program that asks an iterator for its `constructor` hardly writes one:
     // the setters of every program with an iterator would more than double it (19 KB to 47).
@@ -655,7 +684,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
           identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
-          ...regexpLegacyStaticRungs(objects),
+          ...regexpInputRungs(objects),
         ]
       : []),
     ...(holdsFamily(program, "collection") ? collectionRungs() : []),
@@ -709,18 +738,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
-    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
-    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
-    // (#8903) Date.prototype's @@toPrimitive alike.
-    ...(holdsFamily(program, "date") && readsSymbolKey(objects, "toPrimitive")
-      ? [identityRung(DATE_TO_PRIMITIVE_ID, dateToPrimitive, {})]
-      : []),
-    // (#8129) String.prototype[@@iterator] alike.
+    ...spelledValueRungs(program),
+    // (#8129) String.prototype[@@iterator], where the source spells its key.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),
-    // (#8157) The native getters, held as values through a property descriptor's `get`.
-    ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    // (#8157) The native getters, held as values through a property descriptor's `get`, and (#9545) by a key the program
+    // computes for a member of RegExp.
+    ...(objects.readsDescriptors || objects.regexpLegacyNames === REGEXP_LEGACY_NAMES
+      ? nativeGetterRungs(program)
+      : []),
     ...(holdsFamily(program, "proxy")
       ? [
           identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),

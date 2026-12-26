@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import { objectModes } from "./realm-object-modes.js";
 import { heldFamilies, type HeldFamilies } from "./native-realm-held-families.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
-import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-literals.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
@@ -30,8 +30,6 @@ import {
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
 import { firstSlot, reserveOrdinarySlotSubtype, SOURCE_TEXT_SLOT } from "../resources/native-slot-carriers.js";
-import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
-import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import { reserveNativeRealmCollections } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
@@ -39,12 +37,8 @@ import { reserveNativeRealmIterators } from "../resources/native-realm-iterators
 import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
-import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { reserveRealmRegExps } from "./native-realm-regexps.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -101,6 +95,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  arrayReadSlots,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
   nativeIndexKeyInventory,
@@ -385,14 +380,16 @@ function beginRealm(
     { vectors, vectorPlan, strings: strings.strings, ...(errorCreate ? { errorCreate } : {}) },
     declareNativeInvocationSubstrateResources(shared, vectors.base ? { vectorBaseKey: vectors.base.key } : {}),
   );
-  const catalog = requirements.description.catalog,
-    held = heldCatalogRows(requirements.description),
-    entryOf = realmEntryOf(requirements.description, heldValueIds(requirements.description));
+  const { description } = requirements,
+    { catalog, features, globalKeys } = description,
+    held = heldCatalogRows(description),
+    entryOf = realmEntryOf(description, heldValueIds(description));
+  const uses = (...names: readonly string[]) => features.some((feature) => names.includes(feature));
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
   // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
   // through the dispatcher is the run-time abort, whatever its catalog implementation
   // (`NativeBuiltinFunctionBehavior`).
-  const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
+  const functions = description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
       call = row?.callable;
@@ -406,7 +403,7 @@ function beginRealm(
       index >= catalog.bootstrap.length || behavior === "function-prototype" || behavior === "throw-type-error";
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
-    const properties = familyProperties(row, entryOf, seedsAccessors(row, requirements.description));
+    const properties = familyProperties(row, entryOf, seedsAccessors(row, description));
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -428,30 +425,18 @@ function beginRealm(
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
+  const readsStrings = features.some((feature) => stringCursorFeatures.has(feature));
   const builtinRows = {
     key: key + ":builtins",
     intrinsics,
-    ...familyObjects(
-      held,
-      entryOf,
-      requirements.description.features.some((feature) => stringCursorFeatures.has(feature)),
-    ),
-    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
+    ...familyObjects(held, entryOf, readsStrings),
+    ...(globalKeys && { globalKeys }),
   };
-  const uses = (...features: readonly string[]) =>
-    requirements.description.features.some((feature) => features.includes(feature));
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
     {
       ...builtinRows,
-      ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
-      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
-        ? { completeOwnKeys: true as const }
-        : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
-        ? { nonExtensibleObjects: true as const }
-        : {}),
-      ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...objectModes(features),
     },
     {
       arguments: substrate.arguments,
@@ -577,60 +562,6 @@ function reserveKernelLayouts(
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
 type KernelFamilies = ReturnType<typeof reserveKernelFamilies>;
 
-/** The RegExp object, its matcher and its pattern compiler, each where the program needs it. */
-function reserveKernelRegExp(
-  tx: PhysicalModuleReservations,
-  pack: NativeRealmReservations,
-  { number: { flatten } }: KernelInputs,
-  { features }: HeldFamilies,
-  { layouts }: KernelLayouts,
-) {
-  const { key, intrinsics } = pack.requirements.description;
-  const { literals: regexpLiterals, words } = pack.strings.regexp ?? {};
-  const regexpUses = {
-    test: features.includes("js.object.regexp-match") || features.includes("js.object.try-regexp-test"),
-    exec: features.includes("js.object.regexp-exec"),
-    split: features.includes("js.object.regexp-split"),
-    replace: features.includes("js.object.regexp-replace"),
-    global: features.includes("js.object.regexp-global"),
-  };
-  // (#7699) A RegExp constructed from strings compiles its pattern at run time.
-  const regexpCompiler =
-    regexpLiterals && words && features.includes("js.object.construct-regexp")
-      ? reserveNativeRegExpPatternCompiler(tx, key + ":regexp-compiler", {
-          words,
-          carrier: regexpLiterals.carrier,
-          flatten,
-          texts: pack.strings.strings.literals.map(({ text }) => text),
-        })
-      : undefined;
-  const regexp = regexpLiterals
-    ? reserveNativeRealmRegExpResources(tx, key + ":regexp", {
-        object: layouts.object,
-        propMap: layouts.propMap,
-        propEntry: layouts.propEntry,
-        literals: regexpLiterals,
-        recompiles: features.includes("js.object.regexp-adopt-matcher"),
-        ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
-      })
-    : undefined;
-  const regexpMatch =
-    regexp && regexpLiterals && words && Object.values(regexpUses).includes(true)
-      ? reserveNativeRealmRegExpMatch(tx, key + ":regexp-vm", regexp, regexpLiterals, words, flatten, regexpUses)
-      : undefined;
-  // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
-  const heldAccessors = heldRegExpAccessors(intrinsics);
-  const regexpAccessors = heldAccessors.length
-    ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
-    : undefined;
-  // (#9231) The RegExp of a literal that js2 asks by itself.
-  const regexpShared =
-    regexp && regexpLiterals && features.includes("js.object.shared-regexp")
-      ? reserveSharedRegExpLiterals(tx, key + ":regexp-shared", regexp, regexpLiterals.programs.length)
-      : undefined;
-  return { regexp, regexpMatch, regexpCompiler, regexpAccessors, regexpShared };
-}
-
 /**
  * Collections, generators, iterators, proxies and promises, the functions of Symbol, species, the accessors of
  * Iterator.prototype and `Math.sumPrecise`, and the bags of methods and constructors: what stands between the RegExp
@@ -645,7 +576,6 @@ function reserveKernelFamilies(
     holdsCollections,
     holdsGenerators,
     holdsIterators,
-    holdsProxies,
     holdsPromises,
     holdsDisposables,
     holdsSourceBag,
@@ -671,7 +601,7 @@ function reserveKernelFamilies(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
+  const proxies = reserveNativeRealmProxies(tx, key, layouts, features);
   const promises = holdsPromises
     ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
     : undefined;
@@ -697,7 +627,7 @@ function reserveKernelFamilies(
     collections,
     generators,
     iterators,
-    proxies,
+    ...proxies,
     promises,
     disposables,
     realmSymbols,
@@ -811,12 +741,13 @@ function reserveKernelResources(
     inputs = { number, valuePlan, population };
   const values = reserveKernelValues(tx, pack, inputs);
   const objects = reserveKernelLayouts(tx, pack, held, values);
-  const regexps = reserveKernelRegExp(tx, pack, inputs, held, objects);
+  const regexps = reserveRealmRegExps(tx, pack, number.flatten, held.features, objects.layouts);
   const families = reserveKernelFamilies(tx, pack, held, values, objects);
   const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
-  const { regexp, regexpMatch, regexpAccessors, regexpShared } = regexps;
-  const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
+  const { regexp, regexpMatch, regexpAccessors, regexpLegacy, regexpShared } = regexps;
+  const { collections, generators, iterators, proxies, proxyLink, promises, disposables, realmSymbols, species } =
+    families;
   const { iteratorAccessors, sumPrecise, joinStack, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
@@ -839,12 +770,14 @@ function reserveKernelResources(
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
+    ...(proxyLink ? { proxyLink } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),
     ...(disposables ? { disposable: disposables.carrier } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
+      ...regexpLegacy?.algorithms,
       ...collections?.algorithms,
       ...disposables?.algorithms,
       ...buffers?.algorithms,
@@ -878,6 +811,7 @@ function reserveKernelResources(
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
     ...(regexpShared ? { regexpShared } : {}),
+    ...(regexpLegacy ? { regexpLegacy } : {}),
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
     ...(falseBoolean ? { falseBoolean } : {}),
     ...(number.booleanBoxes ? { boxBoolean: number.booleanBoxes.boxBoolean } : {}),
@@ -962,6 +896,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexpShared ? [k.regexpShared.shared] : []),
     ...(k.regexpCompiler?.functions ?? []),
     ...(k.regexpAccessors?.functions ?? []),
+    ...(k.regexpLegacy?.functions ?? []),
     ...(k.collections?.functions ?? []),
     ...(k.generators?.functions ?? []),
     ...(k.disposables?.functions ?? []),
@@ -991,6 +926,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
+    ...(k.proxyLink ? [k.proxyLink.type] : []),
     ...(k.promises ? [k.promises.carrier] : []),
     ...(k.disposables ? [k.disposables.carrier, k.disposables.capability] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
@@ -1012,7 +948,10 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
+    ...(k.proxyLink ? [k.proxyLink.linked] : []),
     ...(k.regexpMatch?.globals ?? []),
+    ...(k.regexpCompiler?.globals ?? []),
+    ...(k.regexpLegacy?.globals ?? []),
     ...(k.regexpShared ? [k.regexpShared.made] : []),
     ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
@@ -1125,6 +1064,7 @@ export function fillNativeRealmResources(
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
+    k.regexpLegacy?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), k.regexpMatch?.search);
     k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       get: k.kernel.functions.get.handle,
       ...(toBoolean ? { toBoolean: toBoolean.handle } : {}),
@@ -1259,6 +1199,16 @@ export function requireCompletedNativeRuntimeSlots(
   const intrinsicIndex = (name: NativeSourceObjectFeature): number | undefined => intrinsicIndices(new Set([name]))[0];
   const create = intrinsicIndex("js.object.create-with-prototype");
   const fresh = intrinsicIndex(DISTINCT_RECORD_INITIALIZER);
+  const literal = intrinsicIndex("js.object.create-default");
+  const define = intrinsicIndex("js.object.define-data");
+  const storage = k &&
+    pack && {
+      object: k.layouts.object.typeIndex,
+      propMap: k.layouts.propMap.typeIndex,
+      propEntry: k.layouts.propEntry.typeIndex,
+      hashedString: pack.strings.strings.layout.hashedStrTypeIdx,
+      createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
+    };
   const set = intrinsicIndex("js.object.set");
   const constructible = intrinsicIndex("js.object.is-constructor");
   const dynamic = number?.dynamicValues;
@@ -1319,7 +1269,6 @@ export function requireCompletedNativeRuntimeSlots(
     pack.requirements.description.intrinsics.includes("%Function.prototype.call%")
       ? nativeStringLiteralInstrs(tx, pack.strings.strings, "call")[0]
       : undefined;
-  const arrayPrototype = k?.arrays && k.kernel.objects.find(({ id }) => id === "%Array.prototype%");
   const accessor = methods && invocation && nativeInvocationAccessorCalls(tx, invocation);
   const predicates = [
     number?.dynamicValues?.isUndefined,
@@ -1329,6 +1278,11 @@ export function requireCompletedNativeRuntimeSlots(
   return Object.freeze({
     ...(k && {
       builtinSingletons: {
+        ...(storage &&
+          literal !== undefined &&
+          define !== undefined && {
+            literals: { ...storage, literal, define, fields: firstSlot(k.layouts.object) },
+          }),
         state: tx.physicalIndex(k.kernel.globals.state),
         initialize: tx.physicalIndex(k.kernel.functions.initialize),
         getters: new Map(
@@ -1346,6 +1300,7 @@ export function requireCompletedNativeRuntimeSlots(
     }),
     ...(pack &&
       k &&
+      storage &&
       usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
@@ -1389,18 +1344,14 @@ export function requireCompletedNativeRuntimeSlots(
             },
           }),
           receiver: receiver && tx.physicalIndex(receiver),
-          createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
+          ...storage,
           findOwn: tx.physicalIndex(k.lookup.findOwn),
           state: tx.physicalIndex(k.kernel.globals.state),
           initialize: tx.physicalIndex(k.kernel.functions.initialize),
-          object: k.layouts.object.typeIndex,
-          propMap: k.layouts.propMap.typeIndex,
-          propEntry: k.layouts.propEntry.typeIndex,
-          hashedString: pack.strings.strings.layout.hashedStrTypeIdx,
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
-          ...(arrayPrototype && { arrayPrototype: tx.physicalIndex(arrayPrototype.global) }),
+          ...(k.arrays && { arrays: arrayReadSlots(tx, k.arrays, k.kernel.objects) }),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {
@@ -1438,6 +1389,7 @@ export function requireCompletedNativeRuntimeSlots(
         boxNumber: tx.physicalIndex(values.functions.boxNumber),
         unboxNumber: tx.physicalIndex(values.functions.unboxNumber),
         boxedNumber: values.types.boxedNumber.typeIndex,
+        codeUnitAt: intrinsicIndex("js.object.string-char-code-at"),
         primitiveTests: tx.physicalIndices(predicates),
       },
     }),

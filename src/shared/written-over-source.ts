@@ -43,14 +43,14 @@ const NAME_MARK = "__js2wasm_name:";
 const NAME_MARKS = new RegExp(`/\\*${NAME_MARK}([^*]+)\\*/`, "g");
 
 /**
- * A comment after the keyword of a function, a getter or a setter that an edit brought in, or first in a function's body:
+ * A comment after the keyword of a function, a class, a getter or a setter that an edit brought in, or first in a function's body:
  * the text it is to answer.
  */
 export const textMark = (text: string): string =>
   `/*${TEXT_MARK}${text.replace(/[^\w ]/g, (unit) => `%${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)}*/`;
 const TEXT_MARK = "__js2wasm_text:";
 const MARKED_TEXT = new RegExp(
-  `^(?:(?:(?:async )?function\\*?|get|set) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
+  `^(?:(?:(?:async )?function\\*?|get|set|class) |function [^]*?\\{\\n)/\\*${TEXT_MARK}([^*]*)\\*/`,
 );
 
 const writtenOver = new WeakMap<ts.SourceFile, WrittenOver>();

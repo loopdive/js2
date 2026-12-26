@@ -404,9 +404,10 @@ describe("#7558 required contexts: slim pull request, full merge queue", () => {
     }
   });
 
-  it("pull_request: nothing else in ci.yml runs", () => {
+  it("pull_request: ci.yml runs only the changed root tests (#9619)", () => {
     const states = runStates(parseJobs(read("ci.yml")), "pull_request");
-    expect([...states].filter(([, s]) => s !== "skipped")).toEqual([]);
+    // "maybe": not for a draft.
+    expect([...states].filter(([, s]) => s !== "skipped")).toEqual([["quality-lane", "maybe"]]);
   });
 
   it("the model has teeth: a PR-only quality condition is flagged in the merge queue", () => {
@@ -445,7 +446,11 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   const quality = jobs.find((j) => j.name === "quality")!;
   const parts = jobs.filter((j) => j.name.startsWith("quality-")).map((j) => j.name);
   const lanesJob = jobText(ci, "quality-lane");
-  const lanes = [...lanesJob.matchAll(/^ {10}- (?:\{ )?lane: ([a-z-]+)/gm)].map((m) => m[1]!);
+  /** The two matrices of `include`: a pull request's, then every other event's. */
+  const [prMatrix, queueMatrix] = [...lanesJob.matchAll(/^ {10}'(\[.*\])'/gm)].map(
+    (m) => JSON.parse(m[1]!) as { lane: string; shard?: string }[],
+  ) as [{ lane: string; shard?: string }[], { lane: string; shard?: string }[]];
+  const lanes = [...new Set(queueMatrix.map((entry) => entry.lane))];
   const verdict = stepScript(jobText(ci, "quality"), "Every quality lane succeeded");
   const judge = (result: string) =>
     spawnSync("bash", ["-c", verdict], { env: { ...process.env, LANES: result }, encoding: "utf8" }).status;
@@ -463,10 +468,11 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
     for (const result of ["failure", "cancelled", "skipped", ""]) expect(judge(result), result).toBe(1);
   });
 
-  it("merge_group: quality still runs after its lanes failed; pull_request: both are skipped", () => {
+  it("merge_group: quality still runs after its lanes failed; pull_request: it is skipped", () => {
     expect(runStates(jobs, "merge_group", new Set(["quality-lane"])).get("quality")).toBe("run");
     const pr = runStates(jobs, "pull_request");
-    expect([pr.get("quality-lane"), pr.get("quality")]).toEqual(["skipped", "skipped"]);
+    // "maybe": the lanes run unless the PR is a draft (#9619).
+    expect([pr.get("quality-lane"), pr.get("quality")]).toEqual(["maybe", "skipped"]);
   });
 
   it("queue quality failures prevent the long root suite without suppressing main diagnostics", () => {
@@ -485,7 +491,7 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   });
 
   it("every gate step names a lane that exists, and every lane runs a gate", () => {
-    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed"]));
+    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed", "npm"]));
     // A step gated on a misspelt lane would never run anywhere, silently.
     for (const [, lane] of lanesJob.matchAll(/matrix\.lane [!=]= '([a-z-]+)'/g)) expect(lanes).toContain(lane);
     for (const lane of lanes) expect(lanesJob, lane).toContain(`matrix.lane == '${lane}'`);
@@ -499,7 +505,9 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
 
   it("the root-test shards partition the selection", () => {
     const program = /awk -v shard="\$SHARD" '([^']+)'/.exec(lanesJob)![1]!;
-    const shards = [...lanesJob.matchAll(/lane: root-tests, shard: (\d+\/\d+)/g)].map((m) => m[1]!);
+    const rootTests = queueMatrix.filter((entry) => entry.lane === "root-tests");
+    expect(prMatrix).toEqual(rootTests); // (#9619) all of them, and nothing else
+    const shards = rootTests.map((entry) => entry.shard!);
     expect(shards).toEqual(["1/3", "2/3", "3/3"]);
     const list = join(mkdtempSync(join(tmpdir(), "issue-7563-")), "selection.txt");
     const files = Array.from({ length: 10 }, (_, i) => `tests/f${i}.test.ts`);

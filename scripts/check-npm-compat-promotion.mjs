@@ -23,8 +23,11 @@ const MIRROR_PAIRS = Object.freeze([
 
 const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 
-/** What every refresh changes. A refresh that timed no package leaves the timings as they were (#8913). */
-const REQUIRED_ARTIFACTS = NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !path.endsWith("-perf.json"));
+/**
+ * What every refresh changes: the report. One that timed no package leaves the timings as they were (#8913), and so does
+ * the second stage of a run whose first stage is on main already, with the history too (#9739).
+ */
+const REQUIRED_ARTIFACTS = MIRROR_PAIRS[0];
 
 export function classifyNpmCompatChange(changedFiles) {
   const isArtifact = (path) => NPM_COMPAT_PROMOTION_ARTIFACTS.includes(path);
@@ -163,7 +166,7 @@ function main() {
 
   const classification = classifyNpmCompatChange(changedFiles);
   if (classification.touchesArtifacts && !classification.complete) {
-    throw new Error("npm-compat artifact changes must include the report and the history, each with its public copy");
+    throw new Error("npm-compat artifact changes must include the report and its public copy");
   }
 
   if (classification.complete) {

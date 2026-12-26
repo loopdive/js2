@@ -7,7 +7,7 @@ type Exports = Record<string, Function>;
 export interface WakeHostOptions {
   /** The program's exports, once its instance exists. */
   exports(): Exports | undefined;
-  /** Runs after the program did, which may have settled a promise that JavaScript waits for. */
+  /** Runs after the program did, also after an error: it may have settled a promise that JavaScript waits for, or printed. */
   afterCall(exports: Exports): void;
   /** What JavaScript sees of an exception that left the program. */
   toHostError(error: unknown, exports: Exports): unknown;
@@ -25,13 +25,24 @@ export function createWakeHost({ exports: exportsNow, afterCall, toHostError }: 
   const wake = (): void => {
     const exports = exportsNow();
     if (!exports) throw new Error("A timer is due in a program whose imports got no setInstance");
+    /** The error is read before the program runs again (`THROWN_VALUE_EXPORTS`). */
+    const run = (code: () => void): void => {
+      try {
+        code();
+      } catch (error) {
+        throw toHostError(error, exports);
+      }
+    };
     try {
-      exports[RESUME]!();
-      afterCall(exports);
+      try {
+        run(() => exports[RESUME]!());
+      } finally {
+        run(() => afterCall(exports));
+      }
     } catch (error) {
       // Like the callback of any timer, one that throws does not keep the others from running.
       wakeAfter(0);
-      throw toHostError(error, exports);
+      throw error;
     }
   };
   return wakeAfter;

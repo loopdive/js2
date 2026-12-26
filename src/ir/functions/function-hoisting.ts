@@ -9,13 +9,13 @@ import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   assignedIdentifier,
-  hasDynamicScope,
   updatedIdentifier,
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { definitionParts, isInitializerCode } from "../../shared/class-syntax.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
@@ -30,7 +30,12 @@ import {
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
-import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "../bindings/binding-pattern-plan.js";
+import {
+  bindingDeclarationList,
+  patternLeaves,
+  patternRootDeclaration,
+  type BindingLeaf,
+} from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
@@ -297,23 +302,20 @@ function isOwnName(identifier: ts.Identifier): boolean {
   return ts.isFunctionLike(identifier.parent) && identifier.parent.name === identifier;
 }
 
-/** A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. */
-export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
-  const body = enclosingFunctionBody(declaration);
-  if (body === undefined || !ts.isBlock(body) || !isBodyVar(declaration, body)) return false;
+/** A name of a `var` declaration whose function body binds it at entry: the provenance's dynamic local. */
+export function isHoistedVar({ name }: ts.VariableDeclaration | ts.BindingElement, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(name)) return false;
+  const body = enclosingFunctionBody(name.parent);
+  const root = ts.isBindingElement(name.parent) ? patternRootDeclaration(name.parent) : name.parent;
+  if (body === undefined || !ts.isBlock(body) || !isBodyVarDeclarator(root, body)) return false;
   const { hoisted, entryBound } = bodyBindings(body, checker);
-  return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
+  return hoisted.has(name.text) || entryBound.has(name.text);
 }
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of its pattern. */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
   return ts.isIdentifier(node.name) ? [node.name] : [...patternLeaves(node.name)].map((leaf) => leaf.name);
-}
-
-/** A `var` declarator with a plain name whose function is `body`'s. */
-function isBodyVar(node: ts.Node, body: ts.Block): node is ts.VariableDeclaration & { name: ts.Identifier } {
-  return isBodyVarDeclarator(node, body) && ts.isIdentifier(node.name);
 }
 
 /** A `var` declarator whose function is `body`'s. */
@@ -330,13 +332,15 @@ function isBodyVarDeclarator(
 }
 
 /**
- * Whether `reference` lies before `declaration` or outside the statement from-ast binds it in: its block, case block,
- * loop or `if` arm. A declaration that is a statement of the function body itself is bound for all the code after it.
+ * Whether `reference` lies before `declaration`, (#9687) in its initializer (`var ns = ns || {}`), or outside the
+ * statement from-ast binds it in: its block, case block, loop or `if` arm. A declaration that is a statement of the
+ * function body itself is bound for all the code after it.
  */
 function outside(reference: ts.Identifier, declaration: ts.VariableDeclaration): boolean {
-  if (reference.end <= declaration.pos) return true;
+  const { initializer } = declaration;
+  if (reference.end <= declaration.pos || (initializer && isDescendantOf(reference, initializer))) return true;
   const container = bindingContainer(declaration);
-  return container !== undefined && ts.findAncestor(reference, (node) => node === container) === undefined;
+  return container !== undefined && !isDescendantOf(reference, container);
 }
 
 function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefined {

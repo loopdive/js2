@@ -7,7 +7,8 @@ idiomatic patterns for reading STDIN and writing STDOUT/STDERR, plus the command
 to run the result.
 
 All examples assume a WASI-capable runtime (Wasmtime 44+; from 47 on the `-W` flags are not needed).
-For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). Compile with:
+For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). For code you do not trust see
+[Running code you do not trust](untrusted-code.md). Compile with:
 
 ```bash
 js2wasm program.ts --target wasi -O2

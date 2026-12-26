@@ -102,8 +102,13 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "array.get_u", typeIdx: instr.type };
     case "sequence.set":
       return { op: "array.set", typeIdx: instr.type };
+    case "sequence.get_lanes":
+    case "sequence.set_lanes":
+      throw new Error(`WasmGC has no ${instr.op}`);
     case "sequence.length":
       return { op: "array.len" };
+    case "sequence.matches":
+      throw new Error("wasmgc backend: no vector holds elements of an array");
     case "sequence.copy":
       return { op: "array.copy", dstTypeIdx: instr.to, srcTypeIdx: instr.from };
     case "sequence.fill":

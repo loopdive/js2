@@ -12,7 +12,8 @@ import { INDEX, POSITION, indexLoop, readSlot, writeSlot } from "./dynamic-index
 import { lengthNumber, uint32 } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { getNamed, namedKey, realmCall } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { namedKey, realmCall } from "./dynamic-realm-calls.js";
 import { onObjectReceiver, regexpExecution, shadowedProtocol, unlessSubclassMade } from "./dynamic-regexp-test.js";
 import { splitLimit } from "./dynamic-string-split.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
@@ -112,7 +113,7 @@ const splitBySpecies =
     return [
       ...body,
       b.branch(sticky, (r) => [carried(flags, r)], withSticky, stickyFlags, CARRIER),
-      ...overSpeciesCopy(b, instr, METHOD, species, [regexp, stickyFlags], collect)(result),
+      ...overSpeciesCopy(b, instr, species, [regexp, stickyFlags], collect)(result),
     ];
   };
 
@@ -186,13 +187,13 @@ function splitAtMatches(
 ): IrInstr[] {
   const { subject, size, unicode } = source;
   const [reached, tried] = [b.slot("split last end", POSITION), b.slot("split position", POSITION)];
-  const [at, below, proceed, match, missed, last, rest] = Array.from({ length: 7 }, b.fresh);
-  const start: IrInstr[] = [];
+  const [text, at, below, proceed, match, missed, last, rest] = Array.from({ length: 8 }, b.fresh);
+  const start: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [subject], text)];
   const zero = positions(b.fresh, start).constant(0);
   const advance = (): IrInstr[] => {
     const body: IrInstr[] = [];
     const p = positions(b.fresh, body);
-    const width = p.select(unicode, codePointWidth(b, body, subject, at), p.constant(1));
+    const width = p.select(unicode, codePointWidth(b, body, text, at), p.constant(1));
     const next = p.add(at, width);
     return [...body, writeSlot(tried, next)];
   };
@@ -270,7 +271,7 @@ function takeSeparator(
   advance: () => IrInstr[],
 ): IrInstr[] {
   const [lastIndex, length, previous, stuck, part] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, splitter, "lastIndex", lastIndex);
+  const read = getNamedOf(b, splitter, "lastIndex", lastIndex);
   const body = [...read.instrs, read.get, ...lengthNumber(b, instr, lastIndex, length)];
   const p = positions(b.fresh, body);
   const end = p.min(p.integer(length), size);

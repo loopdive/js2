@@ -153,7 +153,7 @@ function preparedLiteralEvalText(argument: ts.Expression): string | undefined {
 const PREPARED_LITERAL_TEXTS: LiteralDynamicTexts = {
   eval: preparedLiteralEvalText,
   function: literalFunctionSiteTexts,
-  heldConstructor: (site) => heldConstructorTexts(site)?.texts ?? functionSubclassTexts(site),
+  heldConstructor: (site) => heldConstructorTexts(site)?.texts.flat() ?? functionSubclassTexts(site),
 };
 
 /** The lane whose literal eval sites fold string additions (`programLiteralDynamicCode`): a standalone JS Script. */
