@@ -82,7 +82,7 @@ export function liftSourceBody(
     closure && {
       signature: closure,
       captureFieldTypes: [...captureFieldTypes],
-      parameters: { kind: "fixed", count, publicLength: count },
+      parameters: { kind: "fixed", count, publicLength: closure.defaultParamStart ?? count },
       ...(isOnlyCalledDirectly && { isOnlyCalledDirectly }),
     },
   );
