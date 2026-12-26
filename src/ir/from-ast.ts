@@ -1511,15 +1511,11 @@ function lowerCursorSliceAdvance(stmts: readonly ts.Statement[], cx: LowerCtx): 
  * values in source order, so a later one of the same name wins. Answers the statements that need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
-    body,
-    cx.resolver,
-    cx.checker!,
-  );
-  if (overlapsNonSimpleParameters)
+  const { declarations, parameters, names, needsOwnBinding } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
+  if (needsOwnBinding)
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
+      `ir/from-ast: a function declaration has the name of a parameter that a closure in the list names in ${cx.funcName}`,
     );
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
@@ -3086,7 +3082,7 @@ type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
     const boxed = () => boxDynamicStoreOperand(value, leaf.name, cx);
-    if (hoisting.matchingVarBinding(leaf, cx.scope)) return assignmentTargetReference(leaf.name, cx)(boxed());
+    if (hoisting.writesExistingBinding(leaf, cx)) return assignmentTargetReference(leaf.name, cx)(boxed());
     if (initializeEntryLexical(leaf, boxed, cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);

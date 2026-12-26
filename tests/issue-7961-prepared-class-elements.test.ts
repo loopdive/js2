@@ -182,9 +182,9 @@ it.each([
     "has a closure in its parameters that shares a written parameter",
   ],
   [
-    "a body function named as a defaulted parameter",
-    "class C { m(a = 1) { function a() {} return typeof a; } }\nnew C().m();",
-    "has a function declaration named as a parameter of a list that is not simple",
+    "a body function named as a parameter that a parameter closure reads",
+    "class C { m(a, f = () => a) { function a() {} return typeof a + f(); } }\nnew C().m(1);",
+    "has a function declaration named as a parameter that a closure in the list names",
   ],
 ])(
   "refuses %s at select",
