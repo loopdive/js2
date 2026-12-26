@@ -13,16 +13,8 @@ import { TIME_ZONES } from "../src/stdlib/intl/supported-lists.ts";
 import { writeGenerated } from "./lib/generated-library.mjs";
 
 const path = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
-const {
-  availableLocales,
-  localeAliases,
-  likelySubtags,
-  regions,
-  rightToLeftScripts,
-  transformedExtension,
-  unicodeExtension,
-  source,
-} = JSON.parse(readFileSync(path("assets/intl/generated/locale-data.json"), "utf8"));
+const { localeAliases, likelySubtags, regions, rightToLeftScripts, transformedExtension, unicodeExtension, source } =
+  JSON.parse(readFileSync(path("assets/intl/generated/locale-data.json"), "utf8"));
 
 /** A value of a `u` or `t` field: only aliases of this form can stand in a tag. */
 const FIELD_VALUE = /^[0-9a-z]{3,8}(-[0-9a-z]{3,8})*$/;
@@ -72,26 +64,11 @@ function valueAliases([key, { typeAliases, types }]) {
 
 const fieldAliases = ({ keys }) => Object.entries(keys).flatMap(valueAliases);
 
-/**
- * The languages with likely subtags in the library: those with two letters, with a locale in CLDR, with several entries,
- * likely for a script or region, or put in place of an alias. CLDR knows some 6,600 more, for example `aaa`, which would
- * cost a program 70,000 bytes. For them "Add Likely Subtags" has no answer, and Intl.Locale then keeps the tag as it is,
- * as the specification demands.
- */
-const languages = new Set(
-  [
-    ...availableLocales,
-    ...Object.entries(likelySubtags).flatMap(([key, value]) => (key.includes("-") ? [key, value] : [])),
-    ...languageAliases().map(([, value]) => value),
-  ].map((tag) => tag.split("-")[0]),
-);
-
 /** The likely tag of `en`, without the language where it is that of the key: `-Latn-US`. */
 const likelyTags = () =>
-  Object.entries(likelySubtags).flatMap(([key, value]) => {
+  Object.entries(likelySubtags).map(([key, value]) => {
     const [language] = key.split("-");
-    if (language.length > 2 && language !== "und" && !languages.has(language)) return [];
-    return [[key, value.startsWith(`${language}-`) ? value.slice(language.length) : value]];
+    return [key, value.startsWith(`${language}-`) ? value.slice(language.length) : value];
   });
 
 /** Without the entries that say what the one for the whole world says. */
@@ -185,7 +162,7 @@ const tags = generated([
   ),
   table(
     "LIKELY_SUBTAGS",
-    "A tag and its likely language, script and region, without the language where it stays. Not for every language.",
+    "A tag and its likely language, script and region, without the language where it stays.",
     likelyTags(),
   ),
 ]);

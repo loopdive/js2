@@ -21,7 +21,8 @@ import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
-import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
+import { missingLanguages } from "../compiler/intl-library.js";
+import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
@@ -86,7 +87,7 @@ function checkerErrors(
 ): CompileError[] {
   const { system, webgpu } = libraries;
   const isServed = (diagnostic: ts.Diagnostic): boolean =>
-    missesLibraryGlobal(GLOBAL_LIBRARIES, diagnostic) ||
+    missesLibraryName(GLOBAL_LIBRARIES, diagnostic) ||
     (system !== undefined && missesSystem(diagnostic)) ||
     (webgpu !== undefined && missesWebgpu(diagnostic));
   return diagnostics
@@ -245,6 +246,18 @@ function unsupportedWarnings(result: CompileResult, entry: string): CompileError
       file,
     }));
 }
+
+/** Why Intl may answer in English where the program asks for another language. */
+const languageWarnings = ({
+  sourceFiles,
+}: MultiTypedAST): readonly { readonly at: ts.Node; readonly message: string }[] =>
+  missingLanguages(sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile)).map(({ at, tag }) => {
+    const message =
+      tag === undefined
+        ? "This locale is known only at run time: Intl then has English and the languages whose tags are strings of the program"
+        : `Intl has no data for the language '${tag}' and uses English`;
+    return { at, message: `${message} (docs/cli.md, "Temporal and Intl").` };
+  });
 
 function isAsync(ast: MultiTypedAST, name: string): boolean {
   return ast.entryFile.statements.some(
@@ -417,7 +430,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         .map(locate)
         .filter((row) => !judgesLostTypes(row)),
       ...unsupportedWarnings(result, program.entry),
-      ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
+      ...[...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
+        ...entryRow(program.entry, message, "warning"),
+        ...placeOf(at),
+      })),
     ],
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),

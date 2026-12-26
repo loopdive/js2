@@ -170,6 +170,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   ]);
   const uses = generalUses(known, privateNames);
   const receivesObject = (fn: ts.Node): boolean => {
+    if (!known.covers(fn)) return false;
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
     return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
   };

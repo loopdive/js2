@@ -11,6 +11,7 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { isPrivateName } from "../eval/written-names.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
@@ -473,6 +474,7 @@ export function unboundProgramGlobal(
  * function declarations become properties of the global object, which the read asks at run time.
  */
 function enclosingScopeMayBindUnseen(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
+  if (isPrivateName(identifier.text)) return false;
   return !!ts.findAncestor(identifier, ts.isWithStatement) || evalMayDeclareAround(identifier, closedSites);
 }
 

@@ -182,7 +182,10 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
 
 /** A type whose Wasm carrier only the resolver knows, so a null of it is lowered on that carrier. */
 const hasResolvedCarrier = (type: IrType): boolean =>
-  type.kind === "vec" || type.kind === "dynamic" || (type.kind === "val" && type.typeRef !== undefined);
+  type.kind === "vec" ||
+  type.kind === "string" ||
+  type.kind === "dynamic" ||
+  (type.kind === "val" && type.typeRef !== undefined);
 
 /** The local of a slot. A reference slot names its type (`typeRef`), whose index is known only now. */
 function slotTypes(
