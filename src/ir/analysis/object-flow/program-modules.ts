@@ -21,6 +21,8 @@ export interface ProgramModules {
   readonly isUnordered?: boolean;
   /** Those that hold the code of a CommonJS file, which is sloppy unless it says otherwise. */
   readonly sloppy?: ReadonlySet<ts.SourceFile>;
+  /** Whether that is so of a variable of the module. */
+  handsOutVariable(source: ts.SourceFile): boolean;
 }
 
 /** Whether statements of the file import others. */
@@ -35,6 +37,7 @@ export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
   isEntryLast: !importsFiles(source),
   bindingOf: () => undefined,
   isHandedOut: () => false,
+  handsOutVariable: () => false,
 });
 
 export interface ProgramOrder {
@@ -66,7 +69,13 @@ function moduleLinks(checker: ts.TypeChecker, exports: ModuleExports) {
       .exportedNames(module)
       .map((exported) => handOutOne(module, exported))
       .every(Boolean);
-  return { bindingOf, handedOut, handOut };
+  const links = {
+    bindingOf,
+    isHandedOut: (declaration: ts.Declaration) => handedOut.has(declaration),
+    handsOutVariable: (source: ts.SourceFile) =>
+      [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
+  };
+  return { links, handOut };
 }
 
 /**
@@ -79,7 +88,7 @@ export function auditedModules(
   exports: ModuleExports,
   sloppy: ReadonlySet<ts.SourceFile>,
 ): ProgramModules {
-  const { bindingOf, handedOut, handOut } = moduleLinks(checker, exports);
+  const { links, handOut } = moduleLinks(checker, exports);
   for (const statement of sources.flatMap(({ statements }) => [...statements])) {
     const isAll = api.isImportDeclaration(statement)
       ? statement.importClause?.namedBindings !== undefined &&
@@ -95,8 +104,7 @@ export function auditedModules(
     isEntryLast: false,
     isUnordered: true,
     sloppy,
-    bindingOf,
-    isHandedOut: (declaration) => handedOut.has(declaration),
+    ...links,
   };
 }
 
@@ -114,9 +122,9 @@ export function programModules(
 
   const own = new Set(sources);
   const requestsModule = moduleRequests(checker);
-  const { bindingOf, handedOut, handOut } = moduleLinks(checker, exports);
+  const { links, handOut } = moduleLinks(checker, exports);
   const isKnown = (binding: ImportBinding): boolean =>
-    bindingOf(binding) !== undefined || !namesValue(checker, checker.getSymbolAtLocation(binding.name!));
+    links.bindingOf(binding) !== undefined || !namesValue(checker, checker.getSymbolAtLocation(binding.name!));
   /** Marks what the statement gets from another module without naming it; false where something it gets is not known. */
   const followRequest = (statement: ts.Statement): boolean => {
     if (api.isImportEqualsDeclaration(statement)) return false;
@@ -132,8 +140,15 @@ export function programModules(
     return !names || (api.isNamespaceImport(names) ? handOut(module) : names.elements.every(isKnown));
   };
   if (!sources.every(({ statements }) => statements.every(followRequest)) || !handOut(entry)) return undefined;
-  return { sources: own, isEntryLast: true, bindingOf, isHandedOut: (declaration) => handedOut.has(declaration) };
+  return {
+    sources: own,
+    isEntryLast: true,
+    ...links,
+  };
 }
+
+const isVariable = (declaration: ts.Declaration): boolean =>
+  api.isVariableDeclaration(declaration) || api.isBindingElement(declaration);
 
 const holdsImportCall = (node: ts.Node): boolean =>
   isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;
