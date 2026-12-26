@@ -58,6 +58,9 @@ const MAKES_ANOTHER =
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
 
+/** What an iterator is asked for. */
+const STEPS = ["next", "return", "throw"] as const;
+
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
 /** Constructors that a call without `new` runs too, or runs alike. */
@@ -67,6 +70,8 @@ const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
 export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
 export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
+export const mayBeGlobalObject = (value: Known): boolean =>
+  ((value.open?.from ?? 0) & (From.global | From.code)) !== 0 || objectsOf(value).some(isGlobalObject);
 
 /** What the iterator of a generator function has besides that of an array. */
 interface Generator {
@@ -110,10 +115,13 @@ export class BuiltIns {
   }
 
   globalObject(at: ts.Node): Known {
-    return this.machine.audit ? only(this.#object(GLOBAL_OBJECT)) : open("the global object", at);
+    return this.machine.audit
+      ? only(this.#object(GLOBAL_OBJECT))
+      : open("the global object", at, From.reached | From.global);
   }
 
-  readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
+  readonly prototypeOf = (owner: string): AbstractObject => this.#object(`${owner}.prototype`);
+  readonly prototype = (owner: string): Known => only(this.prototypeOf(owner));
 
   /** A function that the language makes. */
   function(at: ts.Node, role: string, code: Code): Known {
@@ -164,6 +172,18 @@ export class BuiltIns {
     return match;
   }
 
+  /** (#9700) The file has stored methods of its own in a prototype that the iterators of the language inherit from. */
+  #hasOtherSteps(iterator: AbstractObject): boolean {
+    return [...iterator.chain()].some((above) => above.isBuiltIn && STEPS.some((step) => above.stores(step)));
+  }
+
+  /** (#9700) Iterating `iterable` runs code that the file has stored, for it or for the iterators of the language. */
+  iteratesOtherwise(iterable: AbstractObject): boolean {
+    return (
+      [...iterable.chain()].some((each) => each.stores(SYMBOL)) || this.#hasOtherSteps(this.prototypeOf("Iterator"))
+    );
+  }
+
   /** An iterator over `values`. */
   iterator(at: ts.Node, values: Known, generator?: Generator): Known {
     const { machine } = this;
@@ -172,8 +192,9 @@ export class BuiltIns {
       prototype: generator?.prototype ?? this.prototype("Iterator"),
       isIterable: true,
     });
+    if (this.#hasOtherSteps(iterator)) return open("iterator whose methods the file replaces", at);
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
-    for (const method of ["next", "return", "throw"]) {
+    for (const method of STEPS) {
       const call: Code["call"] = (_, args) => {
         if (method === "next") generator?.sent.add(argument(args, 0));
         else if (method === "return") iterator.elements.add(argument(args, 0));
@@ -308,10 +329,10 @@ export class BuiltIns {
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
-    if (this.machine.audit && RUNS_TEXT.has(path))
-      return this.#givesGlobalObject(call)
-        ? this.function(at, "global", { call: () => this.globalObject(at) })
-        : this.machine.audit.runText(at);
+    if (RUNS_TEXT.has(path)) {
+      if (this.#givesGlobalObject(call)) return this.function(at, "global", { call: () => this.globalObject(at) });
+      if (this.machine.audit) return this.machine.audit.runText(at);
+    }
     const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
     if (global === "Array") {
       // A single number is the length.

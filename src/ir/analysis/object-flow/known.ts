@@ -32,6 +32,8 @@ export const From = {
   reached: 32,
   /** What running a text as code gives. */
   code: 64,
+  /** (#9700) The object that has the global names as properties. */
+  global: 128,
 } as const;
 
 /** The first reason stays, so that a repeated join is stable. */

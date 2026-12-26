@@ -28,7 +28,6 @@ export class Names {
   readonly #cells = new Map<object, Cell>();
   /** What a name holds before anything is stored in it. */
   readonly #first = new Map<ts.Symbol, Known>();
-  readonly #globalWrites = new Set<string>();
   /** Names whose value code can take without spelling them, and since when. */
   readonly #hidden = new Map<ts.Symbol, number>();
   /** The first `var` at the top of the file that stores in the name, which holds undefined before. */
@@ -198,9 +197,8 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
-    this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
+    this.flow.outside.changed(this.flow.builtIns.globalObject(this.flow.at), name);
     this.flow.outside.handOut(value);
-    this.#globalWrites.add(name);
   }
 
   /**
@@ -214,8 +212,6 @@ export class Names {
     }
     return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
   }
-
-  isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);
 
   #cell(symbol: ts.Symbol): Cell {
     const key = this.#key(symbol);
