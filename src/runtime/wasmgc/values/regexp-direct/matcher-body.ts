@@ -106,10 +106,10 @@ export function buildDirectMatcherBody(
     ...if_(ge(get(from), get(end)), none),
     ...if_(eqz(accepts(accepted, get(from))), onByOne),
   ];
-  const skipWindows = ({ size, units: accepted }: SearchWindow): X => [
+  const skipWindows = ({ size, stride, units: accepted }: SearchWindow): X => [
     ...set(at, add(get(from), c(size - 1))),
     ...if_(ge(get(at), get(end)), none),
-    ...if_(eqz(accepts(accepted, get(at))), [...if_(lastTry, none), ...inc(from, size), ...br("seek")]),
+    ...if_(eqz(accepts(accepted, get(at))), [...if_(lastTry, none), ...inc(from, stride), ...br("seek")]),
   ];
   /** Go to the next position where a match can begin, or answer that there is none. */
   const seek: X = first

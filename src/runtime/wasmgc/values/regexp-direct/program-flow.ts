@@ -72,12 +72,16 @@ function consumingSteps(steps: readonly PatternStep[], entries: readonly number[
   return consuming;
 }
 
+const unitsOf = (steps: readonly PatternStep[], consuming: readonly number[]): UnitSet =>
+  consuming.reduce<UnitSet>((all, at) => union(all, steps[at]!.units!), []);
+
 /**
  * The units of which one must come next for a match from step `from`, or undefined where a match may end without one.
  * Assertions count as holding, so the set may be too large.
  */
 export function firstUnits(steps: readonly PatternStep[], from: number): UnitSet | undefined {
-  const first = consumingSteps(steps, [from])?.reduce<UnitSet>((all, at) => union(all, steps[at]!.units!), []);
+  const consuming = consumingSteps(steps, [from]);
+  const first = consuming && unitsOf(steps, consuming);
   return first && testCost(first) <= MAX_TEST_COST ? first : undefined;
 }
 
@@ -133,36 +137,53 @@ export function leadingLoop(steps: readonly PatternStep[]): number | undefined {
   return first && disjoint(looped, first) && !comesBack ? split : undefined;
 }
 
-/** A shorter window costs a text full of its units more than it saves others. */
-const MIN_WINDOW = 4;
+/** A shorter stride costs a text full of its units more than it saves others. */
+const MIN_STRIDE = 4;
 /** A longer window skips little more: long patterns accept most units somewhere. */
 const MAX_WINDOW = 16;
+/** How many units a pattern may begin with before the ones that tell it apart, as in `(^|[^\\])"...`. */
+const MAX_LEAD = 3;
 /** Where more of a text than this is in the window's set, the test would seldom skip anything. */
 const MAX_WINDOW_SHARE = 0.3;
 
 export interface SearchWindow {
   readonly size: number;
+  /** How many places the window's last unit rules out: all of its places but the last ones, its lead. */
+  readonly stride: number;
   readonly units: UnitSet;
 }
 
 /**
- * (#9152) A window of `size` units and the `units` a match can have in it: every match is at least that long, so where
- * the window's last unit is none of them, no match begins in the window. The size that skips most is taken; undefined
- * where none skips enough. Assertions count as holding, as in {@link firstUnits}.
+ * (#9152) A window of `size` units and the `units` a match can have in it behind its lead: every match is at least that
+ * long, so where the window's last unit is none of them, no match begins in the first `stride` places. The window that
+ * skips most is taken; undefined where none skips enough. Assertions count as holding, as in {@link firstUnits}.
  */
 export function searchWindow(steps: readonly PatternStep[]): SearchWindow | undefined {
+  const places = unitsByPlace(steps);
   let best: (SearchWindow & { readonly skipped: number }) | undefined;
-  let units: UnitSet = [];
-  let entries: readonly number[] = [0];
-  for (let size = 1; size <= MAX_WINDOW; size++) {
-    const consuming = consumingSteps(steps, entries);
-    if (!consuming) break;
-    for (const at of consuming) units = union(units, steps[at]!.units!);
-    const share = shareOfText(units);
-    if (share > MAX_WINDOW_SHARE || testCost(units) > MAX_TEST_COST) break;
-    const skipped = size * (1 - share);
-    if (size >= MIN_WINDOW && skipped > (best?.skipped ?? 0)) best = { size, units, skipped };
-    entries = consuming.map((at) => at + 1);
+  for (let lead = 0; lead <= MAX_LEAD; lead++) {
+    let units: UnitSet = [];
+    for (let size = lead + 1; size <= places.length; size++) {
+      units = union(units, places[size - 1]!);
+      const share = shareOfText(units);
+      if (share > MAX_WINDOW_SHARE || testCost(units) > MAX_TEST_COST) break;
+      const stride = size - lead;
+      const skipped = stride * (1 - share);
+      if (stride >= MIN_STRIDE && skipped > (best?.skipped ?? 0)) best = { size, stride, units, skipped };
+    }
   }
   return best;
+}
+
+/** The units a match can have at each place from its start, as far as every match reaches. */
+function unitsByPlace(steps: readonly PatternStep[]): readonly UnitSet[] {
+  const places: UnitSet[] = [];
+  let entries: readonly number[] = [0];
+  while (places.length < MAX_WINDOW) {
+    const consuming = consumingSteps(steps, entries);
+    if (!consuming) break;
+    places.push(unitsOf(steps, consuming));
+    entries = consuming.map((at) => at + 1);
+  }
+  return places;
 }
