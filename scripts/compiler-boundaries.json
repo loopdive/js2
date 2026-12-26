@@ -6417,6 +6417,14 @@
       "nextBoundary": "A Script's read of its var of a realm global before the var holds a value, a named refusal (#8718); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/var-of-realm-global.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8781",
+      "nextBoundary": "The named refusal of a Script var that binds a global of the realm (#7354, #8373, #8679, #8718, #8781); moves with early-global-var-read.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/global-names-by-key.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
