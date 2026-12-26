@@ -5,6 +5,7 @@
 import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { compileApart } from "./helpers/child-compile.js";
 import { build, run } from "./helpers/web-page.js";
 
 // A compile keeps the worker busy for seconds; its reports need a turn.
@@ -82,7 +83,7 @@ describe.each(["standalone", "linear"] as const)("#9298 the globals of a page on
   const localStorage = new JSDOM("", { url: "https://example.test" }).window.localStorage;
   let page: ReturnType<typeof run>;
   beforeAll(async () => {
-    page = run(await build(PROGRAM, target), {
+    page = run(await compileApart(PROGRAM, { ir: true, target }), {
       fetch,
       localStorage,
       TextDecoder,

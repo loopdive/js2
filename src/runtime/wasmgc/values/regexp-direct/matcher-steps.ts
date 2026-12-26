@@ -27,7 +27,7 @@ import {
 } from "../regexp-pattern-compiler/dsl.js";
 import { CAPTURES, OFFSET, type MatcherFrame } from "./matcher-frame.js";
 import { firstUnits, type PatternStep, unitLoop } from "./program-flow.js";
-import { disjoint, inSet, isLineTerminator, isWordUnit } from "./unit-set.js";
+import { complement, disjoint, inSet, isLineTerminator, isWordUnit, onlyUnit } from "./unit-set.js";
 
 /**
  * The code from an entered step until one goes elsewhere or the next entered step begins. It leaves to the labels
@@ -50,6 +50,7 @@ export function stepCode(
     loadUnit,
     unitIs,
     nextIsIn,
+    seekUnit,
     behindStart,
     beforeEnd,
     keep,
@@ -92,8 +93,15 @@ export function stepCode(
         ...(index === leading?.split ? set(leading.end, get(at)) : []),
         ...enter(b, here),
       ];
+      // [^x]*x cannot stop early or backtrack inside its run. Count the
+      // skipped units exactly as in the one-at-a-time loop.
+      const delimiter = onlyUnit(firstOfB);
+      const begin = set(work, sub(get(work), get(at)));
+      if (delimiter !== undefined && onlyUnit(complement(looped)) === delimiter) {
+        return [...begin, ...seekUnit(at, delimiter), ...leave];
+      }
       return [
-        ...set(work, sub(get(work), get(at))),
+        ...begin,
         ...loop("units", [...if_(eqz(nextIsIn(looped)), leave), ...keepExit, ...inc(at), ...br("units")]),
       ];
     }

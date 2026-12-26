@@ -47,6 +47,7 @@ import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
+import { namesUsedOften } from "../objects/names-used-often.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import { F64 } from "../program/dynamic-value-types.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
@@ -153,6 +154,7 @@ import {
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  callsDetachedMethods,
   declarationsCalledByName,
   declarationsPassedByName,
   hasUndefinedReceiver,
@@ -766,12 +768,15 @@ function declarationReceivers(
     (part: readonly ts.SourceFile[]) =>
       new Set([...callsByName.get(part)!, ...declarationsPassedByName(checker, naming(part))]),
   );
+  let detachesMethods: boolean | undefined;
   return {
     declarationValues,
     undefinedReceiver: (code: ts.Node): boolean =>
       functionObjects && !homes.has(code) && hasUndefinedReceiver(code, isStrict(code)),
     receivesGlobalObject: (fn: ts.Node): boolean =>
-      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, receiverless(part), fn)),
+      !isStrict(fn) &&
+      ((detachesMethods ??= callsDetachedMethods(ownStartup)) ||
+        ownParts.some((part) => isCalledWithoutReceiver(checker, receiverless(part), fn))),
   };
 }
 
@@ -966,6 +971,7 @@ export function programDynamicContracts(
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
     (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
+  const sharedNames = sharedFunctionOwner && namesUsedOften(sourceFiles);
   const scripts = ownStartup.filter((source) => sourceGoal(source) !== "module");
   const unbacked = propertyVars ? [] : libraryGlobals(sourceFiles);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(scripts, own, repeatedGlobals, unbacked, globalNames);
@@ -1064,9 +1070,10 @@ export function programDynamicContracts(
         globals,
         allocations,
         // The selector's demand is read off the source units' lowering, before a derived helper is legalized
-        // (`legalizeDerived`): only this legalization may call it.
+        // (`legalizeDerived`): only this legalization may call it, or (#9600) a shared named access, which needs it.
         {
           ...legalizationProgram(),
+          sharedNames,
           ownDataGroups: nativeDynamicLane(policy),
           ...(readBase ? { propertyReadBase: readBase } : {}),
         },
@@ -1130,9 +1137,9 @@ function propagatedResult(
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
   // (#9289) An object of the realm the propagation has no type for (`return Math;`), (#9554) or a string that only the
-  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`).
-  if ((result.flags & (ts.TypeFlags.Object | ts.TypeFlags.String)) !== 0 && nativeContractLane(policy, declaration))
-    return DYNAMIC;
+  // flow knows (`const f = (n) => (n ? f(n - 1) : "e");`), or an object or `null` that a function value answers.
+  const known = ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Null | ts.TypeFlags.String;
+  if ((result.flags & known) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   // (#9554) The flow follows a value further than the propagation: `const n = true + 1; const f = () => n;`.
   if ((result.flags & ts.TypeFlags.NumberLike) !== 0) return F64;
   throw new IrUnsupportedError(

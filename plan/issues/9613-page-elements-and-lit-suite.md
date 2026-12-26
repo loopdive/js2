@@ -1,9 +1,10 @@
 ---
 id: 9613
 title: "A program's own page elements work; lit's whole test files run against a page"
-status: in-progress
+status: done
 created: 2026-12-25
 updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: s
 feasibility: medium
@@ -39,9 +40,18 @@ A name that the page's object does not have stays a property of the program's ob
 
 ## Result
 
-Measured on 2026-12-26 on the merged state, one run per file; numbers follow with the full run.
+652 of the 652 tests that pass in Node also pass compiled by js2, in all 58 files (2026-12-26, this branch with main of
+14:30Z, one run per file). `tests/dogfood/lit-upstream-suite.test.ts` holds that number, `tests/issue-9613-page-elements.test.ts`
+the behaviour on both backends.
+
+The run found a fault that main had since #9554: `let f = () => 1; f = null;` in a JavaScript file, with a closure over
+`f`, did not compile, because the flow of types called a function an object. It has a type of its own now
+(`tests/issue-9554-javascript-without-inference.test.ts`).
 
 ## What differs from a browser
 
 - Reading or writing `globalThis.innerWidth` and other plain values warns; `window.innerWidth` works.
 - All classes of the page share one prototype: `div.constructor` is not `HTMLDivElement`.
+- `"title" in Element.prototype` is true when the program also asks for another class that has it.
+
+Two of lit's files of styles (25 tests) fail in Node as well, because jsdom has no adopted style sheets.

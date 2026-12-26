@@ -12,7 +12,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 // Every test that lit does not skip runs, whole file by whole file. Two files of styles (25 tests) need what jsdom does
 // not have, so those fail in Node too and do not count.
-const SCORED_FLOOR = 629;
+const SCORED_FLOOR = 652;
 
 describe("lit upstream suite", () => {
   it("compiles a published Lit provider once across test entries", async () => {

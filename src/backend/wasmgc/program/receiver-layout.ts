@@ -34,6 +34,7 @@ import { inheritedPair, preservesPair, readInheritedPair } from "./inherited-lay
 import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import {
   type HelperSites,
+  inspectReceiverSites,
   nativeCursorReceiver,
   receiverHelperSites,
   receiverPrologue,
@@ -105,7 +106,6 @@ function collectMethod(
   const saved = prologue?.(fn);
   const receiverLocal = saved?.index;
   if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
-  const seen = new WeakSet<NeutralInstr[]>();
   const reads = new WeakMap<NeutralInstr[], Map<number, number>>();
   const candidates: {
     ops: NeutralInstr[];
@@ -116,48 +116,42 @@ function collectMethod(
   const counts = new Map<number, Map<number, number>>();
   const assigned = new Set<number>();
   let writes = 0;
-  function scan(ops: NeutralInstr[]): void {
-    if (seen.has(ops)) return;
-    seen.add(ops);
-    for (const [i, op] of ops.entries()) {
-      if (op.op === "local.set" || op.op === "local.tee") {
-        if (op.index === receiverLocal) writes++;
-        if (op.index < params.length) assigned.add(op.index);
-      }
-      walkChildren(op, scan);
-      if (op.op !== "call") continue;
-      const base = ops[i - 3];
-      const operand = ops[i - 2];
-      const third = ops[i - 1];
-      if (base?.op !== "local.get") continue;
-      const save = ops[i - 4];
-      const literal =
-        operand?.op === "global.get"
-          ? operand
-          : operand?.op === "local.get" && save?.op === "local.set" && save.index === operand.index
-            ? ops[i - 5]
-            : undefined;
-      // The assignment dominates this exact key load. Keep both in the
-      // original buffer so the existing slow path receives the same operand.
-      if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) continue;
-      const key = literal.index;
-      if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") continue;
-      // The fused call carries diagnostics. Ordinary Get carries the receiver
-      // used by an accessor, which must be the same value as the lookup base.
-      const target = physicalFunctionIndex(mod, op.funcIdx);
-      if (target === targets.get) {
-        if (third?.op !== "local.get" || third.index !== base.index) continue;
-      } else if (target !== targets.fused || third?.op !== "i32.const") continue;
-      if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) continue;
-      candidates.push({ ops, start: i - 3, base: base.index, key });
-      if (base.index !== receiverLocal) {
-        let keys = counts.get(base.index);
-        if (!keys) counts.set(base.index, (keys = new Map()));
-        keys.set(key, (keys.get(key) ?? 0) + 1);
-      }
+  inspectReceiverSites(fn, (ops, i, op) => {
+    if (op.op === "local.set" || op.op === "local.tee") {
+      if (op.index === receiverLocal) writes++;
+      if (op.index < params.length) assigned.add(op.index);
     }
-  }
-  scan(fn.body);
+    if (op.op !== "call") return;
+    const base = ops[i - 3];
+    const operand = ops[i - 2];
+    const third = ops[i - 1];
+    if (base?.op !== "local.get") return;
+    const save = ops[i - 4];
+    const literal =
+      operand?.op === "global.get"
+        ? operand
+        : operand?.op === "local.get" && save?.op === "local.set" && save.index === operand.index
+          ? ops[i - 5]
+          : undefined;
+    // The assignment dominates this exact key load. Keep both in the
+    // original buffer so the existing slow path receives the same operand.
+    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) return;
+    const key = literal.index;
+    if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") return;
+    // The fused call carries diagnostics. Ordinary Get carries the receiver
+    // used by an accessor, which must be the same value as the lookup base.
+    const target = physicalFunctionIndex(mod, op.funcIdx);
+    if (target === targets.get) {
+      if (third?.op !== "local.get" || third.index !== base.index) return;
+    } else if (target !== targets.fused || third?.op !== "i32.const") return;
+    if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) return;
+    candidates.push({ ops, start: i - 3, base: base.index, key });
+    if (base.index !== receiverLocal) {
+      let keys = counts.get(base.index);
+      if (!keys) counts.set(base.index, (keys = new Map()));
+      keys.set(key, (keys.get(key) ?? 0) + 1);
+    }
+  });
   let eligible = false;
   for (const { ops, start, base, key } of candidates) {
     if (base === receiverLocal) {
@@ -189,15 +183,19 @@ function structuralWrite(
 /** Grow rehashes the same live entries. Insert and the fresh-record initializers publish
  * additions via count. Deletion tombstones the old cell, and accessor conversion clears
  * its value in place. A new owner that can detach a cell needs a proof. */
-function structuralWriters(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: NativeReceiverSlots,
-): Set<number> | undefined {
+function receiverSites(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
   const allowed = new Set([slots.insert, slots.grow, ...slots.initializers]);
   const writers = new Set<number>();
+  // All four call planners read these same bodies before any rewrite. Index operand positions, since
+  // a shared call instruction can be preceded by different arguments in two arms.
+  type Site = { ops: NeutralInstr[]; at: number };
+  const sites = new Map<WasmFunction<NeutralInstr>, Site[]>();
   for (const [i, fn] of mod.functions.entries()) {
     let unknown = false;
-    walkInstructionDag(fn.body, (op) => {
+    const list: Site[] = [];
+    sites.set(fn, list);
+    inspectReceiverSites(fn, (ops, at, op) => {
+      if (op.op === "call" || op.op === "return_call" || op.op === "function.value") list.push({ ops, at });
       if (structuralWrite(op, slots)) writers.add(i);
       if (
         (op.op === "global.set" && op.index === slots.state && i !== slots.initialize) ||
@@ -210,7 +208,10 @@ function structuralWriters(
     });
     if (unknown) return;
   }
-  return writers;
+  const calls: typeof inspectReceiverSites = (fn, visit) => {
+    for (const { ops, at } of sites.get(fn)!) visit(ops, at, ops[at]!);
+  };
+  return { writers, calls };
 }
 
 function rewriteFunction(
@@ -516,8 +517,9 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
     if (method) methods.set(i, method);
   }
   if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
-  const writers = structuralWriters(mod, slots);
-  if (!writers || writers.has(slots.createWithPrototype)) return;
+  const sites = receiverSites(mod, slots);
+  if (!sites || sites.writers.has(slots.createWithPrototype)) return;
+  const { writers, calls } = sites;
   const viewMap = types.length;
   slots = { ...slots, viewMap };
   const receiverType = types.length + 1;
@@ -528,12 +530,12 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
       .map(([key], i) => [key, i]),
   );
   const tail = helperLayout(indices.size);
-  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
-  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve);
+  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve, calls);
+  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve, calls);
   const replacementGroups = new Map<number, readonly number[]>();
   const copyGroups = new Map<number, readonly number[]>();
-  const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups);
-  const copyBatches = reserveFourCopySlots(mod, slots, tail);
+  const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups, calls);
+  const copyBatches = reserveFourCopySlots(mod, slots, tail, calls);
   const tags = cursorMethodTags(mod, slots);
   const markers = new Map<number, number>();
   // Only a group of inherited methods can publish a marker. Unused slots can

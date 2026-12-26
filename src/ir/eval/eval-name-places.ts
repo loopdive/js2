@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Where the names live that a literal eval text declares in its caller's variable environment (§19.2.1.3). */
 import { ts } from "../../ts-api.js";
-import { bindsBelow, functionBodyBinds, nameBoundBelow } from "../analysis/ast-scope.js";
+import { functionBodyBinds, isHiddenBelow, nameBoundBelow } from "../analysis/ast-scope.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
-import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
+import { definesOnObjectPrototype, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
+import { givenToCaller, type OptionalVar, type OptionalVars } from "./optional-vars.js";
+import { callerScope } from "./text-at-call.js";
 import { type EvalTextSite, evalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import {
   codeMayName,
@@ -33,32 +35,32 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  * - `own-eval`: the name `eval` as a `var` that starts as the global one, which the name means until the text runs;
  * - `global`: a property the text creates on the global object;
  * - `hidden`: such a property of a function, whose name means another binding: a catch parameter around the call (B.3.4)
- *   or the `let` of a further Script.
+ *   or the `let` of a further Script;
+ * - an {@link OptionalVar}, for a function where the name may be there or not.
  */
-export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden";
+export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden" | OptionalVar;
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
 
 /**
  * Undefined where a name has no such place. `freshBefore`: what earlier evals of the caller declared so.
- * `atScript`: the text runs in a function of the script's own level, where no binding around the call hides a global one.
+ * `isGuess`: another text may run instead, one that does not declare what this one does. `atScript`: the text runs in a
+ * function of the script's own level, where no binding around the call hides a global one.
  */
 export function placeNames(
   call: ts.CallExpression,
   site: EvalTextSite,
   freshBefore: ReadonlySet<string>,
-  { facts: { observesGlobalObject, isOnlyScript }, scriptLets }: Pick<EvalRewrite, "facts" | "scriptLets">,
+  { facts: { observesGlobalObject, isOnlyScript }, scriptLets, optional }: EvalRewrite,
+  isGuess: boolean,
   atScript: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
+  const names = namesGivenTo(call, site);
+  if (!names) return undefined;
+  const { declared, functions } = names;
   const places = new Map<string, NamePlace>();
-  if (script.evalIsStrict) return places;
-  const { declared, functions } = declaredNames(site);
-  // The object of a `with` around the call may hold the name.
-  if (declared.size > 0 && isInWithBody(call, true)) return undefined;
-  // A block function has no `var` past a lexical binding of its name (B.3.2.3).
-  if (collidesWithCallerLexical(call, direct, functions)) return undefined;
   const owner = (direct && ts.findAncestor(call, opensVarScope)) || call.getSourceFile();
   const isGlobal = ts.isSourceFile(owner);
   const everyGlobalSeen = isGlobal && (observesGlobalObject || readsReceiver(script.sourceFile));
@@ -71,7 +73,7 @@ export function placeNames(
       callerDeclares(owner, call, name) ||
       (isGlobal && !isFunction && realmKeeps(owner, name));
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;
-    const isHidden = !atScript && nameBoundBelow(call, name, owner);
+    const isHidden = !atScript && isHiddenBelow(call, name, owner);
     // A function is stored into the variable environment, past the binding that the name means at the call.
     if (isHidden && isFunction) return isGlobal && !isCallers ? "hidden" : undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
@@ -88,19 +90,88 @@ export function placeNames(
     if (!isSeen || (!deletesName(owner, name) && isDeclaredFirst())) return "fresh";
     return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
   };
+  const body = isGlobal ? undefined : (owner as ts.FunctionLikeDeclaration).body;
+  /** Whether each reference to the `name` may choose what it means. */
+  const mayBeOptional = (name: string): boolean =>
+    body !== undefined && isInFunctionBody(call, body) && !callerDeclares(owner, call, name) && name !== "eval";
+  const isFixed = (name: string, place: NamePlace | "text" | undefined): boolean =>
+    place !== undefined && !(isGuess && (place === "fresh" || place === "late") && dependsOnText(call, name));
   for (const name of declared) {
-    const place = placeOf(name);
-    if (!place) return undefined;
-    if (place !== "text") places.set(name, place);
+    const isOptional = body !== undefined && optional?.namesOf(body)?.has(name) === true;
+    const place = isOptional ? undefined : placeOf(name);
+    if (isOptional || !isFixed(name, place)) {
+      if (!optional || !mayBeOptional(name)) return undefined;
+      places.set(name, optional.add(body!, name));
+    } else if (place !== "text") places.set(name, place!);
   }
   return places;
 }
 
-/** The names that a sloppy text declares in its caller's variable environment, and those of them that are functions. */
-export function declaredNames({ script: { sourceFile }, names }: EvalTextSite): {
+const isInFunctionBody = (call: ts.Node, body: ts.Node): boolean =>
+  ts.isBlock(body) &&
+  !ts.isClassStaticBlockDeclaration(body.parent) &&
+  ts.findAncestor(call, (node) => node === body) !== undefined;
+
+/**
+ * The places of the names of a text of the direct eval `call` in a text, where each that the function around it does not
+ * declare is optional: a name of the function around the outer eval where the text has none. Undefined where one has no
+ * place.
+ */
+export function placesInFunction(
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  optional: OptionalVars,
+): NamePlaces | undefined {
+  const names = namesGivenTo(call, site);
+  if (!names) return undefined;
+  const places = new Map<string, NamePlace>();
+  const owner = callerScope(call) ?? call.getSourceFile();
+  const body = ts.isSourceFile(owner) ? owner : owner.body!;
+  for (const name of names.declared) {
+    const isCallers = callerDeclares(owner, call, name);
+    if (isCallers && names.functions.has(name) && isHiddenBelow(call, name, owner)) return undefined;
+    if (!isCallers && (name === "eval" || !(body === owner || isInFunctionBody(call, body)))) return undefined;
+    places.set(name, isCallers ? "caller" : optional.add(body, name));
+  }
+  return places;
+}
+
+/**
+ * `written` in place of `call`, with a place for the names that its evals give the function around it, which a text alone
+ * leaves to its own caller; undefined where one has none.
+ */
+export function withGivenNames(
+  call: ts.CallExpression,
+  written: string,
+  optional: OptionalVars | undefined,
+): string | undefined {
+  const given = givenToCaller(written);
+  if (given.size === 0) return written;
+  const owner = callerScope(call) ?? call.getSourceFile();
+  if ([...given].some((name) => callerDeclares(owner, call, name) || isHiddenBelow(call, name, owner)))
+    return undefined;
+  if (ts.isSourceFile(owner)) return written;
+  if (!optional || !isInFunctionBody(call, owner.body!)) return undefined;
+  return optional.inBody(owner.body!, written);
+}
+
+/** What the text of `call` declares around it; undefined where the call refuses a name, or cannot say what it means. */
+function namesGivenTo(call: ts.CallExpression, site: EvalTextSite): DeclaredNames | undefined {
+  if (site.script.evalIsStrict) return { declared: new Set(), functions: new Set() };
+  const names = declaredNames(site);
+  // The object of a `with` around the call may hold the name.
+  if (names.declared.size > 0 && isInWithBody(call, true)) return undefined;
+  // A block function has no `var` past a lexical binding of its name (B.3.2.3).
+  return collidesWithCallerLexical(call, site.direct, names.functions) ? undefined : names;
+}
+
+interface DeclaredNames {
   readonly declared: ReadonlySet<string>;
   readonly functions: ReadonlySet<string>;
-} {
+}
+
+/** The names that a sloppy text declares in its caller's variable environment, and those of them that are functions. */
+export function declaredNames({ script: { sourceFile }, names }: EvalTextSite): DeclaredNames {
   const blockFunctions = annexBBlockFunctions(sourceFile)
     .filter(({ writesVar }) => writesVar)
     .map(({ declaration }) => declaration.name.text);
@@ -111,7 +182,7 @@ export function declaredNames({ script: { sourceFile }, names }: EvalTextSite): 
 }
 
 /** A `var` keeps its value from one run of the text to the next: of a loop, or of a function that calls a global text. */
-const mayRunAgain = (call: ts.Node, owner: ts.Node): boolean =>
+export const mayRunAgain = (call: ts.Node, owner: ts.Node): boolean =>
   ts.findAncestor(call, (node) =>
     node === owner ? "quit" : ts.isIterationStatement(node, false) || ts.isFunctionLike(node),
   ) !== undefined;
@@ -148,7 +219,7 @@ export function namedOnlyAfter(
   const early = (node: ts.Node, hoisted: boolean): boolean => {
     if (node === call || skips?.(node)) return false;
     if (hoisted || node.pos < call.end) {
-      if (ts.isIdentifier(node) && node.text === name) return !bindsBelow(node, owner);
+      if (ts.isIdentifier(node) && node.text === name) return !isHiddenBelow(node, name, owner);
       if (codeMayName(node, name, owner)) return true;
     }
     return ts.forEachChild(node, (child) => early(child, hoisted || ts.isFunctionDeclaration(node))) === true;
@@ -213,17 +284,6 @@ const isShortCircuit = (node: ts.Node): boolean =>
     ts.SyntaxKind.QuestionQuestionEqualsToken,
   ].includes(node.operatorToken.kind);
 
-/** Whether code gives `Object.prototype` a property `name`: `Object.prototype.x`, or both as arguments of one call. */
-function definesOnObjectPrototype(node: ts.Node, name: string): boolean {
-  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype" && node.expression.getText() === "Object") {
-    const { parent } = node;
-    if (ts.isPropertyAccessExpression(parent) && parent.name.text === name) return true;
-    if (ts.isCallExpression(parent) && parent.arguments.some((key) => ts.isStringLiteralLike(key) && key.text === name))
-      return true;
-  }
-  return ts.forEachChild(node, (child) => definesOnObjectPrototype(child, name)) === true;
-}
-
 const textMayDelete = (text: string, name: string): boolean => /\bdelete\b/.test(text) && spellsIt(text, name);
 
 /** `delete name`, or an eval that may run it: an eval's own `var` is deletable, no other binding is. */
@@ -266,7 +326,10 @@ function namesOutside(
   isPassedOver: (call: ts.CallExpression, name: string) => boolean = onlyDeclares,
 ): boolean {
   const skips = (node: ts.Node) => node === call || (ts.isCallExpression(node) && isPassedOver(node, name));
-  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips)) !== undefined;
+  // The functions of the body hide what an eval in a parameter declares.
+  const inParameter = ts.findAncestor(call, (node) => ts.isParameter(node) && node.parent === owner);
+  const isHidden = inParameter ? nameBoundBelow : isHiddenBelow;
+  return ts.forEachChild(owner, (child) => findUse(child, owner, name, skips, isHidden)) !== undefined;
 }
 
 /**
@@ -299,13 +362,20 @@ function callerDeclares(owner: ts.Node, call: ts.CallExpression, name: string): 
     while (child.parent !== owner) child = child.parent;
     const ownArguments =
       name === "arguments" && opensVarScope(owner) && !ts.isArrowFunction(owner) && owner.body === child;
-    return ownArguments || functionBodyBinds(owner, child, name);
+    return (
+      ownArguments ||
+      functionBodyBinds(owner, child, name) ||
+      (ts.isBlock(child) && child.statements.some((statement) => declaresFunction(statement, name)))
+    );
   }
   return owner.statements.some(
     (statement) =>
-      (ts.isFunctionDeclaration(statement) && statement.name?.text === name) ||
+      declaresFunction(statement, name) ||
       (ts.isVariableStatement(statement) &&
         !(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
         statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)),
   );
 }
+
+const declaresFunction = (statement: ts.Statement, name: string): boolean =>
+  ts.isFunctionDeclaration(statement) && statement.name?.text === name;
