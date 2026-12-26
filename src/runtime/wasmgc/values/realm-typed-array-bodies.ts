@@ -16,7 +16,7 @@ import {
   TYPED_ARRAY_ELEMENTS,
   realmArrayElements,
   type BigIntElement,
-  type TypedArrayElement,
+  type ViewElement,
   MAX_BYTE_LENGTH,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
@@ -49,7 +49,7 @@ import {
 } from "./realm-buffer-bodies.js";
 import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 
-type HeldElement = TypedArrayElement | BigIntElement;
+type HeldElement = ViewElement | BigIntElement;
 export interface RealmTypedArrayOperands extends RealmBufferOperands {
   /** The global holding each held TypedArray constructor's prototype once the realm is initialized, by selector. */
   readonly typedArrayPrototypes: ReadonlyMap<HeldElement, number>;
