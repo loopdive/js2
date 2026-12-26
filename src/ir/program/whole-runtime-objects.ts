@@ -6,7 +6,11 @@ import {
   NUMBER_DECIMAL_FORMAT_METHODS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
-import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import {
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_PREPARE_STACK_TRACE,
+  ERROR_STACK,
+} from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
@@ -104,6 +108,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
     ...NATIVE_STRING_STATICS,
     ERROR_STACK,
     ERROR_CAPTURE_STACK_TRACE,
+    ERROR_PREPARE_STACK_TRACE,
   ]),
   newTargetConstructors: new Set(VALUE_CONSTRUCTORS.filter(isNamedConstructor)),
   lazyIteratorNames: LAZY_ITERATOR_NAMES,

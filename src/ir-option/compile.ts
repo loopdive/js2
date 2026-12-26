@@ -17,7 +17,7 @@ import {
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";

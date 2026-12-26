@@ -58,7 +58,10 @@ const comparable = (lines: readonly string[]): string[] =>
       line
         .replace(/\([\d.]+ms\)/, "(ms)")
         .replace(/duration_ms .*/, "duration_ms")
-        .replace(/ \{$/, ""),
+        .replace(/ \{$/, "")
+        // Node puts an error without places in brackets.
+        .replace(/^(\s+)\[(\w*Error\b.*?)\]?$/, "$1$2")
+        .replace(/^(\s+)\]$/, "$1"),
     );
 
 describe("#9636 `node:test`", () => {

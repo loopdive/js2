@@ -45,7 +45,12 @@ Node, and ends with the same exit code.
 
 ## Result
 
-As planned. Only durations and places of calls differ: `getCallerLocation` answers nothing, as js2 does not keep them.
+As planned. Only durations and places of calls differ: `getCallerLocation` answers nothing, as js2 does not keep them, and
+Node's `inspect` puts an error without places in brackets.
+
+- **The list of failed tests** at the end was missing: Node splits a text with `Reflect.construct(RegExp, arguments)`, which
+  the compiler refused at run time. RegExp is now a target that is its own newTarget (`dynamic-builtin-construction.ts`);
+  with another newTarget it stays refused.
 
 ## Left open
 

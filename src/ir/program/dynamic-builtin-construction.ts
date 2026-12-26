@@ -152,8 +152,8 @@ function iteratorConstruct(
  * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
  * a bound function: a
  * TypedArray constructor, which any value may be, or one the program names; only `known` where the call spells its
- * target. RegExp is not served: it reads newTarget's `prototype` between its reads of the pattern, and its construction
- * refuses a program that names `Symbol`.
+ * target. RegExp is served only as its own newTarget: it reads the `prototype` of another between its reads of the
+ * pattern.
  */
 export const constructBuiltin =
   (
@@ -171,9 +171,23 @@ export const constructBuiltin =
     const operands: Operands = { instr, callee, list, prototype, object };
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
+    const unserved: Arm = (r) => b.abort(instr, "[[Construct]] of a built-in target", r);
+    const ofItself =
+      (id: string, construct: Arm): Arm =>
+      (r) =>
+        builtinMethodChain(b, [() => identityTest(b, instr, id, newTarget, construct)], unserved, CARRIER)(r);
     const named = namedConstructors(b)
-      .filter((ctor) => ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
-      .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
+      .filter(({ id }) => (known?.id ?? id) === id)
+      .map((ctor) => () => {
+        const construct = constructed(b, operands, ctor);
+        return identityTest(
+          b,
+          instr,
+          ctor.id,
+          callee,
+          ctor.family === "regexp" ? ofItself(ctor.id, construct) : construct,
+        );
+      });
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
         ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget, prototype))]
@@ -181,7 +195,7 @@ export const constructBuiltin =
     return builtinMethodChain(
       b,
       [...(mayBeTypedArray ? typedArrayTests(b, operands) : []), ...named, ...iterator],
-      (r) => b.abort(instr, "[[Construct]] of a built-in target", r),
+      unserved,
       CARRIER,
     );
   };

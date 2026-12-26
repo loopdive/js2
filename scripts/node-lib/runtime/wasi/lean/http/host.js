@@ -16,25 +16,24 @@ function count(difference) {
 
 /** The program's end of a socket, as `net/outside.js` calls it. */
 class End {
-  hasRoom = true;
   #socket;
   #connection;
   /** Bytes that the host has not taken yet. */
   #waiting;
 
   constructor(server) {
-    this.server = server;
-  }
-  join(socket) {
-    this.#socket = socket;
-  }
-  accept() {
     count(1);
     enter(() => {
       // WASI does not say who the client is.
-      this.#connection = this.server.accept("127.0.0.1", 0);
-      ends.set(this.#connection, this);
+      this.#connection = server.accept("127.0.0.1", 0);
+      this.#connection.outside = this;
     });
+  }
+  get hasRoom() {
+    return this.#connection.hasSpace();
+  }
+  join(socket) {
+    this.#socket = socket;
   }
   receive(bytes) {
     enter(() => this.#connection.receive(bytesOf(bytes)));
@@ -45,7 +44,7 @@ class End {
   /** Hands the host what is there, as far as it takes it. */
   flush() {
     const connection = this.#connection;
-    if (connection === undefined || this.#socket.isClosing) return;
+    if (this.#socket.isClosing) return;
     this.#send();
     if (this.#waiting === undefined) {
       connection.isHostReady = true;
@@ -54,8 +53,8 @@ class End {
       this.#send();
     }
     connection.isHostReady = this.#waiting === undefined;
-    if (!connection.destroyed || this.#waiting !== undefined) return;
-    ends.delete(connection);
+    // It may have room again for what the client sends.
+    if (!connection.destroyed || this.#waiting !== undefined) return this.#socket.flush();
     this.#socket.finish();
     this.#socket.fail();
     count(-1);
@@ -70,7 +69,6 @@ class End {
   }
 }
 
-const ends = new Map();
 /** Connections with something for the host, which goes out once the program's callback has ended. */
 let toFlush = [];
 function changed(connection) {
@@ -80,21 +78,18 @@ function changed(connection) {
 function flushAll() {
   const connections = toFlush;
   toFlush = [];
-  for (const connection of connections) ends.get(connection)?.flush();
+  for (const { outside } of connections) outside.flush();
 }
 
-/** By a server: what `net/outside.js` knows of it. */
-const listeners = new Map();
 function begin(server) {
   count(1);
-  const listener = { isClosing: false, accept: (end) => end.accept() };
-  listeners.set(server, listener);
-  listenOutside(listener, () => new End(server));
+  // What `net/outside.js` knows of it. An `End` has told the server already.
+  server.outside = { isClosing: false, accept() {} };
+  listenOutside(server.outside, () => new End(server));
 }
 function end(server) {
   count(-1);
-  listeners.get(server).isClosing = true;
-  listeners.delete(server);
+  server.outside.isClosing = true;
 }
 
 module.exports = { begin, changed, end };

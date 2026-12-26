@@ -50,6 +50,7 @@ const LIBRARY = `
     Bad,
     error: new Bad("bad"),
     fail() { throw new Bad("bad") },
+    prepare(f) { Error.prepareStackTrace = f },
     make: (C, x) => new C(x),
     get seven() { return 7 },
     get shared() { return shared },
@@ -169,6 +170,13 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     ["the library's names", "if (this.shared !== 1) throw 1; shared = 2; if (Math.L.shared !== 2) throw 2;", "passes"],
   ] as const)("reads %s off the global object", async (_, source, expected) => {
     expect(await outcome(source, library)).toBe(expected);
+  });
+
+  // V8's hook is in the body that answers an unheld key and in the one that reads `stack`.
+  it("shares V8's hook for `stack`, whichever of the two names it", async () => {
+    const reads = 'if (new Error("a").stack !== "Ha" || Math.L.make(Error, "b").stack !== "Hb") throw 1;';
+    expect(await outcome(`Math.L.prepare((error) => "H" + error.message); ${reads}`, library)).toBe("passes");
+    expect(await outcome(`Error.prepareStackTrace = (error) => "H" + error.message; ${reads}`, library)).toBe("passes");
   });
 
   it("constructs in the library what only the program names", async () => {

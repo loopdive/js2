@@ -5,7 +5,7 @@ const { encoded } = requireBuiltin("lean/http/buffer");
 const { bytesOf, utf8 } = requireBuiltin("lean/http/bytes");
 const { NOT_IN_HEADER, checkChunk, checkHeaderName, checkHeaderValue, coded, headersSent, writeAfterEnd } =
   requireBuiltin("lean/http/errors");
-const { Emitter, emitError } = requireBuiltin("lean/http/events");
+const { Emitter } = requireBuiltin("lean/http/events");
 const { later } = requireBuiltin("lean/http/jobs");
 const { STATUS_CODES } = requireBuiltin("lean/http/status-codes");
 
@@ -121,9 +121,7 @@ const isRemoved = (response, name) => response.removed !== undefined && response
 
 ServerResponse.prototype.writeHead = function (status, message, headers) {
   if (this.headersSent) throw headersSent("write");
-  const code = status | 0;
-  if (code < 100 || code > 999)
-    throw coded(RangeError, "ERR_HTTP_INVALID_STATUS_CODE", `Invalid status code: ${status}`);
+  const code = checkStatus(status);
   if (typeof message === "string") this.statusMessage = message;
   this.statusCode = code;
   let given = typeof message === "string" ? headers : (headers ?? message);
@@ -134,6 +132,11 @@ ServerResponse.prototype.writeHead = function (status, message, headers) {
   fixHead(this, given, -1);
   return this;
 };
+function checkStatus(status) {
+  const code = status | 0;
+  if (code >= 100 && code <= 999) return code;
+  throw coded(RangeError, "ERR_HTTP_INVALID_STATUS_CODE", `Invalid status code: ${status}`);
+}
 /** A list of headers: a name, its value and so on. */
 function checkPairs(list) {
   if (list.length % 2 !== 0) throw coded(TypeError, "ERR_INVALID_ARG_VALUE", "The argument 'headers' is invalid.");
@@ -188,7 +191,7 @@ function checkAndAdd(response, name, value) {
  */
 function fixHead(response, given, length) {
   const fields = response.fields;
-  const statusCode = response.statusCode;
+  const statusCode = checkStatus(response.statusCode);
   const isBodyless = statusCode === 204 || statusCode === 304 || statusCode < 200;
   if (isBodyless) response.hasBody = false;
   const message = response.statusMessage ?? STATUS_CODES[statusCode] ?? "unknown";
@@ -269,7 +272,7 @@ function refuseWrite(response, callback) {
   const error = writeAfterEnd();
   later(() => {
     if (callback !== undefined) callback(error);
-    emitError(response, error);
+    response.emit("error", error);
   });
 }
 function callbackOf(first, second, third) {

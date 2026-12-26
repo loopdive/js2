@@ -95,7 +95,16 @@ class S extends SharedArrayBuffer { get twice() { return this.byteLength * 2; } 
 note("super", function () { return new S(4).twice + "" + (new S(4).slice(1) instanceof S); });
 note("subclass", function () { return Reflect.construct(SharedArrayBuffer, [3], S).twice; });`));
 
-  it("a RegExp target stays the named abort", () =>
+  // Node's `SafeStringPrototypeSplit` makes its expressions like this.
+  it("a RegExp target that is its own newTarget", () =>
+    agrees(`
+var bound = function () {}.bind();
+var construct = Reflect["con" + "struct"];
+note("spelled", function () { return Reflect.construct(RegExp, ["a+", "g"]).exec("caab"); });
+note("explicit", function () { return Reflect.construct(RegExp, [/b/i], RegExp).flags; });
+note("read", function () { return construct(RegExp, ["a+"]).exec("caab"); });`));
+
+  it("a RegExp target with another newTarget stays the named abort", () =>
     abortsAtRunTime(
       `function N() {}\nReflect.construct(RegExp, ["a"], N);`,
       runnerOptions(),

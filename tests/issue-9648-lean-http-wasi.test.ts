@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { providedModule } from "../src/ir-option/system-program.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
-import { moduleFile } from "../src/node-library/shipped-modules.js";
+import { moduleFile } from "../src/shared/contracts/node-library-files.js";
 import type { ClientStep } from "./helpers/scripted-sockets.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
@@ -24,6 +24,7 @@ describe("#9648 which `http` a command gets", () => {
     `import { createServer } from "node:http"; createServer(async (q, s) => { for await (const part of q) s.write(part); });`,
     `import { createServer } from "node:http"; createServer((q) => q.setEncoding("UTF8").on("data", f).once("end", g));`,
     `import { createServer } from "node:http"; setTimeout(f, 1); createServer(f).on("listening", g);`,
+    `import { createServer } from "node:http"; createServer((q) => q.socket.remoteAddress).listen(process.env.PORT || 80);`,
   ])("takes the lean one for %s", (text) => expect(isLean(text)).toBe(true));
 
   const server = `import { createServer } from "node:http"; const server = createServer(f);`;
@@ -43,15 +44,35 @@ describe("#9648 which `http` a command gets", () => {
     `${server} request["signal"];`,
     `${server} request.setEncoding("hex");`,
     `${server} process.on("SIGTERM", f);`,
+    `${server} server["on"]("upgrade", f);`,
+    `${server} server.on!("upgrade", f);`,
+    `${server} request.socket.end();`,
+    `${server} const { socket } = request;`,
+    `${server} server.timeout = 5;`,
+    `${server} createServer(options, f);`,
+    `${server} const options = { maxHeaderSize: 5 };`,
   ])("takes Node's for %s", (text) => expect(isLean(text)).toBe(false));
 
   it("takes one for all files", () => expect(isLean(server, `export const f = (q, s) => q.pipe(s);`)).toBe(false));
 
-  it("brings Node's `Buffer` only to a program that names something of it", () => {
-    expect(filesOf(server)).not.toContain(moduleFile("buffer"));
-    expect(filesOf(`${server} Buffer.concat(parts);`)).toContain(moduleFile("buffer"));
-    expect(filesOf(`${server} part.toString("base64");`)).toContain(moduleFile("buffer"));
-  });
+  it.each([
+    "",
+    'request.on("data", (part) => { text += part; size += part.length; });',
+    'request.on("data", (part) => { text += part.toString(); });',
+    "for await (const part of request) response.write(part);",
+  ])("leaves out Node's `Buffer` for %s", (text) =>
+    expect(filesOf(`${server} ${text}`)).not.toContain(moduleFile("buffer")),
+  );
+  it.each([
+    "Buffer.concat(parts);",
+    'request.once("data", (part) => { text += part.toString("base64"); });',
+    'request.on("data", (part) => { text += part.toString("utf8", 1, 4); });',
+    'request.on("data", (part) => parts.push(part));',
+    'request.on("data", f);',
+    "for await (const part of request) console.log(part);",
+    "for await (part of request);",
+    "request[Symbol.asyncIterator]();",
+  ])("brings Node's `Buffer` for %s", (text) => expect(filesOf(`${server} ${text}`)).toContain(moduleFile("buffer")));
 });
 
 const PROGRAM = `import http, { STATUS_CODES } from "node:http";

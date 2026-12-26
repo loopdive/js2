@@ -39,8 +39,8 @@ it, and it had no way to the sockets of a WASI host.
   module of the program: only then does the compiler see requests and answers with fixed fields.
 - **The host is a part of its own**, `lean/http/host.js`: the one for a host that asks (tests, native programs) keeps a
   list of servers, the one for WASI connects `net/outside.js`, which Node's `net` uses too.
-- **`Buffer`**: bytes of a body are those of js2's standard input, unless the program names something that only Node's
-  `Buffer` has.
+- **`Buffer`**: bytes of a body are Node's `Buffer`, unless the program does nothing with them that depends on it: adds
+  them to a text, takes `length` or `toString()`, or writes them on.
 - **The global `Buffer`** counts as an import in a command, as `process` does.
 - **Acceptance, correctness:** a server compiled this way answers scripted clients as the same program does in Node.
 - **Acceptance, quality:** no second text of any part; the methods of HTTP and the sockets of a host stay in one place.
@@ -54,6 +54,14 @@ it, and it had no way to the sockets of a WASI host.
   members, and the two other readers of signatures use them.
 - **Differences to Node, found and fixed in the lean one:** the bytes of a header beyond ASCII in front of a chunk or
   without a body, what `write` answers for a large chunk, and a list of headers of odd length in `writeHead`.
+- **Found by the review and fixed in the lean one:** `request.once("data")` waited for ever; the last request of a
+  connection counted as aborted where its handler answered at once; the time limit of a request began with the
+  connection; `server.close()` cut a request of which half had come; uploads were read without end into memory while the
+  program did not take them; a status code or port out of range, an `error` nobody hears, and a header `Constructor`.
+- **Found after main came in:** main lets only the compiler's own files call the host (#9424), and the files with Node's
+  modules did not count as such, so that a command read no arguments. They do now (`node-library-files.ts`).
+- **A program on a stored library** was refused where one of the two names `Error.prepareStackTrace` and the other does
+  not: both now have the body that calls the hook. This stopped Node's own tests.
 - **Simplified:** the choice of `HTTP`'s methods left `http_parser.js` for `http/methods.js`; `net/outside.js` and
   `net/readiness.js` export as the other parts do; one table names the globals of a command that are Node's.
 
@@ -61,5 +69,8 @@ it, and it had no way to the sockets of a WASI host.
 
 - A name that a program computes (`request[name]`) is not seen. A missing function then throws a `TypeError`.
 - WASI does not say who the client is: `remoteAddress` is `127.0.0.1`.
+- The stream helpers `map`, `filter`, `reduce` … of a request are missing: arrays have the same names, so they do not
+  bring the original. A call of one throws a `TypeError`.
+- Promise jobs of a handler can run after `finish`, in Node before it.
 - `process.on("SIGTERM", …)` brings Node's `process`, and with it the original `http`.
 - Every call of the host that the binding `wasi` has becomes an import, also those for files.

@@ -3,6 +3,7 @@
  * Preloaded into Node: the clients of `CLIENTS`, scripts as `scripted-sockets.ts` has them, come over TCP to the first
  * server that the program lets listen. What each got is printed at the end.
  */
+import { writeSync } from "node:fs";
 import { Server, connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { CLIENTS, type ClientStep } from "./scripted-sockets.ts";
@@ -45,4 +46,14 @@ Server.prototype.listen = function (this: Server, ...args: unknown[]) {
   );
   return Reflect.apply(listen, this, args) as Server;
 } as typeof listen;
-process.on("exit", () => console.log(JSON.stringify(outputs)));
+
+/** A pipe may be full, and an ending process waits for no other write. */
+process.on("exit", () => {
+  let rest = Buffer.from(`${JSON.stringify(outputs)}\n`);
+  while (rest.length > 0)
+    try {
+      rest = rest.subarray(writeSync(1, rest));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
+    }
+});

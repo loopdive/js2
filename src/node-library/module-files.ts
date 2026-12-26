@@ -13,7 +13,7 @@ import { ts } from "../ts-api.js";
 import { commandProcess, usesProcess } from "./command-process.js";
 import { readsGlobal } from "./global-reads.js";
 import { MEMBERS } from "./generated/node-files.js";
-import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule, namesBuffer } from "./lean-http.js";
+import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule, readsBuffers } from "./lean-http.js";
 import { libraryText } from "./library-text.js";
 import {
   elementMember,
@@ -27,7 +27,8 @@ import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { type ProvidedModule, suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
-import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
+import { LIBRARY_FILE, moduleFile } from "../shared/contracts/node-library-files.js";
+import { shippedModule } from "./shipped-modules.js";
 
 /** What a file takes of a module. */
 interface Taking {
@@ -43,8 +44,8 @@ interface Taking {
 
 interface NodeImport extends Taking {
   readonly source: ts.SourceFile;
-  /** Absent for a file that reads the module, or a member of it, as a global. */
-  readonly specifier?: ts.StringLiteral;
+  /** The name in the import; for a file that reads the module, or a member of it, as a global the import to add. */
+  readonly place: ts.StringLiteral | string;
   readonly id: string;
 }
 
@@ -112,7 +113,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
     return [
       {
         source,
-        specifier,
+        place: specifier,
         id,
         members,
         names: takenNames(statement, members),
@@ -122,10 +123,12 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
     ];
   });
   if (!isCommand) return imports;
-  const globals = GLOBALS.flatMap(({ id, name: global, member }): NodeImport[] => {
+  const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
     if (!files[name]!.includes(global) || !readsGlobal(source, global)) return [];
     const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
-    return members ? [{ source, id, members, names: member ? [member] : [], whole: false, typeOnly: false }] : [];
+    return members
+      ? [{ source, place: statement, id, members, names: member ? [member] : [], whole: false, typeOnly: false }]
+      : [];
   });
   return [...imports, ...globals];
 }
@@ -197,16 +200,15 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
       typeOnly: typeOnly && known?.typeOnly !== false,
     });
   };
-  for (const { file, specifier, id, ...taking } of notProvided(imports, options?.provided)) {
+  for (const { file, place, id, ...taking } of notProvided(imports, options?.provided)) {
     take(id, taking);
-    if (specifier === undefined) {
-      append(file, GLOBALS.find((global) => global.id === id)!.statement, moduleFile(id));
+    if (typeof place === "string") {
+      append(file, place, moduleFile(id));
       continue;
     }
-    const start = specifier.end - specifier.text.length - 1;
-    files[file] =
-      files[file]!.slice(0, start) + withoutScheme(specifier.text) + program.files[file]!.slice(specifier.end - 1);
-    resolutions[file] = { ...resolutions[file], [withoutScheme(specifier.text)]: moduleFile(id) };
+    const start = place.end - place.text.length - 1;
+    files[file] = files[file]!.slice(0, start) + withoutScheme(place.text) + program.files[file]!.slice(place.end - 1);
+    resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
   }
   if (taken.size === 0) return program;
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
@@ -214,7 +216,7 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   const http = uses.get(HTTP);
   if (http && isLeanEnough(http, uses.keys(), program.files)) {
     uses.delete(HTTP);
-    const hasNodesBuffer = namesBuffer(words);
+    const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
     if (hasNodesBuffer)
       take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
     Object.assign(files, leanHttpFiles(library, hasNodesBuffer));

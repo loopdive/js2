@@ -27,6 +27,8 @@ function Server(options) {
   this.keepAliveTimeoutBuffer = options.keepAliveTimeoutBuffer ?? 1000;
   this.timeout = 0;
   this.connections = [];
+  /** What the host keeps of it. */
+  this.outside = undefined;
   this.clock = undefined;
   /** The header lines of an answer after which the connection stays, for one `keepAliveTimeout`. */
   this.keepAliveText = "";
@@ -35,11 +37,18 @@ function Server(options) {
 Server.prototype = Object.create(ServerEmitter.prototype);
 Server.prototype.constructor = Server;
 
+function portOf(port) {
+  // Node takes another text for the path of a local socket.
+  if (typeof port === "string" && !/^\d*$/.test(port)) throw new Error(`js2's http cannot listen on "${port}"`);
+  if (typeof port !== "number" || (port >= 0 && port < 65536)) return Number(port) || 0;
+  const message = `options.port should be >= 0 and < 65536. Received type number (${port}).`;
+  throw coded(RangeError, "ERR_SOCKET_BAD_PORT", message);
+}
 Server.prototype.listen = function (port, ...rest) {
   if (this.listening)
     throw coded(Error, "ERR_SERVER_ALREADY_LISTEN", "Listen method has been called more than once without closing.");
   const options = typeof port === "object" && port !== null ? port : { port, host: rest[0] };
-  this.port = Number(options.port) || 0;
+  this.port = portOf(options.path ?? options.port);
   if (typeof options.host === "string") this.host = options.host;
   const callback = rest.find((value) => typeof value === "function") ?? port;
   if (typeof callback === "function") this.once("listening", callback);
@@ -64,8 +73,11 @@ Server.prototype.close = function (callback) {
   if (this.connections.length === 0) later(() => this.emit("close"));
   return this;
 };
+Server.prototype[Symbol.asyncDispose] = function () {
+  return new Promise((resolve, reject) => this.close((error) => (error ? reject(error) : resolve())));
+};
 Server.prototype.closeIdleConnections = function () {
-  for (const connection of [...this.connections]) if (connection.response === undefined) connection.destroy();
+  for (const connection of [...this.connections]) if (connection.isIdle()) connection.destroy();
 };
 Server.prototype.closeAllConnections = function () {
   for (const connection of [...this.connections]) connection.destroy();

@@ -7,7 +7,7 @@ import type { EmittedPreparedIrProgram } from "../ir/prepared-program/program.js
 import { performanceReport, type PerformanceReport, type WasmFunction } from "../ir/text/performance-report.js";
 import { type SourceFunction, sourceFunctions } from "../ir/text/slow-spots.js";
 import type { AnnotatedProgram } from "../ir/text/source-units.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 

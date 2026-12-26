@@ -62,6 +62,9 @@ Acceptance: a program prints as a WASI command what it prints in Node, with the 
 - The cut of Node's files dropped `Stream._isUint8Array` and its like, which `stream.js` gives to an object that another file
   makes: writing bytes to a stream of Node threw, also without `process`. `outline.ts` keeps such members.
 
+- **A rejection that a listener of `unhandledRejection` took** ended the command all the same: js2 ends a command itself
+  for a rejection nobody reacted to. Where `entry.js` runs the program, it is the one that judges (`task_queue.js`).
+
 ## Left open
 
 - An error at the top of an ES module, outside any callback, ends the program without `uncaughtException` and `exit`; an

@@ -48,13 +48,6 @@ export function shippedModule(specifier: string, hasSystem: boolean): string | u
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
-/** Names in the graph that no file system path has. */
-export const LIBRARY_FILE = "<node-library>.js";
-export const moduleFile = (id: string): string => `<node-module ${id.replaceAll("/", "-")}>.js`;
-
-/** Whether the compiler added the file `name` to the program for its imports of Node's modules. */
-export const isNodeLibraryFile = (name: string): boolean => /^<node-(library|module [\w-]+)>\.js$/.test(name);
-
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
 
 /** Whether a text of `files` may read a global that only Node has. */

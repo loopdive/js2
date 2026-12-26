@@ -5,7 +5,7 @@ import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js"
 import type { FuncHandle, ValType } from "../../wasm/model/instructions.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmFunction } from "../../wasm/model/module-records.js";
-import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 
 /** The export that starts a program whose instance does not. */
@@ -35,12 +35,15 @@ export function openModule<M extends PhysicalModuleStorage>(program: M): M {
 type Signature = Pick<HostFunction, "params" | "results">;
 
 /** The signature of the function type `index`. A group of recursive types is one record with several of these indices. */
-export const signatureAt = ({ types }: Pick<PhysicalModuleStorage, "types">, index: number): FuncTypeDef =>
-  indexPhysicalTypes(types).entries[index]!.definition as FuncTypeDef;
+export function signatureAt({ types }: Pick<PhysicalModuleStorage, "types">, index: number): FuncTypeDef {
+  const definition = physicalTypeDefinition(types, index);
+  if (definition?.kind !== "func") throw new Error(`host functions: type ${index} is not a function signature`);
+  return definition;
+}
 
 function addSignature({ types }: PhysicalModuleStorage, { params, results }: Signature): number {
   types.push({ kind: "func", params: [...params], results: [...results] });
-  return indexPhysicalTypes(types).entries.length - 1;
+  return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }
 
 /** Imports `hosts` into a module without imports, in front of its own functions: the first is function 0. */
