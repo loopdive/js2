@@ -69,3 +69,8 @@ counters of the character-read loops. The ordinary pipeline does not run `narrow
 - A review with fresh context found two errors that the first version had and one loss: a loop left by `i * i > n` behind
   a checked bound was taken to end at once, `Number(b) | 0` as an index stopped the compiler, and functions that suspend
   lost their i32 arithmetic. All three are fixed, each has a test, and the random programs now contain the first two.
+- After the merge of PR 9356 (head 30c49eb86e, 2026-12-26) the byte comparison and the speed guard say the same. Acorn on
+  WasmGC, 104 runs of each build: 25.60 ms before and after.
+- That merge also repairs `JS2WASM_IR_CHECK_PROOFS=1`: it did not compile a program with a remainder of integers, which is
+  an i64, and it trapped on a negative zero where nothing tells it from 0. 1,302 calls of random programs that check
+  their proofs answer what Node does.
