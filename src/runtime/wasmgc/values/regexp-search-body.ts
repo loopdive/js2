@@ -17,8 +17,34 @@ import { INSTR_WIDTH, REGEX_ANCHORED_LITERAL_ALTS_MARKER, ReOp } from "../../con
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REGEXP_RUN_BUDGET_EXHAUSTED, type RegExpVmBody } from "./regexp-vm-bodies.js";
+import {
+  add,
+  and,
+  block,
+  br,
+  brIf,
+  c,
+  eq,
+  eqz,
+  ge,
+  geU,
+  get as read,
+  if_,
+  inc,
+  loop,
+  mul,
+  ne,
+  or,
+  resolveLabels,
+  set as write,
+  shl,
+  sub,
+  type X,
+} from "./regexp-pattern-compiler/dsl.js";
 
 export interface RegExpSearchOperands {
+  /** Prepared only. Keep the retiring emitter's search body unchanged. */
+  filterAlternatives?: boolean;
   /** `array (mut i32)`: programs, class tables and capture slots. */
   i32ArrayTypeIdx: TypeHandle;
   /** `array (mut i16)`: the subject's code units. */
@@ -235,21 +261,125 @@ function rawLiteralAltSearch(operands: Operands): NeutralInstr[] {
   ];
 }
 
+function programWord(type: TypeHandle, at: X, offset: number): X {
+  return [get(PROG), ...(offset ? add(at, c(offset)) : at), { op: "sequence.get", type }];
+}
+
+/**
+ * A bit for each possible initial unit modulo 32. Collisions cost a normal
+ * attempt. Publish only after every arm needs a known unit. The indexed
+ * matcher is finished and the scan has not initialized I yet.
+ */
+function alternativeStarts(type: TypeHandle): X {
+  const cursor = I,
+    resume = ALT_POS,
+    budget = ALT_INDEX,
+    mask = ALT_MATCH,
+    ranges = ALT_BODY_LEN;
+  const word = (offset: number, at = read(cursor)) => programWord(type, at, offset);
+  const target = (offset: number) => mul(word(offset), c(INSTR_WIDTH));
+  const check = (at: X, last = INSTR_WIDTH - 1) =>
+    brIf("unknown", geU(add(at, c(last)), [get(PROG), { op: "sequence.length" }]));
+  const checkTable = (index: X) => brIf("unknown", geU(index, [get(CTAB), { op: "sequence.length" }]));
+  const is = (op: ReOp) => eq(word(0), c(op));
+  const include = (unit: X) => write(mask, or(read(mask), shl(c(1), unit)));
+  // A positive class of singletons contributes one bit per member. Use
+  // the same work budget for instructions and table entries.
+  const table = (index: X): X => [get(CTAB), ...index, { op: "sequence.get", type }];
+  const high = add(word(1), mul(read(ranges), c(2)));
+  const low = sub(high, c(1));
+  const takeClass = [
+    ...brIf("unknown", ne(word(0), c(ReOp.CLASS))),
+    ...brIf("unknown", word(2)),
+    ...checkTable(word(1)),
+    ...write(ranges, table(word(1))),
+    ...brIf("unknown", geU(read(ranges), read(budget))),
+    ...checkTable(high),
+    ...write(budget, sub(read(budget), read(ranges))),
+    ...if_(
+      read(ranges),
+      loop("range", [
+        ...brIf("unknown", ne(table(low), table(high))),
+        ...include(table(low)),
+        ...inc(ranges, -1),
+        ...brIf("range", read(ranges)),
+      ]),
+    ),
+  ];
+  // A lookaround can itself exhaust the execution budget. Only step over
+  // a one-unit assertion with no captures or alternatives.
+  const assertion = [
+    ...check(target(1), 2 * INSTR_WIDTH - 1),
+    ...brIf("unknown", ne(word(0, target(1)), c(ReOp.CHAR))),
+    ...brIf("unknown", ne(word(INSTR_WIDTH, target(1)), c(ReOp.MATCH))),
+  ];
+  // Follow the right spine of SPLITs. One saved right target suffices
+  // because a nested choice on the left cancels the entire filter.
+  return resolveLabels(
+    block("finished", [
+      ...block("unknown", [
+        ...brIf("unknown", read(STICKY)),
+        ...brIf("unknown", ne(word(0, read(PC)), c(ReOp.SPLIT))),
+        ...write(cursor, read(PC)),
+        ...write(resume, c(-1)),
+        ...write(budget, c(16)),
+        ...write(mask, c(0)),
+        ...loop("arm", [
+          ...brIf("unknown", eqz(read(budget))),
+          ...inc(budget, -1),
+          ...check(read(cursor)),
+          ...if_(is(ReOp.SPLIT), [
+            ...brIf("unknown", ne(read(resume), c(-1))),
+            ...write(resume, target(2)),
+            ...write(cursor, target(1)),
+            ...br("arm"),
+          ]),
+          ...if_(or(is(ReOp.SAVE), is(ReOp.LOOKAROUND)), [
+            ...if_(is(ReOp.LOOKAROUND), assertion),
+            ...inc(cursor, INSTR_WIDTH),
+            ...br("arm"),
+          ]),
+          ...if_(is(ReOp.CHAR), include(word(1)), takeClass),
+          ...if_(eq(read(resume), c(-1)), br("finished")),
+          ...write(cursor, read(resume)),
+          ...write(resume, c(-1)),
+          ...br("arm"),
+        ]),
+      ]),
+      ...write(mask, c(0)),
+    ]),
+  );
+}
+
+/** Stop before reading the end. The VM still decides whether an empty tail matches. */
+function skipUntil(type: TypeHandle, enabled: X, accepts: (unit: X) => X): X {
+  const unit: X = [get(SDATA), get(SOFF), get(I), { op: "i32.add" }, { op: "sequence.get_unsigned", type }];
+  return resolveLabels(
+    if_(
+      enabled,
+      block(
+        "try",
+        loop("skip", [
+          ...brIf("try", ge(read(I), read(SLEN))),
+          ...brIf("try", accepts(unit)),
+          ...inc(I),
+          ...br("skip"),
+        ]),
+      ),
+    ),
+  );
+}
+
 /**
  * A leading CHAR can skip mismatching units in a non-sticky scan. A non-multiline BOL
  * admits only position zero. After any initial SAVEs, also recognize ^a|^b|^c (#9728):
  * follow the right side of each SPLIT only if its left starts with that assertion.
  * A CHAR reached on the right is never a filter for the whole expression.
  */
-function detectLeadingOp({ i32ArrayTypeIdx: type }: Operands): NeutralInstr[] {
+function detectLeadingOp({ i32ArrayTypeIdx: type, filterAlternatives }: Operands): NeutralInstr[] {
   // PC and I are word offsets. Branch targets are instruction indices. I is free
   // until scanPositions initializes it. Only inspect complete bytecode triples.
-  const word = (at: number, offset = 0): NeutralInstr[] => [
-    get(PROG),
-    get(at),
-    ...(offset ? [n(offset), { op: "i32.add" } as const] : []),
-    { op: "sequence.get", type },
-  ];
+  const word = (at: number, offset = 0) => programWord(type, read(at), offset);
   const outside = (at: number): NeutralInstr[] => [
     get(at),
     n(2),
@@ -268,6 +398,7 @@ function detectLeadingOp({ i32ArrayTypeIdx: type }: Operands): NeutralInstr[] {
   ];
   const stop = (): PlainInstr => ({ op: "br_if", depth: 1 });
   return [
+    ...(filterAlternatives ? write(ALT_MATCH, c(0)) : []),
     n(-1),
     set(LEADCH),
     n(0),
@@ -291,6 +422,7 @@ function detectLeadingOp({ i32ArrayTypeIdx: type }: Operands): NeutralInstr[] {
       n(ReOp.CHAR),
       { op: "i32.eq" },
       ifEmpty<NeutralInstr>([...word(PC, 1), set(LEADCH)]),
+      ...(filterAlternatives ? alternativeStarts(type) : []),
       // Limit speculative work for long alternations that might match immediately.
       // The literal-alternation matcher has already finished using ALT_INDEX.
       n(0),
@@ -387,59 +519,11 @@ function scanPositions(operands: Operands, runResult: number): NeutralInstr[] {
             { op: "local.get", index: SLEN },
             { op: "i32.gt_s" },
             { op: "br_if", depth: 1 },
-            // (#3673 round 29) leading-literal prefilter: advance `i` past any
-            // position whose code unit cannot start a match. Bounds: stops at
-            // `i == slen` so the final empty-tail position still gets its
-            // regular attempt (a CHAR program fails there anyway, but keeping
-            // the loop shape identical avoids reasoning about EOL/lookaround
-            // interactions).
-            // A sticky search has exactly one permitted start position.  The
-            // leading-literal filter advances `I` over non-matching code
-            // units, which would silently turn `/b/y` at lastIndex 0 on
-            // `"ab"` into a match at index 1.  Keep the filter on the
-            // ordinary (non-sticky) scan only; the VM attempt itself must
-            // decide the sticky result at the requested position.
-            { op: "local.get", index: STICKY },
-            { op: "i32.eqz" },
-            { op: "local.get", index: LEADCH },
-            { op: "i32.const", value: 0 },
-            { op: "i32.ge_s" },
-            { op: "i32.and" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [
-                {
-                  op: "block",
-                  blockType: { kind: "empty" },
-                  body: [
-                    {
-                      op: "loop",
-                      blockType: { kind: "empty" },
-                      body: [
-                        { op: "local.get", index: I },
-                        { op: "local.get", index: SLEN },
-                        { op: "i32.ge_s" },
-                        { op: "br_if", depth: 1 },
-                        { op: "local.get", index: SDATA },
-                        { op: "local.get", index: SOFF },
-                        { op: "local.get", index: I },
-                        { op: "i32.add" },
-                        { op: "sequence.get_unsigned", type: strDataIdx },
-                        { op: "local.get", index: LEADCH },
-                        { op: "i32.eq" },
-                        { op: "br_if", depth: 1 },
-                        { op: "local.get", index: I },
-                        { op: "i32.const", value: 1 },
-                        { op: "i32.add" },
-                        { op: "local.set", index: I },
-                        { op: "br", depth: 0 },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
+            // Sticky searches must try the requested position, even on a mismatch.
+            ...skipUntil(strDataIdx, and(eqz(read(STICKY)), ge(read(LEADCH), c(0))), (unit) => eq(unit, read(LEADCH))),
+            ...(operands.filterAlternatives
+              ? skipUntil(strDataIdx, read(ALT_MATCH), (unit) => and(read(ALT_MATCH), shl(c(1), unit)))
+              : []),
             // re-init caps to -1
             { op: "local.get", index: CAPS },
             { op: "i32.const", value: 0 },

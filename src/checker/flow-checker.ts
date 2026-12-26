@@ -9,6 +9,7 @@ import type { FoundType, FoundTypes } from "../shared/found-types.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
+import { knownClosureOf } from "../shared/known-closures.js";
 import { ts } from "../ts-api.js";
 import { boundNames } from "./binder-names.js";
 
@@ -38,8 +39,9 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
   };
   const typed = (type: FoundType | undefined): ts.Type => (type ? typeOf[type] : any);
 
+  // Of a type the compiler declared (`proven-types.ts`) the checker knows the declaration, not the node: that has no text.
   const ofBinding = (declaration: ts.VariableDeclaration | ts.ParameterDeclaration): ts.Type => {
-    if (declaration.type) return checker.getTypeFromTypeNode(declaration.type);
+    if (declaration.type) return checker.getTypeAtLocation(declaration);
     if (ts.isIdentifier(declaration.name)) return typed(inFile(declaration).ofDeclaration(declaration));
     // A pattern has the type of what it takes apart.
     return ts.isVariableDeclaration(declaration) && declaration.initializer
@@ -47,7 +49,9 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
       : any;
   };
   const resultOf = (fn: ts.SignatureDeclaration): ts.Type =>
-    fn.type ? checker.getTypeFromTypeNode(fn.type) : typed(inFile(fn).ofResult(fn));
+    fn.type
+      ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!)
+      : typed(inFile(fn).ofResult(fn));
   /** The function that `call` calls by its name, also an imported one. */
   const calleeOf = (call: ts.Expression | ts.CallLikeExpression): ts.Declaration | undefined => {
     if (!ts.isCallExpression(call)) return undefined;
@@ -56,9 +60,12 @@ export function flowChecker(program: ts.TypeChecker, entry: ts.SourceFile, findT
     return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
   };
   const ofExpression = (node: ts.Expression): ts.Type => {
+    // Whatever the function answers, a call hands it over in the form that all of its calls share.
+    const closure = knownClosureOf(node);
+    if (closure) return closure.result === "number" ? typeOf.number : any;
     const callee = calleeOf(node);
     // The flow sees one file.
-    if (callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() !== node.getSourceFile())
+    if (callee && ts.isFunctionDeclaration(callee) && (callee.type || callee.getSourceFile() !== node.getSourceFile()))
       return isInJavaScriptFile(callee) ? resultOf(callee) : checker.getTypeAtLocation(node);
     return typed(inFile(node).ofValue(node));
   };
