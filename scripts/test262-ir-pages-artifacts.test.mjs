@@ -317,12 +317,12 @@ test("every scheduled (daily) run has exactly the full IR standalone cell and ne
     Array.from({ length: 240 }, (_, i) => i + 1),
   );
   // A short burst (#9061) that leaves runners to the short jobs of the merge queue.
-  assert.equal(outputs.max_parallel, "40");
+  assert.equal(outputs.max_parallel, "100");
 });
 test("a full measurement dispatch is as wide as the daily run (#9061)", async () => {
   const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir" };
   const { outputs } = await planMeasurement("workflow_dispatch", 1, dispatch);
-  assert.equal(outputs.max_parallel, "40");
+  assert.equal(outputs.max_parallel, "100");
   assert.deepEqual(artifacts(outputs), ["test262-ir-standalone-measurement"]);
 });
 test("a full run takes the gated editions from the queue's measurement of the same commit (#9061)", async () => {
@@ -417,7 +417,7 @@ test("one dispatch measures the whole corpus on WasmGC and in linear memory, eac
     { ...cell, target: "linear" },
   ]);
   // The queue measures WasmGC only, so none of its rows are reused.
-  assert.deepEqual([outputs.linear, outputs.reuse_run, outputs.max_parallel], ["1", "", "40"]);
+  assert.deepEqual([outputs.linear, outputs.reuse_run, outputs.max_parallel], ["1", "", "100"]);
   assert.deepEqual(artifacts(outputs), [IR_ARTIFACTS.full, IR_ARTIFACTS.linear]);
   const [wasmgc, linear] = JSON.parse(outputs.lanes);
   // The site looks for the one job with the bare name.
