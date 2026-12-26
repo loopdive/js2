@@ -12,7 +12,8 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
+import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 
 /** What the walk's end at a TypedArray reads: the kernel's walk, and what tells an element key of a carrier. */
 export interface ElementHolderOperands extends CarrierOperands {
@@ -126,16 +127,22 @@ export const recordTypedArrayLink = (
 
 /**
  * The arm of a kernel entry `(object, key, …)` where the walk ends at a TypedArray, which goes to the local `holder`.
- * [[Get]] and [[HasProperty]] answer from it. [[Set]] on the object itself is done where the TypedArray has no such
- * element; else it finds a writable property, and so goes on with the walk of a fresh object that has none: the write
- * itself is to the entry's receiver, another parameter.
+ * [[Get]] and [[HasProperty]] answer from it. [[Set]] fails where its buffer is immutable (#9725), and on the object
+ * itself is done where the TypedArray has no such element; else it finds a writable property, and so goes on with the
+ * walk of a fresh object that has none: the write itself is to the entry's receiver, another parameter.
  */
-export function elementHolderArm(d: TypedArrayChainOperands, access: InheritedAccess, holder: number): NeutralInstr[] {
+export function elementHolderArm(
+  carriers: CarrierOperands,
+  d: TypedArrayChainOperands,
+  access: InheritedAccess,
+  holder: number,
+): NeutralInstr[] {
   const own: NeutralInstr[] = [get(holder), get(KEY), { op: "call", funcIdx: d.ownElement }];
   const arms: Record<InheritedAccess, NeutralInstr[]> = {
     get: [...own, set(holder), { op: "drop" }, get(holder), { op: "return" }],
     has: [...own, { op: "drop" }, { op: "return" }],
     set: [
+      ...whereViewsImmutable(carriers, carrierOf(carriers, holder), [i32(0), { op: "return" }]),
       ...own,
       { op: "drop" },
       { op: "i32.eqz" },
