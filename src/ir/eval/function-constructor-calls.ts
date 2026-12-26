@@ -12,12 +12,13 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { hasAsyncModifier } from "../async/promise-delay.js";
 import { withConvertedArguments } from "./converted-function-call.js";
-import { type EvalRewrite, heldAtScriptStart, throwsSyntaxError } from "./eval-rewrite.js";
+import { type EvalRewrite, heldAtScriptStart } from "./eval-rewrite.js";
 import { firstValue } from "./first-values.js";
 import { functionOfKeyword } from "./function-at-script-start.js";
 import { CONSTRUCTOR_NAMES, type FunctionKeyword } from "./function-kinds.js";
 import { argumentTexts, type FunctionSite } from "./function-site-texts.js";
 import { CALLEE, guardedCall } from "./guarded-eval-call.js";
+import { thrownSyntaxError } from "./invalid-text.js";
 import { reachedTexts } from "./reached-texts.js";
 import { hidesGlobal } from "./sloppy-function-call.js";
 
@@ -61,7 +62,7 @@ export function functionConstructorCall(call: FunctionSite, rewrite: EvalRewrite
   const file = call.getSourceFile();
   const arms = [...held.keywords].flatMap((keyword) => {
     const make = (texts: readonly string[]) => functionOfHeld(keyword, texts, file, rewrite);
-    const inlined = held.constant ? make(held.texts[0]!) : withConvertedArguments(call, held.texts, make, CALLEE);
+    const inlined = held.constant ? make(held.texts[0]!) : withConvertedArguments(call, keyword, make, CALLEE, rewrite);
     return inlined === undefined ? [] : [{ builtIn: functionConstructor(keyword, file, rewrite), inlined }];
   });
   return arms.length ? guardedCall(call, arms) : undefined;
@@ -75,8 +76,7 @@ export function functionOfHeld(
   rewrite: EvalRewrite,
 ): string | undefined {
   const made = functionOfKeyword(keyword, texts, rewrite);
-  if (made !== "error") return made;
-  return hidesGlobal(file, "SyntaxError") ? undefined : throwsSyntaxError(rewrite);
+  return made === "error" ? thrownSyntaxError(rewrite) : made;
 }
 
 /** The name of the realm's constructor of `keyword`. The global's name, where it has one, tells the realm which it holds. */

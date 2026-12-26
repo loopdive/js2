@@ -20,6 +20,7 @@
  * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js` beside the file of the site; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import {
   calleeIsUnshadowedGlobal,
   discardsValue,
@@ -28,7 +29,7 @@ import {
   literalEvalSite,
   rejectsEvalSite,
 } from "./literal-eval-site.js";
-import { isKnownTextCall } from "./converted-function-call.js";
+import { isGuessedTextCall } from "./converted-function-call.js";
 import { localEvalVar, type LocalEvalVar } from "./local-eval-var.js";
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
@@ -43,7 +44,6 @@ import {
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
 import { completesWithUndefined } from "./eval-completion.js";
-import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { freshWithStore } from "./fresh-with-store.js";
@@ -136,7 +136,7 @@ export interface LiteralDynamicCodeText {
   readonly kind: LiteralDynamicCodeKind;
   readonly name: string;
   readonly text: string;
-  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`reachedTexts`). */
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
   readonly pieces?: readonly string[];
   /** (#9264) The program makes the text at run time: its source spells the parts at most. */
   readonly isComposed?: true;
@@ -304,7 +304,7 @@ function needsStandaloneGlobalEval(
 ): boolean {
   return (
     rows.some((row) => row.kind === "completion-eval") ||
-    (evalBodyHasUseStrictDirective(entry.statements) && rows.some((row) => row.kind === "eval"))
+    (hasUseStrictPrologue(entry.statements) && rows.some((row) => row.kind === "eval"))
   );
 }
 
@@ -643,7 +643,7 @@ function qualifyingSites(
     pieces?: readonly string[],
   ) => {
     if (text === undefined) return;
-    const isComposed = pieces !== undefined || isKnownTextCall(site);
+    const isComposed = pieces !== undefined || isGuessedTextCall(site);
     const name = literalDynamicCodeFileName(kind, counts[kind]++, file.fileName);
     sites.push({ site, kind, name, text, ...(pieces && { pieces }), ...(isComposed && { isComposed }) });
   };
@@ -700,7 +700,7 @@ function compoundTarget(file: ts.SourceFile): ts.Identifier | undefined {
   const statements = file.statements;
   const stmt = statements[statements.length - 1];
   if (!stmt || !ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) return;
-  if (statements.length !== 1 && !(statements.length === 2 && evalBodyHasUseStrictDirective(statements))) return;
+  if (statements.length !== 1 && !(statements.length === 2 && hasUseStrictPrologue(statements))) return;
   const { left, operatorToken, right } = stmt.expression;
   if (
     !ts.isIdentifier(left) ||
@@ -724,7 +724,7 @@ function accessorAssignment(call: ts.CallExpression, file: ts.SourceFile): boole
   if (!ts.isExpressionStatement(parent) || !ts.isSourceFile(parent.parent)) return false;
   const script = parent.parent;
   if (ts.isExternalModule(script)) return false;
-  const offset = evalBodyHasUseStrictDirective(file.statements) ? 1 : 0;
+  const offset = hasUseStrictPrologue(file.statements) ? 1 : 0;
   const stmt = file.statements[offset];
   if (
     !stmt ||
@@ -837,7 +837,7 @@ function runsInGlobalCode(call: ts.CallExpression, allowStrict: boolean): boolea
     )
       return false;
   }
-  return !ts.isExternalModule(node) && (allowStrict || !evalBodyHasUseStrictDirective(node.statements));
+  return !ts.isExternalModule(node) && (allowStrict || !hasUseStrictPrologue(node.statements));
 }
 
 function isLexicalDeclaration(statement: ts.Statement): boolean {

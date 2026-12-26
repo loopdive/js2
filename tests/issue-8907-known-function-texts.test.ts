@@ -20,6 +20,13 @@ describe("#8907 — the candidate texts", () => {
   });
 
   it.each([
+    ["an argument is converted", `function make(b) { return Function(String(b)); } make("1");`],
+    ["the site is in a function a variable holds", `var make = function (b) { return Function(b); }; make("1");`],
+  ])("are seen where %s", (_label, source) => {
+    expect(texts(source)).toHaveLength(1);
+  });
+
+  it.each([
     ["no call passes a constant", `function make(b) { return Function("return " + b); } make(other);`],
     ["the text has a syntax error", `function make(b) { return Function("return " + b); } make(")");`],
     ["a built-in makes the argument", `function make(b) { return Function(b.sort()[0]); } make(["1"]);`],

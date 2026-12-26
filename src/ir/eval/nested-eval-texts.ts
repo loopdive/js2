@@ -11,26 +11,27 @@ import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { arrowBodyOf, runInPlace } from "./inlined-text.js";
+import { INVALID_TEXT } from "./invalid-text.js";
 import {
   evalTextSite,
   type EvalTextSite,
-  INVALID_TEXT,
   isValidEvalSite,
   literalEvalSite,
   rejectsEvalSite,
 } from "./literal-eval-site.js";
+import { mayHaveOctalLiteral, respelledOctal } from "./octal-literals.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 
 const STRICT = '"use strict";';
 
 /**
- * `text` with those evals written, each a call that asks what `eval` holds where code may replace it. A function that
- * holds one answers the text it had (`textMark`); one that has no place for it keeps its evals. The one declaration of
+ * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, and with the
+ * literals of sloppy code alone in the spelling that all code has. A function that holds one answers the text it had (`textMark`); one that has no place for it keeps its evals. The one declaration of
  * a text that is a `"function"` gets its mark from the caller, and a `"strict"` text runs in strict code.
  */
 export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
-  if (!text.includes("eval")) return text;
+  if (!text.includes("eval") && !mayHaveOctalLiteral(text)) return text;
   const head = kind === "strict" ? STRICT : "";
   const file = ts.createSourceFile("text.js", head + text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const holders = rewrite.facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
@@ -41,8 +42,10 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
     const place = mark ? placeOfMark(node) : undefined;
     if (mark && !place) return;
     const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite) : undefined;
-    if (written === undefined) ts.forEachChild(node, visit);
-    else edits.push(callReplacement(node as ts.CallExpression, written));
+    const literal = respelledOctal(node);
+    if (written !== undefined) edits.push(callReplacement(node as ts.CallExpression, written));
+    else if (literal !== undefined) edits.push({ pos: node.getStart(), end: node.end, text: literal });
+    else ts.forEachChild(node, visit);
     if (place && edits.length > before) edits.push({ ...place, text: ` ${textMark(node.getText())}` });
   };
   visit(file);

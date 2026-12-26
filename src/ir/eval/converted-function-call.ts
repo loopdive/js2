@@ -10,51 +10,60 @@
 import { constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
-import { argumentTexts, type FunctionSite } from "./function-site-texts.js";
+import type { EvalRewrite } from "./eval-rewrite.js";
+import { whereExpected } from "./expected-texts.js";
+import { functionOfGuess, functionOfTexts } from "./function-at-script-start.js";
+import type { FunctionKeyword } from "./function-kinds.js";
+import { argumentTexts, type FunctionSite, rejectsFunctionTexts } from "./function-site-texts.js";
+import { thrownSyntaxError } from "./invalid-text.js";
 import { reachedTexts } from "./reached-texts.js";
-import { WRITTEN_NAME_PREFIX } from "./written-names.js";
+import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 const CALLEE = `${WRITTEN_NAME_PREFIX}function`;
-const TEXT = `${WRITTEN_NAME_PREFIX}argument`;
+const TEXT = `${WRITTEN_NAME_PREFIX}converted`;
 
 /** Undefined where `site` is no such call of the built-in `Function`. */
-export function convertedFunctionCall(
-  site: FunctionSite,
-  isBuiltin: (name: ts.Identifier) => boolean,
-  make: (texts: readonly string[]) => string,
-): string | undefined {
+export function convertedFunctionCall(site: FunctionSite, rewrite: EvalRewrite): string | undefined {
   const passed = site.arguments ?? [];
-  if (!isBuiltInFunction(site.expression, isBuiltin) || passed.some(ts.isSpreadElement)) return undefined;
+  if (!isBuiltInFunction(site.expression, rewrite.facts.isBuiltin) || passed.some(ts.isSpreadElement)) return undefined;
   const constants = constantTexts(passed) ?? argumentTexts(site, true);
-  return constants ? make(constants) : withConvertedArguments(site, reachedTexts(site).texts, make, "Function");
+  if (!constants) return withConvertedArguments(site, "function", functionOfGuess, "Function", rewrite);
+  const isRejected = rejectsFunctionTexts(constants, "function", rewrite.facts.isValidScript);
+  return (isRejected ? thrownSyntaxError(rewrite) : undefined) ?? functionOfTexts(constants, rewrite);
 }
 
 /**
- * Code that converts the arguments of `site` and compares them with each of `expected`, whose function `make` spells;
- * other ones reach the function `other`. Undefined where an argument is a spread one.
+ * Code that converts the arguments of `site` and compares them with the texts that were seen to reach it, whose functions
+ * start with `keyword` and are what `run` makes; other ones reach the function `callee`. Undefined where an argument is a
+ * spread one.
  */
 export function withConvertedArguments(
   site: FunctionSite,
-  expected: readonly (readonly string[])[],
-  make: (texts: readonly string[]) => string | undefined,
-  other: string,
+  keyword: FunctionKeyword,
+  run: (texts: readonly string[], rewrite: EvalRewrite) => string | undefined,
+  callee: string,
+  rewrite: EvalRewrite,
 ): string | undefined {
   const passed = site.arguments ?? [];
   if (passed.some(ts.isSpreadElement)) return undefined;
   const numbered = (name: string) => passed.map((_, index) => `${name}_${index}`);
-  const [values, texts] = [numbered(`${WRITTEN_NAME_PREFIX}value`), numbered(TEXT)];
-  const known = expected.flatMap((pieces) => {
-    const made = pieces.length === texts.length ? make(pieces) : undefined;
-    const isTexts = texts.map((text, index) => `${text} === ${JSON.stringify(pieces[index])}`).join(" && ");
-    return made === undefined ? [] : [`if (${isTexts}) return ${made};\n`];
-  });
-  const otherwise = `((${CALLEE}) => ${CALLEE}(${texts.join(", ")}))(${other})`;
-  const convert = `((${texts.join(", ")}) => {\n${known.join("")}return ${otherwise};\n})`;
+  const [values, texts] = [numbered(WRITTEN_VALUE), numbered(TEXT)];
+  const known = whereExpected(
+    reachedTexts(site).texts.filter(({ length }) => length === passed.length),
+    {
+      is: (pieces) => texts.map((text, index) => `${text} === ${JSON.stringify(pieces[index])}`).join(" && "),
+      run: (pieces) => run(pieces, rewrite),
+      isRejected: (pieces) => rejectsFunctionTexts(pieces, keyword, rewrite.facts.isValidScript),
+      throws: () => thrownSyntaxError(rewrite),
+    },
+  );
+  const otherwise = `((${CALLEE}) => ${CALLEE}(${texts.join(", ")}))(${callee})`;
+  const convert = `((${texts.join(", ")}) => ${known}${otherwise})`;
   const converted = values.map((value) => `\`\${${value}}\``).join(", ");
   const given = passed.map((argument) => argument.getText()).join(", ");
   return `((${values.join(", ")}) => ${convert}(${converted}))(${given})`;
 }
 
-/** Whether `site` is the call that {@link convertedFunctionCall} wrote for a text that `reachedTexts` gave. */
-export const isKnownTextCall = (site: ts.Node): boolean =>
-  ts.findAncestor(site, ts.isIfStatement)?.expression.getText().startsWith(TEXT) === true;
+/** Whether `site` is the call that {@link convertedFunctionCall} wrote for a guess. */
+export const isGuessedTextCall = (site: ts.Node): boolean =>
+  ts.findAncestor(site, ts.isConditionalExpression)?.condition.getText().startsWith(TEXT) === true;

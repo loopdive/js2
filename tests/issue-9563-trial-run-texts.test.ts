@@ -108,7 +108,7 @@ describe("#9563 the texts run", () => {
       function both(code) { return throws(code) + "," + throws("'use strict'; " + code); }
       print([both("arguments = 1"), both("eval = 1"), both("(eval) = 1"), both("010"), both("'\\\\01'")].join(";"));`,
     "with legacy octal numbers": `
-      print([eval("010"), eval("08"), Function("return '\\\\101'")(), eval("eval('010')")].join());`,
+      print([eval("010"), eval("08"), Function("return '\\\\101'")(), Function("return 010").toString().length, eval("(function f() { return 010; })").toString(), eval("eval('010')")].join());`,
     "with the variables of a pattern": `
       function f(list) { eval("var [a = 1, ...rest] = " + list + "; var { b = a, c: [d] } = { c: 'xy' }"); return [a, rest.length, b, d].join(); }
       print(f("[]")); print(f("[5, 6, 7]"));

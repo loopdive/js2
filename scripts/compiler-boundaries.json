@@ -5183,6 +5183,14 @@
       "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/expected-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the comparisons with expected texts to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/fresh-with-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5215,6 +5223,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/invalid-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the throws of invalid texts to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/local-eval-var.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5229,6 +5245,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Move the site texts with literal dynamic code admission into the frontend."
+    },
+    {
+      "path": "src/ir/eval/octal-literals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the spelling of sloppy literals to the frontend with literal eval admission."
     },
     {
       "path": "src/ir/eval/switch-completion.ts",

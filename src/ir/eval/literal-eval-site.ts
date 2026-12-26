@@ -2,6 +2,7 @@
 /** The call of the realm's `eval` with one constant text, which every use of a literal eval starts from. */
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import {
+  breaksScriptRules,
   evalTextCertainlyThrows,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
@@ -113,11 +114,15 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   return !!site && rejectsEvalSite(call, site);
 }
 
-/** A call that throws the realm's SyntaxError. */
-export const INVALID_TEXT = `(0, eval)("(")`;
-
 export const rejectsEvalSite = (call: ts.CallExpression, site: EvalTextSite): boolean =>
   site.callerRejects || evalTextCertainlyThrows(call, site.direct, site.script);
+
+/** The same by the early errors too that `isValidScript` knows. */
+export const rejectsScript = (
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  isValidScript: (text: string) => boolean,
+): boolean => rejectsEvalSite(call, site) || breaksScriptRules(site.script.sourceFile, isValidScript);
 
 /**
  * The expression's value is discarded: through parentheses, it is the expression of an expression statement, the
