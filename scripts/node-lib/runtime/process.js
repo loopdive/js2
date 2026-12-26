@@ -29,8 +29,14 @@ module.exports = {
   platform: "linux",
   arch: "x64",
   version: "v24.24.0",
-  // js2 has none of the other two. Node has no such key then either, but the build asks for a word on each one read.
-  versions: { node: "24.24.0", amaro: undefined, openssl: undefined, sqlite: undefined },
+  // js2 has none of those without a value. Node has no such key then either, but the build asks for a word on each one
+  // read. Its `crypto` answers as one over this OpenSSL, in a program that has it: Node's files go by that.
+  versions: {
+    node: "24.24.0",
+    amaro: undefined,
+    openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
+    sqlite: undefined,
+  },
   // Node 24 says true for `ipv6` and `uv` whatever it was built with; the others name what js2 lacks.
   features: {
     inspector: false,
@@ -81,9 +87,15 @@ module.exports = {
   getgid: () => 0,
   getegid: () => 0,
   getgroups: () => [0],
-  // js2 has no such streams; Node's modules ask whether one is a terminal, to color their messages.
+  // Only a WASI command has such streams (`wasi/process/output.js`); Node's modules ask whether one is a terminal, to color their messages.
   stderr: { isTTY: false, columns: undefined },
   stdout: { isTTY: false, columns: undefined },
+  get hrtime() {
+    const { hrtime, hrtimeBigInt } = requireBuiltin("internal/process/per_thread");
+    hrtime.bigint = hrtimeBigInt;
+    return hrtime;
+  },
+  uptime: () => requireBuiltin.library.internalBinding("process_methods").uptime(),
   nextTick(...args) {
     nextTick ??= requireBuiltin("internal/process/task_queues").setupTaskQueue().nextTick;
     nextTick(...args);
@@ -129,8 +141,8 @@ absent(process, [
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
   "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
   "getActiveResourcesInfo", "getBuiltinModule",
-  "hasUncaughtExceptionCaptureCallback", "hrtime", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
+  "hasUncaughtExceptionCaptureCallback", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
   "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
-  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref", "uptime",
+  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref",
 ]);
 for (const stream of [process.stderr, process.stdout]) absent(stream, ["getColorDepth", "hasColors", "write"]);

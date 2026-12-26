@@ -1353,7 +1353,8 @@ function calculate(
     ...(completeRows.length ? { completeRows } : {}),
     restrictedFunctionAccessors:
       whole || access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
-    ...(spellsPrepareStackTrace(access.uses) ? { preparesStackTrace: true as const } : {}),
+    // A library and the programs on it share one body, whichever of them names the hook.
+    ...(whole || spellsPrepareStackTrace(access.uses) ? { preparesStackTrace: true as const } : {}),
     ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

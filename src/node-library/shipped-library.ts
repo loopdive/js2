@@ -2,14 +2,16 @@
 /** The files of Node's library that the compiler ships (`generated/node-files.ts`). */
 import { FILES, MODULE_IDS, RUNTIME, STAND_INS } from "./generated/node-files.js";
 import { LibraryFiles } from "./library-file.js";
+import { wasiRuntime } from "./wasi-library.js";
 
 class ShippedLibrary extends LibraryFiles {
-  protected text(id: string, standIn: boolean): string | undefined {
-    return (standIn ? STAND_INS : FILES)[id];
+  /** `runtime` answers js2's part of Node by its name. */
+  constructor(readonly runtime: LibraryFiles["runtime"]) {
+    super();
   }
 
-  runtime(name: string): string | undefined {
-    return RUNTIME[name];
+  protected text(id: string, standIn: boolean): string | undefined {
+    return (standIn ? STAND_INS : FILES)[id];
   }
 
   bindingNames(): string[] {
@@ -27,4 +29,8 @@ class ShippedLibrary extends LibraryFiles {
   }
 }
 
-export const SHIPPED_LIBRARY: LibraryFiles = new ShippedLibrary();
+const runtime = (name: string): string | undefined => RUNTIME[name];
+
+export const SHIPPED_LIBRARY: LibraryFiles = new ShippedLibrary(runtime);
+/** For a WASI command. */
+export const WASI_LIBRARY: LibraryFiles = new ShippedLibrary(wasiRuntime(runtime));

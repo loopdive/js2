@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // The answer to a request: Node's `ServerResponse`, without its stream.
-const { Buffer } = require("buffer");
+const { encoded } = requireBuiltin("lean/http/buffer");
 const { bytesOf, utf8 } = requireBuiltin("lean/http/bytes");
 const { NOT_IN_HEADER, checkChunk, checkHeaderName, checkHeaderValue, coded, headersSent, writeAfterEnd } =
   requireBuiltin("lean/http/errors");
-const { Emitter, emitError } = requireBuiltin("lean/http/events");
+const { Emitter } = requireBuiltin("lean/http/events");
 const { later } = requireBuiltin("lean/http/jobs");
 const { STATUS_CODES } = requireBuiltin("lean/http/status-codes");
 
@@ -121,9 +121,7 @@ const isRemoved = (response, name) => response.removed !== undefined && response
 
 ServerResponse.prototype.writeHead = function (status, message, headers) {
   if (this.headersSent) throw headersSent("write");
-  const code = status | 0;
-  if (code < 100 || code > 999)
-    throw coded(RangeError, "ERR_HTTP_INVALID_STATUS_CODE", `Invalid status code: ${status}`);
+  const code = checkStatus(status);
   if (typeof message === "string") this.statusMessage = message;
   this.statusCode = code;
   let given = typeof message === "string" ? headers : (headers ?? message);
@@ -134,12 +132,21 @@ ServerResponse.prototype.writeHead = function (status, message, headers) {
   fixHead(this, given, -1);
   return this;
 };
+function checkStatus(status) {
+  const code = status | 0;
+  if (code >= 100 && code <= 999) return code;
+  throw coded(RangeError, "ERR_HTTP_INVALID_STATUS_CODE", `Invalid status code: ${status}`);
+}
+/** A list of headers: a name, its value and so on. */
+function checkPairs(list) {
+  if (list.length % 2 !== 0) throw coded(TypeError, "ERR_INVALID_ARG_VALUE", "The argument 'headers' is invalid.");
+}
 /** Headers for `writeHead` where there are others already. In a list a name can come again. */
 function addFields(response, given) {
   if (Array.isArray(given)) {
-    const pairs = Array.isArray(given[0]) ? given.flat() : given;
-    for (let index = 0; index < pairs.length; index += 2) response.removeHeader(pairs[index]);
-    for (let index = 0; index < pairs.length; index += 2) response.appendHeader(pairs[index], pairs[index + 1]);
+    checkPairs(given);
+    for (let index = 0; index < given.length; index += 2) response.removeHeader(given[index]);
+    for (let index = 0; index < given.length; index += 2) response.appendHeader(given[index], given[index + 1]);
   } else for (const name of Object.keys(given)) response.setHeader(name, given[name]);
 }
 
@@ -184,7 +191,7 @@ function checkAndAdd(response, name, value) {
  */
 function fixHead(response, given, length) {
   const fields = response.fields;
-  const statusCode = response.statusCode;
+  const statusCode = checkStatus(response.statusCode);
   const isBodyless = statusCode === 204 || statusCode === 304 || statusCode < 200;
   if (isBodyless) response.hasBody = false;
   const message = response.statusMessage ?? STATUS_CODES[statusCode] ?? "unknown";
@@ -193,6 +200,7 @@ function fixHead(response, given, length) {
   if (!given) for (let at = 0; at < fields.length; at += 3) addToHead(response, fields[at + 1], fields[at + 2]);
   else if (Array.isArray(given)) {
     const pairs = Array.isArray(given[0]) ? given.flat() : given;
+    checkPairs(pairs);
     for (let index = 0; index < pairs.length; index += 2) checkAndAdd(response, pairs[index], pairs[index + 1]);
   } else {
     const names = Object.keys(given);
@@ -223,17 +231,20 @@ function fixHead(response, given, length) {
 function chunkBytes(chunk, encoding) {
   if (typeof chunk !== "string") return bytesOf(chunk);
   const isUtf8 = typeof encoding !== "string" || encoding === "utf8" || encoding === "utf-8";
-  return isUtf8 ? utf8(chunk) : bytesOf(Buffer.from(chunk, encoding));
+  return isUtf8 ? utf8(chunk) : bytesOf(encoded(chunk, encoding));
 }
 
 /** Sends a part of the body, with the head if that has not gone yet; `isEnd`: it is the last one. */
 function send(response, chunk, encoding, isEnd) {
   const bytes = chunkBytes(chunk, encoding);
   if (!response.headersSent) fixHead(response, undefined, isEnd ? bytes.length : -1);
-  // Node encodes the head together with a text that follows it.
-  if (!response.isHeadSent && response.hasWideHeader && typeof chunk === "string" && chunk !== "")
-    response.head = utf8(response.head);
-  if (!response.hasBody || !response.isChunked) return sendNow(response, response.hasBody ? bytes : "");
+  if (!response.hasBody) return sendNow(response, "");
+  if (!response.isChunked) {
+    // Node encodes the head together with a text that follows it.
+    if (!response.isHeadSent && response.hasWideHeader && typeof chunk === "string" && chunk !== "")
+      response.head = utf8(response.head);
+    return sendNow(response, bytes);
+  }
   response.pending += bytes;
   if (isEnd) sendNow(response, chunkOf(response) + "0\r\n\r\n");
   else if (!response.isCorked) {
@@ -261,7 +272,7 @@ function refuseWrite(response, callback) {
   const error = writeAfterEnd();
   later(() => {
     if (callback !== undefined) callback(error);
-    emitError(response, error);
+    response.emit("error", error);
   });
 }
 function callbackOf(first, second, third) {
@@ -289,7 +300,7 @@ ServerResponse.prototype.write = function (chunk, encoding, done) {
   }
   send(this, chunk, encoding, false);
   if (callback !== undefined) later(callback);
-  this.needsDrain = !this.socket.hasRoom();
+  this.needsDrain = !this.socket.hasRoom(this.pending.length);
   return !this.needsDrain;
 };
 ServerResponse.prototype.end = function (chunk, encoding, done) {

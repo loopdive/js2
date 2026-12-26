@@ -130,18 +130,75 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
 /** The modules of `lib/` that `runtime/loader.js` answers itself: Node's loader and js2's `process`. */
 const HELD_BY_LOADER: ReadonlySet<string> = new Set(["internal/bootstrap/realm", PROCESS]);
 
-/** By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. */
-const NOT_BESIDE: ReadonlyMap<string, readonly string[]> = new Map([
-  ["internal/process/task_queues", ["timers"]],
-  ["internal/url", ["url", "internal/fs/utils", "internal/socketaddress", "internal/worker"]],
-]);
+/** Whether the files of a program have the word `name` in their text. */
+export type Mentions = (name: string) => boolean;
 
-/** By module, an expression with a `require` and what that always is in a js2 program. */
+/** The words of a program that may use a hash of `crypto` as a stream. Without what arrays have too: `push`, `map`. */
+const STREAM_WORDS = `addListener compose cork destroy destroyed emit end eventNames finished isPaused iterator
+  listenerCount listeners off on once pause pipe pipeline prependListener prependOnceListener rawListeners read readable
+  readableEnded readableFlowing readableLength removeAllListeners removeListener resume setDefaultEncoding setEncoding
+  setMaxListeners uncork unpipe unshift wrap writable writableEnded writableFinished writableLength write`.split(/\s+/);
+
+/**
+ * By a stand-in or a module that {@link SETTLED} changes: the modules whose program holds Node's own file instead, because
+ * they ask more of it. `words` say that they do so only in a program that has one of them in its text.
+ */
+const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly words?: readonly string[] }[]> =
+  new Map([
+    ["internal/process/task_queues", [{ asker: "timers" }]],
+    [
+      "internal/url",
+      [
+        { asker: "url" },
+        // A path may be a URL.
+        { asker: "internal/fs/utils", words: ["URL"] },
+        { asker: "internal/socketaddress" },
+        { asker: "internal/worker" },
+        { asker: "_http_client" },
+        { asker: "internal/test_runner/test" },
+      ],
+    ],
+    ["net", [{ asker: "net", words: ["cluster"] }]],
+    ["internal/streams/lazy_transform", [{ asker: "stream" }, { asker: "internal/crypto/hash", words: STREAM_WORDS }]],
+    [
+      "internal/repl/history",
+      [{ asker: "repl" }, { asker: "internal/readline/interface", words: ["onHistoryFileLoaded"] }],
+    ],
+  ]);
+
+/** By module, an expression with a `require` and what that is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   // No other process started it.
   ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
-  // `process.argv0` is "node" (`runtime/process.js`), and `path` has 1,700 lines.
+  // It asks for the servers of a cluster only where the program has one.
+  ["net", ["cluster = require('cluster')", "cluster = { isPrimary: true }"]],
+  // js2 has one platform (`runtime/process.js`), and `win32` has 900 lines.
+  ["path", ["module.exports = isWindows ? win32 : posix", "module.exports = posix"]],
+  // Its lines are in memory, and only a REPL keeps them in a file.
+  ["internal/repl/history", ["require('fs')", "{}"]],
+  // `process.argv0` is "node" (`runtime/process.js`).
   ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
+  // It starts other programs, which a command cannot. A call says what is missing.
+  [
+    "test",
+    [
+      "const { run } = require('internal/test_runner/runner')",
+      "const run = (options) => require('internal/test_runner/runner').run(options)",
+    ],
+  ],
+  // No option names a reporter, so that it is Node's first choice.
+  [
+    "internal/test_runner/utils",
+    ["require(builtinPath)", "name === 'spec' ? require('internal/test_runner/reporter/spec') : require(builtinPath)"],
+  ],
+  // Only a file of snapshots runs as a script of its own.
+  [
+    "internal/test_runner/snapshot",
+    [
+      "const { createContext, runInContext } = require('vm')",
+      "const createContext = (context) => require('vm').createContext(context), runInContext = (source, context) => require('vm').runInContext(source, context)",
+    ],
+  ],
 ]);
 
 /** Node's `lib/` and js2's part of Node, each file read once. */
@@ -167,10 +224,9 @@ export abstract class LibraryFiles {
   file(id: string, nodesOwn = false): LibraryFile | undefined {
     const key = `${id}:${nodesOwn}`;
     if (!this.files.has(key)) {
+      const nodes = this.text(id, false);
       const standIn = nodesOwn ? undefined : this.text(id, true);
-      const settled = SETTLED.get(id);
-      const nodes = standIn === undefined ? this.text(id, false) : undefined;
-      const text = standIn ?? (settled ? nodes?.replace(...settled) : nodes);
+      const text = nodesOwn ? nodes : (standIn ?? nodes?.replace(...(SETTLED.get(id) ?? ["", ""])));
       this.files.set(key, text === undefined ? undefined : libraryFacts(id, text, standIn !== undefined));
     }
     return this.files.get(key);
@@ -183,9 +239,14 @@ export abstract class LibraryFiles {
     return files;
   }
 
-  /** The same, with the ids `lib/` has no file for: Node takes `internal/deps/` from another directory. */
+  /**
+   * The same, with the ids `lib/` has no file for: Node takes `internal/deps/` from another directory. What the files of
+   * `cut` load is less than what Node's own do.
+   */
   closure(
     ids: readonly string[],
+    mentions: Mentions = () => true,
+    cut: ReadonlyMap<string, LibraryFile> = new Map(),
     nodesOwn: ReadonlySet<string> = new Set(),
   ): { readonly files: LibraryFile[]; readonly missing: string[] } {
     const entered = new Map<string, LibraryFile | undefined>();
@@ -193,13 +254,16 @@ export abstract class LibraryFiles {
       if (HELD_BY_LOADER.has(id) || entered.has(id)) return;
       const file = this.file(id, nodesOwn.has(id));
       entered.set(id, file);
-      for (const { name, lazy } of file?.requires ?? []) if (!lazy) enter(name);
+      for (const { name, lazy } of (cut.get(id) ?? file)?.requires ?? []) if (!lazy) enter(name);
     };
     for (const id of ids) enter(id);
     const replaced = [...NOT_BESIDE].flatMap(([id, askers]) =>
-      askers.some((asker) => entered.has(asker)) && !nodesOwn.has(id) ? [id] : [],
+      askers.some(({ asker, words }) => entered.has(asker) && (words === undefined || words.some(mentions))) &&
+      !nodesOwn.has(id)
+        ? [id]
+        : [],
     );
-    if (replaced.length > 0) return this.closure(ids, new Set([...nodesOwn, ...replaced]));
+    if (replaced.length > 0) return this.closure(ids, mentions, cut, new Set([...nodesOwn, ...replaced]));
     return {
       files: [...entered.values()].filter((file) => file !== undefined),
       missing: [...entered].flatMap(([id, file]) => (file ? [] : [id])),

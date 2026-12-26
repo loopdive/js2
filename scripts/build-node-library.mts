@@ -13,8 +13,11 @@ import { fileURLToPath } from "node:url";
 
 import { format, resolveConfig } from "prettier";
 
+import { PROCESS_MODULES } from "../src/node-library/command-process.ts";
+import { LEAN_PARTS } from "../src/node-library/lean-http.ts";
 import { shippedFiles, wholeModules } from "../src/node-library/library-text.ts";
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
+import { WASI_PARTS } from "../src/node-library/wasi-library.ts";
 import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
 import { checkMembers, moduleMembers, provides } from "./node-lib/program.mts";
 import { withoutComments } from "./node-lib/without-comments.mts";
@@ -26,17 +29,25 @@ function generated(): string {
   const library = new NodeLibrary(CHECKOUT);
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
-  const whole = shippedFiles(library, wholeModules(SHIPPED_MODULES), () => true);
-  // A stand-in gives way to Node's file where that asks for more, so each is looked for in a program with one module.
+  const whole = shippedFiles(library, wholeModules([...SHIPPED_MODULES, ...PROCESS_MODULES]), () => true);
+  // Where a program asks for less than all, a stand-in is there for Node's file.
+  const standIns = whole.files.map(({ id }) => library.file(id)!).filter(({ standIn }) => standIn);
   const alone = [...SHIPPED_MODULES].map((id) => shippedFiles(library, wholeModules([id]), () => false));
-  const standIns = [whole, ...alone].flatMap(({ files }) => files).filter(({ standIn }) => standIn);
   const files = [
     ...whole.files.filter(({ standIn }) => !standIn),
-    ...new Map(standIns.map((file) => [file.id, file])).values(),
+    // Whole: each program reaches other members of it.
+    ...standIns,
   ];
   checkMembers(library, files);
   const asked = new Set([whole, ...alone].flatMap(({ bindings }) => bindings.map(({ name }) => name)));
-  const runtime = ["loader", "process", ...[...asked].sort().map((name) => `bindings/${name}`)];
+  const runtime = [
+    "entry",
+    "loader",
+    "process",
+    ...[...asked].sort().map((name) => `bindings/${name}`),
+    ...library.partsIn(LEAN_PARTS),
+    ...library.partsIn(WASI_PARTS),
+  ];
   const constant = (name: string, entries: readonly (readonly [string, string])[]): string =>
     `export const ${name}: Readonly<Record<string, string>> = {\n${entries
       .map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},\n`)

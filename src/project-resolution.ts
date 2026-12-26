@@ -5,6 +5,7 @@ import { usesIrPath } from "./ir-option/default-path.js";
 import { SES_PACKAGE } from "./shared/contracts/ses-package.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { resolveCjsLoaderGraph } from "./resolve/cjs-loader-graph.js";
+import { isWasiCommand } from "./target-profile.js";
 
 /**
  * The files of a project, read from disk by following its imports; `failures` names those that are wrong. (#9350) For the
@@ -25,7 +26,7 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   // Only `resolveAllImports` narrows a barrel to what its consumer reads.
   const loadsLikeNode = onIrPath && !resolver.consumerDrivenBarrels;
   const { files, fileKeys, projectResolutions } = loadsLikeNode
-    ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, true)
+    ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, true, isWasiCommand(options))
     : keyedProjectGraph(resolveAllImports(resolvedEntry, resolver), rootDir, resolver);
   const entry = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
   return {
