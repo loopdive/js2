@@ -75,6 +75,10 @@ giving up in every program with a symbol and a computed key, so nearly all of th
 
 ## Result
 
-Compared in one process, alternating: graphemer 1.74x, bignumber.js 1.00x to 1.39x, decimal.js 1.09x to 1.25x, big.js
-1.03x to 1.18x, deepmerge 1.13x to 1.15x, tinycolor2 1.08x to 1.10x, define-properties 1.08x. Packages that name no
-`Symbol` compile to the same bytes.
+Two builds in one process, alternating, before (main 59b09226d) and after: graphemer 1.71x, bignumber.js 1.07x to 1.36x,
+decimal.js 1.13x to 1.26x, big.js 1.02x to 1.14x, deepmerge 1.14x to 1.15x, tinycolor2 1.05x to 1.08x, define-properties
+1.11x, dequal 1.00x to 1.01x. A program that names no `Symbol` keeps its size.
+
+A review with fresh context found RegExp methods that trapped in programs without the name `Symbol`, and ways to
+`Symbol` that were missed (`Symbol.valueOf()`, the `constructor` of a symbol, `Object[k]`). All are repaired and have a
+row in the test, except the one under "Not seen".
