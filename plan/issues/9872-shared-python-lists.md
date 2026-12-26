@@ -18,7 +18,9 @@ es_edition: multi
 goal: performance
 related: [9115, 9504, 9518, 9520, 9829, 9848]
 depends_on: [9848]
-# 2026-12-26: one field of the preparation, its comment and its value, for the code that joins a program.
+# 2026-12-26: a frontend builds IR as before; one field of the preparation, its comment and its value, for the code that joins a program.
+import-cycles-allow:
+  - frontend->ir: 55 # 2026-12-26 (#9872): +4 on 51; a frontend builds IR, and nothing in src/ir imports src/frontend/python
 loc-budget-allow:
   - src/ir/prepared-program/program-source.ts
 ---
@@ -39,8 +41,9 @@ of a proven array of numbers (#9115, #9848).
   only reads it: `len`, an index, `for`, a condition, text, or a parameter that borrows. A result is *given away* if it is a
   new list to which the function leaves no other reference. Anything else counts as kept. The answers start as yes and
   are taken back until none changes, for functions that call each other.
-- **Into Python** (`$lend_list$`): the vector itself if the parameter is borrowed. Only if Python calls no TypeScript,
-  which could change the array meanwhile. Otherwise (`$in_list$`) a copy of the vector as a whole. Both look at each
+- **Into Python** (`$lend_list$`): the vector itself if the parameter is borrowed. Only if no code of the program can run
+  meanwhile and change the array: Python calls no TypeScript, and only numbers and booleans follow the list, because a
+  getter of a later argument is such code, too. Otherwise (`$in_list$`) a copy of the vector as a whole. Both look at each
   number first: a NaN can be a hole, and an `int` has to be a whole number, not −0. Whatever does not fit takes the old
   way, one element after the other, with its `TypeError`.
 - **Out of Python** (`$give_list$`, `$out_list$`): an array around the list's vector, or around a copy.
@@ -72,3 +75,19 @@ are not proven ones (#8948); methods of Python classes that hand a list on to an
 changes lists on both sides, one where Python calls TypeScript that changes the list, and 10 programs of arrays. 15 random programs with 90 scenarios (`random-array-program.ts`, now with
 `Array.isArray`) answer as Node does. With an
 `ownership.ts` that always says yes, that test fails.
+
+## Review
+
+A review with fresh context compared this with the version that copies: 73 Python functions and 24 random programs of two
+Python files on both backends, 131 programs of arrays. What Python does with a list was right each time. It found three
+wrong answers, repaired here with a test each:
+
+- A list was lent before the later arguments were looked at, and a getter or a proxy among them could change it. Now only
+  numbers and booleans may follow a lent list.
+- A list of more than 2^23 elements became an array whose `length` could not be reduced. Such a list is copied into an
+  ordinary one.
+- `(n++, Array.isArray)(a)` left out `n++`. The callee has to be `Array.isArray` itself (`isSpelled`). `Array.from` and
+  `new Array` had the same fault (#9848).
+
+Its points on structure are worked in, except that `isOnly` stays one walk over all parts of the code: a kind of
+statement that it does not know counts as keeping the list.

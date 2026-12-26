@@ -111,11 +111,17 @@ def counted(count: int) -> list[int]:
 def difference(left: list[float], right: list[float]) -> float:
     return total(left) - total(right)
 
+def first(values: list[float], names: list[str], times: float) -> float:
+    return values[0] * times
+
+def named(values: list[float], name: str) -> float:
+    return values[0]
+
 def pair(value: float) -> list[float]:
     return [value, value + 1.0]
 `;
 
-const TYPESCRIPT = `import { Box, counted, difference, doubled, grow, keep, pair, same, total, what_is_kept, whole } from "./lists.py";
+const TYPESCRIPT = `import { Box, counted, difference, doubled, first, grow, keep, named, pair, same, total, what_is_kept, whole } from "./lists.py";
 class Point { x: number; constructor(x: number) { this.x = x; } }
 const p = new Point(3);
 function attempt(f: () => unknown): void {
@@ -166,6 +172,17 @@ attempt(() => text(count.map((x) => x * x)) + ";" + text(counted(2)));
 const marked = new Float64Array(new BigUint64Array([${HOLE_F64_BITS}n]).buffer)[0]!;
 attempt(() => text(pair(marked)));
 attempt(() => pair(marked)[0] === undefined);
+const names = new Proxy(["x"], { get(target: any, key: any) { a[0] = -1; return target[key]; } });
+a[0] = 6;
+attempt(() => first(a, names, 2) + "," + a[0]);
+const long = counted(8388610);
+long.length = 8388609;
+attempt(() => long.length + "," + long[8388609] + "," + total(long));
+const { charCodeAt } = String.prototype;
+a[0] = 6;
+String.prototype.charCodeAt = function (index: number) { a[0] = -1; return charCodeAt.call(this, index); };
+attempt(() => named(a, "x") + "," + a[0]);
+String.prototype.charCodeAt = charCodeAt;
 let sum = 0;
 for (const x of pair(p.x)) sum += x;
 attempt(() => sum);
@@ -194,6 +211,9 @@ const PRINTED = [
   "0,1,4,9,16;0,1",
   "NaN,NaN",
   "false",
+  "12,-1",
+  "8388609,undefined,35184376283136",
+  "6,-1",
   "7",
 ];
 
@@ -247,6 +267,8 @@ const ARRAYS: readonly [name: string, body: string, proven: readonly string[]][]
     ["[1]", "[2]"],
   ],
   ["an array or a text", "const f = (a) => Array.isArray(a); return f('x') + '' + f([2]);", []],
+  ["what an effect stands before", "let n = 0; const a = [1]; return (n++, Array.isArray)(a) + '' + n;", []],
+  ["what another object has", "const o = { is: Array.isArray }; const a = [1]; return o.is(a);", []],
   ["an optional call", "const a = [1]; return Array.isArray?.(a);", []],
   [
     "another `isArray`",

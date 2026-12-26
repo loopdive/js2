@@ -34,10 +34,14 @@ export class ListOwnership {
   }
 
   /** Whether the function only reads this parameter, and nothing refers to the list once it is done. */
-  borrows = (name: string, index: number): boolean => !this.refuted.has(`${name}/${index}`);
+  borrows(name: string, index: number): boolean {
+    return !this.refuted.has(`${name}/${index}`);
+  }
 
   /** Whether the function returns a new list each time and leaves no other reference to it. */
-  givesAway = (name: string): boolean => !this.refuted.has(name);
+  givesAway(name: string): boolean {
+    return !this.refuted.has(name);
+  }
 
   private check(name: string, definition: FunctionDefinition): void {
     definition.parameters.forEach((parameter, index) => {
@@ -124,6 +128,6 @@ export class ListOwnership {
 
 /** Whether the statement gives an element of the list `name` another value. */
 function storesIn(code: object, name: string): boolean {
-  const { target, also = [] } = code as { readonly target?: Expression; readonly also?: readonly Expression[] };
-  return [target, ...also].some((each) => each?.kind === "index" && isName(each.object, name));
+  const { target } = code as { readonly target?: Expression };
+  return target?.kind === "index" && isName(target.object, name);
 }

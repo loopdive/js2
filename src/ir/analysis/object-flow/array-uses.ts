@@ -59,7 +59,7 @@ const isOwnCode = (value: Known): boolean =>
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
   const [asked, ...others] = call.arguments;
   if (!asked || others.length > 0 || api.isSpreadElement(asked) || api.isOptionalChain(call)) return undefined;
-  return onlyBuiltIn(known.expression(call.expression)) === "Array.isArray" ? asked : undefined;
+  return isSpelled(call.expression, "Array.isArray", known) ? asked : undefined;
 }
 
 /** Whether every value is a function. */

@@ -116,8 +116,9 @@ export function lowerArrayTest(
   const known = tests.get(call);
   if (!known) return undefined;
   const asked = value(call.arguments[0]!);
-  const yes = () => builder.emitConst({ kind: "bool", value: true }, irBool());
-  return known.mayBeNullish ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool()) : yes();
+  return known.mayBeNullish
+    ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool())
+    : builder.emitConst({ kind: "bool", value: true }, irBool());
 }
 
 /** The call of a method on such an array, or undefined where it is another call. */

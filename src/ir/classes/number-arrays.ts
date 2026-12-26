@@ -3,7 +3,8 @@
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrClassShape, IrType, IrValueId } from "../nodes.js";
 import { irVec } from "../core/types.js";
-import { CARRIER, ELEMENTS_SLOT, F64, OTHERS_SLOT } from "./sealed-shapes.js";
+import { VECTOR_LIMIT, word } from "./proven-array-keys.js";
+import { CARRIER, ELEMENTS_SLOT, F64, I32, OTHERS_SLOT } from "./sealed-shapes.js";
 
 /**
  * What `found` gives for the vector of `value`, where that is an array of the `shape` for numbers with all its elements
@@ -26,9 +27,23 @@ export function withNumbersOf(
   return builder.emitIfElseValue(builder.emitClassInstanceOf(value, shape), ofArray, other, type);
 }
 
-/** The array of the `shape` that has `vector`, none of whose numbers is the mark of a hole. */
-export const arrayOfNumbers = (builder: IrFunctionBuilder, vector: IrValueId, shape: IrClassShape): IrValueId => {
-  // Nothing reads the prototype. A null one is the mark of an instance that stands for undefined.
-  const prototype = builder.emitIntrinsic("js.value.undefined", []);
-  return builder.emitClassNew(shape, [prototype, vector, builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER)]);
-};
+/**
+ * The array of the `shape` that has `vector`, none of whose numbers is the mark of a hole, or what `other` gives for more
+ * elements than such an array keeps in its vector.
+ */
+export function arrayOfNumbers(
+  builder: IrFunctionBuilder,
+  vector: IrValueId,
+  shape: IrClassShape,
+  other: () => IrValueId,
+): IrValueId {
+  const made = () => {
+    // Nothing reads the prototype. A null one is the mark of an instance that stands for undefined.
+    const prototype = builder.emitIntrinsic("js.value.undefined", []);
+    const others = builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER);
+    return builder.emitCoerceToExternref(builder.emitClassNew(shape, [prototype, vector, others]));
+  };
+  const length = builder.emitVecLenI32(vector);
+  const fits = builder.emitBinary("i32.le_u", length, word(builder, VECTOR_LIMIT), I32);
+  return builder.emitIfElseValue(fits, made, other, CARRIER);
+}

@@ -35,7 +35,7 @@ const SCALARS: Readonly<Record<ScalarType, { readonly type: string; readonly con
   float: { type: "number", condition: `typeof v === "number"` },
   int: {
     type: "number",
-    condition: `typeof v === "number" && Math.trunc(v) === v && v <= 9007199254740991 && v >= -9007199254740991`,
+    condition: `typeof v === "number" && v % 1 === 0 && v <= 9007199254740991 && v >= -9007199254740991`,
   },
   bool: { type: "boolean", condition: `typeof v === "boolean"` },
   str: { type: "string", condition: `typeof v === "string" && $isPlain(v)` },
@@ -245,8 +245,12 @@ class FacadeText {
       );
       return `$_${parameter.name}: ${type}${standard ? ` = ${literal(standard)}` : ""}`;
     });
-    // Code of the program that Python calls could change the list meanwhile.
-    const isLent = (index: number) => this.exits.length === 0 && this.ownership.borrows(callee.name, index);
+    // Between the look at the list and the end of the call no code of the program may run, which could change it: none
+    // that Python calls, and none that looks at a later argument, as a getter or a replaced `charCodeAt` does.
+    const isLent = (index: number) =>
+      this.exits.length === 0 &&
+      this.ownership.borrows(callee.name, index) &&
+      parameters.slice(index + 1).every((type) => type === "float" || type === "int" || type === "bool");
     const args = own.map((parameter, index) => {
       const where = `${name}(): '${parameter.name}'`;
       return this.inward(parameters[first + index]!, `$_${parameter.name}`, where, isLent(first + index));
@@ -372,8 +376,11 @@ function exitsText(exits: readonly Exit[]): string {
 
 /** The place of an entry, whose body `join.ts` replaces. */
 function stub({ name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">): string {
-  const given = `$some++ === 0 ? null : a${parameters.indexOf("array")}`;
-  const answer = returns === "js" ? "$held" : returns === "array" ? given : someOf(returns);
+  const answers: Partial<Record<string, string>> = {
+    js: "$held",
+    array: `$some++ === 0 ? null : a${parameters.indexOf("array")}`,
+  };
+  const answer = answers[String(returns)] ?? someOf(returns);
   const kept = parameters.includes("js") ? `$held = a${parameters.indexOf("js")};\n  ` : "";
   return `function ${name}(${argumentNames(parameters)}): any {\n  ${kept}${EXITS}();\n  return ${answer};\n}`;
 }

@@ -49,10 +49,7 @@ export function adoptedNumbers(
   const { builder } = body;
   const none = noList(builder);
   if (!shape) return none();
-  const made = () => {
-    const vector = isGiven ? list.id : copied(body, list.id);
-    return builder.emitCoerceToExternref(arrayOfNumbers(builder, vector, shape));
-  };
+  const made = () => arrayOfNumbers(builder, isGiven ? list.id : copied(body, list.id), shape, none);
   return withNumbersOf(builder, array, shape, EXTERNREF, made, none);
 }
 
