@@ -26,6 +26,8 @@ export function freeNames(file: ts.SourceFile): readonly ts.Identifier[] {
 /** The names a name of the function's own code may mean: the Script's, the function's and the built-ins' it stores to. */
 export interface ScriptNames {
   readonly has: (name: string) => boolean;
+  /** Those but the stored members, which code that runs before the Script does not meet. */
+  readonly binds: (name: string) => boolean;
   /** The Script's `let`, `const` and classes. */
   readonly lexical: ReadonlySet<string>;
   /** The members it stores in a prototype. */
@@ -40,9 +42,10 @@ export function namesAtItsEnd(script: ts.SourceFile): ScriptNames {
   const lexical = new Set(scriptGlobalLexicalNames(script).map(({ text }) => text));
   const { stored, ...members } = storedMembers(script);
   // The compiler takes a built-in's plain name for the realm's own value, which `other.Map = f` replaces.
-  const replaced = [...stored].filter(realmOwnsGlobal);
-  const all = new Set([...names, ...lexical, ...replaced, REALM_CODE, "arguments", ...REALM_CODE_PARAMETERS]);
-  return { has: (name) => !exact || all.has(name), lexical, ...members };
+  const isReplaced = (name: string): boolean => stored.has(name) && realmOwnsGlobal(name);
+  const bound = new Set([...names, ...lexical, REALM_CODE, "arguments", ...REALM_CODE_PARAMETERS]);
+  const binds = (name: string): boolean => !exact || bound.has(name);
+  return { has: (name) => binds(name) || isReplaced(name), binds, lexical, ...members };
 }
 
 /** The functions that store members by the names of another object, by the key they are given, and that delete one. */

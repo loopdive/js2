@@ -129,11 +129,7 @@ jobs:
         with:
           fetch-depth: 2
           sparse-checkout: |
-            scripts/known-failures-gate.mjs
-            scripts/equivalence-gate.mjs
-            scripts/lib/change-scope.mjs
-            scripts/lib/known-failures-reporter.mjs
-            scripts/issue-tests-baseline.json
+            /scripts/
             tests/*.test.ts
             tests/ir/*.test.ts
             plan/issues/

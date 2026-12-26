@@ -46,25 +46,38 @@ export function withRealmCode(fileName: string, text: string, parse: ParseSloppy
         : functionArm(bound, kind, pieces);
     if (arm !== undefined) arms.add(arm);
   }
-  return arms.size === 0 ? text : text + realmCodeFunction([...arms]);
+  return withArms(text, [...arms]);
 }
 
 /** §19.2.1.1 PerformEval step 2: what is no string is the answer. */
 const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]} !== "string") return ${REALM_CODE_ARGUMENTS[0]};`;
 
-/** The function of the texts, which stands at the end of the Script. */
-export const realmCodeFunction = (arms: readonly string[]): string =>
-  `\nfunction ${REALM_CODE}(${REALM_CODE_PARAMETERS.join(", ")}) {\n${[EVAL_OF_VALUE, ...arms].join("\n")}\nreturn ${REALM_CODE_STOP};\n}\n`;
+const HEAD = `\nfunction ${REALM_CODE}(${REALM_CODE_PARAMETERS.join(", ")}) {\n${EVAL_OF_VALUE}\n`;
+const END = `return ${REALM_CODE_STOP};\n}\n`;
 
-/** `if` the call is of `kind` with `pieces`, `then`; the second time a stop where it has its meaning only the `once`. */
-export function arm(kind: FunctionKind | "%eval%", pieces: readonly string[], then: string, once: boolean): string {
-  const test = [
+/** The function of the texts, which stands at the end of the Script. */
+export const realmCodeFunction = (arms: readonly string[]): string => `${HEAD}${arms.join("\n")}\n${END}`;
+
+/** The Script `text` whose function holds `arms` too. */
+export function withArms(text: string, arms: readonly string[]): string {
+  if (arms.length === 0) return text;
+  return text.includes(HEAD)
+    ? `${text.slice(0, -END.length)}${arms.join("\n")}\n${END}`
+    : text + realmCodeFunction(arms);
+}
+
+/** The test for a call of `kind` with `pieces`. */
+export const testOf = (kind: FunctionKind | "%eval%", pieces: readonly string[]): string =>
+  [
     `kind === ${JSON.stringify(kind)}`,
     // `eval` reads one argument.
     ...(kind === "%eval%" ? [] : [`${REALM_CODE_COUNT} === ${pieces.length}`]),
     ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
   ].join(" && ");
-  return `if (${test}) { ${once ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
+
+/** `if` the call is of `kind` with `pieces`, `then`; the second time a stop where it has its meaning only the `once`. */
+export function arm(kind: FunctionKind | "%eval%", pieces: readonly string[], then: string, once: boolean): string {
+  return `if (${testOf(kind, pieces)}) { ${once ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
 }
 
 /**

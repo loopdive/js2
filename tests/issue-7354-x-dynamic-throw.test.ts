@@ -18,7 +18,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, abortsAtRunTime, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -193,28 +193,12 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
   // reach a catch refuses before it does; the slice that makes one reachable must give the dynamic operations its
   // arm and update this list. (#7354 Ty) The catch binding enters the carrier without the box arm's `carrierKindOf`, so
   // this list is also what keeps `TYPEOF_KIND` (the `typeof` answers of the admitted kinds) complete.
-  it.each([
-    // (#8266) "a typed Boolean throw" left this table: it throws its boundary box, a Boolean of the dynamic value
-    // (tests/issue-8266-primitive-receivers.test.ts).
-    // (#7579) "a vector store" left this table: an array literal is the realm's array, whose store throws no null.
-    [
-      "a call through a dynamic value in a program without a function value (always a TypeError)",
-      "function f(v) { try { v(); } catch (e) { return e; } }\nf(1);",
-      "dynamic operation js.closure.call:0 in a program that creates no function value has no Prepared intrinsic",
-    ],
-    // (#7354 M2) "a member read of a dynamic value (a TypeError on null)" left this table: the realm's TypeError is a
-    // kind of the dynamic value (tests/issue-7354-m2-caught-errors.test.ts).
-  ])("refuses %s before it reaches a catch", async (_label, source, expected) => {
-    // (#7354 U) Without abort bodies: under them the refused throw's function gets the abort body, whose trap no
-    // catch sees either.
-    const result = await compile(source, options(), undefined, "refuse");
-    expect(
-      result.success,
-      "a new payload kind reaches a catch: add its kind to TYPEOF_KIND (src/ir/program/dynamic-value-legalization.ts) " +
-        "so `typeof e` answers it, and give the dynamic operations its arm",
-    ).toBe(false);
-    expect(messages(result).join("\n")).toContain(expected);
-  });
+  // (#8266) A typed Boolean throw is its boundary box, a Boolean of the dynamic value
+  // (tests/issue-8266-primitive-receivers.test.ts). (#7579) An array literal is the realm's array, whose store throws no
+  // null. (#7354 M2) The realm's TypeError is a kind of the dynamic value (tests/issue-7354-m2-caught-errors.test.ts).
+  // (#9577) The TypeError of a call in a program without a function value is the run-time abort, whose trap no catch sees.
+  it("aborts at a call through a dynamic value in a program without a function value before it reaches a catch", () =>
+    abortsAtRunTime("function f(v) { try { v(); } catch (e) { return e; } }\nf(1);"));
 
   it.each(["return x", "x = 2"])(
     "throws the realm's ReferenceError for an early lexical access: %s",

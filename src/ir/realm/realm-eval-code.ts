@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9218) The code that stands for a text given to another realm's `eval`, in the function of such texts
- * (`realm-code-text.ts`): `var`s, functions and expressions, whose names are the global object's properties.
+ * (`realm-code-text.ts`): variables, functions and expressions, whose names but the lexical ones are the global object's
+ * properties.
  */
 import { isDeleteOperand, isStoreTarget } from "../../shared/binding-writes.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
@@ -23,9 +24,10 @@ interface EvalCode {
 }
 
 /**
- * §19.2.1.1 PerformEval of an indirect eval of `file`, where that is `var`s, functions and expressions ending in one.
- * What it declares is a property of the global object (CreateGlobalVarBinding), which a Script's own (`declares`: not
- * one) could not delete. `isShared` tells the names that other texts have too.
+ * §19.2.1.1 PerformEval of an indirect eval of `file`, where that is variables, functions and expressions ending
+ * in one. A `var` or function is a property of the global object (CreateGlobalVarBinding). For a Script's text
+ * (`declares`: not one), which could not delete its own, none has code, and a `const` only where no other text
+ * `isShared` with its name may see it.
  */
 export function evalCode(
   bound: ScriptNames,
@@ -34,14 +36,14 @@ export function evalCode(
   isShared: (name: string) => boolean,
 ): EvalCode | undefined {
   const parts = evalParts(file);
-  if (!parts || !(declares || parts.functions.length + parts.vars.length === 0) || !mayDeclare(bound, parts))
-    return undefined;
-  const { functions, vars, written, answers } = parts;
+  if (!parts || !mayDeclare(bound, parts)) return undefined;
+  const { functions, vars, lexicals, written, answers } = parts;
+  if (!declares && (functions.length + vars.length > 0 || lexicals.some(isShared))) return undefined;
   const free = freeNames(file);
   const own = free.filter((name) => functions.some((made) => made.name.text === name.text && isWithin(name, made)));
   // The function's expression binds its name for good, as its declaration does not.
   if (own.some((name) => isStoreTarget(name) || bound.mayStore(name.text) || isShared(name.text))) return undefined;
-  const names = free.filter((name) => !own.includes(name));
+  const names = free.filter((name) => !own.includes(name) && !lexicals.includes(name.text));
   const scope = scopeOf(bound, file, names);
   if (!scope) return undefined;
   const hoisted = vars.map(({ name: { text: name } }) => {
@@ -54,20 +56,29 @@ export function evalCode(
     // It stays another value where the property takes no store.
     return `if ((${property} = (${scope.textOf(declaration)})) !== ${property}) ${REALM_CODE_STOP};`;
   });
-  const run = written.map((part) =>
-    ts.isVariableDeclaration(part)
+  const run = written.map((part) => {
+    if (ts.isVariableStatement(part)) return `${scope.textOf(part)};`;
+    return ts.isVariableDeclaration(part)
       ? `this.${part.name.text} = (${scope.textOf(part.initializer!)});`
-      : `(${scope.textOf(part)});`,
-  );
+      : `(${scope.textOf(part)});`;
+  });
+  // A Script's `const` may meet no name of its realm, and a second run would find it declared.
+  const isScripts = !declares && lexicals.length > 0;
+  const met = isScripts ? lexicals.map((name) => `if (${JSON.stringify(name)} in this) ${REALM_CODE_STOP};`) : [];
   const value = answers ? `return ${run.pop()}` : "return void 0;";
-  return { code: [...hoisted, scope.around([...made, ...run, value].join(" "))].join(" "), once: own.length > 0 };
+  const code = [...met, ...hoisted, scope.around([...made, ...run, value].join(" "))].join(" ");
+  return { code, once: isScripts || own.length > 0 };
 }
 
-/** The declarations of a text, and what it runs: its expressions and initialized `var`s, of which the last `answers`. */
+type WrittenPart = PlainVar | ts.VariableStatement | ts.Expression;
+
+/** The declarations of a text, and what it runs: its expressions, initialized `var`s and lexical declarations, of which the last `answers`. */
 interface EvalParts {
   readonly functions: readonly PlainFunction[];
   readonly vars: readonly PlainVar[];
-  readonly written: readonly (PlainVar | ts.Expression)[];
+  /** The names of its `let` and `const`. */
+  readonly lexicals: readonly string[];
+  readonly written: readonly WrittenPart[];
   readonly answers: boolean;
 }
 
@@ -76,11 +87,15 @@ function evalParts(file: ts.SourceFile): EvalParts | undefined {
   if (hasUseStrictPrologue(file.statements)) return undefined;
   const functions: PlainFunction[] = [];
   const vars: PlainVar[] = [];
-  const written: (PlainVar | ts.Expression)[] = [];
+  const lexicals: string[] = [];
+  const written: WrittenPart[] = [];
   for (const statement of file.statements) {
     if (ts.isExpressionStatement(statement)) written.push(statement.expression);
     else if (ts.isFunctionDeclaration(statement)) functions.push(statement as PlainFunction);
-    else if (declaresPlainVars(statement)) {
+    else if (declaresPlainLexicals(statement)) {
+      lexicals.push(...(statement.declarationList.declarations as readonly PlainVar[]).map(({ name }) => name.text));
+      written.push(statement);
+    } else if (declaresPlainVars(statement)) {
       const declared = statement.declarationList.declarations as readonly PlainVar[];
       vars.push(...declared);
       written.push(...declared.filter(({ initializer }) => initializer !== undefined));
@@ -89,7 +104,9 @@ function evalParts(file: ts.SourceFile): EvalParts | undefined {
   const last = file.statements.at(-1);
   const answers = last !== undefined && ts.isExpressionStatement(last);
   // The value of an expression before a last declaration is the text's.
-  return answers || !file.statements.some(ts.isExpressionStatement) ? { functions, vars, written, answers } : undefined;
+  return answers || !file.statements.some(ts.isExpressionStatement)
+    ? { functions, vars, lexicals, written, answers }
+    : undefined;
 }
 
 /** Whether each name declared is a plain property of the global object, new or stored. */
@@ -105,6 +122,12 @@ function mayDeclare(bound: ScriptNames, { functions, vars }: EvalParts): boolean
     new Set(made).size === made.length
   );
 }
+
+/** `const` and `let` of plain names. */
+const declaresPlainLexicals = (statement: ts.Statement): statement is ts.VariableStatement =>
+  ts.isVariableStatement(statement) &&
+  [ts.NodeFlags.Let, ts.NodeFlags.Const].includes(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+  statement.declarationList.declarations.every(({ name }) => ts.isIdentifier(name));
 
 /** `var`s of plain names, none of which names its function (§8.4.5 NamedEvaluation). */
 const declaresPlainVars = (statement: ts.Statement): statement is ts.VariableStatement =>
