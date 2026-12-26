@@ -8,6 +8,8 @@ import {
   type TruthinessProfileSite,
   type TruthinessProfile,
 } from "../src/backend/wasmgc/program/truthiness-profile.js";
+import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
+import { decodeTruthinessSite, recordTruthinessProfile } from "./dogfood/wasmgc-truthiness.js";
 import { type ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { keepStartCode } from "./helpers/dynamic-locals.js";
@@ -69,13 +71,9 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
     (fn, i) => fn.startsWith("$__truth_pgo_") && new RegExp(`call ${i}\\s*$`, "m").test(inspect),
   );
   expect(siteIndex).toBeGreaterThanOrEqual(0);
-  const hex = functions[siteIndex]!.match(/^\$__truth_pgo_([a-f0-9]+)/)![1]!;
-  const [sourceId, sourceSha256, unitId, value] = JSON.parse(Buffer.from(hex, "hex").toString("utf8")) as [
-    TruthinessProfileSite["sourceId"],
-    TruthinessProfileSite["sourceSha256"],
-    TruthinessProfileSite["unitId"],
-    number,
-  ];
+  const { sourceId, sourceSha256, unitId, value } = decodeTruthinessSite(
+    functions[siteIndex]!.slice(1).split(/\s/, 1)[0]!,
+  );
   expect(sourceId).toMatch(/^ir-source:v1:/);
   expect(sourceSha256).toMatch(/^[a-f0-9]{64}$/);
   expect(unitId).toMatch(/^ir-unit:v1:/);
@@ -144,6 +142,58 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
       111, 110, 110, 110, 111, 110, 111, 111, 111, 111, 110, 110, 10,
     ]);
   }
+}, 60_000);
+
+it("trains the standalone benchmark from warm probes and still handles unseen values", async () => {
+  const subject = `
+    const list: any[] = [true, null, {}, 0, "", 2.5];
+    export function probe(row: number): number { return list[row] ? 1 : 0; }
+  `;
+  const program = { files: { "main.ts": subject }, entry: "main.ts" };
+  const mapping = { target: "standalone", truthinessProfiling: { mode: "map" } } as const;
+  expect(await compilePreparedBenchmark(program, { ...mapping, optimizeLevel: 3 })).toMatchObject({
+    ok: false,
+    stage: "refused",
+  });
+  expect(await compilePreparedBenchmark(program, { ...mapping, usesPage: true })).toMatchObject({
+    ok: false,
+    stage: "refused",
+  });
+  const map = await compilePreparedBenchmark(program, mapping);
+  if (!map.ok) throw new Error(JSON.stringify(map));
+  const run = (rows: number[]) => {
+    let cold = true;
+    return (e: WebAssembly.Exports) => {
+      for (const row of cold ? [4, 5] : rows) (e.probe as CallableFunction)(row);
+      cold = false;
+    };
+  };
+  const train = (...rows: number[][]) => recordTruthinessProfile(map.binary, rows.map(run), "start");
+  const mixed = train([0, 1, 1, 2], [2, 2, 3, 3, 3, 3, 4, 5]);
+  expect(mixed.sites).toContainEqual(
+    expect.objectContaining({
+      samples: 12,
+      booleanSamples: 1,
+      nullSamples: 2,
+      ordinarySamples: 3,
+      i31Samples: 4,
+    }),
+  );
+  const profile = train(Array(10).fill(0), Array(10).fill(0));
+  const trained = await compilePreparedBenchmark(program, {
+    target: "standalone",
+    truthinessProfiling: { mode: "use", profile },
+  });
+  if (!trained.ok) throw new Error(JSON.stringify(trained));
+  const baseline = await compilePreparedBenchmark(program, { target: "standalone" });
+  if (!baseline.ok) throw new Error(JSON.stringify(baseline));
+  expect(Buffer.from(trained.binary).equals(baseline.binary)).toBe(false);
+  expect(() => recordTruthinessProfile(baseline.binary, [run([1]), run([2])], "start")).toThrow(
+    "no trained truthiness sites",
+  );
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(trained.binary)));
+  expect([0, 1, 2, 3, 4, 5].map((row) => (exports.probe as CallableFunction)(row))).toEqual([1, 0, 1, 0, 0, 1]);
+  expect(Buffer.from(trained.binary).includes("__truth_pgo_")).toBe(false);
 }, 60_000);
 
 it("reuses one scratch for multiple evaluated stack operands in the inline Boolean path", () => {
