@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // node --import tsx benchmarks/lit-render.mjs
+// Add --element to mount in a section beside an unrelated sibling.
 // Measure an actual page update. The npm directive benchmark has no DOM.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,6 +19,15 @@ const { entryModulePath } = setupPinnedPackage({
   pin,
   extractionDirectory: ".npm-compat/lit-html",
 });
+const scoped = process.argv.includes("--element");
+
+function mount(dom) {
+  const { document } = dom.window;
+  if (!scoped) return document.body;
+  document.body.innerHTML = "<aside>outside</aside><section></section>";
+  return document.querySelector("section");
+}
+
 const driver = `import { html, render } from "./lit-html.js";
 const root = document.body;
 export function run(count: number, seed: number): number {
@@ -40,11 +50,12 @@ async function wasm(target) {
   assert.ok(build.ok, build.error);
   assert.ok(build.optimized, build.optimizeWarning);
   const dom = createTestPage();
+  const root = mount(dom);
   const start = now();
   const module = new WebAssembly.Module(build.binary);
   // The compiler already validated imports with WebAssembly.Module.
   const ready = now();
-  const { exports } = startOnPage(module, dom.window.document);
+  const { exports } = startOnPage(module, scoped ? root : dom.window.document);
   exports.__module_init?.();
   const initMs = now() - ready;
   const { compileMs, optimizeMs } = build;
@@ -52,21 +63,29 @@ async function wasm(target) {
     target,
     run: exports.run,
     dom,
+    root,
     setup: { compileMs, optimizeMs, bytes: build.binary.length, repeatModuleMs: ready - start, initMs },
   };
 }
 
 async function native(dom) {
-  const source = stripTypes(driver).replace('"./lit-html.js"', JSON.stringify(pathToFileURL(entryModulePath).href));
+  const root = mount(dom);
+  const source = stripTypes(
+    scoped ? driver.replace("document.body", 'document.querySelector("section")') : driver,
+  ).replace('"./lit-html.js"', JSON.stringify(pathToFileURL(entryModulePath).href));
   const start = now();
   const { run } = await import("data:text/javascript," + encodeURIComponent(source));
-  return { target: "v8", run, dom, setup: { importMs: now() - start } };
+  return { target: "v8", run, dom, root, setup: { importMs: now() - start } };
 }
 
 function check(lane, node, last) {
   const { document } = lane.dom.window;
-  assert.equal(document.body.childElementCount, 1);
-  assert.equal(document.body.firstElementChild, node);
+  if (scoped) {
+    assert.equal(document.body.firstElementChild.outerHTML, "<aside>outside</aside>");
+    assert.equal(document.body.lastElementChild, lane.root);
+  }
+  assert.equal(lane.root.childElementCount, 1);
+  assert.equal(lane.root.firstElementChild, node);
   assert.equal(node.outerHTML.replace(/<!--.*?-->/g, ""), `<p data-row="${last}">item ${last}</p>`);
 }
 
@@ -79,7 +98,7 @@ function verify(lane) {
   const result = run(1, 17);
   lane.setup.firstRenderMs = now() - start;
   assert.equal(result, 17);
-  const node = window.document.body.firstElementChild;
+  const node = lane.root.firstElementChild;
   check(lane, node, 17);
   const observer = new window.MutationObserver(() => {});
   observer.observe(node, { subtree: true, childList: true, attributeOldValue: true, characterDataOldValue: true });
@@ -141,7 +160,13 @@ const lanes = [];
 try {
   lanes.push(await native(env.dom));
   for (const target of ["standalone", "linear"]) lanes.push(await wasm(target));
-  console.log(JSON.stringify({ version: pin.version, node: process.version, results: measure(lanes) }, null, 2));
+  console.log(
+    JSON.stringify(
+      { root: scoped ? "element" : "document", version: pin.version, node: process.version, results: measure(lanes) },
+      null,
+      2,
+    ),
+  );
 } finally {
   for (const lane of lanes.slice(1)) lane.dom.window.close();
   env.cleanup();
