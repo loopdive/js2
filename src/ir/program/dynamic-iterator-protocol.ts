@@ -243,6 +243,9 @@ const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationP
   [(program) => holdsFamily(program, "object"), OBJECT_PROTOTYPE_ID],
 ];
 
+const defaultIteratorRoot = (b: ObjectStaticBuilders): string | undefined =>
+  DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
+
 /**
  * GetMethod(`name`) of a default array iterator, which this lowering never builds (it walks the indices in its place):
  * a method the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
@@ -256,7 +259,7 @@ function defaultIteratorMethod(
   name: ProtocolMethod,
   doing: string,
 ): IrInstr[] | undefined {
-  const id = DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
+  const id = defaultIteratorRoot(b);
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
   const key = namedKey(b, name);
@@ -269,8 +272,18 @@ function defaultIteratorMethod(
 }
 
 /** IteratorClose of a default array iterator: its `return` the program defined is the run-time abort. */
-export const closeDefaultIterator = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
+export const defaultCloseInPlace = (b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined =>
   defaultIteratorMethod(b, instr, "return", `${what} closing an iterator whose \`return\` the program defined`);
+
+/**
+ * {@link defaultCloseInPlace}, by the shared function where the program's iterations have one. A site that calls it builds
+ * no close of its own, which would record an abort the program does not hold.
+ */
+export function closeDefaultIterator(b: ObjectStaticBuilders, instr: IrInstr, what: string): IrInstr[] | undefined {
+  if (!sharesProtocol(b)) return defaultCloseInPlace(b, instr, what);
+  if (defaultIteratorRoot(b) === undefined) return undefined;
+  return [sharedCall(instr, SHARED_ITERATION.helperOf("close_default"), [], b.fresh(), CARRIER)];
+}
 
 /** `steps` of a default array iterator's step, which close it where they throw ({@link closeDefaultIterator}). */
 export function closingDefaultIterator(

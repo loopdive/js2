@@ -396,7 +396,9 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
-    // `startupPrologues` keeps an initializer for the program's own sources, so the first of these has it.
+    // `startupPrologues` keeps an initializer for the first source, and for the first of the program's own.
+    realmBuiltinCaller: () =>
+      dynamicContracts.resolver.realmBuiltinCaller?.() === true && source === startupSourcesOf(lowering)[0],
     freezesBuiltIns: () => input.freezesBuiltIns === true && source === ownSources(startupSourcesOf(lowering))[0],
     ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),

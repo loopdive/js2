@@ -46,6 +46,7 @@ import {
   propertyKeyKinds,
   type CarrierKind,
   type ProgramObjects,
+  type SharedNames,
 } from "./dynamic-value-kinds.js";
 import {
   symbolDescriptiveString,
@@ -112,7 +113,7 @@ export interface MemberAccessBuilders
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
   /** (#9600) The names whose accesses have shared functions. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
   readonly guardsKeys: boolean;
   /** (#9262) Whether the program's start freezes the built-ins. */
