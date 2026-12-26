@@ -8809,6 +8809,11 @@
       "layer": "standalone-platform"
     },
     {
+      "path": "src/runtime/platform/still-time.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/text-memory.ts",
       "state": "clean",
       "layer": "standalone-platform"
