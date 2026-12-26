@@ -6,12 +6,14 @@
 
 import { setImmediate as nextTurn } from "node:timers/promises";
 
+import { EMBEDDER_RANDOM } from "../../src/shared/contracts/host-random.ts";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.ts";
 import { EMBEDDER_PAGE } from "../../src/shared/contracts/page-abi.ts";
 import { RESUME } from "../../src/shared/contracts/value-bridge-abi.ts";
 import { PageHost } from "../../src/runtime/page-host.ts";
+import { createRandomHost } from "../../src/runtime/random-host.ts";
 
-const SERVICES = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE];
+const SERVICES = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, EMBEDDER_RANDOM];
 
 /** The web API that Node's global object has and the language does not. */
 const NODE_WEB_GLOBALS =
@@ -46,6 +48,7 @@ export class UpstreamEmbedder {
       [EMBEDDER_CLOCK.name]: () => Math.floor(startedAt + this.#now()),
       [EMBEDDER_MONOTONIC_CLOCK.name]: () => this.#now(),
       [EMBEDDER_WAKE.name]: (ms) => void (this.#wakeAt = this.#now() + ms),
+      [EMBEDDER_RANDOM.name]: createRandomHost(),
       ...(page ? { [EMBEDDER_PAGE.name]: page.exchange } : {}),
     };
     this.imports = { env: answers };
