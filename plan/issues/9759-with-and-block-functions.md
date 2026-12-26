@@ -49,6 +49,7 @@ related: [8589, 8135, 7372, 8477, 9180, 9738]
 **Left out.** `block-scoped-functions-annex-b-arguments.js` and `regress/regress-602621.js` want `arguments` to be the function after
 `{ function arguments() {} }`; `annexB/language/function-code/block-decl-func-skip-arguments.js`, which passes, wants the
 arguments object. No engine passes both. Node answers the function; the test that passes today belongs to a gated edition.
+A labelled function inside a function that an `eval` text declares still stops the program, as on main.
 
 **Acceptance criteria.** Correctness: every program above agrees with node, the other 9 files pass, no other file is lost.
 Code quality: no new mechanism where one exists; the list of names a `with` refused and a second `isInWithBody` are gone.

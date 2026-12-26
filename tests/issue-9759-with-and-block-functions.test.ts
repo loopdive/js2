@@ -25,6 +25,8 @@ const programs: Record<string, string> = {
     "var out = ''; { out += f(); l0: l: function f() { return 3; } } out += f(); switch (1) { case 1: out += g(); case 2: l: function g() { return 5; } }" +
     " function k() { l: function i() { return 7; } return i(); } out += k() + String(k);" +
     " function t(s) { try { eval(s); } catch (e) { out += e.name; } } t('{ h(); l: function h() {} }'); t('if (1) l: function h() {}');",
+  "the texts of functions beside an eval that is written into the program":
+    "a: function f() { b: function g() {} return 1; } (0, eval)('function h() { return 2; }'); var out = f.toString() + h.toString();",
   "an object literal of a with in a program with a constructor":
     "function C(m) { this.message = m; } var out = ''; with ({ y: { z: 1 }, x: 1, [Symbol.unscopables]: { x: true } })" +
     " (() => { out += y.z; try { x; } catch (e) { out += e.name; } })(); out += new C(2).message;",
