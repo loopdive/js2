@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9750) A variable's name in a JavaScript file means what TypeScript's checker says, without a question to it.
+import { describe, expect, it } from "vitest";
+import { boundNames } from "../src/checker/binder-names.js";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { standaloneSourceAnalysis } from "../src/compiler/prepared-source-analysis.js";
+import { ts } from "../src/ts-api.js";
+
+const PROGRAMS: Readonly<Record<string, string>> = {
+  "blocks, loops and catch": `let x = 1; { const x = 2; use(x); } for (let x = 0; x < 1; x++) use(x);
+    try { use(x); } catch (x) { use(x); } switch (x) { case 1: let x = 3; use(x); }
+    function use(value) { return value; } export { x as y };`,
+  "parameters do not see the body": `const x = 1; export function f(a = x, b = () => x, { c = a } = {}) { var x = 2; return a + b() + c + x; }`,
+  "a computed name does not see the parameters": `const k = "a"; export const o = { [k](k) { return k; } }; export class C { [k](k) { return k; } }`,
+  "names of function and class expressions": `const f = function g(n) { return n ? g(n - 1) : 0; }; const g = class D { static make() { return new D(); } }; export const out = [f, g];`,
+  exports: `export var a = 1; export default function named() { return a + named.length; } export class B {} use(B, a); function use() { return arguments.length; }`,
+  "leading underscores": `var __proto = 1; function __f() { return __proto; } export const r = __f();`,
+  "a global script": `var shared = 1; function read() { return shared; } read();`,
+};
+
+describe("names of variables", () => {
+  it.each(Object.entries(PROGRAMS))("%s", (_name, source) => {
+    const { entryFile, checker } = analyzeMultiSource({ "./m.js": source }, "./m.js", undefined, {
+      ...standaloneSourceAnalysis(),
+      findTypes: undefined,
+      provenTypes: undefined,
+      allowJs: true,
+    });
+    const asked = new Set<string>();
+    const names = boundNames({
+      ...checker,
+      resolveName(name, ...rest) {
+        asked.add(name);
+        return checker.resolveName(name, ...rest);
+      },
+    });
+    const wrong: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+        const { Value } = ts.SymbolFlags;
+        const where = `${node.text} in ${node.parent.getText()}`;
+        if (names.getSymbolAtLocation(node) !== checker.getSymbolAtLocation(node)) wrong.push(where);
+        const declares = (node.parent as { readonly name?: ts.Node }).name === node;
+        if (!declares && !ts.isExportSpecifier(node.parent)) {
+          // The checker resolves a name to one of the symbols it later merges.
+          const [own, theirs] = [names, checker].map((each) => each.resolveName(node.text, node, Value, false));
+          if (own?.valueDeclaration !== theirs?.valueDeclaration) wrong.push(`resolved ${where}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(entryFile);
+    expect(wrong).toEqual([]);
+    if (ts.isExternalModule(entryFile)) expect([...asked].filter((name) => name !== "arguments")).toEqual([]);
+  });
+});

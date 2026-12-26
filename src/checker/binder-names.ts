@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9750) What a name in a JavaScript file means, found in the tables that TypeScript's binder leaves at the nodes: a
+ * scope's `locals`, a module's `exports` and a declaration's `symbol`. `outside` answers what no scope of the file
+ * declares: a global, `arguments`, and the `require`, `module` and `exports` of a CommonJS file.
+ */
+import { JS_SOURCE_FILE_RE } from "../shared/js-source-file.js";
+import { ts } from "../ts-api.js";
+
+/** The binder's fields, which TypeScript's public types leave out. */
+type BoundSymbol = ts.Symbol & { readonly exportSymbol?: ts.Symbol };
+interface BoundNode extends ts.Node {
+  readonly locals?: ReadonlyMap<string, BoundSymbol>;
+  readonly symbol?: BoundSymbol;
+  readonly parent: BoundNode;
+  readonly commonJsModuleIndicator?: ts.Node;
+}
+
+type BoundFile = ts.SourceFile & BoundNode;
+
+const { SymbolFlags } = ts;
+const isFile = (node: BoundNode): node is BoundFile => ts.isSourceFile(node);
+const nameOf = (scope: BoundNode): string | undefined =>
+  ts.isFunctionExpression(scope) || ts.isClassExpression(scope) ? scope.name?.text : undefined;
+
+const hasArguments = (scope: ts.Node): boolean => ts.isFunctionLike(scope) && !ts.isArrowFunction(scope);
+
+/** What `name` means at `place`. */
+function boundName(
+  name: string,
+  place: ts.Node,
+  meaning: ts.SymbolFlags,
+  outside: () => ts.Symbol | undefined,
+): ts.Symbol | undefined {
+  const key = ts.escapeLeadingUnderscores(name) as string;
+  let from: BoundNode | undefined;
+  for (let scope = place as BoundNode | undefined; scope; from = scope, scope = scope.parent) {
+    if (!isFile(scope) || ts.isExternalModule(scope) || scope.commonJsModuleIndicator) {
+      const local = scope.locals?.get(key);
+      // Which meanings the target of an import has is known to its own module.
+      if (local && local.flags & (meaning | SymbolFlags.Alias) && !isHiddenFrom(from, local, scope)) return local;
+    }
+    if (isFile(scope)) return exportedAs(key, scope, meaning) ?? outside();
+    if (name === "arguments" && hasArguments(scope)) return outside();
+    if (nameOf(scope) === name) return scope.symbol;
+  }
+  return outside();
+}
+
+/** The declaration that `file` exports, which its own code sees as `key`. */
+function exportedAs(key: string, file: BoundFile, meaning: ts.SymbolFlags): ts.Symbol | undefined {
+  const { locals, symbol } = file;
+  if (!ts.isExternalModule(file)) return undefined;
+  const exported = locals?.get(key)?.exportSymbol ?? symbol?.exports?.get(key as ts.__String);
+  return exported && exported.flags & meaning & ~SymbolFlags.Alias ? exported : undefined;
+}
+
+/** A parameter does not see the variables of the body, and a computed name sees neither those nor the parameters. */
+function isHiddenFrom(
+  from: BoundNode | undefined,
+  { flags, valueDeclaration }: BoundSymbol,
+  scope: BoundNode,
+): boolean {
+  if (!from || !ts.isFunctionLike(scope) || !(flags & SymbolFlags.Variable)) return false;
+  const { body } = scope as ts.FunctionLikeDeclaration;
+  if (from === body) return false;
+  if (!ts.isParameter(from)) return (flags & SymbolFlags.FunctionScopedVariable) !== 0;
+  return !!body && !!valueDeclaration && valueDeclaration.pos >= body.pos && valueDeclaration.end <= body.end;
+}
+
+/** `checker`, whose answers for the variables that the names of JavaScript files mean come from the binder's tables. */
+export function boundNames(checker: ts.TypeChecker): ts.TypeChecker {
+  const { getMergedSymbol } = checker as unknown as { getMergedSymbol(symbol: ts.Symbol): ts.Symbol };
+  // The one symbol for all of a variable's declarations, whichever question it answers.
+  const merged = (symbol: ts.Symbol | undefined) => symbol && getMergedSymbol(symbol);
+  return {
+    ...checker,
+    getSymbolAtLocation(node) {
+      if (!ts.isIdentifier(node) || !isJavaScript(node) || !isVariable(node)) return checker.getSymbolAtLocation(node);
+      return merged(symbolAt(node, () => checker.getSymbolAtLocation(node)));
+    },
+    resolveName(name, place, meaning, excludeGlobals) {
+      const outside = () => checker.resolveName(name, place, meaning, excludeGlobals);
+      return isJavaScript(place) ? merged(boundName(name, place, meaning, outside)) : outside();
+    },
+  };
+}
+
+/** What `node` declares or means. */
+function symbolAt(node: ts.Identifier, outside: () => ts.Symbol | undefined): ts.Symbol | undefined {
+  if (node.flags & NODE_IN_WITH) return undefined;
+  const parent = node.parent as BoundNode & { readonly name?: ts.Node };
+  if (parent.name === node) return parent.symbol;
+  const symbol = boundName(node.text, node, SymbolFlags.Value | SymbolFlags.ExportValue, outside);
+  return symbol && symbol.flags & SymbolFlags.ExportValue ? (symbol as BoundSymbol).exportSymbol : symbol;
+}
+
+/** `NodeFlags.InWithStatement`, where a name can mean a member. */
+const NODE_IN_WITH = (ts.NodeFlags as unknown as Record<"InWithStatement", number>).InWithStatement;
+
+const isJavaScript = (node: ts.Node | undefined): node is ts.Node =>
+  node !== undefined && JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName);
+
+/**
+ * Whether `node` declares or uses a variable. It is none as a member, a label, the outer name of an import or export and
+ * the key of a pattern, and TypeScript gives the names of a CommonJS module's wrapper meanings of their own.
+ */
+function isVariable(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (/^(?:require|module|exports)$/.test(node.text)) return false;
+  if (ts.isPropertyAccessExpression(parent)) return parent.name !== node;
+  if (ts.isBindingElement(parent)) return parent.propertyName !== node;
+  return !(
+    ts.isMetaProperty(parent) ||
+    ts.isImportSpecifier(parent) ||
+    ts.isExportSpecifier(parent) ||
+    ts.isLabeledStatement(parent) ||
+    ts.isBreakOrContinueStatement(parent)
+  );
+}
