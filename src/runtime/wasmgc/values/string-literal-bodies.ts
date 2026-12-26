@@ -2,6 +2,7 @@
 
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { fnv1a64 } from "../../../shared/contracts/text-digest.js";
 import { madeOnceBody } from "./made-once-body.js";
 import {
   NATIVE_STR_FIELD_DATA,
@@ -63,6 +64,10 @@ export function planNativeStringLiteral(
   };
 }
 
+/** `value` for a key: as it is, or if it is long its beginning and its digest, because a compiled library stores its keys. */
+const keyText = (value: string): string =>
+  value.length <= 80 ? value : `${value.slice(0, 40)}\u2026${value.length}:${fnv1a64(value)}`;
+
 /** The same canonical selection without physical layout coordinates. */
 export function selectNativeStringLiteral(
   utf8Storage: boolean,
@@ -74,16 +79,20 @@ export function selectNativeStringLiteral(
   if (utf8 && utf8Encode(value).length <= ARRAY_NEW_FIXED_MAX) {
     return {
       kind: "global",
-      key: `u8:${value}`,
+      key: `u8:${keyText(value)}`,
       encoding: "utf8",
     };
   }
   if (value.length > ARRAY_NEW_FIXED_MAX) {
-    return { kind: "callable", key: `__strlit_materialize:u16:${value}`, chunks: splitOversizedNativeLiteral(value) };
+    return {
+      kind: "callable",
+      key: `__strlit_materialize:u16:${keyText(value)}`,
+      chunks: splitOversizedNativeLiteral(value),
+    };
   }
   return {
     kind: "global",
-    key: `u16:${value}`,
+    key: `u16:${keyText(value)}`,
     encoding: "wtf16",
   };
 }

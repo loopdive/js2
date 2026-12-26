@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9858) A development build puts a program that uses `Intl` or `Temporal` on one compiled image of both. */
+import { setImmediate } from "node:timers/promises";
+import { afterEach, describe, expect, it } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { CONSOLE_IMAGE, INTL_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.js";
+import { compile, type CompileResult } from "../src/index.js";
+import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
+import { compileOnStoredImage } from "../src/ir-option/on-stored-image.js";
+import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
+import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+import { HOST_CLOCK, stdoutOf } from "./helpers/prepared-stdout.js";
+import { storedLibrary } from "./helpers/stored-library.js";
+
+afterEach(() => useLibraryStore(undefined));
+
+describe("the image a program asks for", () => {
+  const IMAGES = new Map([
+    [CONSOLE_IMAGE.text, "console"],
+    [WEB_IMAGE.text, "web"],
+    [INTL_IMAGE.text, "intl"],
+  ]);
+
+  async function askedBy(source: string): Promise<string | undefined> {
+    const asked: string[] = [];
+    const read = (text: string): never => {
+      asked.push(text);
+      throw new Error("no library here");
+    };
+    useLibraryStore({ read, write: () => expect.unreachable("a build of the library") });
+    await compileOnStoredImage(
+      analyzeMultiSource({ "input.js": source }, "input.js", undefined, { allowJs: true }),
+      false,
+      async () => ({}) as CompileResult,
+    );
+    return asked[0] && IMAGES.get(asked[0]);
+  }
+
+  it.each([
+    [`new Intl.NumberFormat("de").format(1);`, "intl"],
+    [`Temporal.Now.instant();`, "intl"],
+    [`new Date(0).toTemporalInstant();`, "intl"],
+    [`(1.5).toLocaleString("de");`, "intl"],
+    [`"a".localeCompare("b", "sv");`, "intl"],
+    [`new URL("https://x.example"); new Intl.NumberFormat();`, "intl"],
+    [`new URL("https://x.example");`, "web"],
+    [`console.log({ a: (1.5).toLocaleString(), b: "a".localeCompare("b") });`, "console"],
+    [`/* Intl */ console.log("plain");`, undefined],
+  ])("%s", async (source, image) => {
+    expect(await askedBy(source)).toBe(image);
+  });
+});
+
+describe("a program on the image", { timeout: 120_000 }, () => {
+  it("prints what node prints", { timeout: 900_000 }, async () => {
+    const checksItself = preparedValidationEnabled();
+    setPreparedValidation(false);
+    try {
+      const compiled = await storedLibrary(INTL_IMAGE.text, "mjs", { asksHost: true });
+      useLibraryStore({ read: () => compiled, write: () => expect.unreachable("a build of the library") });
+      for (const [source, printed] of [
+        [
+          `const tag = ["d", "e"].join(""); console.log(new Intl.NumberFormat(tag).format(1234.5), (0.5).toLocaleString("fr"));`,
+          "1.234,5 0,5\n",
+        ],
+        [
+          `console.log(new Intl.DateTimeFormat("ja", { timeZone: "UTC" }).format(0), new URL("https://x.example/a").pathname);`,
+          "1970/1/1 /a\n",
+        ],
+        [
+          `console.log(Temporal.PlainDate.from("2026-12-26").add({ months: 2 }).toString(), Temporal.Now.instant().epochMilliseconds > 1e12);`,
+          "2027-02-26 true\n",
+        ],
+      ]) {
+        await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
+        const { binary, errors } = await compile(source!, { ir: true, fileName: "input.js", target: "standalone" });
+        expect(errors.filter(({ message }) => message.includes("compiled librar"))).toEqual([]);
+        const { exports } = await WebAssembly.instantiate(new WebAssembly.Module(binary as BufferSource), HOST_CLOCK);
+        expect(stdoutOf(exports)).toBe(printed);
+      }
+    } finally {
+      setPreparedValidation(checksItself);
+    }
+  });
+});
+
+it("names a long text by its beginning and a digest, and a short one by itself", () => {
+  const keyOf = (text: string) => selectNativeStringLiteral(false, false, text).key;
+  expect(keyOf("toString")).toBe("u16:toString");
+  const long = "x".repeat(20_000);
+  expect(keyOf(`${long}a`)).not.toBe(keyOf(`${long}b`));
+  expect(keyOf(`${long}a`).length).toBeLessThan(120);
+});

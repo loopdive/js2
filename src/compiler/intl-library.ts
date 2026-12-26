@@ -89,6 +89,15 @@ export const wholeIntlLibraryText = (): string =>
     locales: new Set(INTL_OTHER_LOCALES),
   });
 
+/** All of it, for programs that are not known yet. */
+export const INTL_LIBRARY: SourceSupply = {
+  library: { name: "intl", globals: [INTL], members: [...LOCALE_METHODS.keys()] },
+  kind: "source",
+  get text() {
+    return wholeIntlLibraryText();
+  },
+};
+
 /** `Intl`, or the property of the global object by that name with the object in front of it. */
 const intlValue = (node: ts.Identifier): ts.Node =>
   ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
@@ -158,7 +167,7 @@ export function missingLanguages(sources: readonly ts.SourceFile[]): readonly Mi
 }
 
 /** The locale methods that `sources` call with a locale. Such a program gets the library also without naming Intl. */
-function methodsWithLocale(sources: readonly ts.SourceFile[]): readonly string[] {
+export function methodsWithLocale(sources: readonly ts.SourceFile[]): readonly string[] {
   const methods = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && LOCALE_METHODS.has(node.text) && passesLocale(node)) methods.add(node.text);
