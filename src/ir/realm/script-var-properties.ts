@@ -10,6 +10,7 @@ import {
   isAssignmentOperator,
   isExpandoSymbol,
   isNonReferenceName,
+  isStoreTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -114,6 +115,7 @@ export function scriptVarProperties({
     const tested = new Set<string>();
     const receiverWrites = new Map<string, Set<ts.Node>>();
     const otherMemberUses = new Set<string>();
+    const writtenMembers = new Set<string>();
     // (#9033) The keys a write through `globalThis` creates: a name nothing binds reads such a property.
     const created = new Set<string>();
     let dynamicScope = false;
@@ -165,6 +167,7 @@ export function scriptVarProperties({
         const key = literalFieldName(node);
         if (key !== undefined) {
           if (mayBeGlobalObject(receiver)) spell(key);
+          if (isStoreTarget(node)) writtenMembers.add(key);
           const target = outermostParenthesized(node);
           const site = target.parent;
           if (
@@ -175,7 +178,7 @@ export function scriptVarProperties({
             site.operatorToken.kind === ts.SyntaxKind.EqualsToken
           ) {
             receiverWrites.set(key, (receiverWrites.get(key) ?? new Set()).add(site));
-          } else if (scriptReceiverWrites) otherMemberUses.add(key);
+          } else otherMemberUses.add(key);
         }
       } else if (name) {
         if (holdsLiveFunction(name)) {
@@ -247,10 +250,13 @@ export function scriptVarProperties({
           createdSymbols.add(symbol);
           continue;
         }
-        const isRead = withGlobalObject || observed.has(name.text);
+        const isRead =
+          withGlobalObject ||
+          observed.has(name.text) ||
+          (globalEscapes && writtenMembers.has(name.text) && !ts.isForStatement(declaration.parent.parent));
         if (!isRead && !globalEscapes) continue;
         // Where the object only escapes, a `var` of a block or loop stays a binding, since a loop counter as a
-        // property is slow: reading its key aborts.
+        // property is slow, but (#9795) one in no `for` head that a write to a member may mean. Reading its key aborts.
         if (
           (!isRead && !isTopLevelStatementDeclaration(declaration)) ||
           !canBeProperty(script, name.text, declaration) ||
