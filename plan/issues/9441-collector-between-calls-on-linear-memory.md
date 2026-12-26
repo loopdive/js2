@@ -4,7 +4,7 @@ title: "Linear memory: free what a program no longer keeps from one call of the 
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 completed: 2026-12-25
 priority: high
 horizon: m
@@ -136,6 +136,14 @@ Since #9543 a module exports readers for what it throws, and their parameter is 
 so such a module still counts as one with a numeric interface. The entries of the readers collect nothing, because the
 collector does not know that value; a test fails without that. Where no call can throw, the readers do not count as code
 that keeps something.
+
+After the merge of main on 2026-12-26, where a program that ran out of stack must stay usable (#9616):
+
+- The stack could end in the middle of a collection. The objects were half moved then, and every later call trapped. The
+  collector's own calls have a fixed depth, so it now tests first whether 256 calls inside each other fit, and stops the
+  program before anything has moved. The new test calls a program again and again where the stack is full; it fails
+  without that. The test takes 0.1 µs, once per 8 MB at most.
+- The host's source of random numbers (#9387) may not call the program, like its clock.
 
 ## Limits, and what comes next
 

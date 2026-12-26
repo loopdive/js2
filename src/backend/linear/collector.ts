@@ -38,6 +38,11 @@ const SAFE_LIMIT = 1 << 30;
  * 4 GB have no room from 2 GB on, and the calls until then need some, too.
  */
 const LAST_LIMIT = 0x78000000;
+/**
+ * So many calls inside each other have to fit on the stack before anything moves. The collector's own go six deep, with
+ * larger frames. A program that runs out of stack may be called again (#9616), and no object may be on its way then.
+ */
+const CALLS_THAT_FIT = 256;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
 const MOVED = 0;
 
@@ -226,11 +231,22 @@ export class Collector {
   #begin(): number {
     const { top } = this.#allocator;
     return this.#sink.helper("__collect", [I32], [I32], [], () => [
+      ...this.#testStack(),
       ...[get(0), this.#write("from"), top, get(0), op("i32.sub"), this.#write("shift")],
       // The copies take no more than what they are copied from.
       ...[...this.#allocator.reserve([this.#read("shift")]), op("i32.eqz"), when([i32(0), op("return")])],
       ...[...this.#moveVariables(this.#roots), i32(1)],
     ]);
+  }
+  /** `[] -> []`: stops the program where the stack has no room for the collector. */
+  #testStack(): Instr[] {
+    const calls = 0;
+    const again = { op: "call", funcIdx: 0 } satisfies Instr;
+    // The function calls itself, and its number is known once it is there.
+    again.funcIdx = this.#sink.helper("__test_stack", [I32], [], [], () => [
+      ...[get(calls), when([get(calls), i32(1), op("i32.sub"), again])],
+    ]);
+    return [i32(CALLS_THAT_FIT), again];
   }
   /** `[] -> []`: what the older objects and the copies refer to moves, and the copies move to their place. */
   #end(): number {

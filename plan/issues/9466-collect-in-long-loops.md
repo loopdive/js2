@@ -177,3 +177,9 @@ Against #9441, both with the same tests (x64 cloud box):
 
 The parity script (782 the same, 23 refused, 0 different) and Acorn's corpus (23 of 23) ran before the step for calls became
 4 MB, the tests listed above after it.
+
+After the merge of main and of #9441 on 2026-12-26:
+
+- The test for enough stack from #9441 is the first step of every collection, so it also stands before one in a loop: once
+  per 1 MB there, 0.1 µs each time. A program with a loop was called about 6,000 times where the stack ends, and it found all
+  of its objects afterwards.
