@@ -40,7 +40,6 @@ import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, spelledKeys } from "./keys.js";
-import { listedNames } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
@@ -196,11 +195,8 @@ export class Evaluation {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
-    const constant = symbol && this.flow.contexts.keyOf(symbol);
+    const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
-    // `Object.keys(o)[0]`: any of the names.
-    const listed = node && api.isElementAccessExpression(node) && listedNames(node.expression, this.valueHere);
-    if (listed && !this.guardsKeys) return [...listed];
     const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (texts.length > 0) return texts;
     return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];

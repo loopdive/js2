@@ -7,8 +7,9 @@ import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import { Fact, type Growth } from "./facts.js";
+import type { Key } from "./objects.js";
 import type { FunctionNode } from "./source-index.js";
-import { runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
+import { codeAround, runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** Code that is walked apart from its other runs, and what it means in this one. */
 interface Run {
@@ -32,16 +33,19 @@ export interface CallContext extends Run {
  * a module its exports: `define(target, name, { get: all[name] })` pairs each name with its own function.
  */
 export interface TurnContext extends Run {
-  /** The body of the loop. */
+  /** The body of the loop, which runs as the body of a call does, but for the `var`s in it. */
   readonly fn: ts.Statement;
   readonly loop: ts.ForInOrOfStatement;
   readonly variable: ts.Symbol;
-  readonly key: string;
+  readonly key: Key;
   /** The code around walks it. */
   readonly statement?: undefined;
 }
 
 export type Context = CallContext | TurnContext;
+
+/** Of how many turns of one loop, over all calls around it, the analysis keeps apart what they do. */
+const MOST_TURNS = 2_000;
 
 const isTurn = (context: Context): context is TurnContext => "loop" in context;
 const isCall = (context: Context): context is CallContext => !isTurn(context);
@@ -52,6 +56,8 @@ type Call = ts.CallExpression | ts.NewExpression;
 export class Contexts {
   #current?: Context;
   readonly #ofFunction = new Map<ts.Node, Context[]>();
+  /** The same, by what is around it and by the call or the name that makes it one. */
+  readonly #found = new Map<Context | undefined, Map<ts.Node, Map<Call | Key, Context>>>();
   readonly #known: Fact;
   #hasTurns = false;
 
@@ -71,9 +77,9 @@ export class Contexts {
     return result;
   }
 
-  /** The context that code at `node` belongs to; the function itself belongs to what is around it. */
+  /** The context that code at `node` belongs to; a function itself belongs to what is around it. */
   at(node: ts.Node): Context | undefined {
-    return outward(this.#current).find(({ fn }) => node !== fn && isInside(node, fn));
+    return outward(this.#current).find((each) => isInside(node, each.fn) && (isTurn(each) || node !== each.fn));
   }
 
   /** Stands for `item` in this context, where `node`, which it comes from, belongs to one. */
@@ -81,13 +87,24 @@ export class Contexts {
     return copyIn(this.at(node), item);
   }
 
+  /** The same for a variable: a `var` in a loop, or a function there, is one for all turns. */
+  copyOfVariable(symbol: ts.Symbol, declaration: ts.Declaration): object {
+    const isOfTurn = isBlockScoped(declaration);
+    const code = isOfTurn ? undefined : codeAround(declaration);
+    const holder = outward(this.at(declaration)).find(
+      (each) => !isTurn(each) || isOfTurn || codeAround(each.loop) !== code,
+    );
+    return copyIn(holder, symbol);
+  }
+
   /** `item` and its copies in this turn of a loop and in what is around it: what one turn does, the code around does. */
   copies<T extends object>(item: T, node: ts.Node): ReadonlySet<object> {
-    const context = this.at(node);
-    const around = outward(context);
-    const isWhole = around.findIndex((each) => !isTurn(each));
-    const runs = isWhole < 0 ? around : around.slice(0, isWhole + 1);
-    return new Set([item, ...runs.map((each) => copyIn(each, item))]);
+    const copies = new Set<object>([item]);
+    for (const context of outward(this.at(node))) {
+      copies.add(copyIn(context, item));
+      if (!isTurn(context)) break;
+    }
+    return copies;
   }
 
   /** The same for what runs `fn`, as its parameters and its result. */
@@ -99,37 +116,49 @@ export class Contexts {
   ofCall(fn: FunctionNode, at: ts.Node, outer?: Context): Context | undefined {
     const isOfCall = api.isCallExpression(at) || api.isNewExpression(at);
     if (suspends(fn) || !isOfCall || !runsOnce(at) || isInside(fn, at)) return undefined;
-    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, []);
-    const contexts = this.#ofFunction.get(fn)!;
-    const known = contexts.find((context) => !isTurn(context) && context.call === at && context.outer === outer);
+    const found = this.#foundIn(outer, fn);
+    const known = found.get(at);
     if (known) return known;
     const statement = statementAtTop(at);
-    const context = { fn, outer, copies: new Map(), call: at, statement, turn: turnOf(at, statement ?? at) };
-    contexts.push(context);
-    this.#known.changed();
-    return context;
+    const turn = turnOf(at, statement ?? at);
+    return this.#add(found, at, { fn, outer, copies: new Map(), call: at, statement, turn });
   }
 
-  /** The context for the turn of `loop` in which `variable` is `key`. */
-  ofTurn(loop: ts.ForInOrOfStatement, variable: ts.Symbol, key: string): TurnContext {
+  /** The context for the turn of `loop` in which `variable` is `key`; undefined where there are too many, as in the turns of another. */
+  ofTurn(loop: ts.ForInOrOfStatement, variable: ts.Symbol, key: Key): Context | undefined {
     const { statement: fn } = loop;
     const outer = this.at(loop);
-    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, []);
-    const contexts = this.#ofFunction.get(fn)!;
-    const known = contexts.find((context) => isTurn(context) && context.key === key && context.outer === outer);
-    if (known) return known as TurnContext;
-    const context = { fn, outer, copies: new Map(), loop, variable, key };
+    const found = this.#foundIn(outer, fn);
+    const known = found.get(key);
+    const isTooMany = (this.#ofFunction.get(fn)?.length ?? 0) >= MOST_TURNS || outward(outer).some(isTurn);
+    if (known || isTooMany) return known;
     this.#hasTurns = true;
-    contexts.push(context);
+    return this.#add(found, key, { fn, outer, copies: new Map(), loop, variable, key });
+  }
+
+  #foundIn(outer: Context | undefined, fn: ts.Node): Map<Call | Key, Context> {
+    return entry(
+      entry(this.#found, outer, () => new Map()),
+      fn,
+      () => new Map(),
+    );
+  }
+
+  #add(found: Map<Call | Key, Context>, by: Call | Key, context: Context): Context {
+    found.set(by, context);
+    entry(this.#ofFunction, context.fn, () => []).push(context);
     this.#known.changed();
     return context;
   }
 
-  /** The name that `variable` is in the turn that is walked. */
-  keyOf(variable: ts.Symbol): string | undefined {
-    return outward(this.#current)
-      .filter(isTurn)
-      .find((turn) => turn.variable === variable)?.key;
+  /**
+   * The name that `variable` is where `node` reads it in the turn that is walked. A function that runs later finds the
+   * last name in a `var`.
+   */
+  keyOf(variable: ts.Symbol, node: ts.Node): Key | undefined {
+    const turn = outward(this.#current).find((each): each is TurnContext => isTurn(each) && each.variable === variable);
+    const isRead = turn && (isBlockScoped(variable.valueDeclaration!) || codeAround(node) === codeAround(turn.loop));
+    return isRead ? turn.key : undefined;
   }
 
   /** The contexts of the calls that `statement`, at the top of the file, makes itself. */
@@ -146,12 +175,16 @@ export class Contexts {
   isOnlyOne(node: ts.Node, isRunOnce: (context: CallContext) => boolean): boolean {
     const context = this.at(node);
     for (let at = node.parent; at; at = at.parent) {
+      if (api.isIterationStatement(at, false)) return false;
       if (context && at === context.fn) {
-        // Each name has one turn.
-        if (isTurn(context)) return this.within(context.outer, () => this.isOnlyOne(context.loop, isRunOnce));
+        if (isTurn(context)) {
+          // A name has one turn, and all indexes of a text share theirs.
+          if (typeof context.key !== "string") return false;
+          return this.within(context.outer, () => this.isOnlyOne(context.loop, isRunOnce));
+        }
         return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
       }
-      if (api.isIterationStatement(at, false) || runsApart(at)) return false;
+      if (runsApart(at)) return false;
     }
     return true;
   }
@@ -169,6 +202,14 @@ export class Contexts {
     return [get(), ...turns.map((turn) => this.within(turn, get))];
   }
 }
+
+function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
+  if (!map.has(key)) map.set(key, make());
+  return map.get(key)!;
+}
+
+const isBlockScoped = (declaration: ts.Declaration): boolean =>
+  api.isClassDeclaration(declaration) || (api.getCombinedNodeFlags(declaration) & api.NodeFlags.BlockScoped) !== 0;
 
 /** The context and those around it. */
 function outward(context: Context | undefined): Context[] {

@@ -1,10 +1,11 @@
 ---
 id: 9878
 title: "The exports of a bundle: a loop over names that the file spells is followed name by name"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-26
 updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: m
 feasibility: medium
@@ -45,6 +46,11 @@ of 4,604 property reads **none** is known to run no getter. Without the bundler 
 
 By the values, never by the text or the name of a helper: a minified or a renamed one works too.
 
+5. `objects.ts`: the keys of an object are its names and, where it has any, `INDEX` for all its indexes. Up to now a loop
+   over a text counted as one over the name `"0"`, so a store under `"1"` was missed.
+
+At most 2,000 turns of one loop are kept apart, and none inside the turn of another loop.
+
 **Correctness:** where the names are not all known, where the loop stores in its variable, or where another function lists
 them, any property may be the one, as before.
 **Quality:** one kind of context with one lookup for calls and turns; no list of bundlers.
@@ -55,3 +61,26 @@ them, any property may be the one, as before.
   `for (var p in m) __createBinding(exports, m, p)` (TypeScript).
 - esbuild's bundles of CommonJS files. There a UMD wrapper asks `typeof exports === "object"`, and its other branch stores
   in the global object.
+
+## Results (2026-12-26, base main `b531bc09c`, four-core cloud VM)
+
+Property reads that are known to run no getter, by the object flow over the whole program:
+
+| Acorn 8.16 with a function that parses | reads | before | after |
+| --- | --- | --- | --- |
+| esbuild, one module | 4,604 | 0 | 4,585 |
+| esbuild, everything in a function | 4,611 | 0 | 4,591 |
+| the same, minified | 4,611 | 0 | 4,591 |
+
+The rest are Acorn's own getters and the exports of the bundle. Small programs in the style of webpack and Rolldown work too.
+
+- **Speed of the compiled Acorn: no measurable change.** No pass uses the proof yet; that is the next step.
+- **Size:** the minified bundle grows from 1,612,949 to 1,984,657 bytes, about what the unbundled module takes: its functions
+  get versions for the types that are known now. The bundle that is one module is byte-identical.
+
+## Review
+
+An agent with fresh context found five mistakes in the first version and a slow case. Three made programs trap: a `var` of
+the loop's body was one per turn, a function made in a turn found that turn's name in a `var` of the loop, and all indexes
+of a text counted as one object. Two were wrong in the analysis alone: `Object.keys(o)[i]` (taken out) and a replaced
+array iterator. Two hundred calls of a helper with 200 names took 22 s and take 0.2 s now. All have tests.

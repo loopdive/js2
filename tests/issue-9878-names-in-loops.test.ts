@@ -47,6 +47,41 @@ const BUNDLES: Readonly<Record<string, string>> = {
     export const run = bundle.run;`,
 };
 
+/** Programs where a turn does something for the code around it or for a later turn, with what `run` gives. */
+const AFTER_A_TURN: Readonly<Record<string, readonly [string, number]>> = {
+  "a var of the body is read after the loop": [
+    `function find(all) { for (var k in all) { var hit = all[k]; if (hit.v === 4) break; } return hit; }
+     ${LIBRARY} export function run() { return find({ a: new Box(1), b: new Box(4), c: { z: 1, v: 9 } }).v; }`,
+    4,
+  ],
+  "a var of the body is read in the next turn": [
+    `export function run() { var from = { a: 7, b: 9 }, to = { a: 0, b: 0 };
+      for (const k in from) { to[k] = v === undefined ? 0 : v + 1; var v = from[k]; } return to.b; }`,
+    8,
+  ],
+  "a function made in a turn finds the last name in a var": [
+    `var from = { a: 1, b: "t" }, to = { a: 0, b: "x" }, all = [];
+     for (var k in from) { const v = from[k]; all.push(() => { to[k] = v; }); }
+     all[0](); export function run() { return to.b + 1; }`,
+    2,
+  ],
+  "a text has several indexes": [
+    `var all = []; for (const i in "ab") { const o = { x: 1 }; all.push(o); }
+     all[0].x = "s"; export function run() { return all[1].x + 1; }`,
+    2,
+  ],
+  "a turn is a loop itself": [
+    `var all = []; for (const k in { a: 1 }) for (let i = 0; i < 2; i++) all.push({ x: 1 });
+     all[0].x = "s"; export function run() { return all[1].x + 1; }`,
+    2,
+  ],
+  "arrays have an iterator of the program": [
+    `var to = { b: 1 }; Array.prototype[Symbol.iterator] = function* () { yield "b"; };
+     for (const k of Object.keys({ a: 1 })) to[k] = "text"; export function run() { return to.b === "text" ? 1 : 0; }`,
+    1,
+  ],
+};
+
 function flowOf(source: string) {
   const { entryFile, checker } = analyzeMultiSource({ "./main.js": source }, "./main.js", undefined, { allowJs: true });
   const known = knownTypes(entryFile, checker, { isCompiled: true });
@@ -91,8 +126,40 @@ describe("#9878 names that a loop goes through", () => {
   });
 });
 
+describe("#9878 what is no name's own", () => {
+  it.each([
+    ["a var of the body", `for (const k in from) { var v = from[k]; }`, "v"],
+    ["a var of a pattern", `for (const k in from) { var { v } = { v: from[k] }; }`, "v"],
+    ["a function that reads the loop's var later", `for (var k in from) { var get = () => from[k]; }`, "get()"],
+    ["each index of a text", `var v = [0, 0]; for (const i in "ab") v[i] = "text";`, "v[1]"],
+  ])("%s", (_, loop, read) => {
+    const { typesOf } = flowOf(`var from = { a: 1, b: "text" }; ${loop} export function run() { return (${read}); }`);
+    expect(typesOf(`(${read})`)).toContain("string");
+  });
+
+  it.each([
+    ["the iterator", `Array.prototype[Symbol.iterator] = function* () { yield "b"; };`],
+    ["its next", `Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true, value: "b" });`],
+  ])("names of a list where the program replaces %s of arrays", (_, change) => {
+    const { typesOf } = flowOf(`${change} var to = { b: 1 }; for (const k of Object.keys({ a: 1 })) to[k] = "text";
+      export function run() { return to.b; }`);
+    expect(typesOf("to.b")).toContain("string");
+  });
+
+  it("many names in many calls take no longer than without them", () => {
+    const names = Array.from({ length: 200 }, (_, i) => `a${i}: ${i}`).join();
+    const calls = Array.from({ length: 200 }, (_, i) => `copy({}, { b${i}: 1, ${names} });`).join("\n");
+    const start = performance.now();
+    flowOf(`function copy(to, from) { for (const k in from) to[k] = from[k]; } ${calls} export function run() {}`);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  });
+});
+
 describe.each(["wasmgc", "linear"] as const)("#9878 on %s", (backend) => {
-  it.each(Object.entries(BUNDLES))("%s runs", async (_, source) => {
+  it.each([
+    ...Object.entries(BUNDLES).map(([name, source]) => [name, source, 5] as const),
+    ...Object.entries(AFTER_A_TURN).map(([name, [source, answer]]) => [name, source, answer] as const),
+  ])("%s", async (_, source, answer) => {
     const entry = `import { run } from "./bundle.js"; export function test(): number { return run(4); }`;
     const result = await compileMulti({ "bundle.js": source, "main.ts": entry }, "main.ts", {
       ...laneOptions(backend),
@@ -102,6 +169,6 @@ describe.each(["wasmgc", "linear"] as const)("#9878 on %s", (backend) => {
     expect(result.errors).toEqual([]);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
     (exports.__module_init as (() => void) | undefined)?.();
-    expect((exports.test as () => number)()).toBe(5);
+    expect((exports.test as () => number)()).toBe(answer);
   });
 });

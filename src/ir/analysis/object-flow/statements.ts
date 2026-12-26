@@ -6,6 +6,7 @@ import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
 import { join, type Known, STRING, UNDEFINED } from "./known.js";
 import { enumerated, listedNames } from "./listed-names.js";
+import type { Key } from "./objects.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export class Statements {
@@ -39,12 +40,10 @@ export class Statements {
     else if (api.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
     else if (api.isForInStatement(node)) this.#forIn(node);
     else if (api.isForOfStatement(node)) {
+      const { flow, valueHere } = this.evaluation;
       const values = this.evaluation.expression(node.expression);
-      this.#assignLoop(
-        node.initializer,
-        this.evaluation.flow.iterate(values, node, { isAwaited: node.awaitModifier !== undefined }),
-      );
-      this.#eachTurn(node, listedNames(node.expression, this.evaluation.valueHere));
+      this.#assignLoop(node.initializer, flow.iterate(values, node, { isAwaited: node.awaitModifier !== undefined }));
+      this.#eachTurn(node, flow.givesElements(values, node) ? listedNames(node.expression, valueHere) : undefined);
     } else if (api.isWithStatement(node)) {
       this.evaluation.stores.scopeObjects.add(this.evaluation.expression(node.expression));
       this.statement(node.statement);
@@ -103,14 +102,14 @@ export class Statements {
   }
 
   /** The body once for each of the names that the loop gives its variable, where nothing else gives it one. */
-  #eachTurn(node: ts.ForInOrOfStatement, names: ReadonlySet<string> | undefined): void {
+  #eachTurn(node: ts.ForInOrOfStatement, names: ReadonlySet<Key> | undefined): void {
     const { flow, guardsKeys } = this.evaluation;
     const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const variable = target && this.checker.getSymbolAtLocation(target);
-    if (!names || guardsKeys || !variable || !this.evaluation.names.onlyTarget(variable))
-      this.statement(node.statement);
-    else
-      for (const name of names)
-        flow.contexts.within(flow.contexts.ofTurn(node, variable, name), () => this.statement(node.statement));
+    const isFollowed = names && !guardsKeys && variable && this.evaluation.names.onlyTarget(variable);
+    const turns = isFollowed ? [...names].map((name) => flow.contexts.ofTurn(node, variable, name)) : [undefined];
+    for (const turn of new Set(turns))
+      if (turn) flow.contexts.within(turn, () => this.statement(node.statement));
+      else this.statement(node.statement);
   }
 }

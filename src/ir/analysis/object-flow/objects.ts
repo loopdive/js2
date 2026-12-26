@@ -571,25 +571,35 @@ export class AbstractObject {
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
+    return isNothing(this.elements) ? this.#namesBesideElements() : undefined;
+  }
+
+  #namesBesideElements(): string[] | undefined {
     this.#state.read();
-    const isSpelled = [this.#others, this.elements].every(isNothing);
     const names = [...this.#properties.names(), ...this.#accessors.get.keys()];
     const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
-    return isSpelled && others && !names.includes("")
+    return isNothing(this.#others) && others && !names.includes("")
       ? [...names, ...others].filter((name) => name === SYMBOL || !name.startsWith("@@"))
       : undefined;
   }
 
-  /** The names of all its own properties but symbols, where the file spells them. The language gives some objects more. */
-  spelledNames(): ReadonlySet<string> | undefined {
-    const [names, accessors] = [this.names(), this.accessorNames()];
-    if (!names || accessors.has("")) return undefined;
-    return new Set([...names, ...accessors].filter((name) => name !== SYMBOL));
+  /**
+   * What names its own properties but those under symbols, where the file spells all but the indexes. The language gives
+   * some objects more.
+   */
+  spelledKeys(): ReadonlySet<Key> | undefined {
+    const names = this.#namesBesideElements();
+    // What only has a setter is not among the names.
+    const setters = [...this.#accessors.set.keys()];
+    if (!names || setters.includes("")) return undefined;
+    const keys = new Set<Key>([...names, ...setters].filter((name) => name !== SYMBOL));
+    return isNothing(this.elements) ? keys : keys.add(INDEX);
   }
 
-  /** The same; undefined where the language gives it some that `for … in` leaves out. */
-  ownNames(): ReadonlySet<string> | undefined {
-    return this.shape.inherent || this.isBuiltIn || this.isIterable ? undefined : this.spelledNames();
+  /** The same for all names it has, also those that `for … in` leaves out: undefined where the language gives it some. */
+  ownKeys(): ReadonlySet<Key> | undefined {
+    const isPlain = !this.shape.inherent && !this.isBuiltIn && !this.isIterable && isNothing(this.elements);
+    return isPlain ? this.spelledKeys() : undefined;
   }
 
   #held(key: Key): readonly Cell[] {
