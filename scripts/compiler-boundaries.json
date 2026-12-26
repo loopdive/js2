@@ -8642,6 +8642,14 @@
       "nextBoundary": "Object-flow proof of which function literals a call reaches (#9173); moves under frontend/ts."
     },
     {
+      "path": "src/ir/functions/tail-call-cycles.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9799",
+      "nextBoundary": "Which proven results strict tail calls leave dynamic (#9799); moves under frontend/ts with proven-types.ts."
+    },
+    {
       "path": "src/ir/functions/proven-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
