@@ -313,6 +313,8 @@ export interface ProgramObjects {
   readonly argumentLists?: true;
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
+  /** (#9741) The source lists the own names of an object and reads a member by a computed key: `__proto__` may be one. */
+  readonly readsListedNames?: true;
   /**
    * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
    * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
