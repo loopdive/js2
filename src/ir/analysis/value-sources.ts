@@ -17,7 +17,7 @@ import type { IrType } from "../core/types.js";
 import { type SlotDef, type SlotSsa, slotSsaOf } from "./slot-ssa.js";
 import { irValueTypes } from "./value-types.js";
 
-export type ValueSource =
+type ValueSource =
   | { readonly kind: "parameter"; readonly index: number }
   /** It is one of `values`, as it is; none: no code that runs gives it a value. */
   | { readonly kind: "either"; readonly values: readonly IrValueId[] }
