@@ -16,6 +16,7 @@ import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/pr
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
+import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
@@ -107,8 +108,10 @@ export function lowerPreparedProgram(
       return withTextMemory(
         lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
       );
-    const lowered = gcProgram(neutral);
-    return start ? evaluateStartup(lowered, start) : lowered;
+    const complete = gcProgram(neutral);
+    const lowered = start ? evaluateStartup(complete, start) : complete;
+    // Another module that is joined with this one has data of its own, or none.
+    return onLibrary || relocatableObject || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
   };
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
