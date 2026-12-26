@@ -49,10 +49,12 @@ at the nodes. The binder comes with the parser, which step 4 copies into the rep
 
 Measured on 2026-12-26 on top of #9554 (5a9cc42c3), Node 22:
 
-- About 2,000 of 5,412 files of npm packages and 6,000 of 23,724 files under test262's `language`: every variable has the
+- 1,804 of 5,412 files of npm packages and 4,127 of 23,724 files under test262's `language`: every variable has the
   symbol the checker finds. Where the checker's `resolveName` answers one of the symbols it merges later, the new answer
   is the merged one, as `getSymbolAtLocation` always answers.
-- All 529 `.js` programs of the corpus compile to the same bytes.
+- All 529 `.js` programs of the corpus compile to the same bytes, and so does Acorn with a driver, in the same time.
+- All 160 `.mjs` and `.cjs` files of those packages, under their own extension: the same symbols, too. A review with fresh
+  context had found that `exports.Set = 1` in such a file was taken for a variable `Set`; that is fixed, with tests.
 
 ## Not done
 

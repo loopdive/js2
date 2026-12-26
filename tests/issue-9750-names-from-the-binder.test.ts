@@ -19,9 +19,16 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "a global script": `var shared = 1; function read() { return shared; } read();`,
 };
 
+/** A property of `exports` or `this` is no variable: these names stay globals. */
+const EXPORTED_PROPERTIES = `function never() { exports.Set = 1; module.exports.Map = 2; } this.Math = 3; const all = [Set, Map, Math]; all.pop();`;
+
 describe("names of variables", () => {
-  it.each(Object.entries(PROGRAMS))("%s", (_name, source) => {
-    const { entryFile, checker } = analyzeMultiSource({ "./m.js": source }, "./m.js", undefined, {
+  it.each([
+    ...Object.entries(PROGRAMS).map(([name, source]) => [name, "./m.js", source] as const),
+    ["exports of an .mjs file", "./m.mjs", EXPORTED_PROPERTIES],
+    ["exports of a .cjs file", "./m.cjs", EXPORTED_PROPERTIES],
+  ])("%s", (_name, file, source) => {
+    const { entryFile, checker } = analyzeMultiSource({ [file]: source }, file, undefined, {
       ...standaloneSourceAnalysis(),
       findTypes: undefined,
       provenTypes: undefined,
@@ -52,6 +59,7 @@ describe("names of variables", () => {
     };
     visit(entryFile);
     expect(wrong).toEqual([]);
-    if (ts.isExternalModule(entryFile)) expect([...asked].filter((name) => name !== "arguments")).toEqual([]);
+    if (ts.isExternalModule(entryFile) && file === "./m.js")
+      expect([...asked].filter((name) => name !== "arguments")).toEqual([]);
   });
 });
