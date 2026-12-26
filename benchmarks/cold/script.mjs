@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9435) A benchmark program as one classic script, the form in which V8 gets it for a cold run.
-import { posix } from "node:path";
+import { join, posix } from "node:path";
 
 import { build } from "esbuild";
 
@@ -39,6 +39,19 @@ export async function programScript({ files, entry, projectResolutions = {} }) {
     globalName: SCRIPT_GLOBAL,
     logLevel: "silent",
     plugins: [inMemory],
+  });
+  return outputFiles[0].text;
+}
+
+/** `benchmarks/page.ts` as one module that a fresh process can import. */
+export async function pageModule() {
+  const page = join(import.meta.dirname, "..", "page.ts");
+  const { outputFiles } = await build({
+    entryPoints: [page],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
   });
   return outputFiles[0].text;
 }

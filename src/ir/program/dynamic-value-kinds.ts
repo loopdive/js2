@@ -274,8 +274,8 @@ export interface ProgramObjects {
   /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
   readonly storesIntoIterators?: true;
   /**
-   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
-   * `with` statement's HasBinding reads it (§9.1.1.2.1).
+   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, @@unscopables where a
+   * `with` statement's HasBinding reads it (§9.1.1.2.1), and (#8323) @@toPrimitive where it holds `Symbol` and Dates.
    */
   readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
@@ -355,6 +355,8 @@ export interface ProgramObjects {
    * %Iterator%.
    */
   readonly lazyIteratorNames: ReadonlySet<string>;
+  /** (#9545) The names of %RegExp%'s legacy statics that the source spells as a key or a text. */
+  readonly regexpLegacyNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -482,6 +484,8 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#9218) The function of the texts it gives other realms as code (`realm/realm-code-text.ts`). */
+  readonly realmCode?: IrFuncRef;
   /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
   readonly guardsKeys?: boolean;
   /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */
@@ -502,6 +506,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   lazyIteratorNames: new Set<string>(),
+  regexpLegacyNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,
@@ -537,7 +542,7 @@ export const mayReplaceSymbolMethod = (
   objects: Pick<ProgramObjects, "regexpSymbolMethods">,
   name: RegExpSymbolMethod["name"],
 ): boolean => objects.regexpSymbolMethods?.has(name) === true;
-/** (#8589) Whether the source reads the well-known symbol `name` by name (`symbolKeys`). */
+/** (#8589) Whether the source reads the well-known symbol `name` (`symbolKeys`). */
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
 
@@ -657,6 +662,7 @@ export function carrierKindOf(
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.date-part-text" ||
+    feature === "js.object.date-locale-text" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||

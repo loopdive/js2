@@ -279,25 +279,26 @@ const testBuiltinMetadata = (
     { op: "object.is", type: typeIdx },
     ...structuredClone(then),
   ]);
-/** After a closure-root proof, leave the current block for any builtin metadata layout,
- * including unauthenticated carriers. Only the fallthrough is a source closure. */
-export function branchOnBuiltinMetadata(
+/** After a closure-root proof, leave the current block where `then`, which runs for a builtin carrier, answers 1. */
+export function branchOnBuiltinWhere(
   d: Pick<BuiltinFunctionBodyOperands, "entries">,
   candidate: number,
+  then: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  return testBuiltinMetadata(d, candidate, [{ op: "br_if", depth: 0 }]);
+  return testBuiltinMetadata(d, candidate, [
+    { op: "if", blockType: { kind: "empty" }, then: [...then, { op: "br_if", depth: 1 }] },
+  ]);
 }
 /** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
 export function branchOnForgedBuiltin(
   d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
   candidate: number,
 ): NeutralInstr[] {
-  return testBuiltinMetadata(d, candidate, [
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [get(candidate), { op: "value.from_object" }, call(d.match), { op: "i32.eqz" }, { op: "br_if", depth: 1 }],
-    },
+  return branchOnBuiltinWhere(d, candidate, [
+    get(candidate),
+    { op: "value.from_object" },
+    call(d.match),
+    { op: "i32.eqz" },
   ]);
 }
 /** The immutable metadata id selects a bucket, never an ordinal. Keep the

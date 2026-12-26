@@ -1,4 +1,5 @@
 import { figuresTable, load, pressesOf, sourcePanes } from "../../shared/demo.js";
+import { askWorker } from "../../shared/measure.js";
 import { printed, startBuild } from "./builds.js";
 
 const BUILDS = [
@@ -19,18 +20,6 @@ const byId = (id) => document.getElementById(id);
 
 /** The numbers of a text, whatever stands between them. */
 const numbersIn = (text) => (text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-
-function measureInWorker(build, index) {
-  const worker = new Worker("./worker.js", { type: "module" });
-  const answer = new Promise((resolve, reject) => {
-    worker.addEventListener("error", ({ message }) => reject(new Error(message || "the worker did not start")));
-    worker.addEventListener("message", ({ data }) =>
-      "error" in data ? reject(new Error(data.error)) : resolve(data.value),
-    );
-  });
-  worker.postMessage({ build, index });
-  return answer.finally(() => worker.terminate());
-}
 
 async function main() {
   const index = await (await load("./index.json")).json();
@@ -67,7 +56,7 @@ async function main() {
     const times = {};
     for (const { id, title } of BUILDS.filter(({ id }) => id !== "pyodide")) {
       status.textContent = `Measuring: ${title} …`;
-      times[id] = await measureInWorker(id, index);
+      times[id] = await askWorker({ build: id, index });
     }
     figures.show(times);
     return "Measured in this browser, one run each. Pyodide's times are still those from Node.";

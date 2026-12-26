@@ -29,6 +29,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 const EXTERNAL: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 const FLAGS: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+const STRING: IrType = Object.freeze({ kind: "string" });
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
 function declaration(
@@ -119,6 +120,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL],
     [EXTERNAL],
   ),
+  "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
   "js.object.try-write-own-data": declaration(
@@ -177,6 +179,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
   // (#9406) The text of a time value that one of `DATE_PART_TEXTS` answers, by its position.
   "js.object.date-part-text": declaration("js.object.date-part-text", [FLAGS, I32], [EXTERNAL]),
+  // (#9605) The same for `DATE_LOCALE_TEXTS`.
+  "js.object.date-locale-text": declaration("js.object.date-locale-text", [FLAGS, I32], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
   // (#8713) The ISO text of a valid time value.
   "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
@@ -232,6 +236,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
     [I32],
   ),
+  // (#9490) The index of the element that one of `TYPED_ARRAY_SEARCH` finds for a Number from an index on, among as many
+  // elements as the array had, else -1.
+  "js.object.typed-array-search": declaration(
+    "js.object.typed-array-search",
+    [EXTERNAL, FLAGS, FLAGS, FLAGS, I32],
+    [FLAGS],
+  ),
+  // (#9494) The element at an index, copied to every index behind it and below an end.
+  "js.object.typed-array-fill": declaration("js.object.typed-array-fill", [EXTERNAL, FLAGS, FLAGS], []),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
   // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
@@ -440,6 +453,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9545) Makes a string what `RegExp.input` answers until the next match.
+  "js.object.set-regexp-input": declaration("js.object.set-regexp-input", [EXTERNAL], [EXTERNAL]),
   // (#7727) IsExtensible and PreventExtensions of an ordinary or function object; SetIntegrityLevel and
   // TestIntegrityLevel, frozen when the i32 is 1, sealed when 0 (`object-static-bodies.ts`).
   "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
@@ -476,6 +491,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, FLAGS, FLAGS], [EXTERNAL]),
   // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
   "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
+  // (#9242) ToString of a Number and the Number itself, in the default format of the locale `en-US`.
+  "js.object.number-locale-text": declaration("js.object.number-locale-text", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [
@@ -590,7 +607,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
     [],
   ),
-  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
+  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [STRING, I32], [FLAGS]),
+  // (#9133) What the read consists of (`read-flat-strings.ts`): is the string flat, the flat one with its characters,
+  // and the unit of a flat string at one of its indices.
+  "js.object.string-is-flat": declaration("js.object.string-is-flat", [STRING], [BOOLEAN]),
+  "js.object.string-flatten": declaration("js.object.string-flatten", [STRING], [STRING]),
+  "js.object.flat-string-unit": declaration("js.object.flat-string-unit", [STRING, I32], [I32]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   "js.object.string-primitive-index": declaration("js.object.string-primitive-index", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
@@ -682,6 +704,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  /** (#9387) `() -> bits`: 32 random bits of the host. */
+  "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
   "js.object.text-address": declaration("js.object.text-address", [EXTERNAL], [FLAGS]),
   "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),

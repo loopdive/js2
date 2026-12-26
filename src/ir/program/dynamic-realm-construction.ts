@@ -45,7 +45,7 @@ export function dynamicRealmConstruction(
     case "date":
       return dynamicDateConstruction(b, instr, args);
     case "regexp":
-      return dynamicRegExpConstruction(b, instr, args);
+      return dynamicRegExpConstruction(b, instr, args, allocate);
     case "array":
       return dynamicArrayConstruction(b, instr, args);
     case "object":

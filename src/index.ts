@@ -104,9 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
+  | { type: "page_exchange" | "random_bits" | "monotonic_now" | "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -1249,7 +1247,6 @@ import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
-import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
 import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";

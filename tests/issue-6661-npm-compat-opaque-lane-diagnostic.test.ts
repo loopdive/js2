@@ -2,7 +2,7 @@
 //
 // #6661 — npm-compat perf lanes must name the real reason a package is not
 // runnable. Two harness defects hid it:
-//   1. a JS-host package-entry report that failed was rendered as the generic
+//   1. a package-entry report that failed was rendered as the generic
 //      "package entry did not produce a runnable Wasm module" (the helper read
 //      fields the report never has), or as the first — non-fatal — TS8xxx
 //      "X can only be used in TypeScript files" diagnostic;
@@ -80,17 +80,17 @@ describe("#6661 npm-compat package-entry block reason", () => {
     for (const reason of reasons) {
       expect(reason).not.toBe(OPAQUE);
       expect(reason).not.toMatch(/can only be used in TypeScript files/);
-      expect(reason).toMatch(/^JS-host package-entry /);
+      expect(reason).toMatch(/^package-entry /);
     }
     expect(reasons[0]).toBe(
-      "JS-host package-entry compile exceeded the 600000ms harness budget (compile-budget; lane not attempted)",
+      "package-entry compile exceeded the 600000ms harness budget (compile-budget; lane not attempted)",
     );
     expect(reasons[1]).toBe(
-      "JS-host package-entry compile failed: Codegen error: stack-balance invariant (entry): '__cb_11' references local 327",
+      "package-entry compile failed: Codegen error: stack-balance invariant (entry): '__cb_11' references local 327",
     );
-    expect(reasons[2]).toMatch(/^JS-host package-entry binary is invalid: WebAssembly\.Module\(\): Compiling function/);
+    expect(reasons[2]).toMatch(/^package-entry binary is invalid: WebAssembly\.Module\(\): Compiling function/);
     expect(reasons[3]).toBe(
-      "JS-host package-entry compile failed: Internal error compiling function 't_x': nested function changed ABI",
+      "package-entry compile failed: Internal error compiling function 't_x': nested function changed ABI",
     );
   });
 });

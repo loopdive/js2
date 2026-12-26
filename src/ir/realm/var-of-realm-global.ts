@@ -25,12 +25,14 @@ export function varOfRealmGlobalRefusal(
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
   const bindsStored = ({ text, parent }: ts.Identifier): boolean =>
     live.has(text) || (contested.has(text) && !repeated.has(parent));
-  const propertyVar = scripts
-    .flatMap(scriptVarEntries)
-    .find(({ name }) => unbacked.includes(name.text) || bindsStored(name));
+  const topLevelName = (): ts.BindingName | undefined =>
+    scriptVarOfRealmGlobal(sources, repeated)?.name ??
+    scripts.flatMap(scriptVarEntries).find(({ name }) => unbacked.includes(name.text) || bindsStored(name))?.name;
+  // The top level of every source asks for it, on the native dynamic lane.
+  let topLevel: { readonly name: ts.BindingName | undefined } | undefined;
   return (declaration, aborted) => {
-    const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? propertyVar)?.name;
-    const name = bare ?? earlyRead(declaration, aborted);
+    const refused = declaration ? undefined : (topLevel ??= { name: topLevelName() }).name;
+    const name = refused ?? earlyRead(declaration, aborted);
     if (!name) return;
     const text = name.getText();
     throw ownRefusal(

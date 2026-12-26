@@ -20,7 +20,11 @@ import {
 } from "../../../ir/program/runtime-abi-identity.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
+import {
+  isProjected,
+  occurrenceAt,
+  type NativeStringValueDemands,
+} from "../../../ir/program/native-string-value-demands.js";
 import {
   assertNativeInvocationRequirementsIssued,
   booleanGetterUse,
@@ -45,9 +49,7 @@ function same(actual: unknown, expected: unknown, detail: string): void {
 /** The projection's uses of each intrinsic. */
 function intrinsicDemands(demands: NativeStringValueDemands) {
   const rows = rowsByKey(demands.intrinsics, (row) =>
-    demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection"
-      ? row.instruction.id
-      : undefined,
+    isProjected(demands, row.occurrence) ? row.instruction.id : undefined,
   );
   return (id: IntrinsicId) => rows.get(id) ?? [];
 }
@@ -73,7 +75,7 @@ export function selectNativeBooleans(
       !invocation ||
       !proof ||
       proof.gaps.length ||
-      invocation.source.demands.occurrences[row.occurrence]?.instruction !== row.instruction ||
+      occurrenceAt(invocation.source.demands, row.occurrence)?.instruction !== row.instruction ||
       !proof.uses.some((use) => use.occurrence === row.occurrence && objectResultIsBoolean(use.resultType))
     )
       return {
@@ -273,9 +275,7 @@ export function nativeNumberBinding(
   if (direction === "box" && projection.prepared.manifest.policy.numberBoundary.box !== "native") return undefined;
   const feature = direction === "box" ? "js.number.box" : "js.number.unbox";
   const demands = input.demands.intrinsics.filter(
-    (row) =>
-      row.instruction.id === feature &&
-      input.demands.buffers[input.demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection",
+    (row) => row.instruction.id === feature && isProjected(input.demands, row.occurrence),
   );
   if (!demands.length) return undefined;
   const canonical = NUMBER_BOUNDARY_RUNTIME_PROVIDERS.filter((row) => row.id === `native.${feature}`);
