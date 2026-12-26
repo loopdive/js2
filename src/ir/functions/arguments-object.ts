@@ -118,6 +118,15 @@ export function entryArgumentsObject(
 ): ArgumentsFrame | undefined {
   if (strict === undefined || !materializesStableArguments(owner, true)) return;
   const { builder } = cx;
+  // A lifted declaration can take the same entry frame as a function expression.
+  // Keep the object when a missing index could expose it through the prototype.
+  if (strict && !scope.has("arguments") && argumentsUsePlan(owner).boundedReads)
+    return functionArgumentsFrame(
+      owner,
+      incoming,
+      { unselected: true, functionCodeStrict: strict, resolver: cx.resolver },
+      builder,
+    );
   const calleeValue = builder.emitCoerceToExternref(callee());
   const { count, vector: argv } = entryArguments(incoming, builder);
   const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
