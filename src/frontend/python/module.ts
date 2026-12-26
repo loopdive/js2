@@ -7,7 +7,15 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { assignedNames } from "./names.js";
-import type { Annotation, ClassDefinition, FunctionDefinition, Node, Statement } from "./syntax.js";
+import type {
+  Annotation,
+  ClassDefinition,
+  Definition,
+  FunctionDefinition,
+  ImportedNames,
+  Node,
+  Statement,
+} from "./syntax.js";
 import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
@@ -42,6 +50,8 @@ export interface ModuleStorage {
    * exception ends the program.
    */
   readonly raise: ((builder: IrFunctionBuilder, name: string, message: IrValueId) => void) | undefined;
+  /** What an import from a file of the program stands for, under its local names. */
+  definitionsOf(statement: ImportedNames): readonly Definition[];
   functionRef(signature: FunctionSignature): IrFuncRef;
   /** The function that makes an instance and runs `__init__` on it. */
   constructorRef(type: InstanceType): IrFuncRef;
@@ -58,7 +68,7 @@ export class PythonModule {
   readonly defersAnnotations: boolean;
   /** The variables that its own code assigns, now or later. */
   readonly assigned: ReadonlySet<string>;
-  private readonly definitions = new Map<string, FunctionDefinition | ClassDefinition>();
+  private readonly definitions = new Map<string, Definition>();
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
   private readonly variables = new Map<string, ModuleVariable>();
@@ -73,23 +83,26 @@ export class PythonModule {
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
     for (const statement of statements)
-      if (statement.kind === "function") this.define(statement.name, statement);
-      else if (statement.kind === "class") {
-        this.define(statement.name, statement);
-        for (const method of statement.methods) this.define(methodName(statement.name, method.name), method);
-      }
+      if (statement.kind === "function" || statement.kind === "class") this.define(statement);
+      else if (statement.kind === "from") storage.definitionsOf(statement).forEach((each) => this.define(each));
   }
 
-  private define(name: string, definition: FunctionDefinition | ClassDefinition): void {
+  private define(definition: Definition, name = definition.name): void {
     if (this.definitions.has(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
+    if (definition.kind === "class")
+      for (const method of definition.methods) this.define(method, methodName(name, method.name));
   }
 
-  /** Make every function, method and class a part of the program. */
+  definition(name: string): Definition | undefined {
+    return this.definitions.get(name);
+  }
+
+  /** Make every function, method and class that Python defines a part of the program. */
   requireAll(): void {
-    for (const [name, { kind }] of this.definitions)
-      if (kind === "function") this.function(name);
-      else this.class(name);
+    for (const [name, definition] of this.definitions)
+      if (definition.kind === "class") this.class(name);
+      else if (!definition.foreign) this.function(name);
   }
 
   /** The function `name`, which becomes a part of the program when it is first asked for. */
