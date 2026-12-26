@@ -9855,6 +9855,22 @@
       "nextBoundary": "Generated text of src/stdlib/intl and third_party/formatjs (#8873), written by scripts/build-intl-library.mjs; a source join of compiler/intl-library.ts."
     },
     {
+      "path": "src/stdlib/generated/temporal-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9729",
+      "nextBoundary": "Generated text of src/stdlib/temporal (#9729), written by scripts/build-realm-libraries.mjs; a source join of compiler/temporal-library.ts."
+    },
+    {
+      "path": "src/compiler/temporal-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9729",
+      "nextBoundary": "The library of the global Temporal for a program (#9729); moves with realm-library-supply.ts."
+    },
+    {
       "path": "src/stdlib/intl/locale-match.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
