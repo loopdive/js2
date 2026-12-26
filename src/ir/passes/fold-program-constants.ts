@@ -18,9 +18,13 @@ import {
 import { forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
 import { constantFold, type ProgramAnswers } from "./constant-fold.js";
 
-/** `functions` with these constants, each changed one as `cleanUp` leaves it. */
+/**
+ * `functions` with these constants, each changed one as `cleanUp` leaves it. The host can store in the `exported` globals as
+ * well.
+ */
 export function foldProgramConstants(
   functions: readonly IrFunction[],
+  exported: ReadonlySet<string>,
   registry: AllocSiteRegistry,
   cleanUp: (fn: IrFunction) => IrFunction,
 ): readonly IrFunction[] {
@@ -43,7 +47,7 @@ export function foldProgramConstants(
   // A constant can make another one: `const WEEK = 7 * DAY`.
   for (;;) {
     const known = globals.size;
-    globals = constantGlobals(current);
+    globals = constantGlobals(current, exported);
     const folded = mapArray(current, (fn) => {
       const next = constantFold(fn, registry, "take-arm", answers);
       return next === fn ? fn : cleanUp(next);
@@ -58,7 +62,10 @@ export function foldProgramConstants(
  * The globals that only one instruction ever writes, with a constant, as the initialization of a `let` or `const`. A
  * read in front of that one throws, so no code sees another value.
  */
-function constantGlobals(functions: readonly IrFunction[]): ReadonlyMap<string, IrConst> {
+function constantGlobals(
+  functions: readonly IrFunction[],
+  exported: ReadonlySet<string>,
+): ReadonlyMap<string, IrConst> {
   const writes = new Map<string, number>();
   const constants = new Map<string, IrConst>();
   for (const fn of functions) {
@@ -74,7 +81,7 @@ function constantGlobals(functions: readonly IrFunction[]): ReadonlyMap<string, 
       previous = instr;
     });
   }
-  return new Map([...constants].filter(([global]) => writes.get(global) === 1));
+  return new Map([...constants].filter(([global]) => writes.get(global) === 1 && !exported.has(global)));
 }
 
 const HELD_AS_NUMBERS: ReadonlySet<IrConst["kind"]> = new Set(["f64", "i32", "bool"]);
