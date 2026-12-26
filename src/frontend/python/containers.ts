@@ -12,12 +12,13 @@ import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, rangeOf } from "./numbers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
+import { eachArm, isUnionValue } from "./unions.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
 import { sharedStorage, F64, I32, isList, type ListType } from "./types.js";
 
-const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
+export const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
 
 const i32 = (body: PythonBody, value: number): IrValueId => body.builder.emitConst({ kind: "i32", value }, I32);
 
@@ -210,6 +211,7 @@ export function truth(body: PythonBody, value: PythonValue): IrValueId {
     const no = (): IrValueId => truthConstant(body, false).id;
     return mapped(body, value, "bool", (inside) => truth(body, inside), no).id;
   }
+  if (isUnionValue(value)) return eachArm(body, value, "bool", (inside) => truth(body, inside)).id;
   if (isIterator(value.type)) return truthConstant(body, true).id;
   const size = length(body, value);
   return size === undefined

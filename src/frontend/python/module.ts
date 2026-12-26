@@ -21,6 +21,7 @@ import type {
   Statement,
 } from "./syntax.js";
 import type { OptionalType, OptionalTypes } from "./optionals.js";
+import type { UnionTypes } from "./unions.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
@@ -68,6 +69,7 @@ export interface ModuleStorage {
   readonly raise: ((builder: IrFunctionBuilder, name: IrValueId, message: IrValueId) => void) | undefined;
   readonly tuples: TupleTypes;
   readonly optionals: OptionalTypes;
+  readonly unions: UnionTypes;
   /** The program has a `try`, so exceptions are objects. */
   readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
@@ -310,6 +312,8 @@ export class PythonModule {
         // Every instance can be None.
         return isInstance(type) ? type : this.storage.optionals.of(type);
       }
+      case "union":
+        return this.storage.unions.of(annotation.types.map((each) => this.typeOf(each, element)));
       case "iterator":
         return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
       case "tuple":

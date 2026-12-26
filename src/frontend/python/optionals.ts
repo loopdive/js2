@@ -14,7 +14,7 @@ import { ReferenceType, type ValueType } from "./types.js";
 
 /** What stands for the missing value: None, or the name of the one `object()` that a function has made for it. */
 type Nothing = string;
-const NONE: Nothing = "None";
+export const NONE: Nothing = "None";
 
 export class OptionalType extends ReferenceType {
   constructor(
@@ -75,7 +75,7 @@ export const nothing = ({ builder }: PythonBody, type: OptionalType): OptionalVa
 export const boxed = (body: PythonBody, type: OptionalType, inside: PythonValue): PythonValue => ({
   type,
   id: body.builder.emitFrameHeld(newTuple(body, [inside]).id, type.irType),
-  isPresent: true,
+  isNot: [NONE, ...(inside.isNot ?? [])],
 });
 
 /** What is in `value`, which is surely there. */
@@ -97,37 +97,4 @@ export const mapped = (
 export function isNothing(body: PythonBody, value: PythonValue, other: Nothing): IrValueId | undefined {
   if (isOptionalValue(value) && value.type.nothing === other) return isMissing(body, value);
   return isInstance(value.type) && other === NONE ? undefined : truthConstant(body, false).id;
-}
-
-/** The variables that surely have a value other than None where `condition` is `outcome`. */
-export function presentWhere(body: PythonBody, condition: Expression, outcome: boolean): readonly string[] {
-  switch (condition.kind) {
-    case "not":
-      return presentWhere(body, condition.operand, !outcome);
-    case "and":
-    case "or":
-      // Both parts have this outcome, or it is not known which one.
-      return (condition.kind === "and") === outcome
-        ? [condition.left, condition.right].flatMap((each) => presentWhere(body, each, outcome))
-        : [];
-    case "name":
-      return outcome ? optionalNamed(body, condition) : [];
-    case "comparison": {
-      const [left, right, ...more] = condition.operands;
-      const [operator] = condition.operators;
-      const isEqual = operator === "is" || operator === "==";
-      if (more.length || (!isEqual && operator !== "is not" && operator !== "!=") || isEqual === outcome) return [];
-      const missing = nothingOf(body, right!);
-      return missing === undefined ? [] : optionalNamed(body, left!, missing);
-    }
-    default:
-      return [];
-  }
-}
-
-/** The name in `expression`, if it is a variable that no other code changes and that can be `missing`. */
-function optionalNamed(body: PythonBody, expression: Expression, missing?: Nothing): readonly string[] {
-  if (expression.kind !== "name" || !body.changesOnlyHere(expression.name)) return [];
-  const type = body.typeOf(expression.name);
-  return type && isOptional(type) && (missing === undefined || type.nothing === missing) ? [expression.name] : [];
 }

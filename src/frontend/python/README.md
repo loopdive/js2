@@ -69,6 +69,13 @@ has asked (`is None`, `is not None`, `if x`, with `and`, `or`, `not`), the value
 type checker does. That holds for a variable that no other code can change, so not for a field or a variable that a function changes through
 `global`: put it into a variable first.
 
+## Values of several types
+
+`int | str` ([#9651](../../../plan/issues/9651-python-unions.md)) is a struct with the number of the type and the value (`unions.ts`). `print`, `str`,
+`==`, `bool` and `isinstance` take it as it is; for the rest, `isinstance` has to have told the type, as above for None (`narrowing.ts`). A test
+whose answer is known from the types decides at compile time, and the code that cannot run is not looked at. Known difference: an instance that is None
+where the annotation says `C | int` without `None` ends the program at once.
+
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
 to an attribute checks it and raises Python's `AttributeError`.
@@ -111,7 +118,7 @@ text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, an
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
 
 A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple, an iterator or a value
-like `int | None` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
+like `int | None` or `int | str` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## Importing a Python file into TypeScript
 

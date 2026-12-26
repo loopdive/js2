@@ -8,7 +8,9 @@ import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isSame, nameOf, ordered, orderOf, raiseNoOrder } from "./instances.js";
 import { compared, textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
+import { eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import type { ComparisonOperator, Expression, OrderComparison } from "./syntax.js";
+import { isListValue } from "./containers.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { irTypeOf, isList, isNumeric, type ValueType } from "./types.js";
 
@@ -72,8 +74,13 @@ function equal(
   if (isInstanceValue(left) && left.type === right.type)
     return unless(body, isNegated, isSame(body, left, { ...right, type: left.type }));
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
+  if (isListValue(left) && left.type === right.type)
+    return unless(body, isNegated, body.callListPrelude("_equal_lists", left, right).id);
   if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
+  if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
+  if (isUnionValue(right)) return unless(body, isNegated, equalUnion(body, right, left, at));
   if (isOptionalValue(right)) return unless(body, isNegated, equalOptional(body, right, left, at));
+  if (areUnlike(left.type, right.type)) return truthConstant(body, isNegated).id;
   return refused(operator, left, right, at);
 }
 
@@ -96,6 +103,9 @@ function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue
   const missing = (): IrValueId => (isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id);
   return mapped(body, left, "bool", (inside) => equalElements(body, inside, right, at), missing).id;
 }
+
+const equalUnion = (body: PythonBody, left: UnionValue, right: PythonValue, at: Expression): IrValueId =>
+  eachArm(body, left, "bool", (inside) => equalElements(body, inside, right, at)).id;
 
 function equalTuples(body: PythonBody, left: TupleValue, right: TupleValue, at: Expression): IrValueId {
   const { length } = left.type.elements;
@@ -158,8 +168,8 @@ function orderedElements(
 /** Whether the values are surely of two kinds. Instances of two classes can both be None. */
 function areUnlike(left: ValueType, right: ValueType): boolean {
   if (isInstance(left) && isInstance(right)) return false;
-  // Two of them can both be None.
-  if (isOptional(left) || isOptional(right)) return false;
+  // Two of them can both be None, or of one type.
+  if ([left, right].some((type) => isOptional(type) || isUnion(type))) return false;
   return kindOf(left) !== kindOf(right);
 }
 

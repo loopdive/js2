@@ -5,6 +5,7 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
 import type { OptionalType } from "./optionals.js";
+import type { UnionType } from "./unions.js";
 import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
@@ -17,7 +18,7 @@ const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const s
 
 export type ScalarType = keyof typeof SCALARS;
 /** Every type exists once, so `===` compares them. */
-export type ValueType = ScalarType | ListType | TupleType | InstanceType | IteratorType | OptionalType;
+export type ValueType = ScalarType | ListType | TupleType | InstanceType | IteratorType | OptionalType | UnionType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 

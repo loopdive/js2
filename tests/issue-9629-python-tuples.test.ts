@@ -16,7 +16,6 @@ it("refuses what it would not run as Python does", () => {
     "a = b = 1, 2": /an assignment to several targets/,
     "t = (1, 2)\nt = (1, 'a')": /has to be of type tuple\[int, int\], not tuple\[int, str\]/,
     "t = (1, 2)\nprint(t is t)": /'is' between tuple/,
-    "print((1, [1]) == (1, [1]))": /'==' between list\[int\] and list\[int\]/,
     "print((1, 2) < 3)": /'<' between tuple\[int, int\] and int/,
     "tuple = 3\ndef f(t: tuple[int, int]) -> None:\n    pass": /the program gives 'tuple' another meaning/,
     "class A:\n    def tuple(self) -> int:\n        return 1\n    def f(self) -> tuple[int, int]:\n        return 1, 2":

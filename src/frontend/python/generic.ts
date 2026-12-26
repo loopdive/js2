@@ -5,6 +5,7 @@
  */
 import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { decidedTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
@@ -140,7 +141,12 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
     const inner = decided(body, condition.operand);
     return inner === undefined ? undefined : !inner;
   }
-  if (condition.kind === "call" && body.module.name === ITERABLES_MODULE) return givesFloat(body, condition);
+  if (condition.kind === "and" || condition.kind === "or") {
+    const left = decided(body, condition.left);
+    return left === (condition.kind === "and") ? decided(body, condition.right) : left;
+  }
+  if (condition.kind === "call")
+    return body.module.name === ITERABLES_MODULE ? givesFloat(body, condition) : decidedTest(body, condition);
   if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;

@@ -12,7 +12,17 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const FIXTURES = ["algorithms", "classes", "exceptions", "iterators", "library", "numbers", "optionals", "tuples"];
+const FIXTURES = [
+  "algorithms",
+  "classes",
+  "exceptions",
+  "iterators",
+  "library",
+  "numbers",
+  "optionals",
+  "tuples",
+  "unions",
+];
 const NODE = `class Node:
     def __init__(self, value: int, next: "Node | None" = None) -> None:
         self.value = value

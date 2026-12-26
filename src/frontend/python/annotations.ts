@@ -22,6 +22,10 @@ export function requireBound(body: PythonBody, annotation: Annotation, members?:
   } else if (annotation.kind === "tuple") {
     requireName("tuple");
     for (const element of annotation.elements) requireBound(body, element, members);
+  } else if (annotation.kind === "union") {
+    if (annotation.types.some(({ kind }) => kind === "quoted"))
+      refuse("write the quotes around the whole type: 'X | Y'", annotation);
+    for (const type of annotation.types) requireBound(body, type, members);
   } else if (annotation.kind === "optional") {
     if (annotation.type.kind === "quoted") refuse("write the quotes around the whole type: 'X | None'", annotation);
     requireBound(body, annotation.type, members);

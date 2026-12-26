@@ -11,6 +11,7 @@ import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
 import { isIterator } from "../iterators.js";
 import { isOptional } from "../optionals.js";
+import { isUnion } from "../unions.js";
 import { isTuple } from "../tuples.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
@@ -66,7 +67,11 @@ const staysInPython = (type: ResultType): boolean => {
   if (type === "None") return false;
   return isList(type)
     ? staysInPython(type.element)
-    : isTuple(type) || isIterator(type) || isOptional(type) || (isInstance(type) && type.module.isPrelude);
+    : isTuple(type) ||
+        isIterator(type) ||
+        isOptional(type) ||
+        isUnion(type) ||
+        (isInstance(type) && type.module.isPrelude);
 };
 const canCross = ({ parameters, returns }: PythonFunction): boolean => ![...parameters, returns].some(staysInPython);
 const takesNone = (annotation: Annotation): boolean =>

@@ -128,6 +128,8 @@ export type Annotation = Node &
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
+    /** `X | Y` */
+    | { readonly kind: "union"; readonly types: readonly Annotation[] }
     /** `"X"`, which Python does not evaluate. */
     | { readonly kind: "quoted"; readonly type: Annotation }
   );

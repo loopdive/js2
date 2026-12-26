@@ -4,7 +4,8 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { isOptionalValue, isOptional, unboxed } from "./optionals.js";
+import { inUnion, isUnion, isUnionValue } from "./unions.js";
+import { isOptionalValue, isOptional, NONE, unboxed } from "./optionals.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
@@ -14,7 +15,7 @@ import type { Constant } from "./generic.js";
 import type { BodyOwner, ModuleVariable, PythonFunction, PythonModule } from "./module.js";
 import { assignedNames } from "./names.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
-import { irTypeOf, type ListType, type ResultType, sharedStorage, ownStorage, type ValueType } from "./types.js";
+import { irTypeOf, keyOf, type ListType, type ResultType, sharedStorage, ownStorage, type ValueType } from "./types.js";
 
 /** Bounds of an integer that are known without running the program. */
 export interface IntRange {
@@ -27,8 +28,8 @@ export interface PythonValue {
   readonly id: IrValueId;
   /** For an `int`. */
   readonly range?: IntRange;
-  /** For a value that can be None: it surely is not. */
-  readonly isPresent?: true;
+  /** For a value that can be None or of several types: those that it surely is not of. */
+  readonly isNot?: readonly string[];
 }
 
 export type ListValue = PythonValue & { readonly type: ListType };
@@ -64,8 +65,8 @@ export interface Lowering {
   condition(body: PythonBody, expression: Expression): IrValueId;
 }
 
-/** Stands among the bound names for: the variable `name` is not None. */
-const presenceOf = (name: string): string => `${name} is not None`;
+/** Stands among the bound names for: the value of the variable `name` is not of the type `kind`. */
+export const factOf = (name: string, kind: string): string => `${name} is not ${kind}`;
 /** Stands among the bound names for: the variable `name` has a value of the type of `place`. */
 const versionOf = (name: string, { type }: Place): string => `${name}: ${type}`;
 
@@ -157,8 +158,10 @@ export class PythonBody {
   }
 
   private valueOf(name: string, at: Node): PythonValue {
-    const value = this.held(name, at);
-    return isOptionalValue(value) && this.bound?.has(presenceOf(name)) ? unboxed(this, value) : value;
+    const type = this.knownType(name);
+    let value = this.held(name, at);
+    if (value.type !== type && isOptionalValue(value)) value = unboxed(this, value);
+    return type && value.type !== type && isUnionValue(value) ? inUnion(this, value, type) : value;
   }
 
   /** The value as the variable `name` holds it. */
@@ -265,27 +268,27 @@ export class PythonBody {
     this.forget([name]);
     this.bind(name);
     if (this.hasVersions) this.bind(versionOf(name, place));
-    if (value.isPresent && this.changesOnlyHere(name)) this.learn([name]);
+    if (value.isNot && this.changesOnlyHere(name)) this.learn(value.isNot.map((kind) => factOf(name, kind)));
     if (place.kind === "value") return;
     if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
   }
 
-  /** From here on, the variables `names` are not None. */
-  learn(names: readonly string[]): void {
-    if (this.bound && names.length) this.bound = new Set([...this.bound, ...names.map(presenceOf)]);
+  /** From here on, `facts` about variables hold (`narrowing.ts`). */
+  learn(facts: readonly string[]): void {
+    if (this.bound && facts.length) this.bound = new Set([...this.bound, ...facts]);
   }
 
   /** Forget what the code has found out about variables that it can change before it comes back here. */
   forget(names: readonly string[]): void {
-    const changed = new Set(names.map(presenceOf));
-    if (this.bound) this.bound = new Set([...this.bound].filter((name) => !changed.has(name)));
+    const isAbout = (each: string): boolean => names.some((name) => each.startsWith(factOf(name, "")));
+    if (this.bound) this.bound = new Set([...this.bound].filter((each) => !isAbout(each)));
   }
 
-  /** What `lower` answers where `names` are not None. */
-  where<T>(names: readonly string[], lower: () => T): T {
+  /** What `lower` answers where `facts` hold. */
+  where<T>(facts: readonly string[], lower: () => T): T {
     const { bound } = this;
-    this.learn(names);
+    this.learn(facts);
     const answer = lower();
     this.bound = bound;
     return answer;
@@ -316,6 +319,20 @@ export class PythonBody {
   /** The type the variable already has. */
   typeOf(name: string): ValueType | undefined {
     return this.placeOf(name)?.type;
+  }
+
+  /** The type of the value that the variable has here, which can be less than the variable can hold. */
+  knownType(name: string): ValueType | undefined {
+    const type = this.typeOf(name);
+    const present = type && isOptional(type) && this.bound?.has(factOf(name, NONE)) ? type.element : type;
+    if (!present) return undefined;
+    const [arm, ...others] = this.possibleTypes(name, present);
+    return arm && !others.length ? arm : present;
+  }
+
+  /** The types that the value of the variable `name`, which is of the type `type`, can have here. */
+  possibleTypes(name: string, type: ValueType): readonly ValueType[] {
+    return isUnion(type) ? type.arms.filter((arm) => !this.bound?.has(factOf(name, keyOf(arm)))) : [type];
   }
 
   call(callee: PythonFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined {

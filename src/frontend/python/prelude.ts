@@ -22,6 +22,9 @@ class Exception:
 def _overflow() -> None:
     raise _IntLimit("an int beyond 2**53 - 1 is not supported")
 
+def _none_in_union() -> None:
+    raise _UnionLimit("None where the type of the value has no None is not supported")
+
 def _no_exception() -> None:
     raise TypeError("exceptions must derive from BaseException")
 
@@ -219,6 +222,14 @@ def _reverse(items: list[T]) -> None:
     last = len(items) - 1
     for place in range(len(items) // 2):
         items[place], items[last - place] = items[last - place], items[place]
+
+def _equal_lists(left: list[T], right: list[T]) -> bool:
+    if len(left) != len(right):
+        return False
+    for place in range(len(left)):
+        if left[place] != right[place]:
+            return False
+    return True
 
 def _new_list() -> list[T]:
     items: list[T] = []

@@ -312,12 +312,13 @@ class StatementParser extends ExpressionParser {
 
   protected override annotation(): Annotation {
     const { position } = this.token;
-    const type = this.annotatedType();
-    if (!this.accept("|")) return type;
-    const other = this.annotatedType();
-    if (this.at("|") || (type.kind === "none") === (other.kind === "none"))
-      refuse("of the unions of types only 'X | None' is supported", { position });
-    return { kind: "optional", type: type.kind === "none" ? other : type, position };
+    const all = [this.annotatedType()];
+    while (this.accept("|")) all.push(this.annotatedType());
+    if (all.length === 1) return all[0]!;
+    const types = all.filter(({ kind }) => kind !== "none");
+    if (!types.length) refuse("None is no type of a value", { position });
+    const type: Annotation = types.length === 1 ? types[0]! : { kind: "union", types, position };
+    return types.length === all.length ? type : { kind: "optional", type, position };
   }
 
   private annotatedType(): Annotation {

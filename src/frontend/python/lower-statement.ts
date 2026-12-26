@@ -13,7 +13,8 @@ import { advance, current } from "./iterators.js";
 import { forEach, whileLoop } from "./loops.js";
 import { lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from "./lower-expression.js";
 import { assignedNames } from "./names.js";
-import { nothingOf, presentWhere } from "./optionals.js";
+import { factsWhere } from "./narrowing.js";
+import { nothingOf } from "./optionals.js";
 import { raise } from "./raising.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
 import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
@@ -101,7 +102,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     const cond = conditionOf(body, statement, then);
     const before = body.bound;
-    const [ifTrue, ifFalse] = [true, false].map((outcome) => presentWhere(body, condition, outcome));
+    const [ifTrue, ifFalse] = [true, false].map((outcome) => factsWhere(body, condition, outcome));
     body.learn(ifTrue!);
     const thenCode = lowerBlock(body, returnsEmpty(body, condition, then) ? [emptyReturn(then[0]!)] : then);
     const afterThen = body.bound;
@@ -118,7 +119,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
       body,
       () => conditionOf(body, statement, statements),
       () => {
-        body.learn(presentWhere(body, condition, true));
+        body.learn(factsWhere(body, condition, true));
         lowerStatements(body, statements, true);
       },
       condition.kind === "bool" && condition.value,

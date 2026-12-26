@@ -11,6 +11,7 @@ import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
 import { isOptional, isOptionalValue, mapped } from "./optionals.js";
+import { eachArm, isUnion, isUnionValue } from "./unions.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType } from "./types.js";
@@ -26,11 +27,10 @@ export const reprOf = (body: PythonBody, value: PythonValue, at: Node): IrValueI
 function textBy(methods: readonly string[], body: PythonBody, value: PythonValue, at: Node): IrValueId {
   const { type } = value;
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
-  if (isOptionalValue(value)) {
-    const text = (inside: PythonValue): IrValueId =>
-      inside.type === "str" && methods === STR ? inside.id : textBy(methods, body, inside, at);
-    return mapped(body, value, "str", text, () => body.builder.emitStringConst("None")).id;
-  }
+  const inner = (inside: PythonValue): IrValueId =>
+    inside.type === "str" && methods === STR ? inside.id : textBy(methods, body, inside, at);
+  if (isOptionalValue(value)) return mapped(body, value, "str", inner, () => body.builder.emitStringConst("None")).id;
+  if (isUnionValue(value)) return eachArm(body, value, "str", inner).id;
   if (isTupleValue(value)) return tupleText(body, value, at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
@@ -87,7 +87,7 @@ function requireText(body: PythonBody, type: ValueType, at: Node): void {
 
 /** The types of the elements. */
 const partsOf = (type: ValueType): readonly ValueType[] =>
-  isList(type) || isOptional(type) ? [type.element] : isTuple(type) ? type.elements : [];
+  isList(type) || isOptional(type) ? [type.element] : isTuple(type) ? type.elements : isUnion(type) ? type.arms : [];
 
 /** Whether code of the program gives values of this type their text. */
 export const hasOwnText = (type: ValueType): boolean => isInstance(type) || partsOf(type).some(hasOwnText);

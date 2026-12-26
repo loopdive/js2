@@ -30,6 +30,7 @@ import {
   PythonModule,
 } from "./module.js";
 import { isOptional, nothing, OptionalTypes } from "./optionals.js";
+import { UnionTypes } from "./unions.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
@@ -92,6 +93,7 @@ export class PythonCode implements ModuleStorage {
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private readonly libraries = new Map<string, PythonModule>();
   readonly tuples = new TupleTypes(() => this.classId());
+  readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */

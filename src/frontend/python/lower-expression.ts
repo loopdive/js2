@@ -25,9 +25,10 @@ import {
   nothing,
   nothingOf,
   type OptionalValue,
-  presentWhere,
   unboxed,
 } from "./optionals.js";
+import { factsWhere, isOfType, typeTest } from "./narrowing.js";
+import { isUnion, united, type UnionType } from "./unions.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 import { textOf } from "./texts.js";
@@ -141,7 +142,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const known = decided(body, condition);
     if (known !== undefined) return lowerExpression(body, known ? whenTrue : whenFalse, expected);
     const arm = (value: Expression, outcome: boolean, type: ValueType | undefined) =>
-      body.where(presentWhere(body, condition, outcome), () => lowerExpression(body, value, type));
+      body.where(factsWhere(body, condition, outcome), () => lowerExpression(body, value, type));
     let wanted = expected ?? withNone(body, [whenTrue, whenFalse], (each) => arm(each, each === whenTrue, undefined));
     // An empty list has the type of the other value.
     if (!wanted && whenTrue.kind === "list" && !whenTrue.elements.length)
@@ -178,11 +179,28 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
 /** `expected`: the type the context asks for, which only an empty list and None need. */
 export function lowerExpression(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
   const lower = LOWER[expression.kind] as Lower<Expression["kind"]>;
+  if (expected && isUnion(expected)) return lowerInto(body, expression, expected, lower);
   if (!expected || !isOptional(expected)) return lower(body, expression, expected);
   if (nothingOf(body, expression) === expected.nothing) return nothing(body, expected);
   // The parts of a condition become optional themselves.
-  const value = lower(body, expression, expression.kind === "conditional" ? expected : expected.element);
-  return value.type === expected.element ? boxed(body, expected, value) : value;
+  if (expression.kind === "conditional") return lower(body, expression, expected);
+  const { element } = expected;
+  const value = lowerExpression(body, expression, element);
+  return value.type === element ? boxed(body, expected, value) : value;
+}
+
+/** A value of a union, if `expression` gives one of its types. */
+function lowerInto(
+  body: PythonBody,
+  expression: Expression,
+  union: UnionType,
+  lower: Lower<Expression["kind"]>,
+): PythonValue {
+  if (expression.kind === "conditional") return lower(body, expression, union);
+  // An empty list is of the only type that it can be of.
+  const [list, ...lists] = union.arms.filter(isList);
+  const value = lower(body, expression, expression.kind === "list" && !lists.length ? list : undefined);
+  return union.arms.includes(value.type) ? united(body, union, value) : value;
 }
 
 /** The type of what `lower` gives, whose code is thrown away. */
@@ -228,7 +246,7 @@ export function lowerCondition(body: PythonBody, expression: Expression): IrValu
   if (expression.kind !== "and" && expression.kind !== "or") return truth(body, lowerExpression(body, expression));
   const left = lowerCondition(body, expression.left);
   const right = (): IrValueId =>
-    body.where(presentWhere(body, expression.left, expression.kind === "and"), () =>
+    body.where(factsWhere(body, expression.left, expression.kind === "and"), () =>
       lowerCondition(body, expression.right),
     );
   return expression.kind === "and"
@@ -316,7 +334,7 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
   const type = !isAnd && isOptionalValue(left) ? left.type.element : left.type;
   const kept = (): PythonValue => (type !== left.type ? unboxed(body, left as OptionalValue) : left);
   const right = (): PythonValue =>
-    body.where(presentWhere(body, at.left, isAnd), () => lowerExpression(body, at.right, type));
+    body.where(factsWhere(body, at.left, isAnd), () => lowerExpression(body, at.right, type));
   const condition = truth(body, left);
   return isAnd ? chosen(body, at, condition, right, kept) : chosen(body, at, condition, kept, right);
 }
@@ -358,6 +376,8 @@ function callNamed(
   if (exception) return objectOf(body, exception, at);
   const iterable = iterableCall(body, name, at);
   if (iterable) return iterable;
+  const test = typeTest(body, at);
+  if (test) return { type: "bool", id: isOfType(body, lowerExpression(body, test.value), test.matches) };
   if (name !== "print") refuseKeywords(at);
   const args = at.args.map((arg) => lowerExpression(body, arg));
   if (name === "print") {

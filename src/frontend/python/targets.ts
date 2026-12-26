@@ -58,7 +58,8 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
 export function targetType(body: PythonBody, target: Expression): ValueType | undefined {
   if (target.kind === "name") return body.typeOf(target.name);
   if (target.kind !== "index" && target.kind !== "attribute") return undefined;
-  const object = targetType(body, target.object);
+  const { object: of } = target;
+  const object = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
   if (!object) return undefined;
   if (target.kind === "index") return isList(object) ? object.element : undefined;
   return isInstance(object) ? object.field(target.name) : undefined;

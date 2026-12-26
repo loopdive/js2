@@ -42,7 +42,10 @@ export const EXCEPTIONS: ReadonlySet<string> = new Set(
 );
 
 /** The names under which the prelude raises what stands for a limit of this frontend, and what the program gets to see. */
-export const LIMITS: ReadonlyMap<string, string> = new Map([["_IntLimit", "OverflowError"]]);
+export const LIMITS: ReadonlyMap<string, string> = new Map([
+  ["_IntLimit", "OverflowError"],
+  ["_UnionLimit", "TypeError"],
+]);
 
 /** The exceptions a program can raise that `except type` handles; undefined: all of them. */
 export function handledBy(
