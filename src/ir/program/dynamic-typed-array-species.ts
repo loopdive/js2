@@ -15,7 +15,7 @@ import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructInCalleesRealm } from "./dynamic-proxy-invocation.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
+import { mayDefineUnder, readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { allocated, fromBuffer, ofSameType, realmElementOf, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
@@ -115,17 +115,18 @@ export function typedArraySpeciesCreate(
     const realm = realmElementOf(b, instr, ctor);
     const other = (then: Arm) =>
       unlessAbstract(b, instr, ctor, unlessBuiltinSpecies(b, instr, ctor, then, "TypedArraySpeciesCreate"));
-    if (!readsSpecies(b))
-      return [...realm.instrs, b.branch(realm.found, create(realm.element), other(fallback), r, CARRIER)];
+    const bySpecies = (checked: IrValueId): Arm =>
+      readSpecies(b, instr, checked, fallback, (species) =>
+        whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
+      );
+    // (#9842) A realm constructor's getter answers it unless the program, which then reaches its key, redefined it.
+    if (!mayDefineUnder(b, "species")) {
+      const inherited = readsSpecies(b) ? bySpecies(ctor) : fallback;
+      return [...realm.instrs, b.branch(realm.found, create(realm.element), other(inherited), r, CARRIER)];
+    }
     const checked = b.fresh();
     const keep: Arm = (t) => [carried(ctor, t)];
-    return [
-      ...realm.instrs,
-      b.branch(realm.found, keep, other(keep), checked, CARRIER),
-      ...readSpecies(b, instr, checked, fallback, (species) =>
-        whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
-      )(r),
-    ];
+    return [...realm.instrs, b.branch(realm.found, keep, other(keep), checked, CARRIER), ...bySpecies(checked)(r)];
   };
   return [
     ...read.instrs,
