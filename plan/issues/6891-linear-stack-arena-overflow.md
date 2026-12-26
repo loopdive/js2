@@ -1,7 +1,9 @@
 ---
 id: 6891
 title: Prevent unsigned wraparound in Linear stack-arena admission
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 ---
 
 # Issue 6891: Prevent unsigned wraparound in Linear stack-arena admission
@@ -290,3 +292,7 @@ those writes.
 No shared wiring patch or handoff is required by this plan. If implementation
 discovers one is necessary, report the concrete dependency to the parent
 instead of expanding the leaf slice.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6561 (`1ee04b0e37`, 2026-10-07).

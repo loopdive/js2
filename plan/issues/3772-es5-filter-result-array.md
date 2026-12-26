@@ -1,10 +1,11 @@
 ---
 id: 3772
 title: "ES5 inherited Array.prototype.filter result identity"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-25
 assignee: ttraenkler/codex-es5-filter-result-array
 priority: high
 task_type: bug
@@ -90,3 +91,7 @@ Focused and adjacent validation:
 - `pnpm run check:func-budget`
 - issue ID and issue-spec coverage gates
 - scoped Prettier check
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3765 (`4a71b3d843`, 2026-07-28); 10 of the 10 test262 files it names pass in the standalone baseline of 2026-12-25.

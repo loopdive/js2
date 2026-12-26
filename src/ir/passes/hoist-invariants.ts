@@ -14,8 +14,8 @@
 import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { neverFails, receiverOf } from "../analysis/speculation.js";
-import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
+import { mayTrap, neverFails, receiverOf } from "../analysis/speculation.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import {
   asValueId,
   directUses,
@@ -23,14 +23,20 @@ import {
   forEachInstrDeep,
   forEachNestedBuffer,
   mapNestedBuffers,
+  type IrConst,
   type IrFunction,
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
-import { irVal } from "../core/types.js";
+import { isWordOperator } from "../core/number-operators.js";
+import { asVal, type IrType } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
 
-const F64 = irVal({ kind: "f64" });
+function zeroOf(type: IrType): IrConst {
+  const kind = asVal(type)?.kind;
+  if (kind === "i64") return { kind, value: 0n };
+  return { kind: kind === "i32" || kind === "f32" ? kind : "f64", value: 0 };
+}
 
 export function hoistInvariants(fn: IrFunction): IrFunction {
   // Its locals live in its frame, and only those that the split into states has listed.
@@ -52,7 +58,13 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
 }
 
 /** Operators that take several machine instructions, or a slow one. */
-const SLOW_OPERATORS: ReadonlySet<string> = new Set(["f64.div", "f64.sqrt", "i32.trunc_sat_f64_s"]);
+const SLOW_OPERATORS: ReadonlySet<string> = new Set([
+  "f32.div",
+  "f32.sqrt",
+  "f64.div",
+  "f64.sqrt",
+  "i32.trunc_sat_f64_s",
+]);
 
 /** It takes about as long as a read of a local, so it is only copied, for something else that moves. */
 function isCheap(instr: IrInstr): boolean {
@@ -62,12 +74,16 @@ function isCheap(instr: IrInstr): boolean {
     case "slot.read":
       return true;
     case "unary":
+      return !SLOW_OPERATORS.has(instr.op);
     case "binary":
-      return !SLOW_OPERATORS.has(instr.op) && !instr.op.startsWith("js.");
+      return !SLOW_OPERATORS.has(instr.op) && !mayTrap(instr.op) && !isWordOperator(instr.op);
     default:
       return false;
   }
 }
+
+/** It only moves together with the question whether the loop runs: it is slow, or the address may be none. */
+const needsFirstPass = ({ kind }: IrInstr): boolean => kind === "intrinsic" || kind === "memory.load";
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
@@ -143,13 +159,13 @@ class LoopInvariants {
   }
 
   private mayRunEarly(instr: IrInstr): boolean {
-    if (neverFails(instr)) return true;
+    if (instr.kind === "memory.load" || neverFails(instr, this.definitions)) return true;
     const receiver = receiverOf(instr);
     return receiver !== undefined && (this.certain || this.present.has(receiver));
   }
 
   private move(instr: IrInstr): void {
-    const always = this.certain || instr.kind !== "intrinsic";
+    const always = this.certain || !needsFirstPass(instr);
     const test = always ? undefined : this.testOfFirstPass();
     if (!always && test === undefined) return;
     this.moved.add(instr);
@@ -196,7 +212,7 @@ class LoopInvariants {
       cond,
       then: [{ ...instr, result: thenValue }],
       thenValue,
-      else: [{ kind: "const", value: { kind: "f64", value: 0 }, result: elseValue, resultType: F64, site }],
+      else: [{ kind: "const", value: zeroOf(resultType!), result: elseValue, resultType, site }],
       elseValue,
       result,
       resultType,

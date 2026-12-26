@@ -16,6 +16,7 @@ import { firstValue, listedValues } from "./first-values.js";
 import { functionOfKeyword } from "./function-at-script-start.js";
 import { argumentTexts, type FunctionKeyword, type FunctionSite } from "./function-site-texts.js";
 import { guardedCall } from "./guarded-eval-call.js";
+import { thrownSyntaxError } from "./invalid-text.js";
 import { hidesGlobal } from "./sloppy-function-call.js";
 
 /** The keywords of the functions that the callee of `call` is likely to make, and the constant texts it gets. */
@@ -61,8 +62,7 @@ export function functionOfHeld(
   rewrite: EvalRewrite,
 ): string | undefined {
   const made = functionOfKeyword(keyword, texts, rewrite);
-  if (made !== "error") return made;
-  return hidesGlobal(file, "SyntaxError") ? undefined : throwsSyntaxError(rewrite);
+  return made === "error" ? thrownSyntaxError(rewrite) : made;
 }
 
 /** The name of the realm's constructor of `keyword`. The global's name, where it has one, tells the realm which it holds. */
@@ -72,9 +72,6 @@ export const functionConstructor = (keyword: FunctionKeyword, file: ts.SourceFil
     KEYS[keyword],
     keyword === "function" && !hidesGlobal(file, "Function") ? "Function" : `(${keyword}() {}).constructor`,
   );
-
-const throwsSyntaxError = (rewrite: EvalRewrite): string =>
-  `(() => { throw new ${heldAtScriptStart(rewrite, "SyntaxError", "SyntaxError")}("Invalid function text"); })()`;
 
 const KEYS: Readonly<Record<FunctionKeyword, string>> = {
   function: "Function",

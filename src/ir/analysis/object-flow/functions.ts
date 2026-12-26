@@ -72,6 +72,9 @@ interface Made {
 export class Functions {
   readonly #activations = new Map<object, Activation>();
   readonly #constructed = new Set<AbstractObject>();
+  readonly #callers = new Map<ts.Node, Set<ts.Node>>();
+  /** The classes whose parents are making an object: `P = class extends P {}` joins a class with its own parent. */
+  readonly #inParents = new Set<ts.ClassLikeDeclaration>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
@@ -88,7 +91,10 @@ export class Functions {
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
         name: "IArguments",
-        inherent: (name) => (name === "length" ? NUMBER : name === "callee" ? only("Function") : undefined),
+        inherent: (name) => {
+          if (name === "length") return NUMBER;
+          return name === "callee" ? only("Function", this.flow.madeAt(fn, "function") ?? "Function") : undefined;
+        },
         prototype: this.flow.builtIns.prototype("Object"),
         isIterable: true,
       }),
@@ -111,6 +117,11 @@ export class Functions {
 
   isReached(fn: ts.Node): boolean {
     return this.#activations.get(this.flow.contexts.run(fn))?.isReached === true;
+  }
+
+  /** (#9173) The code that calls `fn`, itself or as a built-in does with a callback. */
+  callersOf(fn: ts.Node): ReadonlySet<ts.Node> {
+    return this.#callers.get(fn) ?? new Set();
   }
 
   /** `fn` runs with these values. */
@@ -172,10 +183,13 @@ export class Functions {
     const isConstructor = kind === "Function" && (api.isFunctionExpression(fn) || api.isFunctionDeclaration(fn));
     const { contexts } = this.flow;
     const around = contexts.at(fn);
-    const call = (self: Known, args: Arguments, at: ts.Node): Known =>
-      contexts.within((this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined) ?? around, () =>
-        this.#run(fn, self, args),
-      );
+    const callers = this.#callers.get(fn) ?? new Set();
+    this.#callers.set(fn, callers);
+    const call = (self: Known, args: Arguments, at: ts.Node): Known => {
+      callers.add(at);
+      const context = (this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined) ?? around;
+      return contexts.within(context, () => this.#run(fn, self, args));
+    };
     const { parameters, body } = fn;
     const start: Start = { parameters, body };
     const create = (at: ts.Node): AbstractObject => this.#create(at, around, fn, { name, maker: object, start });
@@ -231,13 +245,17 @@ export class Functions {
 
   /** `super(…)`, or what a derived class without a constructor does: gives the objects that a parent returns itself. */
   constructParent(node: ts.ClassLikeDeclaration, self: Known, args: Arguments, at: ts.Node): Known {
+    if (this.#inParents.has(node)) return this.activation(node).result;
+    this.#inParents.add(node);
     const { prototypes } = this.flow.madeAt(node, "function")!;
     const results = objectsOf(prototypes).map(({ code }) => code?.construct?.(self, args, at) ?? NONE);
     if (prototypes.open) this.flow.outside.call(self, args);
+    this.#inParents.delete(node);
     const { result, self: made } = this.activation(node);
     result.add(only(...objectsOf(join(...results))));
     // It gets the fields of the class.
     made.add(result);
+    this.flow.takenApart.add(result);
     return result;
   }
 

@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-25T16:54:49.302Z",
-  "js2Commit": "2848304145a53bdcff30b64568a7a80a5c64d306",
+  "generatedAt": "2026-12-26T04:21:43.737Z",
+  "js2Commit": "f626c0e4bc1d67743ae38274963bf982427c01a1",
   "octaneCommit": "570ad1ccfe86e3eecba0636c8f932ac08edec517",
   "node": "v25.7.0",
   "compilerPath": "prepared-ir",
@@ -8,74 +8,74 @@
     {
       "bench": "richards",
       "name": "Richards",
-      "wasmUs": 47.391,
-      "jsUs": 48.766,
-      "coldWasmUs": 3207.8359999999966,
-      "coldJsUs": 1842.1920000000007
+      "wasmUs": 50.571,
+      "jsUs": 52.201,
+      "coldWasmUs": 3248.633999999999,
+      "coldJsUs": 1933.9890000000005
     },
     {
       "bench": "deltablue",
       "name": "DeltaBlue",
-      "wasmUs": 115.707,
-      "jsUs": 35.285,
-      "coldWasmUs": 4815.209,
-      "coldJsUs": 3402.8840000000037
+      "wasmUs": 123.436,
+      "jsUs": 37.304,
+      "coldWasmUs": 5214.888999999999,
+      "coldJsUs": 3787.5179999999987
     },
     {
       "bench": "crypto",
       "name": "Crypto",
-      "wasmUs": 2984.544,
-      "jsUs": 765.567,
-      "coldWasmUs": 19812.992,
-      "coldJsUs": 7750.133999999999
+      "wasmUs": 3269.158,
+      "jsUs": 837.389,
+      "coldWasmUs": 27462.826000000005,
+      "coldJsUs": 11464.385999999997
     },
     {
       "bench": "raytrace",
       "name": "RayTrace",
-      "wasmUs": 512.234,
-      "jsUs": 378.647,
-      "coldWasmUs": 10713.569000000003,
-      "coldJsUs": 7117.225000000001
+      "wasmUs": 553.913,
+      "jsUs": 378.399,
+      "coldWasmUs": 10729.424999999996,
+      "coldJsUs": 7500.325
     },
     {
       "bench": "navier-stokes",
       "name": "NavierStokes",
-      "wasmUs": 3424.001,
-      "jsUs": 2029.946,
-      "coldWasmUs": 68564.58200000001,
-      "coldJsUs": 47653.52
+      "wasmUs": 3571.032,
+      "jsUs": 2173.664,
+      "coldWasmUs": 75321.163,
+      "coldJsUs": 50606.083000000006
     },
     {
       "bench": "splay",
       "name": "Splay",
-      "wasmUs": 1967.028,
-      "jsUs": 109.333,
-      "coldWasmUs": 250098.72699999998,
-      "coldJsUs": 51267.955
+      "wasmUs": 2048.069,
+      "jsUs": 120.066,
+      "coldWasmUs": 277406.628,
+      "coldJsUs": 58475.348999999995
     },
     {
       "bench": "regexp",
       "name": "RegExp",
-      "wasmUs": 26499.522,
-      "jsUs": 4891.109,
-      "coldWasmUs": 484000.564,
-      "coldJsUs": 29495.191999999995
+      "wasmUs": 30599.786,
+      "jsUs": 5353.514,
+      "coldWasmUs": 318689.561,
+      "coldJsUs": 33940.708999999995
     },
     {
       "bench": "earley-boyer",
       "name": "EarleyBoyer",
-      "wasmUs": 16855.03,
-      "jsUs": 1074.388,
-      "coldWasmUs": 73848.808,
-      "coldJsUs": 16817.286999999997
+      "wasmUs": 14262.916,
+      "jsUs": 1122.59,
+      "coldWasmUs": 77932.268,
+      "coldJsUs": 23573.842
     },
     {
       "bench": "box2d",
       "name": "Box2D",
-      "wasmUs": 75912.938,
-      "jsUs": 2331.309,
-      "coldWasmUs": 194006.505,
-      "coldJsUs": 40546.35999999999
+      "wasmUs": 73789.311,
+      "jsUs": 2417.133,
+      "coldWasmUs": 212060.954,
+      "coldJsUs": 41793.164000000004
     },
     {
       "bench": "zlib",
@@ -95,7 +95,7 @@
     {
       "bench": "mandreel",
       "name": "Mandreel",
-      "error": "ir/from-ast: assignment to undeclared identifier \"Mandreel_window\" in <module-init>"
+      "error": "timeout after 600s (compile/instantiate)"
     }
   ],
   "excluded": [
@@ -106,6 +106,110 @@
     {
       "bench": "gbemu",
       "reason": "GPL, 500 KB, canvas/window stubs"
+    }
+  ],
+  "history": [
+    {
+      "generatedAt": "2026-12-25T16:54:49.302Z",
+      "js2Commit": "2848304145a53bdcff30b64568a7a80a5c64d306",
+      "programs": [
+        {
+          "name": "Richards",
+          "wasmUs": 47.391,
+          "jsUs": 48.766
+        },
+        {
+          "name": "DeltaBlue",
+          "wasmUs": 115.707,
+          "jsUs": 35.285
+        },
+        {
+          "name": "Crypto",
+          "wasmUs": 2984.544,
+          "jsUs": 765.567
+        },
+        {
+          "name": "RayTrace",
+          "wasmUs": 512.234,
+          "jsUs": 378.647
+        },
+        {
+          "name": "NavierStokes",
+          "wasmUs": 3424.001,
+          "jsUs": 2029.946
+        },
+        {
+          "name": "Splay",
+          "wasmUs": 1967.028,
+          "jsUs": 109.333
+        },
+        {
+          "name": "RegExp",
+          "wasmUs": 26499.522,
+          "jsUs": 4891.109
+        },
+        {
+          "name": "EarleyBoyer",
+          "wasmUs": 16855.03,
+          "jsUs": 1074.388
+        },
+        {
+          "name": "Box2D",
+          "wasmUs": 75912.938,
+          "jsUs": 2331.309
+        }
+      ]
+    },
+    {
+      "generatedAt": "2026-12-25T22:32:51.586Z",
+      "js2Commit": "4ecd464732c99ff5cd7945ff88f93a79f45ad5f8",
+      "programs": [
+        {
+          "name": "Richards",
+          "wasmUs": 97.016,
+          "jsUs": 93.487
+        },
+        {
+          "name": "DeltaBlue",
+          "wasmUs": 221.932,
+          "jsUs": 63.276
+        },
+        {
+          "name": "Crypto",
+          "wasmUs": 5864.027,
+          "jsUs": 1402.633
+        },
+        {
+          "name": "RayTrace",
+          "wasmUs": 911.832,
+          "jsUs": 749.817
+        },
+        {
+          "name": "NavierStokes",
+          "wasmUs": 6670.885,
+          "jsUs": 3775.221
+        },
+        {
+          "name": "Splay",
+          "wasmUs": 2526.526,
+          "jsUs": 156.092
+        },
+        {
+          "name": "RegExp",
+          "wasmUs": 49842.485,
+          "jsUs": 9967.842
+        },
+        {
+          "name": "EarleyBoyer",
+          "wasmUs": 30200.649,
+          "jsUs": 1886.02
+        },
+        {
+          "name": "Box2D",
+          "wasmUs": 146766.152,
+          "jsUs": 4931.378
+        }
+      ]
     }
   ]
 }

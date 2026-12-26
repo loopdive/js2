@@ -17,6 +17,7 @@ import { isProvidedGlobalName } from "../../shared/contracts/provided-global-nam
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import type { InlineEvalFacts } from "./eval-rewrite.js";
 import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
@@ -25,10 +26,11 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  * - `fresh`: a `var` the caller gets, which nothing outside the text names, or only code after the call;
  * - `late`: a `let` at the call's statement, for a name that means nothing before it, so that a read there throws the
  *   same ReferenceError;
+ * - `own-eval`: the name `eval` as a `var` that starts as the global one, which the name means until the text runs;
  * - `global`: a property the text creates on the global object;
  * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4).
  */
-export type NamePlace = "caller" | "fresh" | "late" | "global" | "hidden";
+export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden";
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
@@ -42,7 +44,7 @@ export function placeNames(
   call: ts.CallExpression,
   site: EvalTextSite,
   freshBefore: ReadonlySet<string>,
-  observesGlobalObject: boolean,
+  { observesGlobalObject, isOnlyScript }: Pick<InlineEvalFacts, "observesGlobalObject" | "isOnlyScript">,
   atScript: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
@@ -70,6 +72,7 @@ export function placeNames(
     if (!isSeen && !isHidden && !runsAgain) return "text";
     if (isCallers) return "caller";
     if (isGlobal) return "global";
+    if (name === "eval") return isOnlyScript && isGlobalEvalUntil(owner, call) ? "own-eval" : undefined;
     if (!isSeen || (namedOnlyAfter(owner, call, name) && !deletesName(owner))) return "fresh";
     return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
   };
@@ -126,12 +129,17 @@ const realmKeeps = (script: ts.SourceFile, name: string): boolean =>
 /**
  * Whether the function or script `owner` runs `call` once, before all of its code that names `name`: `call` is in a
  * statement of the body itself, outside every operand that may not run, and the name stands only after it, in no
- * hoisted function.
+ * hoisted function. `skips` passes over a node whose code never runs.
  */
-export function namedOnlyAfter(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
+export function namedOnlyAfter(
+  owner: ts.Node,
+  call: ts.CallExpression,
+  name: string,
+  skips?: (node: ts.Node) => boolean,
+): boolean {
   if (!statementRunningOnce(owner, call)) return false;
   const early = (node: ts.Node, hoisted: boolean): boolean => {
-    if (node === call) return false;
+    if (node === call || skips?.(node)) return false;
     if (hoisted || node.pos < call.end) {
       if (ts.isIdentifier(node) && node.text === name) return !bindsBelow(node, owner);
       if (codeMayName(node, name)) return true;
@@ -139,6 +147,16 @@ export function namedOnlyAfter(owner: ts.Node, call: ts.CallExpression, name: st
     return ts.forEachChild(node, (child) => early(child, hoisted || ts.isFunctionDeclaration(node))) === true;
   };
   return ts.forEachChild(owner, (child) => early(child, false)) !== true;
+}
+
+/**
+ * Whether `eval` means the global one in all of `owner` until its statement of `call` runs: no other text spells the
+ * name, so none declares another `eval` around `owner` or in it.
+ */
+function isGlobalEvalUntil(owner: ts.Node, call: ts.CallExpression): boolean {
+  const namesEval = (node: ts.Node): boolean =>
+    node !== call && (textMayName(heldString(node) ?? "", "eval") || ts.forEachChild(node, namesEval) === true);
+  return !!statementRunningOnce(owner, call) && !deletesName(owner) && !namesEval(owner.getSourceFile());
 }
 
 /** The statement of the script or function body `owner` itself that runs `call`, whatever else happens in it. */

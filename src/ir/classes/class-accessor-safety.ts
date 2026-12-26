@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
-import { isStaticElement } from "../../shared/class-syntax.js";
+import { isDecorated, isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues } from "../objects/key-values.js";
 import type { IrClassMethodDescriptor } from "../nodes.js";
 import type { IrStructuralSelectorAccessorAbiEvidence } from "../selection-options.js";
-
-function hasDecorators(node: ts.Node): boolean {
-  return ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0;
-}
 
 function boundedPreparedAccessorBody(body: ts.Block): boolean {
   let bounded = true;
@@ -32,7 +28,7 @@ function boundedPreparedAccessorBody(body: ts.Block): boolean {
 
 /** Exact accessor-only class family that may be prepared atomically. */
 export function isBoundedPreparedAccessorClass(declaration: ts.ClassDeclaration | ts.ClassExpression): boolean {
-  if (declaration.heritageClauses?.length || hasDecorators(declaration) || declaration.members.length === 0) {
+  if (declaration.heritageClauses?.length || isDecorated(declaration) || declaration.members.length === 0) {
     return false;
   }
   return declaration.members.every((member) => {
@@ -40,7 +36,7 @@ export function isBoundedPreparedAccessorClass(declaration: ts.ClassDeclaration 
       (!ts.isGetAccessorDeclaration(member) && !ts.isSetAccessorDeclaration(member)) ||
       !member.body ||
       ts.isPrivateIdentifier(member.name) ||
-      hasDecorators(member)
+      isDecorated(member)
     ) {
       return false;
     }
@@ -55,7 +51,7 @@ export function isBoundedPreparedAccessorClass(declaration: ts.ClassDeclaration 
       parameter.type === undefined &&
       parameter.initializer === undefined &&
       parameter.dotDotDotToken === undefined &&
-      !hasDecorators(parameter) &&
+      !isDecorated(parameter) &&
       boundedPreparedAccessorBody(member.body)
     );
   });
@@ -158,7 +154,7 @@ function hasFixedPreparedParameters(parameters: readonly ts.ParameterDeclaration
       parameter.dotDotDotToken === undefined &&
       parameter.questionToken === undefined &&
       parameter.initializer === undefined &&
-      !hasDecorators(parameter),
+      !isDecorated(parameter),
   );
 }
 
@@ -223,14 +219,14 @@ function isPreparedNestedOrdinaryClassShape(
   declaration: ts.ClassDeclaration | ts.ClassExpression,
   fieldCallInventoryCandidate: boolean,
 ): boolean {
-  if (declaration.heritageClauses?.length || hasDecorators(declaration) || declaration.members.length === 0) {
+  if (declaration.heritageClauses?.length || isDecorated(declaration) || declaration.members.length === 0) {
     return false;
   }
   let constructorCount = 0;
   let callableMemberCount = 0;
   let fieldCallCount = 0;
   for (const member of declaration.members) {
-    if (hasDecorators(member)) return false;
+    if (isDecorated(member)) return false;
     const isStatic = isStaticElement(member);
     if (ts.isPropertyDeclaration(member)) {
       if (isStatic) return false;

@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
 import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../src/runtime/contracts/realm-regexp-legacy.js";
 import {
   deriveNativeRealmRequirements,
   assertNativeRealmRequirementsIssued,
@@ -99,6 +100,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#9155) the functions of its accessor property
+      "%get Object.prototype.__proto__%",
+      "%set Object.prototype.__proto__%",
       // (#8725) its legacy accessor methods
       "%Object.prototype.__defineGetter__%",
       "%Object.prototype.__defineSetter__%",
@@ -143,6 +147,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.indexOf%",
       "%String.prototype.isWellFormed%",
       "%String.prototype.lastIndexOf%",
+      "%String.prototype.localeCompare%",
       "%String.prototype.match%",
       "%String.prototype.matchAll%",
       "%String.prototype.normalize%",
@@ -278,6 +283,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.toDateString%",
       "%Date.prototype.toISOString%",
+      "%Date.prototype.toLocaleDateString%",
+      "%Date.prototype.toLocaleString%",
+      "%Date.prototype.toLocaleTimeString%",
       // (#8297) ToDateString's method, which ToPrimitive of a Date calls
       "%Date.prototype.toString%",
       "%Date.prototype.toTimeString%",
@@ -297,6 +305,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setUTCMinutes%",
       "%Date.prototype.setHours%",
       "%Date.prototype.setUTCHours%",
+      "%Date.prototype.toJSON%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       // (#8402) the Math members whose intrinsic is exact, and random
@@ -371,6 +380,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
+      "%Date.prototype[@@toPrimitive]%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
       // (#8091) the statics over NewPromiseCapability
@@ -404,6 +414,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#9545) the getters of its legacy statics
+      ...REGEXP_LEGACY_STATIC_IDS.filter((id) => id.startsWith("%get ")),
       // (#8847) RegExp.escape
       "%RegExp.escape%",
       "%RegExp.prototype.exec%",
@@ -466,7 +478,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
-      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and the two accessors' getters
+      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and (#9249) the two accessors
       "%IteratorPrototype.chunks%",
       "%IteratorPrototype.drop%",
       "%IteratorPrototype.every%",
@@ -485,7 +497,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Iterator.from%",
       "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
+      "%set IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
+      "%set IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
@@ -784,7 +798,7 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
-    expect(r.description.unavailable.length).toBeGreaterThan(40);
+    expect(r.description.unavailable.length).toBeGreaterThan(30);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
   });
   it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {

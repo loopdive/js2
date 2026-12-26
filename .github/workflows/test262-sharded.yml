@@ -130,7 +130,7 @@ on:
         type: boolean
         default: false
       measurement_target:
-        description: "(#9211) What compiler_path_measurement compiles for: standalone (WasmGC) or linear (linear memory, 20 shards at a time)."
+        description: "(#9211) What compiler_path_measurement compiles for: standalone (WasmGC) or linear (linear memory)."
         type: choice
         options: [standalone, linear]
         default: standalone
@@ -402,9 +402,10 @@ jobs:
       - name: Check compiler boundaries before enqueue
         if: github.event_name == 'pull_request'
         run: node --max-old-space-size=2048 scripts/check-compiler-boundaries.mjs --mode inventory --base HEAD^1 > compiler-boundaries-report.json
-      - name: Check import cycles before enqueue
+      # (#9619) What the queue's lanes ratchets and ir would reject.
+      - name: Check the queue's ratchets before enqueue
         if: github.event_name == 'pull_request'
-        run: pnpm run check:import-cycles
+        run: sh scripts/hooks/quality-ratchets.sh HEAD^1 --all
 
   changes:
     # merge_group has no native `paths:` filter (unlike pull_request/push
@@ -1453,8 +1454,7 @@ jobs:
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
           // A full run costs the queue the same runner-minutes at any width, so it is a short burst (#9061).
           // It leaves 20 of the ~120 runners to the short jobs the queue also waits for.
-          // The daily linear run (#9211) is nobody's gate, so it takes 20 for longer instead.
-          const maxParallel = scope === 'edition' ? chunks : linear ? 20 : 100;
+          const maxParallel = scope === 'edition' ? chunks : 100;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
             `run=${run}\ntarget=${target}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\neditions=${editions}\nreuse_run=${reuseRun}\nartifact=${artifact}\n`);
@@ -1823,18 +1823,6 @@ jobs:
               --from "$(node -p "require('./ir-baseline/baseline-ref.json').sha")" ||
               echo "::warning::the search for the queue entry behind the regression did not finish"
           fi
-      - name: Build requested IR report including compiler failures
-        if: env.SCOPE == 'full'
-        env:
-          INCLUDE_PROPOSALS: ${{ github.event_name != 'workflow_dispatch' && '1' || (inputs.include_proposals && '1' || '0') }}
-        run: |
-          proposals=()
-          if [ "$INCLUDE_PROPOSALS" = 1 ]; then proposals+=(--include-proposals); fi
-          # Unknown causes remain honest failures in this non-promoting measurement.
-          failure_ceiling=$(node --input-type=module -e "import {readFileSync} from 'node:fs'; const rows=readFileSync('ir-measurement/results.jsonl','utf8').trim().split(/\n/).filter(Boolean).map(JSON.parse); console.log(rows.filter(row=>['fail','compile_error','compile_timeout'].includes(row.status)).length)")
-          node scripts/build-test262-report.mjs --input ir-measurement/results.jsonl \
-            --output ir-measurement/test262-standalone-ir-report.json --compiler-path ir \
-            --target "$TARGET" --baseline-sha "${{ github.sha }}" --max-unclassified-root-causes "$failure_ceiling" "${proposals[@]}"
       - name: Classify the IR results by ES edition
         if: env.SCOPE == 'full'
         # The regular lane's own generators, over the IR rows: an output named
@@ -1851,6 +1839,18 @@ jobs:
             && node scripts/append-run-history.mjs --runs-dir ir-editions-raw/runs \
               --standalone-editions ir-editions-raw/test262-editions.json --sha "${{ github.sha }}" \
             || echo "::warning::IR edition buckets failed; the IR view will show editions as unmeasured"
+      - name: Build requested IR report including compiler failures
+        if: env.SCOPE == 'full'
+        # (#9509) After the step above: this run's own edition map says which failures count in an edition.
+        env:
+          INCLUDE_PROPOSALS: ${{ github.event_name != 'workflow_dispatch' && '1' || (inputs.include_proposals && '1' || '0') }}
+        run: |
+          proposals=()
+          if [ "$INCLUDE_PROPOSALS" = 1 ]; then proposals+=(--include-proposals); fi
+          node scripts/build-test262-report.mjs --input ir-measurement/results.jsonl \
+            --output ir-measurement/test262-standalone-ir-report.json --compiler-path ir \
+            --target "$TARGET" --baseline-sha "${{ github.sha }}" \
+            --file-editions ir-editions-raw/test262-file-editions.json "${proposals[@]}"
       - name: Record separate status and run history
         if: env.SCOPE == 'full'
         env:

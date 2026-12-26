@@ -9,7 +9,6 @@ import {
   type Initializer,
   type NativeModule,
   NativeUnsupportedError,
-  type Signature,
   type ValueType,
 } from "./decode-module.js";
 import {

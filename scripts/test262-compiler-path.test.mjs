@@ -177,6 +177,25 @@ test("mixed skip, compilation refusal and verified execution have consistent ind
   assert.equal(data.unverifiedExecutionCases, 1);
   assert.equal(data.compilerPathVerified, false);
 });
+test("a program without a statement is a verified execution, units without sections are not", () => {
+  const row = {
+    file: "staging/empty.js",
+    compilerPath: "ir",
+    status: "pass",
+    compilerAttempts: 1,
+    compilerPathVerified: true,
+    executionCompilerPath: "ir",
+  };
+  const summarize = (units) =>
+    summarizeTest262CompilerPaths([{ ...row, preparedExecutionReport: { ...proof, ...units } }], "ir");
+  assert.equal(summarize({ emittedUnits: 0, binaryBytes: 8 }).verifiedExecutionCases, 1);
+  for (const units of [
+    { emittedUnits: 0, binaryBytes: 42 },
+    { emittedUnits: 1, binaryBytes: 8 },
+    { emittedUnits: undefined, binaryBytes: 8 },
+  ])
+    assert.throws(() => summarize(units), /execution report: staging\/empty\.js/);
+});
 test("infrastructure failure is unavailable rather than a uniform compiler-refusal measurement", () => {
   const data = summarizeTest262CompilerPaths(
     [{ compilerPath: "ir", status: "compile_error", compilerAttempts: 1, compilerPathFailureKind: "transport" }],
@@ -322,6 +341,7 @@ test("actual worker admission refuses missing strict APIs before any compiler ca
     "requiredPreparedEmission",
     "requiredPreparedFrontendFailure",
     "requiredPreparedAbortBodies",
+    "requiredPreparedAbortSites",
     "setPreparedValidation",
   ];
   const complete = Object.fromEntries(names.map((name) => [name, () => {}]));
@@ -399,7 +419,7 @@ test("verified frontend negatives remain distinct from executed IR cases", () =>
   assert.equal(summary.executionCompilerPath, "unknown");
   assert.equal(summary.measurementState, "measured");
 });
-test("frontend flags alone, mismatched phases and resolution claims cannot admit a negative pass", () => {
+test("frontend flags alone, and mismatched phases cannot admit a negative pass", () => {
   const row = { compilerPath: "ir", status: "pass", frontendPathVerified: true };
   assert.throws(() => summarizeTest262CompilerPaths([row], "ir"));
   for (const override of [
@@ -413,20 +433,12 @@ test("frontend flags alone, mismatched phases and resolution claims cannot admit
   }
 });
 
-test("a genuine static early SyntaxError can satisfy a Test262 parse negative", () => {
-  const summary = summarizeTest262CompilerPaths(
-    [
-      {
-        compilerPath: "ir",
-        status: "pass",
-        compilerAttempts: 1,
-        frontendPathVerified: true,
-        preparedFrontendReport: { ...frontendProof, phase: "early" },
-      },
-    ],
-    "ir",
-  );
-  assert.equal(summary.verifiedFrontendCases, 1);
+test("an early SyntaxError satisfies a parse negative, and a link error a resolution negative", () => {
+  const row = { compilerPath: "ir", status: "pass", compilerAttempts: 1, frontendPathVerified: true };
+  const proofs = [{ phase: "early" }, { phase: "resolution", expectedPhase: "resolution" }];
+  const rows = proofs.map((proof) => ({ ...row, preparedFrontendReport: { ...frontendProof, ...proof } }));
+  const summary = summarizeTest262CompilerPaths(rows, "ir");
+  assert.equal(summary.verifiedFrontendCases, 2);
   assert.equal(summary.verifiedExecutionCases, 0);
 });
 

@@ -1,10 +1,11 @@
 ---
 id: 7037
 title: "RegExp @@replace / @@split: result-array fields and replaceValue are not coerced through user valueOf/toString (issue-3051 red, 7 tests)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -41,3 +42,7 @@ test262 `built-ins/RegExp/prototype/Symbol.replace`, `Symbol.split` base vs fix.
 
 - [ ] issue-3051 green
 - [ ] no test262 regression in the scoped dirs
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7037.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

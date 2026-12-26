@@ -1,10 +1,10 @@
 ---
 id: 7190
 title: "IR: ship test262's propertyHelper.js harness units on the standalone lane"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -313,3 +313,6 @@ is updated in the PR on branch `issue-7277-7190-refusal-label`. The wrapped
 stride-40 ledger shows no propertyHelper unit changing route between
 `6559215c` and main `636331310e`, with 0 invariants on both.
 
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-08. The open points above are unchanged.

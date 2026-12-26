@@ -55,20 +55,20 @@ export const unsupportedChange =
     b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
 
 /** How the realm changes the [[Prototype]] of one kind of target. */
-interface PrototypeLink {
+export interface PrototypeLink {
   /** Whether a new prototype inherits from the target, which would close a cycle. */
   readonly inherits: "js.object.inherits" | "js.object.function-inherits";
   readonly store: "js.object.set-prototype-link" | "js.object.link-constructor-heritage";
   /** Whether the link can hold a function. */
   readonly holdsFunction: boolean;
 }
-const OBJECT_LINK: PrototypeLink = {
+export const OBJECT_LINK: PrototypeLink = {
   inherits: "js.object.inherits",
   store: "js.object.set-prototype-link",
   holdsFunction: false,
 };
 /** (#9020) A source function's link: the bag that a derived class's constructor keeps its heritage in. */
-const FUNCTION_LINK: PrototypeLink = {
+export const FUNCTION_LINK: PrototypeLink = {
   inherits: "js.object.function-inherits",
   store: "js.object.link-constructor-heritage",
   holdsFunction: true,
@@ -157,17 +157,6 @@ export function ordinarySetPrototype(
   );
 }
 
-/**
- * [[SetPrototypeOf]] of the object `target`, a TypeError where it answers false: the step `Object.setPrototypeOf` and
- * (#9372) the root's `__proto__` setter share. The answer is `target`.
- */
-export const setPrototypeOrThrow = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  proto: IrValueId,
-): Arm => orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
-
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */
 export function objectSetPrototype(
   b: ObjectStaticBuilders,
@@ -177,7 +166,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set = setPrototypeOrThrow(b, instr, target, proto);
+  const set = orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,

@@ -153,6 +153,24 @@ export function validatePreparedJobResponse(message, request, source, jobId, wor
     fail("job/profile/source/binary report mismatch");
 }
 
+/** The size of a module without sections. */
+const EMPTY_MODULE_BYTES = 8;
+const COMMENTS_AND_SPACE = /^#!.*|\/\*[^]*?\*\/|\/\/.*|\s+/g;
+/**
+ * (#9215) Whether an executed program has units and a module with sections, or neither. The report asks this again for
+ * each row, without the source.
+ */
+export function unitsMatchBinary(emittedUnits, binaryBytes) {
+  if (!Number.isSafeInteger(emittedUnits) || !Number.isSafeInteger(binaryBytes) || emittedUnits < 0) return false;
+  return emittedUnits > 0 ? binaryBytes > EMPTY_MODULE_BYTES : binaryBytes === EMPTY_MODULE_BYTES;
+}
+/**
+ * Only a source without a statement may have no units: the compiler drops an import that does not resolve without an
+ * error, and its module is empty too.
+ */
+const executionMatchesSource = (emittedUnits, binaryBytes, source) =>
+  unitsMatchBinary(emittedUnits, binaryBytes) && (emittedUnits > 0 || source.replace(COMMENTS_AND_SPACE, "") === "");
+
 /** Same fixed constructor product only. Serialized DATA reports, never a portable capability. */
 export function observePreparedExecutionJobResult(compiler, result, execution, request, source, jobId, workerPid) {
   if (typeof compiler.preparedRuntimeExecutionJobObservation !== "function")
@@ -168,15 +186,15 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
   const base = observed.base;
   if (base.requestedTarget !== request.target || base.backend !== request.backend)
     fail("actual execution profile differs");
+  const { sources, original, emitted, physical, abi } = base.units;
   if (
-    !Array.isArray(base.units.sources) ||
-    !base.units.sources.length ||
-    !Array.isArray(base.units.original) ||
-    !base.units.original.length ||
-    !Array.isArray(base.units.emitted) ||
-    !base.units.emitted.length ||
-    base.units.emitted.length !== base.units.physical.length ||
-    !base.units.abi.length ||
+    !Array.isArray(sources) ||
+    !sources.length ||
+    !Array.isArray(original) ||
+    !Array.isArray(emitted) ||
+    emitted.length !== physical.length ||
+    [original, abi].some((rows) => rows.length > 0 !== emitted.length > 0) ||
+    !executionMatchesSource(emitted.length, observed.binaryBytes, source) ||
     observed.success !== true ||
     !Array.isArray(observed.errors) ||
     compileResultHasErrors(observed)
@@ -198,7 +216,7 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     target: base.requestedTarget,
     sourceSha256: hash(source),
     binaryBytes: observed.binaryBytes,
-    emittedUnits: base.units.emitted.length,
+    emittedUnits: emitted.length,
   });
 }
 export function validatePreparedExecutionJobResponse(message, request, source, jobId, workerPid) {
@@ -217,10 +235,7 @@ export function validatePreparedExecutionJobResponse(message, request, source, j
     r.backend !== request.backend ||
     r.target !== request.target ||
     r.sourceSha256 !== hash(source) ||
-    !Number.isSafeInteger(r.binaryBytes) ||
-    r.binaryBytes <= 8 ||
-    !Number.isSafeInteger(r.emittedUnits) ||
-    r.emittedUnits <= 0
+    !executionMatchesSource(r.emittedUnits, r.binaryBytes, source)
   )
     fail("active execution job/profile/source reporting mismatch");
 }
@@ -276,6 +291,21 @@ export function capturePreparedFrontendJobExpectation(job) {
   });
 }
 
+/**
+ * The phases of the compiler that prove a negative of each Test262 phase. The shared early-error owner also supplies static
+ * SyntaxErrors required by Test262 parse negatives that TypeScript's syntactic parser accepts.
+ */
+const FRONTEND_PHASES = new Map([
+  ["parse", ["syntax", "early"]],
+  ["early", ["early"]],
+  ["resolution", ["resolution"]],
+]);
+
+/** Asked by the worker for each response, and again by the report for each row. */
+export function frontendPhaseMatches(phase, expected) {
+  return FRONTEND_PHASES.get(expected)?.includes(phase) === true;
+}
+
 function frontendExpectedPhase(expectation) {
   if (
     data(expectation, "isNegative") !== true ||
@@ -284,15 +314,8 @@ function frontendExpectedPhase(expectation) {
   )
     fail("frontend report requires an exact non-runtime SyntaxError negative");
   const expected = data(expectation, "negativePhase");
-  if (expected !== "parse" && expected !== "early" && expected !== "resolution")
-    fail("frontend negative phase is unavailable");
+  if (!FRONTEND_PHASES.has(expected)) fail("frontend negative phase is unavailable");
   return expected;
-}
-
-function frontendPhaseMatches(phase, expected) {
-  // The shared early-error owner also supplies static SyntaxErrors required by
-  // Test262 parse negatives that TypeScript's syntactic parser accepts.
-  return expected === "parse" ? phase === "syntax" || phase === "early" : phase === expected;
 }
 
 // Match the public virtual-source spelling without importing the compiler or
