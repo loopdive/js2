@@ -8,7 +8,7 @@ import { type ProvenOperation, provenOperations } from "../ir/text/type-proofs.j
 import { performanceReport, type PerformanceReport, type WasmFunction } from "../ir/text/performance-report.js";
 import { type SourceFunction, sourceFunctions } from "../ir/text/slow-spots.js";
 import type { AnnotatedProgram } from "../ir/text/source-units.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { operationKeys } from "./typed-operations.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import type { ts } from "../ts-api.js";

@@ -8,7 +8,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
 import type { RealmLibrary } from "../ir/realm-library/demand.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
   CONSOLE_BINARIES,

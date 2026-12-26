@@ -200,7 +200,8 @@ function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, re
     if (isRejected(text)) return thrown();
     const inner = isDirect && !isHeld && !facts.mayReplaceEval ? onlyEvalText(given.script.sourceFile) : undefined;
     if (inner !== undefined) return isRejected(inner) ? thrown() : run(inner, kind);
-    const site = siteOf(withOwnEvals(text, rewrite, given.script.evalIsStrict ? "strict" : undefined));
+    const strict = given.script.evalIsStrict ? "strict" : undefined;
+    const site = siteOf(withOwnEvals(text, { ...rewrite, caller: isDirect ? call : undefined }, strict));
     if (!site) return undefined;
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
