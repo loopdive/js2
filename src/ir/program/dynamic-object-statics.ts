@@ -23,7 +23,7 @@ import {
 } from "./dynamic-define-property.js";
 import { defineProperties } from "./dynamic-define-properties.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
-import { withProxies } from "./proxy-dispatch.js";
+import { byLinkHolder, withProxies } from "./proxy-dispatch.js";
 import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
@@ -451,7 +451,8 @@ export function objectStatic(
   if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
-  return withProxies(
+  const dispatch = name === "setPrototypeOf" ? byLinkHolder : withProxies;
+  return dispatch(
     b,
     instr,
     first,

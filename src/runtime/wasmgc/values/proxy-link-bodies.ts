@@ -119,7 +119,8 @@ const hasSlots = (
 /**
  * `(object, prototype) -> i32`: links the ordinary extensible object param 0 to param 1, a value of the proxy kind or
  * (#9722) a function. It answers 0 and links nothing where the object has internal slots, but (#9723) a wrapper: a
- * primitive writes through its prototype (`primitiveSet`), and any other use of the wrapper itself stops at `is-proxy`.
+ * primitive reads and writes through its prototype (`throughProxyAbove`), and any other use of the wrapper itself stops
+ * at `is-proxy`.
  */
 export function buildLinkProxyDefinition(
   d: ProxyLinkOperands & { readonly createNull: FuncHandle },
