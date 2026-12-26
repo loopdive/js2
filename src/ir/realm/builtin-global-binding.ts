@@ -530,7 +530,8 @@ export function unchangedGlobalMember(
     if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
     const id = name === "globalThis" ? GLOBAL_OBJECT_ID : (realmConstructorId(name) ?? realmObjectOf(name))?.id;
     if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
-    return isTableEntry(expr) && mayWriteKey(name, closedSites) ? undefined : id;
+    // (#9218) An object that stores the key, as another realm's may, takes a write that no source spells beside it.
+    return (globalNames.stored.has(name) || isTableEntry(expr)) && mayWriteKey(name, closedSites) ? undefined : id;
   };
 }
 

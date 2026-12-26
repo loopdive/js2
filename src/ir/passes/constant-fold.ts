@@ -50,6 +50,8 @@ import {
   mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
+import { MACHINE_BINARY, MACHINE_UNARY, type MachineBinop, type MachineUnop } from "../core/machine-operators.js";
+import { foldMachineBinary, foldMachineUnary } from "./fold-machine-operators.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { isWordOperator } from "../analysis/operator-ranges.js";
@@ -77,7 +79,8 @@ export function constantFold(
   const record = (instr: IrInstr): void => {
     if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
     if (instr.kind === "const") constDefs.set(instr.result, instr.value);
-    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
+    // The text of a message is not the function's own, see `functionStage`.
+    else if (instr.kind === "string.const" && !instr.message) stringDefs.set(instr.result, instr);
     else return;
     recorded.push(instr.result);
   };
@@ -267,7 +270,7 @@ function isConstTruthy(c: IrConst): boolean | null {
 
 type BinaryFolder = (l: IrConst, r: IrConst, resultType: IrType | null) => IrConst | null;
 
-const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
+const BINARY_FOLD_TABLE: Readonly<Record<Exclude<IrBinop, MachineBinop>, BinaryFolder>> = {
   // f64 arithmetic — IEEE-754 semantics match JS number math, so plain
   // JS operators give the right result including NaN / Infinity cases.
   "f64.add": (l, r) => f64Arith(l, r, (a, b) => a + b),
@@ -300,7 +303,7 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   // arithmetic + `| 0` wrap is exact here (see `i32Arith`'s doc comment).
   "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
   "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
-  "i32.mul": (l, r) => i32Arith(l, r, (a, b) => a * b),
+  "i32.mul": (l, r) => i32Arith(l, r, Math.imul),
   "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 2 ? i32Arith(l, r, (a, b) => a / b) : null),
   "i64.rem_s": (l, r) => {
     if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
@@ -338,7 +341,8 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
 };
 
 function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {
-  return BINARY_FOLD_TABLE[op](l, r, resultType);
+  if (Object.hasOwn(MACHINE_BINARY, op)) return foldMachineBinary(op as MachineBinop, l, r);
+  return BINARY_FOLD_TABLE[op as Exclude<IrBinop, MachineBinop>](l, r, resultType);
 }
 
 function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
@@ -376,7 +380,7 @@ function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
     case "ref.is_null":
       return null;
     default:
-      return null;
+      return Object.hasOwn(MACHINE_UNARY, op) ? foldMachineUnary(op as MachineUnop, rand) : null;
   }
 }
 

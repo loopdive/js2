@@ -69,6 +69,7 @@ export function batchStringConcat(
     const producer = defs.get(value);
     if (
       producer?.kind !== "string.const" ||
+      producer.message || // Its text is not the function's own, see `functionStage`.
       producer.result === null ||
       producer.storage !== undefined ||
       producer.materializer !== undefined ||
