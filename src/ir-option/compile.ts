@@ -356,7 +356,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
-  const program = await withNodeModules(python.program, isCommand ? { provided: providedModule } : undefined);
+  const program = await withNodeModules(python.program, {
+    isForNode: options.platform === "node",
+    provided: isCommand ? providedModule : undefined,
+  });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,

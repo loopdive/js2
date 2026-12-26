@@ -25,6 +25,8 @@ export interface Machine {
   /** The same without the undefined of a property that is not there. */
   stored(of: Known, key: Key, at: ts.Node): Known;
   store(into: Known, key: Key, value: Known): void;
+  /** The same for a property that the language itself creates, which runs no setter. */
+  define(into: Known, key: Key, value: Known): void;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node): void;
