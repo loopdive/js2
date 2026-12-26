@@ -549,7 +549,7 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
-    sharesComputedAccess: sharesConverting(program),
+    sharesAccesses: sharesConverting(program),
     sharedNames: program.sharedNames,
     guardsKeys: program.guardsKeys === true,
     freezesBuiltIns: program.freezesBuiltIns === true,

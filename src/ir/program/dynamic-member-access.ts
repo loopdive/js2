@@ -109,8 +109,8 @@ import {
 export interface MemberAccessBuilders
   extends PropertyErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall"> {
   readonly propertyReadBase?: () => IrFuncRef;
-  /** (#8863) Whether a site calls the shared function of an access by a computed key. */
-  readonly sharesComputedAccess: boolean;
+  /** (#8863, #9789) Whether the program has a unit that owns the shared functions a site's access may call. */
+  readonly sharesAccesses: boolean;
   /** (#9600) The names whose accesses have shared functions. */
   readonly sharedNames?: ReadonlySet<string>;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
@@ -666,7 +666,7 @@ const SHARED_MODES: Readonly<Record<SharedMemberAccess, (...operands: IrValueId[
  * ordinary object ({@link elementOr}) and the function the rest.
  */
 const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
-  b.sharesComputedAccess &&
+  b.sharesAccesses &&
   (site.guarded ?? false) === b.guardsKeys &&
   b.kindsOf(site.recv).length > 1 &&
   (b.kindsOf(site.key).length > 1 || hasElementArm(b, site)) &&

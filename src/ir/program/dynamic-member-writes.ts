@@ -64,16 +64,22 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   // Only the native realm has the read base and the ordinary-carrier test. Two kinds are as short in place.
   if (!b.propertyReadBase || kinds.length < 3 || !kinds.includes("object"))
     return [...instrs, ...written(kinds)(result)];
-  const other = sharedWrite(site, constant.name, property) ?? written(notOrdinary(kinds));
+  const other = sharedWrite(b, site, constant.name, property) ?? written(notOrdinary(kinds));
   return [...instrs, ...ordinaryOr(b, member, written(["object"]), other, result)];
 }
 
 /**
  * The call of the shared write off a receiver that is no ordinary object; none for a property that a string or a function
- * has of its own (`length`, an index, `arguments`), which only the site knows by its name.
+ * has of its own (`length`, an index, `arguments`), which only the site knows by its name, nor in a program that shares
+ * no functions.
  */
-function sharedWrite({ instr, recv, mode }: WriteSite, name: string, property: PropertyName): Arm | undefined {
-  if ("index" in property || name === "arguments" || name === "length") return undefined;
+function sharedWrite(
+  b: MemberAccessBuilders,
+  { instr, recv, mode }: WriteSite,
+  name: string,
+  property: PropertyName,
+): Arm | undefined {
+  if (!b.sharesAccesses || "index" in property || name === "arguments" || name === "length") return undefined;
   const helper = SHARED_NAMED_WRITE.helperOf(mode.failure);
   return (r) => [sharedCall(instr, helper, [recv, property.key, mode.value], r, CARRIER)];
 }

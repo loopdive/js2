@@ -3,6 +3,7 @@
 // #9768 — a write to a constant key sets an ordinary object's property in place and leaves every other receiver to a
 // function the program's writes share. The answers are checked against node in a fresh realm.
 import { describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
@@ -69,6 +70,20 @@ var out = String(Object.getPrototypeOf(target) === base) + known({}, base);`,
       const shared = (name: string) =>
         watCallTargets(wat!, watFunction(wat!, name)).filter((target) => target.startsWith("__named_write"));
       expect([shared("set"), shared("sloppy")]).toEqual([["__named_write_throw"], ["__named_write_ignore"]]);
+    },
+    SLOW,
+  );
+
+  it(
+    "is written in place in a program of functions alone, which has no initializer to own a shared one (#9789)",
+    async () => {
+      const source = `export function run(n) { Object.prototype.foo = n; const read = {}.foo; delete Object.prototype.foo; return read; }`;
+      const build = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 1 }]), {
+        target: "standalone",
+      });
+      if (!build.ok) throw new Error(build.error);
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(build.binary as BufferSource));
+      expect([1, 7].map((n) => (exports.run as (n: number) => number)(n))).toEqual([1, 7]);
     },
     SLOW,
   );
