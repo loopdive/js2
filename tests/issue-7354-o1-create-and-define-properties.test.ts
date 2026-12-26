@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 O1 — `Object.defineProperties`, `Object.create`, keys, positions, OrdinarySet over defined attributes, and
-// what stays refused or aborts, through the strict Prepared entry with the test262 runner's options. Accepted programs
-// run twice against node (its answer returns, a wrong one throws); aborts and refusals are asserted exactly.
+// what stays refused, through the strict Prepared entry with the test262 runner's options. Accepted programs run twice
+// against node (its answer returns, a wrong one throws); refusals are asserted exactly.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { CATCHES, FIELDS } from "./helpers/object-static-probes.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -89,12 +89,12 @@ describe("#7354 O1 — Object.defineProperties and Object.create", () => {
   ])("%s", async (_name, body) => agrees(body), SLOW);
 });
 
-describe("#7354 O1 — what stays a refusal or the run-time abort", () => {
+describe("#7354 O1 — what stays a refusal", () => {
   it(
     "(18) a spread argument and a computed static refuse by name",
     async () => {
       expect(await refusal("var o = {}; var a = ['p', {}]; Object.defineProperty(o, ...a);", runnerOptions())).toMatch(
-        /spread|array/,
+        /Object\.defineProperty is not an admitted/,
       );
       expect(await refusal("var o = {}; Object['defineProperty'](o, 'p', {value: 1});", runnerOptions())).toMatch(
         /Object/,
@@ -102,10 +102,14 @@ describe("#7354 O1 — what stays a refusal or the run-time abort", () => {
     },
     SLOW,
   );
-  // (#7354 O2) A getter read, a setter call and a descriptor field read through a getter run now
-  // (issue-7354-o2-accessors).
   it.each([
-    ["a prototype that is a function", "function F(){} Object.create(F);"],
-    ["a string's own properties", "Object.getOwnPropertyDescriptor('ab', 'length');"],
-  ])("%s", async (_name, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
+    [
+      "a prototype that is a function",
+      "function F(){} var o = Object.create(F); var out = typeof o + (Object.getPrototypeOf(o) === F);",
+    ],
+    [
+      "a string's own properties",
+      "var d = Object.getOwnPropertyDescriptor('ab', 'length'); var out = [d.value, d.writable, d.enumerable].join();",
+    ],
+  ])("%s agrees with Node by now", async (_name, body) => agrees(body), SLOW);
 });
