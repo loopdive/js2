@@ -271,36 +271,34 @@ export function buildDenseNumber(
     { op: "object.is", type },
     ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
   ];
+  const dense: NeutralInstr[] = [
+    get(1),
+    ...receiver,
+    { op: "object.as", type: d.elementsTypeIdx },
+    tee(elements),
+    { op: "sequence.length" },
+    { op: "i32.lt_u" },
+    ifEmpty([
+      get(elements),
+      get(1),
+      { op: "sequence.get", type: d.elementsTypeIdx },
+      { op: "value.to_object" },
+      set(element),
+      ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
+      ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
+    ]),
+    f64Const(Number.NaN),
+  ];
+  const either = (then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
+    ...receiver,
+    { op: "object.is", type: d.elementsTypeIdx },
+    { op: "if", blockType: { kind: "val", type: { kind: "f64" } }, then, else: otherwise },
+  ];
   return {
     locals: [
       { name: "elements", type: nullable(d.elementsTypeIdx) },
       { name: "element", type: { kind: "anyref" } },
     ],
-    body: [
-      ...(typed
-        ? [
-            ...receiver,
-            { op: "object.is", type: d.elementsTypeIdx } as const,
-            { op: "i32.eqz" } as const,
-            ifEmpty([get(0), get(1), { op: "call", funcIdx: typed.element }, { op: "return" }]),
-          ]
-        : []),
-      get(1),
-      ...receiver,
-      { op: "object.as", type: d.elementsTypeIdx },
-      tee(elements),
-      { op: "sequence.length" },
-      { op: "i32.lt_u" },
-      ifEmpty([
-        get(elements),
-        get(1),
-        { op: "sequence.get", type: d.elementsTypeIdx },
-        { op: "value.to_object" },
-        set(element),
-        ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
-        ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
-      ]),
-      f64Const(Number.NaN),
-    ],
+    body: typed ? either(dense, [get(0), get(1), { op: "call", funcIdx: typed.element }]) : dense,
   };
 }

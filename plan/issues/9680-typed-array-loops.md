@@ -38,7 +38,8 @@ fails that test, so the loop asks for every element whether the value is a typed
 
 - Same answers as node for every kind of typed array, views, NaN, BigInt arrays, detached and resized buffers, own and
   changed `length`, subclasses and proxies (`tests/issue-9680-typed-array-loops.test.ts`).
-- Loops on dense arrays stay as fast in programs that hold typed arrays.
+- Loops on dense arrays stay as fast in programs without typed arrays, and lose less than a nanosecond per element in
+  others.
 - Code quality: no second copy of the bounds test or of the read of the bytes.
 
 ## Result
@@ -49,5 +50,8 @@ Microseconds for 1,000 bytes of a `Uint8Array` that comes from outside (2026-12-
 | --- | --- | --- | --- |
 | sum | 22.5 | 5.3 | 0.8 |
 | CRC-32 | 27.6 | 11.8 | 10.1 |
+
+A loop over a dense array in a program that holds typed arrays pays 0.6 ns more per element (3.5 to 4.1 µs for 1,000),
+for the test of which of the two it has. A program without typed arrays does not.
 
 Loops that write, and loops that hand the array to a function, are as before.
