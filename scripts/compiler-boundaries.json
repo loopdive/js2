@@ -414,6 +414,7 @@
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/realm-copies.ts",
+        "src/backend/wasmgc/program/realm-of.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/tail-frames.ts",
@@ -3274,6 +3275,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/realm-of.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/invocation-families.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -5241,6 +5247,30 @@
       "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/choices.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the ways through the choices of a guess to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/expected-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the comparisons with expected texts to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/file-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move what a file shows of its values to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/fresh-with-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5273,6 +5303,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/invalid-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the throws of invalid texts to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/local-eval-var.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5289,12 +5327,12 @@
       "nextBoundary": "Move the site texts with literal dynamic code admission into the frontend."
     },
     {
-      "path": "src/ir/eval/known-function-texts.ts",
+      "path": "src/ir/eval/octal-literals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Move the candidate discovery with literal dynamic code admission into the frontend."
+      "owner": "9378",
+      "nextBoundary": "Move the spelling of sloppy literals to the frontend with literal eval admission."
     },
     {
       "path": "src/ir/eval/switch-completion.ts",
@@ -7383,6 +7421,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/random-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/console-output.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -8617,6 +8660,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/construction-failure.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-bound-construction.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8809,6 +8857,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/host-random.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/build-preference.ts",
       "state": "clean",
       "layer": "foundation"
@@ -8850,6 +8903,11 @@
     },
     {
       "path": "src/runtime/platform/wasi/host-time.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/host-random.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -8935,6 +8993,45 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "The realm's built-in caller lifted into module-init (#7557): it names the ir-program helper its body is legalized from, so it cannot be ir-core; clean once builder.ts and identity.ts are, moving with module-init-chunk-lowering's frontend half."
+    },
+    {
+      "path": "src/ir/realm/realm-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Finds the function of the texts a program gives another realm (#9218) in the entry's TS source; clean once planning-identity.ts is."
+    },
+    {
+      "path": "src/ir/realm/realm-code-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Writes the code a program gives another realm as text (#9218); clean once the scope and realm-entry queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Finds the texts a program gives another realm (#9218); clean once literal-field-name.ts is."
+    },
+    {
+      "path": "src/ir/program/dynamic-realm-code.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/default-prototype-family.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-default-prototype.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/realm/realm-entry.ts",
@@ -9338,6 +9435,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-page.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-random.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -9854,6 +9956,14 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9263",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli-library-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
       "nextBoundary": "Move with src/cli.ts."
     },
     {

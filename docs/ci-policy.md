@@ -76,7 +76,13 @@ classic endpoint (`gh api repos/loopdive/js2wasm/branches/main/protection`) answ
 
 ### Optional / informational checks (NOT required to merge)
 
-None of these runs on a pull request any more (#7558): the `ci.yml` jobs
+**What a pull request runs before the queue (#9619):** the cheap gate also runs the ratchets of the queue's `ir` and
+`ratchets` lanes (`scripts/hooks/quality-ratchets.sh --all`, under a minute), and, unless the PR is a draft,
+`quality-lane (root-tests, n/3)` runs the root test files the PR changes on its merge with main. Neither is a verdict
+of its own in the ruleset, but the enqueue sweep skips a PR with a red one and waits for a running one. The push hook
+runs the same checks; many clones do not have it installed.
+
+None of the following runs on a pull request (#7558): the `ci.yml` jobs
 run in `merge_group` and on push, the path-filtered lanes on push to `main`
 only (detected after merge). A failure here does not block a merge.
 
@@ -711,6 +717,11 @@ inline gate from #1951). Its rule is:
 
 > **defer** ⟸ the queue is _positively_ busy **and** the artifact is
 > _positively_ fresh. Everything else proceeds.
+
+With `--wait-minutes` (#9610, used by `benchmark-refresh.yml`) a push past the
+staleness floor waits until the oldest merge group is at most two minutes old, which
+is right after a round has landed. On 2026-12-25 at 22:49Z a push in the middle of a
+round threw away 15 minutes of checks of eight PRs.
 
 Two design points that are easy to get wrong:
 
