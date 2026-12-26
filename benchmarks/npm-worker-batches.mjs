@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // node --import tsx benchmarks/npm-worker-batches.mjs marked linear
+// Optional third argument sets iterations per job for short operations.
 // Independent batches of the dynamic npm workload. Each worker owns a realm,
 // including RegExp.lastIndex and the matcher's stack. Only code is shared.
 // Measures throughput including messaging. Not a single-document latency score.
 import { once } from "node:events";
-import { relative } from "node:path";
-import { pathToFileURL } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { checksumMismatch } from "../scripts/lib/npm-compat-perf.mjs";
 import { NPM_COMPAT_CATALOG_NAMES, setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalog.mjs";
@@ -18,7 +17,9 @@ import {
 import { setupMarked } from "../tests/dogfood/setup-marked.mjs";
 
 const jobs = 4;
-const iterations = 110;
+const iterations = isMainThread ? Number(process.argv[4] ?? 110) : workerData.iterations;
+if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 0x7fffffff)
+  throw Error("Expected a positive i32 iteration count per job");
 const now = () => performance.now();
 
 async function nativeDriver(name, url) {
@@ -97,13 +98,14 @@ async function benchmark(name = "marked", target = "linear") {
   if (!["linear", "standalone"].includes(target) || !workloads.includes(name))
     throw Error(`Expected one of ${workloads.join(", ")} and linear or standalone`);
   const { compilePreparedBenchmark } = await import("../src/benchmarks/prepared-compile.ts");
-  const { resolvedDriverProgram } = await import("../scripts/lib/npm-compat-driver-program.mjs");
-  const { root, entryModulePath } = name === "marked" ? setupMarked() : setupNpmCompatCatalogPackage(name);
-  const url = pathToFileURL(entryModulePath).href;
+  const { packagePerfEntry, resolvedDriverProgram } = await import("../scripts/lib/npm-compat-driver-program.mjs");
+  const setup = name === "marked" ? setupMarked() : setupNpmCompatCatalogPackage(name);
+  const spec = NPM_COMPAT_PERF_SPECS[name];
+  const { url, specifier } = packagePerfEntry(setup, spec);
   const oracle = await nativeDriver(name, url);
   const lane = "standalone-dynamic";
-  const driver = buildNpmCompatPerfDriver(NPM_COMPAT_PERF_SPECS[name], "./" + relative(root, entryModulePath), lane);
-  const program = await resolvedDriverProgram(root, lane, driver);
+  const driver = buildNpmCompatPerfDriver(spec, specifier, lane);
+  const program = await resolvedDriverProgram(setup.root, lane, driver);
   const start = now();
   const built = await compilePreparedBenchmark(program, { target, optimizeLevel: 4 });
   if (!built.ok || !built.optimized) throw Error(built.error ?? "Missing optimized module");
@@ -114,7 +116,10 @@ async function benchmark(name = "marked", target = "linear") {
   try {
     await Promise.all(
       Array.from({ length: jobs }, async () => {
-        const worker = new Worker(new URL(import.meta.url), { workerData: { module, name, url }, execArgv: [] });
+        const worker = new Worker(new URL(import.meta.url), {
+          workerData: { module, name, url, iterations },
+          execArgv: [],
+        });
         pool.push(worker);
         await once(worker, "message");
       }),

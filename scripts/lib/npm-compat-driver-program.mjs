@@ -2,7 +2,8 @@
 // (#8054) The programs the npm-compat perf lanes hand to the Prepared path: a driver beside its package, behind the
 // typed TS entry.
 import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { runtimeInputDriver } from "../../tests/dogfood/acorn-runtime-input.mjs";
@@ -31,6 +32,13 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations: number): number 
   return checksum;
 }`;
   return { files: { "acorn.mjs": parserSource, "driver.ts": driver }, entry: "driver.ts" };
+}
+
+/** Both runtimes must load the same public submodule. Keep the verified
+ * installed entry for packages such as ESLint whose setup relocates it. */
+export function packagePerfEntry({ root, entryModulePath, pin }, spec) {
+  const entry = spec.importPath === pin.entryModule ? entryModulePath : join(root, spec.importPath);
+  return { url: pathToFileURL(entry).href, specifier: "./" + relative(root, entry).replaceAll("\\", "/") };
 }
 
 /** The package graph a generated driver imports. */
