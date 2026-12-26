@@ -4,8 +4,9 @@
  * by its syntax, and those it may hold as a value (`ProgramObjects.reachableSymbols`).
  */
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { isInertIntrinsicUse, memberOn } from "../../shared/intrinsic-prototype-writes.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isInWithBody, isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import {
   WELL_KNOWN_SYMBOLS,
@@ -41,6 +42,13 @@ export const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefi
 /** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by a well-known symbol. */
 export const disposes = (node: ts.Node): boolean =>
   ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
+
+/**
+ * (#9759) Whether HasBinding of `node`'s name asks an array's @@unscopables object (§9.1.1.2.1): the name is in a `with`
+ * body and one that Array.prototype[@@unscopables] lists, so the program needs symbol keys without spelling `Symbol`.
+ */
+export const asksArrayUnscopables = (node: ts.Node): boolean =>
+  ts.isIdentifier(node) && ARRAY_UNSCOPABLES.includes(node.text) && isInWithBody(node, true);
 
 const DISPOSAL_SYMBOLS = ["dispose", "asyncDispose"] as const;
 
@@ -117,10 +125,8 @@ const TELLING_NAMES = [
 const REGEXP_SYMBOLS: ReadonlySet<WellKnownSymbolName> = new Set(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
 
 /** How a program may come to hold `Symbol`: it names it, a read of the global object may answer it, or it has proxies. */
-export interface SymbolRoutes {
-  readonly named: boolean;
-  readonly onGlobalObject: boolean;
-  readonly proxies: boolean;
+export interface SymbolRoutes extends Pick<ProgramObjects, "namesSymbol" | "realmFamilies"> {
+  readonly readsGlobal: (name: string) => boolean;
 }
 
 /**
@@ -134,9 +140,9 @@ export interface SymbolRoutes {
  */
 export function reachableSymbols(
   sourceFiles: readonly ts.SourceFile[],
-  { named, onGlobalObject, proxies }: SymbolRoutes,
+  { namesSymbol, readsGlobal, realmFamilies }: SymbolRoutes,
 ): ReadonlySet<WellKnownSymbolName> {
-  if (proxies || onGlobalObject) return WELL_KNOWN_SYMBOLS;
+  if (realmFamilies.has("proxy") || readsGlobal("Symbol")) return WELL_KNOWN_SYMBOLS;
   const reached = new Set<WellKnownSymbolName>();
   let handedOn = false;
   let listsKeys = false;
@@ -153,5 +159,5 @@ export function reachableSymbols(
   sourceFiles.forEach(visit);
   if (handedOn) return WELL_KNOWN_SYMBOLS;
   if (listsKeys) for (const name of WELL_KNOWN_SYMBOLS) if (name !== "isConcatSpreadable") reached.add(name);
-  return named ? reached : new Set([...reached].filter((name) => !REGEXP_SYMBOLS.has(name)));
+  return namesSymbol ? reached : new Set([...reached].filter((name) => !REGEXP_SYMBOLS.has(name)));
 }

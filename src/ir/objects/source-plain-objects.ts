@@ -22,6 +22,7 @@ import {
 import { functionPrototypeSurvey } from "./function-prototypes.js";
 import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import {
+  asksArrayUnscopables,
   disposes,
   reachableSymbols,
   reserveIteratorDisposers,
@@ -50,6 +51,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
@@ -322,7 +324,12 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
  * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
  */
 function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
-  if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
+  if (
+    !isInertIntrinsicUse(node) ||
+    isInWithBody(node, true) || // read off the global object, past the statement's
+    BUILTIN_RUNG_NAMES.call.some((name) => name === member)
+  )
+    return "value";
   const access = node.parent;
   if (member === "prototype" && mayReadConstructor(access)) return "value";
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
@@ -840,6 +847,7 @@ export function programObjects(
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     for (const name of wellKnownSymbolsRead(node)) symbolKeys.add(name);
+    if (asksArrayUnscopables(node)) realmFamilies.add("symbol");
     iteratorKey ||= spreadCall || symbolKeys.has("iterator");
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||= readsGlobalObject(node, globals, topLevelThis, readsScriptProperty);
@@ -926,8 +934,7 @@ export function programObjects(
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
-  const proxies = realmFamilies.has("proxy");
-  const symbols = reachableSymbols(sourceFiles, { named: namesSymbol, onGlobalObject: readsGlobal("Symbol"), proxies });
+  const symbols = reachableSymbols(sourceFiles, { namesSymbol, readsGlobal, realmFamilies });
   const mayCallOnString = callsStringMethods || namesPatternMethod(memberNames) || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbols);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is

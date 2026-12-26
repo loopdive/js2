@@ -113,9 +113,9 @@ describe("#9842 a property under a well-known symbol", () => {
 });
 
 describe("#9842 the symbols a source reaches", () => {
-  const reached = (code: string, named = true) => {
+  const reached = (code: string, namesSymbol = true) => {
     const file = ts.createSourceFile("a.js", code, ts.ScriptTarget.Latest, true);
-    return [...reachableSymbols([file], { named, onGlobalObject: false, proxies: false })].sort();
+    return [...reachableSymbols([file], { namesSymbol, readsGlobal: () => false, realmFamilies: new Set() })].sort();
   };
   it.each([
     ["Symbol('x'); Symbol.for('y'); typeof Symbol", []],

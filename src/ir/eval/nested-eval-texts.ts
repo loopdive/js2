@@ -5,6 +5,7 @@
  * calls of `Function` in a text are here too, as the bodies of their functions hold evals again.
  */
 import { callerOfText, placeTextAt } from "../../shared/eval-text-callers.js";
+import { maskFunctionLabels } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
@@ -37,18 +38,19 @@ import { hasOtherMeaningInCaller, holdsDirectEval } from "./text-at-call.js";
 const STRICT = '"use strict";';
 
 /**
- * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, with its calls of
+ * The text with those evals written, each a call that asks what `eval` holds where code may replace it, with its calls of
  * `Function` that need another form (`writtenFunction`), and with the literals of sloppy code alone in the spelling that
  * all code has. A function that holds one answers the text it had (`ownTextMark`); one that has no place for it keeps its
  * evals. The one declaration of a text that is a `"function"` gets its mark from the caller, and a `"strict"` text runs in
- * strict code. `caller`: the direct eval of the text.
+ * strict code. Any other loses the labels of its functions. `caller`: the direct eval of the text.
  */
 export function withOwnEvals(
-  text: string,
+  labelled: string,
   rewrite: EvalRewrite,
   kind?: "function" | "strict",
   caller?: ts.CallExpression,
 ): string {
+  const text = kind === undefined ? maskFunctionLabels(labelled, true) : labelled;
   if (!/eval|Function/.test(text) && !mayHaveOctalLiteral(text)) return text;
   const head = kind === "strict" ? STRICT : "";
   const file = ts.createSourceFile("text.js", head + text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -74,6 +76,18 @@ export function withOwnEvals(
   visit(file);
   if (optional) edits.push(...optional.declarations());
   return applyEdits(head + text, edits).slice(head.length);
+}
+
+/**
+ * The text of the direct eval that is all `file`, a valid text of a direct eval, holds: `eval("…")`. It has the scopes
+ * of that text, in which it declares the same names, and its value is that text's.
+ */
+export function onlyEvalText({ statements }: ts.SourceFile): string | undefined {
+  const [statement] = statements;
+  if (statements.length !== 1 || !ts.isExpressionStatement(statement!) || !ts.isCallExpression(statement.expression))
+    return undefined;
+  const site = literalEvalSite(statement.expression);
+  return site?.direct ? site.text : undefined;
 }
 
 function writtenEval(
