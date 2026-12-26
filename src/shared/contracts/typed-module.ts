@@ -21,6 +21,15 @@ export const moduleBesideScript = (file: string): string => `${file}?goal=module
 /** The name of the module `file` is under `type`; a specifier is spelled as a file is. */
 export const typedModuleName = (file: string, type: ModuleType): string => `${file}?type=${type}.js`;
 
+/** The name of the module that an `import` of `file` reaches, where the file itself is one a `require` loads. */
+export const importedCommonJsName = (file: string): string => `${file}.__import.js`;
+
+/**
+ * Whether a project's loader supplies the module `name` from a `.json` file: under the file's own name, or (#9389) as
+ * what an `import` of it reaches.
+ */
+export const isJsonFileModule = (name: string): boolean => /\.json(\.ts|\.__import\.js)?$/.test(name);
+
 /** The type a module's name states; undefined: it is JavaScript. */
 export const moduleTypeOf = (name: string): ModuleType | undefined => SUFFIX.exec(name)?.[1] as ModuleType | undefined;
 

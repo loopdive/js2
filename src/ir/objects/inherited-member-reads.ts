@@ -3,7 +3,7 @@
  * The reads of the members that every value inherits: the conversion methods and `constructor`. `programObjects` asks
  * which built-ins a program holds for them.
  */
-import { isDeleteOperand, outermostParenthesized } from "../../shared/binding-writes.js";
+import { isDeleteOperand, isStoreOnlyTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { isObservedConstructor } from "../../shared/intrinsic-prototype-writes.js";
 import {
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -12,6 +12,7 @@ import {
 import { ts } from "../../ts-api.js";
 import { takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { objectPrototypeConversion, type RealmFamily } from "../program/builtin-prototype-keys.js";
+import { isSuperProperty } from "./super-syntax.js";
 
 export type MemberAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 export type MemberKey = ts.MemberName | ts.StringLiteralLike;
@@ -43,13 +44,19 @@ export function rootFamiliesRead(
   return isDeleteOperand(access) || mayReadRoot?.(name) !== false ? rootFamiliesOf(name.text) : [];
 }
 
-/** (#9167) The wrappers whose prototype `access`, a read or a `delete` of `name`, may find that member on. */
-export const wrappersRead = (
+/**
+ * (#9167) The wrappers whose prototype `access` may read the member `name` on, one that every value inherits, or
+ * (#9149) one that no `name` spells. Such a read off a primitive `this` stays the run-time abort.
+ */
+export function wrappersRead(
   access: MemberAccess,
-  name: string,
-  wrappersOf: (receiver: ts.Expression) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
-): readonly NativeWrapperConstructor[] =>
-  isInheritedByAll(name) && !isDeleteOperand(access) ? wrappersOf(access.expression) : [];
+  name: MemberKey | undefined,
+  wrappersOf: (access: MemberAccess) => readonly NativeWrapperConstructor[] = () => NATIVE_WRAPPER_CONSTRUCTORS,
+): readonly NativeWrapperConstructor[] {
+  if (isDeleteOperand(access) || isStoreOnlyTarget(access)) return [];
+  const reads = name ? isInheritedByAll(name.text) : !isOffThisOrPrototype(access) && !isSuperProperty(access);
+  return reads ? wrappersOf(access) : [];
+}
 
 /** (#9147) Whether `access` reads a `constructor` to call, construct or hand on, not to compare it or read its member. */
 export function takesConstructorValue(access: MemberAccess, name: MemberKey): boolean {
