@@ -12,7 +12,7 @@ import type {
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
-import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
+import { knownTypesWhile, takeTypesOfProgram } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
@@ -116,7 +116,9 @@ export function sealedProgramFacts(
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
   const assumptions = { isCompiled: true, isScript, modules };
-  const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
+  const known =
+    takeTypesOfProgram(modules, entry, isScript) ??
+    knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
   return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
 }

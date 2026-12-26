@@ -54,6 +54,39 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
 
+interface ProgramTypes {
+  readonly types: KnownTypes;
+  readonly isScript: boolean;
+}
+
+/** By the one file of a program: what is known of it, until the sealed classes have asked. */
+const ofPrograms = new WeakMap<ts.SourceFile, ProgramTypes>();
+
+/**
+ * (#9652) What is known of a program with one file of its own. The analysis runs before the checker gets the types that
+ * it proves, and is kept for those who ask later: it goes by the nodes, which are the same for both checkers.
+ */
+export function typesOfProgram(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  { proven, isScript = !api.isExternalModule(source) }: Pick<Assumptions, "proven" | "isScript">,
+): KnownTypes {
+  const types = knownTypes(source, checker, { proven, isScript, isCompiled: true });
+  ofPrograms.set(source, { types, isScript });
+  return types;
+}
+
+/** What `typesOfProgram` found for `modules`, if it took them for the same program. It is handed over once. */
+export function takeTypesOfProgram(
+  { sources }: ProgramModules,
+  entry: ts.SourceFile,
+  isScript: boolean,
+): KnownTypes | undefined {
+  const known = ofPrograms.get(entry);
+  ofPrograms.delete(entry);
+  return known?.isScript === isScript && sources.size === 1 && sources.has(entry) ? known.types : undefined;
+}
+
 /**
  * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
  * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
