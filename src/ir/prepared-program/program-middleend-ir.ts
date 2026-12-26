@@ -8,6 +8,7 @@ import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
+import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
@@ -142,8 +143,10 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.functions;
   const reentryOf = reentryIn(planned);
-  const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
-  const foldedRanges = new ProgramRanges(folded);
+  const uncopied = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
+  const uncopiedRanges = new ProgramRanges(uncopied);
+  const folded = mapArray(uncopied, (fn) => checkLoopBounds(fn, (next) => uncopiedRanges.rangesOf(next), allocations));
+  const foldedRanges = folded === uncopied ? uncopiedRanges : new ProgramRanges(folded);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
   const divided = (fn: IrFunction): IrFunction => {

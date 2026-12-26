@@ -24,15 +24,19 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindingOf, bindsBelow, lexicalVariableDeclarationOf, namesakesOf, unwrittenBindingOf } from "./ast-scope.js";
-import { fitsInt32, I32_MAX, I32_MIN, lastCounterValue, mirroredRelation } from "./counter-bounds.js";
+import {
+  fitsInt32,
+  I32_MAX,
+  I32_MIN,
+  lastCounterValue,
+  MAX_CHECKED_BOUND,
+  mirroredRelation,
+} from "./counter-bounds.js";
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
 import { stepOf } from "./update-step.js";
 import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
-
-/** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
-export const MAX_CHECKED_BOUND = 2 ** 30;
 
 /** A proven counter: its start, its step, and the least and greatest value it ever holds. */
 export interface I32LoopVar extends StaticIntegerRange {

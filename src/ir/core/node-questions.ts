@@ -58,3 +58,10 @@ export const isBranch = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
 
 export const isComparison = (instr: IrInstr): instr is IrInstrBinary =>
   instr.kind === "binary" && /\.(eq|ne|[lg][te])(_[su])?$/.test(instr.op);
+
+/** How many instructions `root` has, itself included, at any depth. */
+export function sizeOf(root: IrInstr): number {
+  let size = 0;
+  forEachInstrDeep(root, () => size++);
+  return size;
+}

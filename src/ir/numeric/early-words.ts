@@ -51,15 +51,19 @@ export function i32PureNamesOf(
   );
 }
 
-/** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
-export const counterPlansOf =
-  (
-    fn: ts.FunctionLikeDeclaration,
-    { resolver }: { readonly resolver?: IrFromAstResolver },
-    mutatedLets: ReadonlySet<string>,
-    widenedStringLocals: ReadonlySet<string>,
-  ) =>
-  (checked: CheckedBounds): CounterPlan => ({
+/**
+ * (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. Where the
+ * words are picked late, so are the copies (#9659): `checkLoopBounds` makes them on the IR.
+ */
+export function counterPlansOf(
+  fn: ts.FunctionLikeDeclaration,
+  { resolver }: { readonly resolver?: IrFromAstResolver },
+  mutatedLets: ReadonlySet<string>,
+  widenedStringLocals: ReadonlySet<string>,
+): ((checked: CheckedBounds) => CounterPlan) | undefined {
+  if (picksWordsLate(fn, resolver)) return undefined;
+  return (checked) => ({
     i32PureNames: i32PureNamesOf(fn, resolver, widenedStringLocals, checked),
     i32Slots: i32SlotsOf(fn, resolver, mutatedLets, checked),
   });
+}

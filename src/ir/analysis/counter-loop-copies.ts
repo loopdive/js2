@@ -15,7 +15,8 @@
 import { forEachChild, ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { bindingHeldIn, isInitializedAt, lexicalVariableDeclarationOf } from "./ast-scope.js";
-import { CheckedBounds, detectI32LoopVar, greatestInBody, MAX_CHECKED_BOUND, varScopeOf } from "./loop-counter.js";
+import { MAX_CHECKED_BOUND } from "./counter-bounds.js";
+import { CheckedBounds, detectI32LoopVar, greatestInBody, varScopeOf } from "./loop-counter.js";
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";

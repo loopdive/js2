@@ -10,6 +10,9 @@ import {
 export const I32_MIN = -2147483648;
 export const I32_MAX = 2147483647;
 
+/** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
+export const MAX_CHECKED_BOUND = 2 ** 30;
+
 const MIRRORED: Record<NumberRelation, NumberRelation> = { lt: "gt", le: "ge", gt: "lt", ge: "le", eq: "eq", ne: "ne" };
 
 const NEGATED: Record<NumberRelation, NumberRelation> = { lt: "ge", le: "gt", gt: "le", ge: "lt", eq: "ne", ne: "eq" };

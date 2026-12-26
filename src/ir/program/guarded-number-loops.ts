@@ -21,6 +21,7 @@ import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
+import { sizeOf } from "../core/node-questions.js";
 import {
   asLabelId,
   flatMapArray,
@@ -93,12 +94,6 @@ function loopsIn(root: IrInstr): readonly IrLoop[] {
   const loops: IrLoop[] = [];
   forEachInstrDeep(root, (instr) => instr !== root && isIrLoop(instr) && loops.push(instr));
   return loops;
-}
-
-function sizeOf(root: IrInstr): number {
-  let size = 0;
-  forEachInstrDeep(root, () => size++);
-  return size;
 }
 
 /** Whether a loop of `fn` may read a dynamic variable or a property. */
