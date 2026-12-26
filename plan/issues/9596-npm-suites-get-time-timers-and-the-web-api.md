@@ -64,3 +64,7 @@ Published entries that did not compile on the page and compile to a valid module
 getters without a module, so it compiles but would not run completely. Still open: axios (`node:events`, PR 9316),
 eslint (`import()` of a computed name), stylelint (`import.meta.url`), jsdom (a JSON file's diagnostics), jest (over
 560 s), typescript (about 20 minutes).
+
+The merge queue's check that compiled packages validate (`scripts/check-dogfood-validation.mjs`) uses the same harness.
+jest leaves its list: it never compiled there on main, and now runs into the limit of 15 minutes. lit joins it, and the
+list of packages known to be invalid, which held only lit, is gone.
