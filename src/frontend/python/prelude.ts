@@ -82,9 +82,6 @@ def _string_index_error() -> None:
 def _empty_pop() -> None:
     raise IndexError("pop from empty list")
 
-def _math_domain_error() -> None:
-    raise ValueError("math domain error")
-
 def _no_attribute(name: str) -> None:
     raise AttributeError(f"'NoneType' object has no attribute '{name}'")
 

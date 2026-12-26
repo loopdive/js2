@@ -5,7 +5,6 @@ import { requireBound, requireMembers, requireSignature } from "./annotations.js
 import { askAny, hasAny, runAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
-import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { constantOf, decided } from "./generic.js";
@@ -84,8 +83,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
-    if (!Object.hasOwn(LIBRARY, at.module) && !body.module.library(at.module))
-      refuse(`the module '${at.module}' is not supported`, at);
+    if (!body.module.library(at.module)) refuse(`the module '${at.module}' is not supported`, at);
     if (at.local) refuse("'as' behind the name of a module is not supported", at);
     body.bind(at.module);
   },

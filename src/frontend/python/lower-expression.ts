@@ -6,12 +6,12 @@ import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
-import { builtin, LIBRARY, print } from "./builtins.js";
+import { builtin, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { comparison } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
 import { indexed, indexType, joined, sliced, truth } from "./containers.js";
-import { textConstant, truthConstant } from "./constants.js";
+import { numberConstant, textConstant, truthConstant } from "./constants.js";
 import { isListValue, newList } from "./lists.js";
 import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeOfOther, typeWithin } from "./literals.js";
 import { refuse } from "./diagnostics.js";
@@ -39,7 +39,7 @@ import { factsWhere, isOfType, typeTest } from "./narrowing.js";
 import { adapted, isAny, isUnion } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDict, isDictValue } from "./dictionaries.js";
-import { isOwnCode } from "./library.js";
+import { isOwnCode, libraryNumber } from "./library.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
 import { internalSetCall, isSetValue, ofSets } from "./sets.js";
@@ -86,10 +86,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   formatted: unsupported("a format outside of an f-string is"),
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
-  float: (body, { value }) => ({
-    type: "float",
-    id: floatConstant(body, value),
-  }),
+  float: (body, { value }) => numberConstant(body, value),
   bool: (body, { value }) => truthConstant(body, value),
   none: (_, at) => refuse("None needs a type here: name: int | None = None", at),
   str: (body, at) => {
@@ -152,6 +149,10 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   attribute: (body, at) => {
     const typed = at.name === "__name__" ? callOf(body, at.object, "type") : undefined;
     if (typed?.args.length === 1) return nameOfType(body, lowerExpression(body, typed.args[0]!), at);
+    const module = moduleNamed(body, at.object);
+    const number = module && libraryNumber(module.name, at.name);
+    if (number !== undefined) return numberConstant(body, number);
+    if (module) refuse(`${module.name}.${at.name} is not supported as a value`, at);
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);
@@ -395,20 +396,22 @@ function argumentsOf(
   });
 }
 
+/** The module of the library that `object` names after `import math`. */
+function moduleNamed(body: PythonBody, object: Expression): PythonModule | undefined {
+  if (object.kind !== "name" || !body.module.imports.has(object.name) || body.isOwnName(object.name)) return undefined;
+  body.useOfModule(object.name, object);
+  return body.module.library(object.name);
+}
+
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
   { object, name }: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
-  const args = (): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg));
-  if (object.kind === "name" && body.module.imports.has(object.name) && !body.isOwnName(object.name)) {
-    body.useOfModule(object.name, object);
-    const generic = body.module.library(object.name)?.offered(name);
-    if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
-    refuseKeywords(at);
-    const library = LIBRARY[object.name] ?? {};
-    if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
-    return library[name]!(body, args(), at);
+  const module = moduleNamed(body, object);
+  if (module) {
+    const generic = module.offered(name) ?? refuse(`${module.name}.${name} is not supported`, at);
+    return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
   }
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);

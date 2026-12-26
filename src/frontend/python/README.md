@@ -54,7 +54,7 @@ line and the reason. Known differences:
 Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`, `math.sqrt`, `math.floor`;
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
@@ -273,6 +273,13 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+| `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
+
+CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
+powers, …) is the same to the last digit. For `sin`, `exp`, `log`, `pow` and the like it asks the C library of the machine, whose last digit is
+not the same everywhere. `precise-code.ts` gives the float that is next to the true value, as glibc does: in a comparison of 2,000 random values for
+each function up to 4 in 1,000 had another last digit. Two known differences are `cbrt`, where glibc is off by a digit for every second number, and `sin`,
+`cos` and `tan` beyond a million, which are JavaScript's.
 
 ## Modules
 
@@ -281,7 +288,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 `containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
 `exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
-`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
+`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`, our own modules in `…-code.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

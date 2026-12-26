@@ -8,6 +8,7 @@ import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
+import { MATH_MODULE } from "./math-code.js";
 import { parsePython } from "./parser.js";
 import type { ExpressionOf, ImportedNames, Node, Statement } from "./syntax.js";
 import { SETS } from "./set-code.js";
@@ -44,8 +45,20 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [FORMATS_MODULE, FORMATS],
   [TEXTS_MODULE, TEXTS],
   ["json", JSON_MODULE],
+  ["math", MATH_MODULE],
   ["textwrap", TEXTWRAP_MODULE],
 ]);
+
+/** The numbers that a module gives a name. */
+const NUMBERS: ReadonlyMap<string, Readonly<Record<string, number>>> = new Map([
+  ["math", { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity, nan: NaN }],
+]);
+
+/** The number that `name` is in the module `module`. */
+export function libraryNumber(module: string, name: string): number | undefined {
+  const numbers = NUMBERS.get(module) ?? {};
+  return Object.hasOwn(numbers, name) ? numbers[name] : undefined;
+}
 
 type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
 

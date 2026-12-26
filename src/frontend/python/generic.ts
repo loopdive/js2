@@ -15,7 +15,15 @@ import { isOwnCode, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
-import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
+import type {
+  Expression,
+  ExpressionOf,
+  FunctionDefinition,
+  Node,
+  Parameter,
+  Statement,
+  StatementOf,
+} from "./syntax.js";
 import { keyOf, ReferenceType, type ValueType } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
@@ -58,12 +66,22 @@ export function callGeneric(
 ): PythonValue | undefined {
   const { name, parameters } = definition;
   // A default that is a name would be looked up in the program.
-  if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
+  if (parameters.some(({ rest, standard }) => rest === "**" || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
-  const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
-    "id" in arg ? given(arg, index) : arg,
-  );
+  const args = boundArguments(name, parameters, withRest(parameters, at), (value) =>
+    argumentOf(body, value, lower),
+  ).map((arg, index) => ("id" in arg ? given(arg, index) : arg));
   return callInstance(body, { module, definition }, args, at);
+}
+
+/** `at` with one tuple for `*values`, or None if there are none. */
+function withRest(parameters: readonly Parameter[], at: ExpressionOf<"call">): ExpressionOf<"call"> {
+  const start = parameters.findIndex(({ rest }) => rest === "*");
+  if (start < 0) return at;
+  const { position } = at;
+  const elements = at.args.slice(start);
+  const rest: Expression = elements.length ? { kind: "tuple", elements, position } : { kind: "none", position };
+  return { ...at, args: [...at.args.slice(0, start), rest] };
 }
 
 /** Call `generic` with `args`, one for each parameter. */

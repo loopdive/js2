@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Python's built-in functions and those of `math`. */
+/** Python's built-in functions. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { askAny, hasAny } from "./any.js";
@@ -115,20 +115,6 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
   min: extreme("min", "<"),
   max: extreme("max", ">"),
 };
-
-const MATH: Readonly<Record<string, Builtin>> = {
-  sqrt: ofNumber("math.sqrt", (body, value) => {
-    const { builder } = body;
-    body.failIf(builder.emitBinary("f64.lt", value.id, floatConstant(body, 0), irBool()), "_math_domain_error");
-    return { type: "float", id: builder.emitUnary("f64.sqrt", value.id, F64) };
-  }),
-  floor: ofNumber("math.floor", (body, value) =>
-    value.type === "int" ? value : body.callPrelude("_floor_of_float", value),
-  ),
-};
-
-/** The modules a program can import. */
-export const LIBRARY: Readonly<Record<string, Readonly<Record<string, Builtin>>>> = { math: MATH };
 
 export const builtin = (name: string): Builtin | undefined =>
   Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : undefined;

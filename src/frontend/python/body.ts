@@ -6,7 +6,7 @@ import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
 import { adapted, inUnion, isUnion, isUnionValue } from "./unions.js";
 import { isOptionalValue, isOptional, NONE, unboxed } from "./optionals.js";
-import { textConstant } from "./constants.js";
+import { numberConstant, textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
 import type { Suspension } from "./generators.js";
@@ -151,11 +151,19 @@ export class PythonBody {
     return type && value.type !== type && isUnionValue(value) ? inUnion(this, value, type) : value;
   }
 
+  /** `pi` after `from math import pi`. */
+  private numberNamed(name: string, at: Node): PythonValue | undefined {
+    const number = this.module.number(name);
+    if (number === undefined) return undefined;
+    this.useOfModule(name, at);
+    return numberConstant(this, number);
+  }
+
   /** The value as the variable `name` holds it. */
   private held(name: string, at: Node): PythonValue {
     const place = this.placeOf(name);
     if (this.constants.has(name)) refuse(`'${name}' is None or a function here, which is no value`, at);
-    if (!place) return refuse(`the name '${name}' is not defined`, at);
+    if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);
     if (place.kind === "value") return place.value;

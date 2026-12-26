@@ -30,7 +30,7 @@ export function writeText(body: PythonBody, text: IrValueId): void {
 type RuntimeCall = (body: PythonBody, args: readonly IrValueId[]) => PythonValue;
 
 const unary =
-  (type: "int" | "float", operation: "f64.abs" | "f64.floor" | "f64.trunc"): RuntimeCall =>
+  (type: "int" | "float", operation: "f64.abs" | "f64.floor" | "f64.sqrt" | "f64.trunc"): RuntimeCall =>
   (body, [value]) => ({
     type,
     id: body.builder.emitUnary(operation, value!, F64),
@@ -55,6 +55,27 @@ const changed =
     const result = builder.emitCall(irIntrinsicFuncRef(callee), [builder.emitCoerceToExternref(text!)], EXTERNREF)!;
     return { type: "str", id: builder.emitFrameHeld(result, STRING) };
   };
+
+/** What JavaScript's `Math` has under the name behind `_quick_`; the last digit can be off. */
+const quick = (name: (typeof QUICK)[number]): [string, RuntimeCall] => [
+  `_quick_${name}`,
+  ({ builder }, operands) => ({ type: "float", id: builder.emitIntrinsic(`math.${name}`, operands)! }),
+];
+const QUICK = [
+  "expm1",
+  "log",
+  "log1p",
+  "sin",
+  "cos",
+  "tan",
+  "asin",
+  "acos",
+  "atan",
+  "atan2",
+  "sinh",
+  "tanh",
+  "cbrt",
+] as const;
 
 const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   _number_text: (body, [value]) => ({
@@ -142,7 +163,33 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   _upper: changed("js.object.string-to-upper"),
   _size: unary("float", "f64.abs"),
   _floor: unary("float", "f64.floor"),
+  _root: unary("float", "f64.sqrt"),
   _whole: unary("int", "f64.trunc"),
+  // For an exponent from -1023, which gives 0, to 1023.
+  _power_of_two: ({ builder }, [exponent]) => {
+    const integer = (value: bigint): IrValueId => builder.emitConst({ kind: "i64", value }, I64);
+    const biased = builder.emitBinary(
+      "i64.add",
+      builder.emitUnary("i64.trunc_f64_s", exponent!, I64),
+      integer(1023n),
+      I64,
+    );
+    const bits = builder.emitBinary("i64.shl", biased, integer(52n), I64);
+    return { type: "float", id: builder.emitUnary("f64.reinterpret_i64", bits, F64) };
+  },
+  // The exponent of the highest bit of a finite number, or -1023 below 2**-1022.
+  _exponent: ({ builder }, [number]) => {
+    const size = builder.emitUnary("i64.reinterpret_f64", builder.emitUnary("f64.abs", number!, F64), I64);
+    const high = builder.emitBinary("i64.shr_u", size, builder.emitConst({ kind: "i64", value: 52n }, I64), I64);
+    const biased = builder.emitUnary("f64.convert_i64_s", high, F64);
+    const bias = builder.emitConst({ kind: "f64", value: 1023 }, F64);
+    return {
+      type: "int",
+      id: builder.emitBinary("f64.sub", biased, bias, F64),
+      range: { min: -1023, max: 1024 },
+    };
+  },
+  ...Object.fromEntries(QUICK.map(quick)),
   _with_sign: (body, [size, sign]) => ({
     type: "float",
     id: body.builder.emitBinary("f64.copysign", size!, sign!, F64),

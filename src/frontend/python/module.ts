@@ -9,7 +9,7 @@ import { refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
-import { isOwnCode, TYPING } from "./library.js";
+import { isOwnCode, libraryNumber, TYPING } from "./library.js";
 import { assignedNames } from "./names.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
@@ -113,6 +113,8 @@ export class PythonModule {
   private readonly generics = new Map<string, GenericFunction>();
   /** The full names of the exceptions that it defines or imports, by the names they have here. */
   private readonly exceptions = new Map<string, string>();
+  /** The numbers of the library that it imports, by the names they have here. */
+  private readonly numbers = new Map<string, number>();
   /** The functions without types whose results are being found out. */
   private readonly unfinished = new Set<string>();
 
@@ -161,7 +163,9 @@ export class PythonModule {
         if (this.givesMeaning(local)) refuse(`'${local}' is defined twice`, { position });
         const exception = library.exception(name);
         const found = library.offered(name);
-        if (exception) this.exceptions.set(local, exception);
+        const number = libraryNumber(library.name, name);
+        if (number !== undefined) this.numbers.set(local, number);
+        else if (exception) this.exceptions.set(local, exception);
         else if (found) this.generics.set(local, found);
         else refuse(`${library.name}.${name} is not supported`, { position });
       }
@@ -221,6 +225,11 @@ export class PythonModule {
   /** The full name of the exception that `name` is by a class or an import. */
   exception(name: string): string | undefined {
     return this.exceptions.get(name);
+  }
+
+  /** The number of the library that `name` is by an import. */
+  number(name: string): number | undefined {
+    return this.numbers.get(name);
   }
 
   library(name: string): PythonModule | undefined {
@@ -435,7 +444,8 @@ export class PythonModule {
   /** Whether the program itself says what `name` is. */
   private givesMeaning(name: string): boolean {
     return (
-      this.definitions.has(name) || this.assigned.has(name) || this.generics.has(name) || this.exceptions.has(name)
+      this.assigned.has(name) ||
+      [this.definitions, this.generics, this.exceptions, this.numbers].some((names) => names.has(name))
     );
   }
 
