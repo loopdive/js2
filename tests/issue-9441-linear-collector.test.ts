@@ -8,6 +8,7 @@ import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/p
 import type { ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
+import { callOnFullStack } from "./helpers/full-stack.js";
 import { linearProgramOnPage } from "./helpers/linear-page-program.js";
 import {
   constant,
@@ -395,6 +396,33 @@ describe("#9441 random calls agree with JavaScript", () => {
         ]);
     }
     expect(actual.memory.buffer.byteLength).toBeLessThan(80 * MEGABYTE);
+  });
+});
+
+describe("#9441 a program that runs out of stack", () => {
+  it("before a collection finds each object where it was", { timeout: 60_000 }, async () => {
+    const source = `
+      let kept = [];
+      function fill() {
+        kept = [];
+        for (let i = 0; i < 200; i++) kept.push({ i: i, next: { twice: i * 2 } });
+        let waste = null;
+        for (let i = 0; i < 200_000; i++) waste = { before: waste, i: i };
+        return waste.i;
+      }
+      function count() { return kept.length; }
+      function wrong() {
+        let found = kept.length === 200 ? 0 : 1;
+        for (let i = 0; i < kept.length; i++) if (kept[i].i !== i || kept[i].next.twice !== i * 2) found++;
+        return found;
+      }`;
+    const names = ["fill", "count", "wrong"];
+    const { fill, count, wrong } = await compiled(`${source}\nexport { ${names.join(", ")} };`, names);
+    for (let round = 0; round < 30; round++) {
+      fill!(0);
+      expect(callOnFullStack(() => count!(0))).toBeGreaterThan(1);
+      expect(wrong!(0)).toBe(0);
+    }
   });
 });
 
