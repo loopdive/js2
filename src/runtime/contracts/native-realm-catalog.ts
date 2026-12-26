@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { METHOD_ALIASES } from "./method-aliases.js";
 import {
   ITERATOR_HELPERS,
   ITERATOR_ID,
@@ -1185,11 +1186,11 @@ const STRING_ITERATOR = callable(
   false,
   "native",
 );
-/** (#7350 B3b-0) Annex B.2.2.15-16: `trimLeft` / `trimRight` are `trimStart` / `trimEnd` themselves. */
-const STRING_TRIM_ALIASES: readonly (readonly [name: string, target: string])[] = [
-  ["trimLeft", "trimStart"],
-  ["trimRight", "trimEnd"],
-];
+/** The rows of {@link METHOD_ALIASES}: each older name holds the other method itself. */
+const aliasProperties = (owner: keyof typeof METHOD_ALIASES) =>
+  METHOD_ALIASES[owner].map(([alias, target]) =>
+    legacyProperty(reference(alias, realmMethodId(`${owner}.prototype`, target))),
+  );
 const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly string[]>> = {
   String: ["ToString", "SymbolDescriptiveString", "StringCreate", "GetPrototypeFromConstructor"],
   Number: ["ToNumeric", "OrdinaryCreateFromConstructor"],
@@ -1240,9 +1241,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
       reference("constructor", id),
       ...methodProperties(`${name}.prototype`, methods),
       ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-      ...(name === "String" ? STRING_TRIM_ALIASES : []).map(([alias, target]) =>
-        legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-      ),
+      ...(name === "String" ? aliasProperties(name) : []),
     ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
@@ -1381,7 +1380,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     reference("constructor", DATE_ID),
     ...methodProperties("Date.prototype", [...time, ...other]),
     ...methodProperties("Date.prototype", legacy).map(legacyProperty),
-    legacyProperty(reference("toGMTString", realmMethodId("Date.prototype", "toUTCString"))),
+    ...aliasProperties("Date"),
   ]);
   const keys = prototype.properties.map(({ key }) => key.value);
   return [

@@ -27,36 +27,53 @@ interface ReachedTexts {
 interface Row {
   readonly texts: Map<string, readonly string[]>;
   readonly keywords: Set<FunctionKeyword>;
+  /** What gets each list of texts: `eval`, or the constructor of a keyword's functions. */
+  readonly runs: Map<string, ReachedRun>;
 }
 
-const NONE: ReachedTexts = { texts: [], keywords: new Set() };
-const byFile = new WeakMap<ts.SourceFile, ReadonlyMap<ts.Node, ReachedTexts>>();
+export interface ReachedRun {
+  /** The constructor's functions; undefined for `eval`. */
+  readonly keyword?: FunctionKeyword;
+  readonly texts: readonly string[];
+  /** Not the site itself but what it calls, a built-in or code of another text, gives the texts to their function. */
+  readonly isInner: boolean;
+}
 
-export function reachedTexts(site: FunctionSite): ReachedTexts {
-  const file = site.getSourceFile();
+const NOTHING: Pick<Row, "texts" | "runs"> = { texts: new Map(), runs: new Map() };
+const NONE: ReachedTexts = { texts: [], keywords: new Set() };
+type ReachedInFile = ReadonlyMap<ts.Node, ReachedTexts & { readonly runs: readonly ReachedRun[] }>;
+const byFile = new WeakMap<ts.SourceFile, ReachedInFile>();
+
+export const reachedTexts = (site: FunctionSite): ReachedTexts => reachedInFile(site.getSourceFile()).get(site) ?? NONE;
+
+/** Every run that was seen, by the call or `new` of `file` that it is in. */
+export function reachedInFile(file: ts.SourceFile): ReachedInFile {
   let reached = byFile.get(file);
   if (!reached) byFile.set(file, (reached = reachedIn(file)));
-  return reached.get(site) ?? NONE;
+  return reached;
 }
 
-function reachedIn(file: ts.SourceFile): ReadonlyMap<ts.Node, ReachedTexts> {
+function reachedIn(file: ts.SourceFile): ReachedInFile {
   const rows = new Map<ts.Node, Row>();
-  tryOut(file, (site, { path }, args, caller) => {
+  tryOut(file, (site, { path }, args, caller, isInner) => {
     const keyword = keywordOfName(path);
     if (path !== "eval" && !keyword) return;
     let row = rows.get(site);
-    if (!row) rows.set(site, (row = { texts: new Map(), keywords: new Set() }));
-    if (keyword) row.keywords.add(keyword);
+    if (!row) rows.set(site, (row = { texts: new Map(), keywords: new Set(), runs: new Map() }));
+    if (keyword && !isInner) row.keywords.add(keyword);
     const texts = keyword ? convertedArguments(args, caller) : typeof args[0] === "string" ? [args[0]] : undefined;
-    if (texts) row.texts.set(JSON.stringify(texts), texts);
+    if (!texts) return;
+    if (!isInner) row.texts.set(JSON.stringify(texts), texts);
+    row.runs.set(JSON.stringify([keyword, isInner, ...texts]), { keyword, texts, isInner });
   });
-  const isTable = ({ texts }: Row) => texts.size > MAX_TEXTS;
-  const listed = [...rows.values()].filter(isTable).flatMap(({ texts }) => [...texts.keys()]);
+  const isTable = ({ runs }: Row) => runs.size > MAX_TEXTS;
+  const listed = [...rows.values()].filter(isTable).flatMap(({ runs }) => [...runs.keys()]);
   const isLarge = listed.length > MAX_TEXTS_OF_FILE || listed.join("").length > MAX_CHARACTERS_OF_FILE;
   return new Map(
-    [...rows].map(
-      ([site, row]) => [site, { ...row, texts: isLarge && isTable(row) ? [] : [...row.texts.values()] }] as const,
-    ),
+    [...rows].map(([site, row]) => {
+      const { texts, runs } = isLarge && isTable(row) ? NOTHING : row;
+      return [site, { keywords: row.keywords, texts: [...texts.values()], runs: [...runs.values()] }] as const;
+    }),
   );
 }
 
