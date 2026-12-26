@@ -28,7 +28,7 @@ const typedParameters = (goal = {}): string[] =>
 describe("#9652: one analysis of the types of a program", () => {
   it("hands over what it found before the final checker, once", () => {
     const { entryFile } = analyzed();
-    const known = takeTypesOfProgram(onlyModule(entryFile), entryFile, false);
+    const { types: known } = takeTypesOfProgram(onlyModule(entryFile), entryFile, false)!;
     const area = entryFile.statements.find((each) => ts.isFunctionDeclaration(each) && each.name?.text === "area");
     expect([...known!.declared(area as ts.FunctionDeclaration).types]).toEqual(["number"]);
     expect(takeTypesOfProgram(onlyModule(entryFile), entryFile, false)).toBeUndefined();
@@ -41,6 +41,12 @@ describe("#9652: one analysis of the types of a program", () => {
     const other = analyzed().entryFile;
     const both = { ...onlyModule(entryFile), sources: new Set([entryFile, other]) };
     expect(takeTypesOfProgram(both, entryFile, false)).toBeUndefined();
+  });
+
+  it("keeps in mind that it gave up on a program with too many calls", () => {
+    const { entryFile, checker } = analyzed();
+    expect(typesOfProgram(entryFile, checker, { mostCalls: 0 })).toBeUndefined();
+    expect(takeTypesOfProgram(onlyModule(entryFile), entryFile, false)).toMatchObject({ types: undefined });
   });
 
   it("proves nothing from objects where keys are guarded or others share the realm", () => {

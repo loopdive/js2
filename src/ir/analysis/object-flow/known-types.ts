@@ -42,6 +42,12 @@ export interface Assumptions {
   readonly mostCalls?: number;
 }
 
+/**
+ * (#9445) Octane's programs take up to 6,000 calls and Acorn 31,000; a package that keeps every built-in in a table takes
+ * millions, as each of them may be the setter that a store runs.
+ */
+export const MOST_CALLS = 200_000;
+
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
   !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
@@ -57,7 +63,8 @@ export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assum
   knownTypesWhile(() => true, source, checker, assumptions)!;
 
 interface ProgramTypes {
-  readonly types: KnownTypes;
+  /** Nothing where the analysis gave up. */
+  readonly types: KnownTypes | undefined;
   readonly isScript: boolean;
   readonly sources: ReadonlySet<ts.SourceFile>;
 }
@@ -76,9 +83,12 @@ export function typesOfProgram(
     proven,
     isScript = !api.isExternalModule(source),
     modules = onlyModule(source),
-  }: Pick<Assumptions, "proven" | "isScript" | "modules">,
-): KnownTypes {
-  const types = knownTypes(source, checker, { proven, isScript, modules, isCompiled: true });
+    // Names of a file that is a program of its own get their types only here, however long it takes.
+    mostCalls = modules.sources.size > 1 ? MOST_CALLS : undefined,
+  }: Pick<Assumptions, "proven" | "isScript" | "modules" | "mostCalls">,
+): KnownTypes | undefined {
+  const assumptions = { proven, isScript, modules, isCompiled: true, mostCalls };
+  const types = knownTypesWhile(() => true, source, checker, assumptions);
   ofPrograms.set(source, { types, isScript, sources: modules.sources });
   return types;
 }
@@ -88,14 +98,14 @@ export function takeTypesOfProgram(
   { sources }: ProgramModules,
   entry: ts.SourceFile,
   isScript: boolean,
-): KnownTypes | undefined {
+): Pick<ProgramTypes, "types"> | undefined {
   const known = ofPrograms.get(entry);
   ofPrograms.delete(entry);
   const isSame =
     known?.isScript === isScript &&
     known.sources.size === sources.size &&
     [...sources].every((each) => known.sources.has(each));
-  return isSame ? known.types : undefined;
+  return isSame ? known : undefined;
 }
 
 /**
