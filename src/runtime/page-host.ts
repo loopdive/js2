@@ -228,10 +228,12 @@ export class PageHost {
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
 
-  private run([operation, id, member, ...wires]: CallRequest): PageReply {
+  private run(request: CallRequest): PageReply {
+    const [operation, id, member] = request;
     const receiver = this.receiver(id, member);
     const key = keyOf(member);
-    const args = wires.map((wire) => this.fromProgram(wire));
+    const args: unknown[] = [];
+    for (let i = 3; i < request.length; i++) args.push(this.fromProgram(request[i]!));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
     if (typeof receiver[key] !== "function") {
