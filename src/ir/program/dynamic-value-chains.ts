@@ -55,7 +55,6 @@ import {
   TYPEOF_NAME,
   holdsFamily,
   holdsRealmObject,
-  readsSymbolKey,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -610,8 +609,8 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       rootHoldsMethods,
       ...(rootHoldsMethods ? {} : { rootToString: rootToString(instr) }),
-      // (#8903) Where the source reads the key, the realm holds the method and the lookup before this has answered.
-      ...(holdsFamily(program, "date") && !readsSymbolKey(program.objects, "toPrimitive")
+      // (#8903) Where a value may be a Symbol, the lookup of the method before this has answered (`toPrimitiveBody`).
+      ...(holdsFamily(program, "date") && !admitted.includes("symbol")
         ? { inheritsDateHint: inheritsDatePrototype }
         : {}),
     };

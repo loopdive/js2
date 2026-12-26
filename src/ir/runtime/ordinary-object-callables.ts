@@ -177,6 +177,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
   // (#9406) The text of a time value that one of `DATE_PART_TEXTS` answers, by its position.
   "js.object.date-part-text": declaration("js.object.date-part-text", [FLAGS, I32], [EXTERNAL]),
+  // (#9605) The same for `DATE_LOCALE_TEXTS`.
+  "js.object.date-locale-text": declaration("js.object.date-locale-text", [FLAGS, I32], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
   // (#8713) The ISO text of a valid time value.
   "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
@@ -232,6 +234,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
     [I32],
   ),
+  // (#9490) The index of the element that one of `TYPED_ARRAY_SEARCH` finds for a Number from an index on, among as many
+  // elements as the array had, else -1.
+  "js.object.typed-array-search": declaration(
+    "js.object.typed-array-search",
+    [EXTERNAL, FLAGS, FLAGS, FLAGS, I32],
+    [FLAGS],
+  ),
+  // (#9494) The element at an index, copied to every index behind it and below an end.
+  "js.object.typed-array-fill": declaration("js.object.typed-array-fill", [EXTERNAL, FLAGS, FLAGS], []),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
   // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the

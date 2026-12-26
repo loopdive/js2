@@ -4,8 +4,8 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import { openCacheDirectory } from "./cli-cache-directory.js";
 import { openFunctionStore } from "./cli-function-store.js";
+import { openLibraryStore } from "./cli-library-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
@@ -183,10 +183,9 @@ Options:
                     again. The output is the same with and without it.
                     The exception is --ir with -O0: a program that prints
                     objects and needs no clock, timer or WASI is linked to
-                    a compiled console library, which
-                    the first such build makes in about a minute. Later
-                    builds take half the time. The file has over 2 MB and
-                    there is no .wat.
+                    the compiled console library that ships with js2. The
+                    build takes about half the time, the file has about 2 MB
+                    and there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -597,7 +596,7 @@ if (ir && packageCacheDir) {
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
   if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+    useLibraryStore(openLibraryStore(packageCacheDir));
   }
 }
 
