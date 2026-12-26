@@ -55,20 +55,28 @@ interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "ex
   readonly params: readonly Pick<IrFunction["params"][number], "name" | "type">[];
 }
 
-function translated({ statements, imports }: Module, home: CodeHome, placeOf: (border: Entry | Exit) => Place) {
+/** `placeOf` answers undefined for an entry that the program does not reach. */
+function translated(
+  { statements, imports }: Module,
+  home: CodeHome,
+  placeOf: (border: Entry | Exit) => Place | undefined,
+) {
   const exits = new Exits();
   const foreign: ForeignCode = {
     definitionsOf: (statement) => imports.get(statement)!.definitions,
     lower: (signature, id) => {
       const exit = exits.add(signature);
-      return exitCaller(exit, placeOf(exit), id, home);
+      return exitCaller(exit, placeOf(exit)!, id, home);
     },
   };
   const code = new PythonCode(statements, { ...home, foreign });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()]);
-  const bodies = [...entries, startEntry(start)].map((entry) => entryBody(entry, placeOf(entry), code, home));
+  const bodies = [...entries, startEntry(start)].flatMap((entry) => {
+    const place = placeOf(entry);
+    return place ? [entryBody(entry, place, code, home)] : [];
+  });
   // The entries ask for functions of the prelude and for constructors.
   code.finish();
   return {
@@ -107,8 +115,10 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
   const sourceId = inventory.sources.find((source) => source.originalFileName === fileName)!.id;
   const units = inventory.terminalUnits.filter((unit) => unit.sourceId === sourceId);
   const functions = new Map(program.ir.functions.map((fn) => [fn.unitId, fn]));
-  const functionNamed = (name: string): IrFunction =>
-    functions.get(units.find((unit) => unit.displayName === name)!.id)!;
+  const functionNamed = (name: string): IrFunction | undefined => {
+    const unit = units.find(({ displayName }) => displayName === name);
+    return unit && functions.get(unit.id);
+  };
   const parentId = units.find(({ kind }) => kind === "module-init")!.id;
   const plan = program.startup.find((row) => row.sourceId === sourceId)!;
   const firstGlobal = 1 + Math.max(-1, ...plan.bindings.map((row) => row.declarationOrdinal));
@@ -119,7 +129,7 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     derived.push({ ...origin, id, sourceId, terminalOwnerId: parentId });
     return id;
   };
-  const raiser = functionNamed(RAISE);
+  const raiser = functionNamed(RAISE)!;
   const home: CodeHome = {
     sourceId,
     start: { unitId: unitId(0), name: "python.<module>" },
