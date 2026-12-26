@@ -3,8 +3,6 @@ import { RangeErrorConstructor, arraySome, mathMin, mathMax, setDataProperty } f
 import { RangePatternType } from "#packages/ecma402-abstract/types/date-time.js";
 // Temporal comparison §15.6.5 steps5–9: selected interval metadata stays private.
 const skeletonCreate = Object.create;
-const skeletonDefineProperties = Object.defineProperties;
-const skeletonDefineProperty = Object.defineProperty;
 const skeletonKeys = Object.keys;
 const skeletonApply = Reflect.apply;
 const SkeletonMap = Map;
@@ -257,6 +255,17 @@ function skeletonTokenToTable2(c) {
 		default: throw new RangeErrorConstructor("Invalid range pattern token");
 	}
 }
+// The longest run of each letter that is one field.
+const fieldWidths = {
+	__proto__: null,
+	E: 6, e: 6, c: 6,
+	G: 5, Q: 5, q: 5, U: 5, M: 5, L: 5, a: 5, b: 5, B: 5,
+	z: 4, Z: 4, O: 4, v: 4, V: 4, x: 4, X: 4,
+	D: 3,
+	d: 2, h: 2, k: 2, H: 2, K: 2, w: 2, m: 2, s: 2,
+	F: 1, W: 1,
+	y: Infinity, Y: Infinity, u: Infinity, r: Infinity, S: Infinity
+};
 function replaceDateTimeTokens(pattern, result) {
 	let output = "";
 	let quoted = false;
@@ -274,8 +283,8 @@ function replaceDateTimeTokens(pattern, result) {
 			}
 			continue;
 		}
-		const maximum = skeletonIncludes("Eec", c) ? 6 : skeletonIncludes("GQqUMLabB", c) ? 5 : skeletonIncludes("zZOvVxX", c) ? 4 : c === "D" ? 3 : skeletonIncludes("dhkHKwms", c) ? 2 : skeletonIncludes("FW", c) ? 1 : skeletonIncludes("yYurS", c) ? Infinity : 0;
-		if (quoted || !maximum) {
+		const maximum = quoted ? undefined : fieldWidths[c];
+		if (maximum === undefined) {
 			output += c;
 			i++;
 			continue;
@@ -316,7 +325,32 @@ export function getRangePatternInfo(rawPattern) {
 		reversed: undefined
 	};
 }
-export function parseDateTimeSkeleton(skeleton, rawPattern = skeleton, rangePatterns, intervalFormatFallback, lazyRanges = false) {
+/**
+* A format as the matchers see it: the fields of its skeleton. `completeFormat` gives its patterns, which only the format
+* that a matcher selects needs. A skeleton with a date and a time is read as two, because many share each half.
+*/
+export function formatCandidate(skeleton, rawPattern, halves, complete) {
+	const candidate = {
+		__proto__: null,
+		skeleton,
+		rawPattern,
+		complete
+	};
+	const comma = skeletonIndexOf(skeleton, ", ");
+	const parts = comma < 0 ? [skeleton] : [skeletonSlice(skeleton, 0, comma), skeletonSlice(skeleton, comma + 2)];
+	for (let index = 0; index < parts.length; index++) {
+		const part = parts[index];
+		let fields = halves[part];
+		if (fields === undefined) {
+			fields = halves[part] = skeletonCreate(null);
+			replaceDateTimeTokens(part, fields);
+		}
+		for (const field in fields) candidate[field] = fields[field];
+	}
+	return candidate;
+}
+export const completeFormat = (format) => format.complete === undefined ? format : format.complete();
+export function parseDateTimeSkeleton(skeleton, rawPattern = skeleton, rangePatterns, intervalFormatFallback) {
 	const result = {
 		__proto__: null,
 		pattern: "",
@@ -340,133 +374,93 @@ export function parseDateTimeSkeleton(skeleton, rawPattern = skeleton, rangePatt
 		const field = standaloneFields[index];
 		if (fields[field] !== undefined) result[field] = fields[field];
 	}
-	// Matching inspects many candidates; parse intervals only for selected records.
-	function initializeRanges() {
-		const descriptors = {
-			rangePatterns: {
-				__proto__: null,
-				value: skeletonCreate(null),
-				writable: true,
-				configurable: true,
-				enumerable: true
-			},
-			rangePatterns12: {
-				__proto__: null,
-				value: skeletonCreate(null),
-				writable: true,
-				configurable: true,
-				enumerable: true
-			}
+	const first = intervalFormatFallback == null ? -1 : skeletonIndexOf(intervalFormatFallback, "{0}");
+	const last = intervalFormatFallback == null ? -1 : skeletonIndexOf(intervalFormatFallback, "{1}");
+	const defaultReversed = first >= 0 && last >= 0 && last < first;
+	function addRange(k, rawPattern) {
+		const info = getRangePatternInfo(rawPattern);
+		const reversed = info.reversed ?? defaultReversed;
+		const key = k === "fallback" ? "default" : skeletonTokenToTable2(k);
+		const intervalResult = {
+			__proto__: null,
+			patternParts: []
 		};
-		skeletonDefineProperties(result, descriptors);
-		const first = intervalFormatFallback == null ? -1 : skeletonIndexOf(intervalFormatFallback, "{0}");
-		const last = intervalFormatFallback == null ? -1 : skeletonIndexOf(intervalFormatFallback, "{1}");
-		const defaultReversed = first >= 0 && last >= 0 && last < first;
-		function addRange(k, rawPattern) {
-			const info = getRangePatternInfo(rawPattern);
-			const reversed = info.reversed ?? defaultReversed;
-			const key = k === "fallback" ? "default" : skeletonTokenToTable2(k);
-			const intervalResult = {
-				__proto__: null,
-				patternParts: []
-			};
-			const processed = processDateTimePattern(info.pattern, intervalResult);
-			result.rangePatterns[key] = {
-				__proto__: null,
-				...intervalResult,
-				patternParts: splitRangePattern(processed[0])
-			};
-			result.rangePatterns12[key] = {
-				__proto__: null,
-				...intervalResult,
-				patternParts: splitRangePattern(processed[1])
-			};
-			if (reversed) {
-				const ranges = [result.rangePatterns[key], result.rangePatterns12[key]];
-				for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
-					const parts = ranges[rangeIndex].patternParts;
-					for (let partIndex = 0; partIndex < parts.length; partIndex++) {
-						const part = parts[partIndex];
-						if (part.source === RangePatternType.startRange) part.source = RangePatternType.endRange;
-						else if (part.source === RangePatternType.endRange) part.source = RangePatternType.startRange;
-					}
-				}
-			}
-		}
-		if (rangePatterns) {
-			const keys = skeletonKeys(rangePatterns);
-			const dateFields = [
-				"G",
-				"y",
-				"M",
-				"d"
-			];
-			for (let index = 0; index < keys.length; index++) {
-				const key = keys[index];
-				if (key === "date") {
-					for (let fieldIndex = 0; fieldIndex < dateFields.length; fieldIndex++) {
-						const field = dateFields[fieldIndex];
-						if (!HasOwnProperty(rangePatterns, field)) addRange(field, rangePatterns[key]);
-					}
-				} else addRange(key, rangePatterns[key]);
-			}
-		}
-		if (intervalFormatFallback && !result.rangePatterns.default) {
-			const patternParts = splitFallbackRangePattern(intervalFormatFallback);
-			result.rangePatterns.default = {
-				__proto__: null,
-				...fields,
-				patternParts
-			};
-			result.rangePatterns12.default = {
-				__proto__: null,
-				...fields,
-				patternParts
-			};
-		}
-		// Preserve the selected calendar's exact year field types.
-		const yearFields = [];
-		const candidates = ["{relatedYear}", "{yearName}"];
-		for (let index = 0; index < candidates.length; index++) {
-			const field = candidates[index];
-			if (skeletonIncludes(pattern, field)) setDataProperty(yearFields, `${yearFields.length}`, field);
-		}
-		if (yearFields.length) {
-			const allPatterns = [result.rangePatterns, result.rangePatterns12];
-			for (let patternIndex = 0; patternIndex < allPatterns.length; patternIndex++) {
-				const patterns = allPatterns[patternIndex];
-				const keys = skeletonKeys(patterns);
-				for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
-					const field = keys[keyIndex];
-					if (field === "default") continue;
-					const parts = patterns[field].patternParts;
-					let range = "";
-					for (let partIndex = 0; partIndex < parts.length; partIndex++) range += parts[partIndex].pattern;
-					if (arraySome(yearFields, (yearField) => !skeletonIncludes(range, yearField))) delete patterns[field];
+		const processed = processDateTimePattern(info.pattern, intervalResult);
+		result.rangePatterns[key] = {
+			__proto__: null,
+			...intervalResult,
+			patternParts: splitRangePattern(processed[0])
+		};
+		result.rangePatterns12[key] = {
+			__proto__: null,
+			...intervalResult,
+			patternParts: splitRangePattern(processed[1])
+		};
+		if (reversed) {
+			const ranges = [result.rangePatterns[key], result.rangePatterns12[key]];
+			for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
+				const parts = ranges[rangeIndex].patternParts;
+				for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+					const part = parts[partIndex];
+					if (part.source === RangePatternType.startRange) part.source = RangePatternType.endRange;
+					else if (part.source === RangePatternType.endRange) part.source = RangePatternType.startRange;
 				}
 			}
 		}
 	}
-	if (lazyRanges) {
-		const rangeFields = ["rangePatterns", "rangePatterns12"];
-		for (let index = 0; index < rangeFields.length; index++) {
-			const field = rangeFields[index];
-			const descriptor = {
-				__proto__: null,
-				configurable: true,
-				enumerable: true,
-				get() {
-					initializeRanges();
-					return result[field];
-				},
-				set(value) {
-					initializeRanges();
-					result[field] = value;
+	if (rangePatterns) {
+		const keys = skeletonKeys(rangePatterns);
+		const dateFields = [
+			"G",
+			"y",
+			"M",
+			"d"
+		];
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (key === "date") {
+				for (let fieldIndex = 0; fieldIndex < dateFields.length; fieldIndex++) {
+					const field = dateFields[fieldIndex];
+					if (!HasOwnProperty(rangePatterns, field)) addRange(field, rangePatterns[key]);
 				}
-			};
-			skeletonDefineProperty(result, field, descriptor);
+			} else addRange(key, rangePatterns[key]);
 		}
-	} else initializeRanges();
+	}
+	if (intervalFormatFallback && !result.rangePatterns.default) {
+		const patternParts = splitFallbackRangePattern(intervalFormatFallback);
+		result.rangePatterns.default = {
+			__proto__: null,
+			...fields,
+			patternParts
+		};
+		result.rangePatterns12.default = {
+			__proto__: null,
+			...fields,
+			patternParts
+		};
+	}
+	// Preserve the selected calendar's exact year field types.
+	const yearFields = [];
+	const candidates = ["{relatedYear}", "{yearName}"];
+	for (let index = 0; index < candidates.length; index++) {
+		const field = candidates[index];
+		if (skeletonIncludes(pattern, field)) setDataProperty(yearFields, `${yearFields.length}`, field);
+	}
+	if (yearFields.length) {
+		const allPatterns = [result.rangePatterns, result.rangePatterns12];
+		for (let patternIndex = 0; patternIndex < allPatterns.length; patternIndex++) {
+			const patterns = allPatterns[patternIndex];
+			const keys = skeletonKeys(patterns);
+			for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+				const field = keys[keyIndex];
+				if (field === "default") continue;
+				const parts = patterns[field].patternParts;
+				let range = "";
+				for (let partIndex = 0; partIndex < parts.length; partIndex++) range += parts[partIndex].pattern;
+				if (arraySome(yearFields, (yearField) => !skeletonIncludes(range, yearField))) delete patterns[field];
+			}
+		}
+	}
 	return result;
 }
 function splitFallbackRangePattern(pattern) {

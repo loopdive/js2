@@ -741,8 +741,14 @@ function presentWithTexts(
   };
   // The libraries are JavaScript.
   const dynamicCode = parsedDynamicCode(codeTexts);
+  const given = options.realmLibraries ?? [];
+  // (#9390) A library that the caller brings takes the place of the compiler's own with the same globals.
+  const isReplaced = ({ library }: RealmLibrarySupply): boolean =>
+    given.some((supply) => supply.library.globals.some((name) => library.globals.includes(name)));
+  const kept = (supplies: readonly RealmLibrarySupply[]) => supplies.filter((supply) => !isReplaced(supply));
+  // Intl is after the caller's Temporal, whose objects it formats.
   const supplies = options.allowJs
-    ? [...GLOBAL_LIBRARIES, ...(options.realmLibraries ?? []), intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))]
+    ? [...kept(GLOBAL_LIBRARIES), ...given, ...kept([intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))])]
     : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
