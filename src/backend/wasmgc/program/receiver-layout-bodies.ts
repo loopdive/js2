@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { DenseArrayTypes } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { ArrayReadSlots } from "../resources/native-realm-arrays.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
@@ -110,7 +111,7 @@ export interface NativeReceiverSlots {
   readonly insert: number;
   readonly grow: number;
   readonly initializers: readonly number[];
-  readonly arrays?: ArrayReadSlots;
+  readonly arrays?: ArrayReadSlots & { readonly dense: DenseArrayTypes; readonly tail?: number };
   readonly sourceCallProbe?: {
     readonly probe: number;
     readonly initFunction: number;
