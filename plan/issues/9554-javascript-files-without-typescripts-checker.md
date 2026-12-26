@@ -96,7 +96,7 @@ Measured on 2026-12-25 against the base fab4ca5e1:
 - A review with fresh context ran 145 more programs and found no wrong answer. It found that programs with array patterns
   grew by 10 to 13 kB, because the flow's answer "an object" was dropped; they now have the size of the base.
 
-Measured again on 2026-12-26 after merging main c1943e2d2f, with that main as the base:
+Measured again on 2026-12-26 with main c1943e2d2f as the base (the 529 programs also with 21ceba4b19, the same result):
 
 - The same of the 529 `.js` programs compile, 445 to the same bytes, the others -4 to +35 bytes, all together +0.14 %. The
   8 speed programs have the same bytes. Of 256 small programs three that aborted now run, the others answer as before.
@@ -105,6 +105,10 @@ Measured again on 2026-12-26 after merging main c1943e2d2f, with that main as th
 - Acorn with a driver: 2,130,626 bytes (2,130,661 before).
 - 792 files of npm packages analysed on their own: the longest flow takes 722,056 calls (two seconds). That is where the
   limit of two million comes from.
+- The queue's speed check: Acorn 1.03 (WasmGC) and 1.00 (linear), crypto 1.02 times as long, five programs the same code.
+- A second review with fresh context ran about 80 programs, most in several modules or with `guardKeys`. It found two losses,
+  both fixed with tests: iterating `new String("ab")` trapped, and a recursive function of another module that answers a
+  text was refused.
 
 ## Not done
 
