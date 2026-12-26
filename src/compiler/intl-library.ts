@@ -76,6 +76,15 @@ export function intlLibraryText({ members, locales }: IntlNeeds): string {
   return `${parts.map(({ text }) => text).join("")}defineMember(globalThis, "${INTL}", intl);\n`;
 }
 
+const moduleText = (needs: IntlNeeds): string => `${intlLibraryText(needs)}export {};\n`;
+
+/** The library with every member of Intl, every method with a locale, calendar and language, as an ES Module. */
+export const wholeIntlLibraryText = (): string =>
+  moduleText({
+    members: new Set([...INTL_MEMBERS, ...INTL_LOCALE_METHOD_PARTS, INTL_CALENDARS_PART]),
+    locales: new Set(INTL_OTHER_LOCALES),
+  });
+
 /** `Intl`, or the property of the global object by that name with the object in front of it. */
 const intlValue = (node: ts.Identifier): ts.Node =>
   ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
@@ -169,7 +178,7 @@ export function intlLibrary(
     library: { name: "intl", globals: [INTL], members: methodsWithLocale(sources) },
     kind: "source",
     get text() {
-      return `${intlLibraryText(reached(checker, sources))}export {};\n`;
+      return moduleText(reached(checker, sources));
     },
   };
 }

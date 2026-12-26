@@ -3,6 +3,7 @@ import {arrayEvery, arrayIndexOf, setDataProperty} from '#packages/ecma262-abstr
 import {calendarDates} from '#packages/ecma402-abstract/DateTimeFormat/CalendarDateFromTime.js'
 import {
   expandIntervalFormatTemplates,
+  formatCandidate,
   getRangePatternInfo,
   parseDateTimeSkeleton,
 } from '#packages/ecma402-abstract/DateTimeFormat/skeleton.js'
@@ -138,74 +139,6 @@ function findIntervalFormat(
   return best
 }
 
-function parseDateTimeStyles(styles: any): any {
-  const {dateFormat, timeFormat, dateTimeFormat, intervalFormats} = styles
-  // ECMA-402 §11.2.3.7 uses a private connector record.
-  // https://tc39.es/ecma402/#sec-datetimeformat-connector-record
-  const dateTimeFormatAtTime = HasOwnProperty(styles, 'dateTimeFormatAtTime')
-    ? styles.dateTimeFormatAtTime
-    : undefined
-  const parseStyle = (pattern: string) => {
-    const format = parseDateTimeSkeleton(
-      pattern,
-      pattern,
-      findIntervalFormat(pattern, intervalFormats),
-      intervalFormats.intervalFormatFallback
-    )
-    // ECMA-402 §11.2.3.6 and §11.5.1 steps 2.b and 3.b use private style records.
-    // https://tc39.es/ecma402/#sec-datetimeformat-style-record
-    // https://tc39.es/ecma402/#sec-date-time-style-format
-    const defaults = [
-      format.rangePatterns.default,
-      format.rangePatterns12.default,
-    ]
-    for (let rangeIndex = 0; rangeIndex < defaults.length; rangeIndex++) {
-      const range = defaults[rangeIndex]
-      if (!range) continue
-      for (
-        let fieldIndex = 0;
-        fieldIndex < DATE_TIME_PROPS.length;
-        fieldIndex++
-      ) {
-        const field = DATE_TIME_PROPS[fieldIndex]
-        const value = format[field]
-        if (value !== undefined) setDataProperty(range, field, value)
-      }
-    }
-    return format
-  }
-  return {
-    dateFormat: {
-      full: parseStyle(dateFormat.full),
-      long: parseStyle(dateFormat.long),
-      medium: parseStyle(dateFormat.medium),
-      short: parseStyle(dateFormat.short),
-    },
-    timeFormat: {
-      full: parseStyle(timeFormat.full),
-      long: parseStyle(timeFormat.long),
-      medium: parseStyle(timeFormat.medium),
-      short: parseStyle(timeFormat.short),
-    },
-    dateTimeFormat: {
-      full: parseDateTimeSkeleton(dateTimeFormat.full).pattern,
-      long: parseDateTimeSkeleton(dateTimeFormat.long).pattern,
-      medium: parseDateTimeSkeleton(dateTimeFormat.medium).pattern,
-      short: parseDateTimeSkeleton(dateTimeFormat.short).pattern,
-    },
-    ...(dateTimeFormatAtTime
-      ? {
-          dateTimeFormatAtTime: {
-            full: parseDateTimeSkeleton(dateTimeFormatAtTime.full).pattern,
-            long: parseDateTimeSkeleton(dateTimeFormatAtTime.long).pattern,
-            medium: parseDateTimeSkeleton(dateTimeFormatAtTime.medium).pattern,
-            short: parseDateTimeSkeleton(dateTimeFormatAtTime.short).pattern,
-          },
-        }
-      : {}),
-  }
-}
-
 /** Defines `record[key]` as a field whose value `make` produces when it is first read. */
 function defineLazily(record: object, key: string, make: () => unknown): void {
   let value: unknown
@@ -216,18 +149,63 @@ function defineLazily(record: object, key: string, make: () => unknown): void {
   } as PropertyDescriptor)
 }
 
-function parseFormats(formats: Record<string, string>, intervals: any): Formats[] {
+function parseStyle(pattern: string, intervalFormats: any): any {
+  const format = parseDateTimeSkeleton(
+    pattern,
+    pattern,
+    findIntervalFormat(pattern, intervalFormats),
+    intervalFormats.intervalFormatFallback
+  )
+  // ECMA-402 §11.2.3.6 and §11.5.1 steps 2.b and 3.b use private style records.
+  // https://tc39.es/ecma402/#sec-datetimeformat-style-record
+  // https://tc39.es/ecma402/#sec-date-time-style-format
+  const defaults = [
+    format.rangePatterns.default,
+    format.rangePatterns12.default,
+  ]
+  for (let rangeIndex = 0; rangeIndex < defaults.length; rangeIndex++) {
+    const range = defaults[rangeIndex]
+    if (!range) continue
+    for (
+      let fieldIndex = 0;
+      fieldIndex < DATE_TIME_PROPS.length;
+      fieldIndex++
+    ) {
+      const field = DATE_TIME_PROPS[fieldIndex]
+      const value = format[field]
+      if (value !== undefined) setDataProperty(range, field, value)
+    }
+  }
+  return format
+}
+
+const parseConnector = (pattern: string): string => parseDateTimeSkeleton(pattern).pattern
+
+const STYLES = ['full', 'long', 'medium', 'short']
+
+/** Defines `calendar[name]`, the patterns of the four styles, for when a formatter asks for a style. */
+function defineStyles(calendar: object, name: string, styles: any, parse: (pattern: string) => unknown): void {
+  defineLazily(calendar, name, () => {
+    const parsed: any = {}
+    for (let index = 0; index < STYLES.length; index++) parsed[STYLES[index]] = parse(styles[STYLES[index]])
+    return parsed
+  })
+}
+
+/** The formats of a calendar, whose patterns and intervals are parsed when a matcher selects one. */
+function parseFormats(formats: Record<string, string>, intervals: () => any): Formats[] {
   const skeletons = objectKeys(formats)
+  const halves = {__proto__: null}
   const parsed: Formats[] = []
   for (let index = 0; index < skeletons.length; index++) {
     const skeleton = skeletons[index]
     const pattern = formats[skeleton]
-    const ranges = findIntervalFormat(skeleton, intervals, pattern)
-    setDataProperty(
-      parsed,
-      index,
-      parseDateTimeSkeleton(skeleton, pattern, ranges, intervals.intervalFormatFallback, true)
-    )
+    const complete = () => {
+      const all = intervals()
+      const ranges = findIntervalFormat(skeleton, all, pattern)
+      return parseDateTimeSkeleton(skeleton, pattern, ranges, all.intervalFormatFallback)
+    }
+    setDataProperty(parsed, index, formatCandidate(skeleton, pattern, halves, complete))
   }
   return parsed
 }
@@ -235,16 +213,26 @@ function parseFormats(formats: Record<string, string>, intervals: any): Formats[
 const hasArithmetic = (calendar: string) =>
   calendar === 'gregory' || calendar === 'iso8601' || HasOwnProperty(calendarDates, calendar)
 
-/** The names and styles of one calendar: the fields of `data` with their patterns parsed. */
-function prepareCalendar(data: any): any {
-  const {intervalFormatTemplates, ...fields} = data
-  const intervalFormats = expandIntervalFormatTemplates(fields.intervalFormats, intervalFormatTemplates)
-  return {
-    ...fields,
-    intervalFormats,
-    ...parseDateTimeStyles({...fields, intervalFormats}),
-    intervalFormatFallback: intervalFormats.intervalFormatFallback,
-  }
+/** The interval patterns of a calendar, made when they are first needed. */
+function intervalsOf({intervalFormats, intervalFormatTemplates}: any): () => any {
+  let expanded: any
+  return () => (expanded ??= expandIntervalFormatTemplates(intervalFormats, intervalFormatTemplates))
+}
+
+/** The names and styles of one calendar: the fields of `data`, with the patterns parsed when they are first read. */
+function prepareCalendar(data: any, intervals: () => any): any {
+  const {
+    dateFormat, timeFormat, dateTimeFormat, dateTimeFormatAtTime, intervalFormats, intervalFormatTemplates, ...prepared
+  } = data
+  const style = (pattern: string) => parseStyle(pattern, intervals())
+  defineStyles(prepared, 'dateFormat', dateFormat, style)
+  defineStyles(prepared, 'timeFormat', timeFormat, style)
+  // ECMA-402 §11.2.3.7 uses a private connector record.
+  // https://tc39.es/ecma402/#sec-datetimeformat-connector-record
+  defineStyles(prepared, 'dateTimeFormat', dateTimeFormat, parseConnector)
+  if (dateTimeFormatAtTime) defineStyles(prepared, 'dateTimeFormatAtTime', dateTimeFormatAtTime, parseConnector)
+  setDataProperty(prepared, 'intervalFormatFallback', intervalFormats.intervalFormatFallback)
+  return prepared
 }
 
 /**
@@ -253,12 +241,12 @@ function prepareCalendar(data: any): any {
  */
 export function prepareLocaleData(tag: string, data: any): any {
   const {formats, calendarData, ca, ...fields} = data
-  const {intervalFormatTemplates} = fields
-  const prepared = prepareCalendar(fields)
   const records = {...calendarData, ...calendarRecords[tag]?.()}
-  const others: any = {}
+  const intervals = intervalsOf(fields)
   const calendars: string[] = []
   const parsedFormats: any = {}
+  const others: any = {}
+  const shared = {...fields, ca: calendars, formats: parsedFormats}
   for (let index = 0; index < ca.length; index++) {
     const calendar = ca[index]
     const record = HasOwnProperty(records, calendar) ? records[calendar] : undefined
@@ -266,26 +254,20 @@ export function prepareLocaleData(tag: string, data: any): any {
     // A calendar needs both arithmetic and patterns.
     if (!hasArithmetic(calendar) || patterns === undefined) continue
     setDataProperty(calendars, calendars.length, calendar)
-    if (record !== undefined)
-      defineLazily(others, calendar, () => ({
-        ...prepared,
-        monthStandalone: undefined,
-        yearNames: undefined,
-        leapMonthPatterns: undefined,
-        ...prepareCalendar(record),
-        formats: parsedFormats,
-      }))
-    defineLazily(parsedFormats, calendar, () => {
-      const all = addCombinedFormats(patterns, record?.intervalFormatTemplates ?? intervalFormatTemplates)
-      return parseFormats(all, (others[calendar] ?? prepared).intervalFormats)
-    })
+    const ownIntervals = record?.intervalFormats ? intervalsOf(record) : intervals
+    const templates = record?.intervalFormatTemplates ?? fields.intervalFormatTemplates
+    defineLazily(parsedFormats, calendar, () => parseFormats(addCombinedFormats(patterns, templates), ownIntervals))
+    if (record === undefined) continue
+    const names = {monthStandalone: undefined, yearNames: undefined, leapMonthPatterns: undefined, ...record}
+    defineLazily(others, calendar, () =>
+      prepareCalendar({...shared, ...names, formats: parsedFormats}, ownIntervals)
+    )
   }
   if (arrayIndexOf(calendars, 'iso8601') < 0) {
     setDataProperty(calendars, calendars.length, 'iso8601')
     defineLazily(parsedFormats, 'iso8601', () => parsedFormats.gregory)
   }
-  setDataProperty(prepared, 'ca', calendars)
-  setDataProperty(prepared, 'formats', parsedFormats)
+  const prepared = prepareCalendar(shared, intervals)
   setDataProperty(prepared, 'calendarData', others)
   return prepared
 }
