@@ -7,6 +7,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
+import { buildArrayOwnKeyTest } from "../../../runtime/wasmgc/values/array-own-key-test.js";
 import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
 import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
@@ -135,6 +136,7 @@ export function guardedDataRows(
   | "js.object.try-cursor-slice-advance"
   | "js.object.try-read-function-prototype-data"
   | "js.object.try-read-symbol-method"
+  | "js.object.try-array-has-own"
   | "js.object.try-read-own-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
@@ -177,6 +179,11 @@ export function guardedDataRows(
     "js.object.try-read-symbol-method": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ({ kernel }, tx) => buildSymbolMethodRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.try-array-has-own": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+      body: ({ kernel, flatten }, tx) =>
+        buildArrayOwnKeyTest(nativeBuiltinFunctionOperands(tx, kernel), flatten.stringPack.layout),
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },

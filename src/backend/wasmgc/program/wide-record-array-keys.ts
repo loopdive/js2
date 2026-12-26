@@ -22,6 +22,7 @@ import {
   freshOrdinaryDataEntry,
   guardOrdinaryObject,
 } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
+import { unequalKeyHash } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -31,7 +32,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { block } from "./wide-record-access.js";
 import { hashOf, PLACE, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
 import { rememberPrototypes, unchangedPrototypes } from "./wide-record-shapes.js";
-import { entryKey, flagsAre, GENERAL, loadTable, searchTable, tableLocals } from "./wide-record-tables.js";
+import { flagsAre, GENERAL, loadTable, searchTable, tableLocals } from "./wide-record-tables.js";
 
 const miss = { op: "br_if", depth: 0 } as const;
 const eqz = { op: "i32.eqz" } as const;
@@ -51,6 +52,7 @@ const [OBJECT, KEY, VALUE, KEY_PLACE] = [0, 1, 2, 3];
 const writerLocals = (d: WideLayout) => ({
   ...tableLocals(d),
   hash: i32Local("hash"),
+  occupiedKey: { name: "occupiedKey", type: { kind: "eqref" } as const },
   other: i32Local("other"),
   seen: { name: "seen", type: nullableRef(d.shape) },
   proto: { name: "proto", type: nullableRef(d.object) },
@@ -79,13 +81,11 @@ const storeInOwnEntry = (d: WideLayout, at: WriterLocals): NeutralInstr =>
       n(1),
       ret,
     ],
-    // Leaves the search for an entry whose key can be this one in another text.
-    [
-      ...[...entryKey(d, at), objectIs(d.hashedString), eqz, { op: "br_if", depth: GENERAL - 1 } as const],
-      ...[...entryKey(d, at), objectAs(d.hashedString), hashOf(d), tee(at.other), eqz],
-      { op: "br_if", depth: GENERAL - 1 },
-      ...[get(at.other), get(at.hash), { op: "i32.eq" } as const, { op: "br_if", depth: GENERAL - 1 } as const],
-    ],
+    unequalKeyHash(
+      { entryTypeIdx: d.propEntry, hashedStringType: d.hashedString },
+      { ...at, occupiedHash: at.other },
+      GENERAL - 1,
+    ),
   );
 
 /** Lets the key's place remember that %Array.prototype% and the object above it lack the key. Leaves where one has it. */
