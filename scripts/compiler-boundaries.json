@@ -179,6 +179,7 @@
         "src/ir/analysis/prepared-guarded-exits.ts",
         "src/ir/analysis/prepared-call-plan.ts",
         "src/ir/analysis/slot-tests.ts",
+        "src/ir/analysis/checked-magnitudes.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
@@ -9294,6 +9295,11 @@
     },
     {
       "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/checked-magnitudes.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
