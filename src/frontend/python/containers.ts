@@ -4,6 +4,7 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
+import { askAny, hasAny, runAny } from "./any.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { askDict, isDict, isDictValue, isView, keyFor, setItem, sizeOf } from "./dictionaries.js";
@@ -11,9 +12,9 @@ import { refuse } from "./diagnostics.js";
 import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
-import { floatConstant, intConstant, rangeOf } from "./numbers.js";
+import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
-import { adapted, eachArm, isUnionValue } from "./unions.js";
+import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
@@ -32,6 +33,7 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
 }
 
 export function lengthOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+  if (hasAny(value)) return askAny(body, "_length", [value], at);
   const id = length(body, value) ?? refuse(`a value of type ${value.type} has no length`, at);
   return {
     type: "int",
@@ -41,18 +43,19 @@ export function lengthOf(body: PythonBody, value: PythonValue, at: Node): Python
 }
 
 /** The place `index` stands for, counted from the end if it is negative, after a check against the length. */
-function position(body: PythonBody, of: PythonValue, index: PythonValue, failure: string, at: Node): IrValueId {
+function position(body: PythonBody, of: PythonValue, given: PythonValue, failure: string, at: Node): IrValueId {
+  const index = adapted(body, given, "int");
   if (index.type !== "int") refuse(`an index has to be an int, not ${index.type}`, at);
   const { builder } = body;
   const size = length(body, of) ?? refuse(`a value of type ${of.type} has no elements`, at);
-  const given = builder.emitUnary("i32.trunc_sat_f64_s", index.id, I32);
+  const number = builder.emitUnary("i32.trunc_sat_f64_s", index.id, I32);
   const place =
     rangeOf(index).min >= 0
-      ? given
+      ? number
       : builder.emitIfElseValue(
-          builder.emitBinary("i32.lt_s", given, i32(body, 0), irBool()),
-          () => builder.emitBinary("i32.add", given, size, I32),
-          () => given,
+          builder.emitBinary("i32.lt_s", number, i32(body, 0), irBool()),
+          () => builder.emitBinary("i32.add", number, size, I32),
+          () => number,
           I32,
         );
   // Without a sign, so that this covers a negative place too.
@@ -74,9 +77,8 @@ export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): 
 export const indexType = (type: ValueType): ValueType | undefined => (isDict(type) ? type.keyType : undefined);
 
 export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Node): PythonValue {
-  if (isDictValue(of)) {
-    return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
-  }
+  if (hasAny(of)) return askAny(body, "_item", [of, index], at);
+  if (isDictValue(of)) return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
 }
@@ -90,7 +92,8 @@ function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, a
 }
 
 /** The values of `count` targets that `value` is assigned to. */
-export function unpacked(body: PythonBody, value: PythonValue, count: number, at: Node): readonly PythonValue[] {
+export function unpacked(body: PythonBody, given: PythonValue, count: number, at: Node): readonly PythonValue[] {
+  const value = hasAny(given) ? askAny(body, "_listed", [given], at) : given;
   const places = Array.from({ length: count }, (_, index) => index);
   if (isTupleValue(value)) {
     const { length } = value.type.elements;
@@ -107,9 +110,11 @@ export function unpacked(body: PythonBody, value: PythonValue, count: number, at
 export function sliced(
   body: PythonBody,
   of: PythonValue,
-  [start = intConstant(body, 0), given]: readonly (PythonValue | undefined)[],
+  bounds: readonly (PythonValue | undefined)[],
   at: Node,
 ): PythonValue {
+  const [start = intConstant(body, 0), given] = bounds.map((bound) => bound && adapted(body, bound, "int"));
+  if (hasAny(of)) return askAny(body, "_part", [of, start, given ?? intConstant(body, MAX_INT)], at);
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
   const stop = given ?? lengthOf(body, of, at);
   for (const { type } of [start, stop]) if (type !== "int") refuse(`an index has to be an int, not ${type}`, at);
@@ -125,6 +130,12 @@ export function storeElement(
   given: PythonValue,
   at: Node,
 ): void {
+  if (isAny(of.type)) {
+    const value = adapted(body, given, body.module.any);
+    if (!isAny(value.type)) refuse(`an Any cannot hold a value of type ${given.type}`, at);
+    runAny(body, "_set_item", [of, index, value], at);
+    return;
+  }
   if (isDictValue(of)) {
     setItem(body, of, index, given, at);
     return;

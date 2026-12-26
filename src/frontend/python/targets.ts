@@ -8,7 +8,7 @@ import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isList, type ValueType } from "./types.js";
-import { adapted } from "./unions.js";
+import { adapted, isAny } from "./unions.js";
 
 /** A target whose parts are evaluated. */
 interface Target {
@@ -68,6 +68,7 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
   const { object: of } = target;
   const object = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
   if (!object) return undefined;
+  if (target.kind === "index" && isAny(object)) return body.module.any;
   if (target.kind === "index") return isList(object) ? object.element : isDict(object) ? object.value : undefined;
   return isInstance(object) ? object.field(target.name) : undefined;
 }

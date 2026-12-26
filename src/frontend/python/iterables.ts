@@ -124,6 +124,14 @@ def _best(iterable, is_better, message, key, default):
             best_key = each_key
     return best
 
+def _have_same(left, right) -> bool:
+    if len(left) != len(right):
+        return False
+    for place in range(len(left)):
+        if left[place] != right[place]:
+            return False
+    return True
+
 def list(iterable):
     items = _empty(iterable)
     for each in iterable:

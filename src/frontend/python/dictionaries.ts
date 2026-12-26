@@ -145,20 +145,6 @@ export function removeItem(body: PythonBody, dict: DictValue, key: PythonValue, 
   runDict(body, "_delete", [dict, keyFor(body, dict, key, at)], at);
 }
 
-export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?: ValueType): PythonValue {
-  let type = expected && isDict(expected) ? expected : undefined;
-  const entries = at.entries.map(({ key, value }): readonly [PythonValue, PythonValue] => {
-    if (!key) return refuse("'**' in a dictionary is not supported", value);
-    const lowered = [body.value(key, type?.keyType), body.value(value, type?.value)] as const;
-    type ??= body.module.dictOf(lowered[0].type, lowered[1].type, at);
-    return lowered;
-  });
-  if (!type) return refuse("an empty dictionary needs a type: name: dict[str, int] = {}", at);
-  const dict = newDict(body, type);
-  for (const [key, value] of entries) setItem(body, dict, key, value, at);
-  return dict;
-}
-
 /** An iterator over the keys of a dictionary or over what a view of one shows; undefined for any other value. */
 export function dictIterator(
   body: PythonBody,

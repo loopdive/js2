@@ -146,7 +146,7 @@ export class IrFunctionBuilder {
     // #1586: module-global allocation-site registry. Optional so test builders
     // and any non-module-driven construction work without one — emitters then
     // simply leave `alloc` unset, which is inert at lowering.
-    private readonly allocRegistry?: AllocSiteRegistry,
+    private allocRegistry?: AllocSiteRegistry,
     // #3954 phase 3 (W5): the tag domain the `dynamic` values built here are
     // interpreted against. Defaults to the producer axis's default
     // (`producer.ts`), so every existing caller is unchanged; a non-JS producer
@@ -1996,6 +1996,21 @@ export class IrFunctionBuilder {
       this.bodyBuffer = previous;
     }
     return buffer;
+  }
+
+  /** Run `emit` for what it answers alone: neither its instructions nor their allocation sites stay (#9669). */
+  dryRun<T>(emit: () => T): T {
+    const { allocRegistry } = this;
+    this.allocRegistry = undefined;
+    let answer!: T;
+    try {
+      this.collectBodyInstrs(() => {
+        answer = emit();
+      });
+    } finally {
+      this.allocRegistry = allocRegistry;
+    }
+    return answer;
   }
 
   /**

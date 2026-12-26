@@ -8,7 +8,8 @@ import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
 import type { Known } from "./known.js";
-import { TYPING } from "./library.js";
+import { moduleException } from "./exceptions.js";
+import { isOwnCode, TYPING } from "./library.js";
 import { assignedNames } from "./names.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
@@ -73,13 +74,15 @@ export interface ModuleStorage {
   readonly optionals: OptionalTypes;
   readonly unions: UnionTypes;
   readonly dicts: DictTypes;
+  /** The type of a value whose type only the run knows. */
+  readonly any: OptionalType;
   /** The program has a `try`, so exceptions are objects. */
   readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
   definitionsOf(statement: ImportedNames): readonly Definition[];
   /** A module of Python's library. */
   library(name: string): PythonModule | undefined;
-  /** What the code of a function without types returns; `owner.returns` does not say it. */
+  /** What the code of a function without types returns, unless it is declared. */
   resultOf(owner: BodyOwner): ResultType;
   functionRef(owner: BodyOwner): IrFuncRef;
   /** The iterators of the generator `name` of `module`, which give values of `element`, if that is declared. */
@@ -105,6 +108,8 @@ export class PythonModule {
   private readonly variables = new Map<string, ModuleVariable>();
   /** The functions without types: its own in Python's library, else those it imports from there. */
   private readonly generics = new Map<string, GenericFunction>();
+  /** The exceptions that it imports, by the names they have here. */
+  private readonly exceptions = new Map<string, string>();
   /** The functions without types whose results are being found out. */
   private readonly unfinished = new Set<string>();
 
@@ -118,6 +123,7 @@ export class PythonModule {
     readonly origin: "program" | "prelude" | "library",
     readonly name: string,
   ) {
+    this.knowsAny = isOwnCode(name);
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
@@ -132,6 +138,8 @@ export class PythonModule {
   }
 
   private changed: ReadonlySet<string> | undefined;
+  /** Whether `Any` is the type of `typing` here. */
+  knowsAny: boolean;
 
   get isPrelude(): boolean {
     return this.origin === "prelude";
@@ -144,17 +152,21 @@ export class PythonModule {
     else if (!library) this.storage.definitionsOf(statement).forEach((each) => this.define(each));
     else
       for (const { name, local, position } of statement.names) {
-        const found = library.generic(name) ?? refuse(`${library.name}.${name} is not supported`, { position });
         if (this.givesMeaning(local)) refuse(`'${local}' is defined twice`, { position });
-        this.generics.set(local, found);
+        const exception = moduleException(library.name, name);
+        const found = library.offered(name);
+        if (exception) this.exceptions.set(local, exception);
+        else if (found) this.generics.set(local, found);
+        else refuse(`${library.name}.${name} is not supported`, { position });
       }
   }
 
   private importTypes({ module, names }: ImportedNames): void {
     for (const { name, local, position } of names) {
-      if (!ITERATORS.has(name)) refuse(`${module}.${name} is not supported`, { position });
+      if (!ITERATORS.has(name) && name !== "Any") refuse(`${module}.${name} is not supported`, { position });
       if (local !== name) refuse(`another name for ${module}.${name} is not supported`, { position });
       if (this.givesMeaning(name)) refuse(`'${name}' is defined twice`, { position });
+      this.knowsAny ||= name === "Any";
     }
   }
 
@@ -173,6 +185,16 @@ export class PythonModule {
     return this.generics.get(name);
   }
 
+  /** The same for the code that imports this module: it does not see what our own modules keep to themselves. */
+  offered(name: string): GenericFunction | undefined {
+    return isOwnCode(this.name) && name.startsWith("_") ? undefined : this.generic(name);
+  }
+
+  /** The full name of the exception that `name` is by an import. */
+  exception(name: string): string | undefined {
+    return this.exceptions.get(name);
+  }
+
   library(name: string): PythonModule | undefined {
     return this.storage.library(name);
   }
@@ -187,7 +209,6 @@ export class PythonModule {
     const name = `${definition.name}(${args.map(argumentKey).join()})`;
     const found = this.functions.get(name);
     if (found) return found;
-    if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
     const constants = new Map<string, Constant>();
     const types: ValueType[] = [];
     const parameters: Parameter[] = [];
@@ -210,6 +231,13 @@ export class PythonModule {
       constants,
       callbacks: new Map<string, PythonModule>(),
     };
+    if (definition.returns) {
+      // Its own code can call it, and has to be right for these types all the same.
+      const declared = this.add({ ...signature, returns: this.declaredResult(name, definition) });
+      if (!definition.isGenerator) this.storage.resultOf(declared);
+      return declared;
+    }
+    if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
     this.unfinished.add(name);
     const returns = this.storage.resultOf({ ...signature, returns: "None", needs: new Set() });
     this.unfinished.delete(name);
@@ -252,16 +280,18 @@ export class PythonModule {
     let found = this.functions.get(key);
     if (!found) {
       const parameters = definition.parameters.map((each) => this.typeOf(typeOfParameter(each), element));
-      const returns = definition.isGenerator
-        ? this.iteratorOf(name, definition)
-        : definition.returns
-          ? this.resultOf(definition.returns, element)
-          : "None";
+      const returns = this.declaredResult(name, definition, element);
       const [first] = parameters;
       const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;
       found = this.add({ module: this, name, definition, parameters, returns, receiver, element }, key);
     }
     return found;
+  }
+
+  /** What the function `name` returns, by its annotation. */
+  private declaredResult(name: string, definition: FunctionDefinition, element?: ValueType): ResultType {
+    if (definition.isGenerator) return this.iteratorOf(name, definition);
+    return definition.returns ? this.resultOf(definition.returns, element) : "None";
   }
 
   /** What the generator `name` returns, by its annotation. */
@@ -316,7 +346,7 @@ export class PythonModule {
         return isInstance(type) ? type : this.storage.optionals.of(type);
       }
       case "union":
-        return this.storage.unions.of(annotation.types.map((each) => this.typeOf(each, element)));
+        return this.unionOf(annotation.types.map((each) => this.typeOf(each, element)));
       case "iterator":
         return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
       case "tuple":
@@ -337,6 +367,7 @@ export class PythonModule {
         if (element && name === "T") return element;
         const type = this.class(name);
         if (type) return type;
+        if (name === "Any" && this.knowsAny) return this.any;
         return isScalar(name) && !this.givesMeaning(name)
           ? name
           : refuse(`the type '${name}' is not supported`, annotation);
@@ -344,8 +375,16 @@ export class PythonModule {
     }
   }
 
+  get any(): OptionalType {
+    return this.storage.any;
+  }
+
   dictOf(key: ValueType, value: ValueType, at: Node): DictType {
     return this.storage.dicts.of(key, value, at);
+  }
+
+  unionOf(types: readonly ValueType[]): ValueType {
+    return this.storage.unions.of(types);
   }
 
   optionalOf(element: ValueType): OptionalType {
@@ -358,7 +397,9 @@ export class PythonModule {
 
   /** Whether the program itself says what `name` is. */
   private givesMeaning(name: string): boolean {
-    return this.definitions.has(name) || this.assigned.has(name) || this.generics.has(name);
+    return (
+      this.definitions.has(name) || this.assigned.has(name) || this.generics.has(name) || this.exceptions.has(name)
+    );
   }
 
   private resultOf(annotation: Annotation, element?: ValueType): ResultType {

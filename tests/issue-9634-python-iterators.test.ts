@@ -19,7 +19,7 @@ it("refuses what it would not run as Python does", () => {
     [`${TYPING}def f() -> Iterator[int]:\n    try:\n        yield 1\n    finally:\n        pass`]:
       /'yield' in an 'except', an 'else' or with a 'finally'/,
     "print(yield 1)": /'yield' as a value or outside of a function/,
-    "from typing import Any": /typing\.Any is not supported/,
+    "from typing import Optional": /typing\.Optional is not supported/,
     [`${ONE}print(one())`]: /the text of an iterator is its address/,
     "print((x for x in [1]))": /a generator expression is only supported in a call/,
     "next([1])": /next takes an iterator/,

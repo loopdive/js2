@@ -37,7 +37,10 @@ export class OptionalType extends ReferenceType {
   }
 
   override toString(): string {
-    return `${this.element} | ${this.nothing}`;
+    const { nothing } = this;
+    const inside = `${this.element}`;
+    // Every `Any` can be None.
+    return inside === "Any" && nothing === NONE ? inside : `${inside} | ${nothing}`;
   }
 }
 

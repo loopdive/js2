@@ -5,6 +5,7 @@ import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "../../ir/core/async-callables.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { isOwnCode } from "./library.js";
 import { PRINTABLE_BORDERS } from "./printable.js";
 import { EXTERNREF, F64, I32, STRING, type ValueType } from "./types.js";
 
@@ -51,6 +52,16 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
     const callee = irIntrinsicFuncRef("js.object.string-char-code-at");
     return { type: "int", id: builder.emitCall(callee, [builder.emitCoerceToExternref(text!), at], F64)! };
   },
+  _char_of: ({ builder }, [code]) => {
+    const number = (value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
+    const buffer = builder.emitCall(irIntrinsicFuncRef("js.object.string-buffer"), [number(1)], EXTERNREF)!;
+    builder.emitCall(irIntrinsicFuncRef("js.object.string-buffer-put"), [buffer, number(0), code!], null);
+    return { type: "str", id: builder.emitFrameHeld(buffer, STRING) };
+  },
+  _number_of: ({ builder }, [text]) => {
+    const callee = irIntrinsicFuncRef("js.object.parse-float");
+    return { type: "float", id: builder.emitCall(callee, [builder.emitCoerceToExternref(text!)], F64)! };
+  },
   // An `int` with the 32 bits of a hash, with a sign.
   _word: ({ builder }, [number]) => {
     const half = builder.emitConst({ kind: "f64", value: 2 ** 31 }, F64);
@@ -89,9 +100,9 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
   }),
 };
 
-/** What the prelude's call of `name` stands for; undefined for any other code and for any other name. */
+/** What the call of `name` in the frontend's own Python stands for; undefined for any other code and any other name. */
 export function runtimeCall(body: PythonBody, name: string, args: readonly PythonValue[]): PythonValue | undefined {
-  if (!body.module.isPrelude || !Object.hasOwn(RUNTIME_CALLS, name)) return undefined;
+  if (!(body.module.isPrelude || isOwnCode(body.module.name)) || !Object.hasOwn(RUNTIME_CALLS, name)) return undefined;
   return RUNTIME_CALLS[name]!(
     body,
     args.map(({ id }) => id),

@@ -19,6 +19,7 @@ const FIXTURES = [
   "exceptions",
   "iteration-rules",
   "iterators",
+  "json-values",
   "known-values",
   "library",
   "numbers",

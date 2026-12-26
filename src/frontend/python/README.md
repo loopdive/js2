@@ -54,7 +54,7 @@ line and the reason. Known differences:
 Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`;
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`, `math.sqrt`, `math.floor`;
 generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, exceptions of the program's own, sets, empty tuples, closures, and everything else.
@@ -87,6 +87,21 @@ type checker does. What is stored where such a value belongs, in a variable, a f
 `==`, `bool` and `isinstance` take it as it is; for the rest, `isinstance` has to have told the type, as above for None (`narrowing.ts`). A test
 whose answer is known from the types decides at compile time, and the code that cannot run is not looked at. Known difference: an instance that is None
 where the annotation says `C | int` without `None` ends the program at once.
+
+The values that a list or a dictionary is written with can be of several types: `[1, "a", None]` is a `list[int | str | None]`, and lists in a list have one
+type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`.
+
+## Any and json
+
+`Any` ([#9669](../../../plan/issues/9669-python-json.md)) from `typing` is None or a `bool`, `int`, `float`, `str`, `list[Any]` or `dict[str, Any]`: a union that
+contains itself. What a program does with such a value without having asked for its type is Python code (`any-code.ts`), which asks while the program runs and raises
+what CPython raises. A method that lists and dictionaries both have, such as `pop`, needs `isinstance` in front. Known differences, all of which end the program with a report
+that no `except` takes: a value of another type where the program declares one (`name: str = data["name"]`), which Python lets pass; a slice of a
+dictionary, a key that is no `str`, `del` for an element of a list, and `%` behind a text. The text of a list that contains itself has no end here.
+
+`json` is our own Python code (`json-code.ts`), since CPython's uses closures and regular expressions: `dumps` with `ensure_ascii`, `allow_nan`, `indent`, `separators` and `sort_keys`,
+`loads`, and `JSONDecodeError` with the messages of CPython 3.13. An `int` beyond 2**53 - 1, a character beyond U+FFFF and more than 1000 levels
+end the program. `load`, `dump`, `cls`, `default`, `skipkeys` and the hooks are not supported.
 
 ## Dictionaries
 

@@ -30,7 +30,7 @@ import {
   type PythonFunction,
   PythonModule,
 } from "./module.js";
-import { isOptional, nothing, OptionalTypes } from "./optionals.js";
+import { isOptional, nothing, type OptionalType, OptionalTypes } from "./optionals.js";
 import { UnionTypes } from "./unions.js";
 import { DictTypes } from "./dictionaries.js";
 import { parsePython } from "./parser.js";
@@ -39,7 +39,17 @@ import { reporting } from "./exception-values.js";
 import type { ImportedNames, Node, Statement } from "./syntax.js";
 import { structOf, type StructTypes } from "./structs.js";
 import { TupleTypes } from "./tuples.js";
-import { F64, I32, irTypeOf, isNumeric, ownStorage, type ResultType, sharedStorage, type ValueType } from "./types.js";
+import {
+  F64,
+  I32,
+  irTypeOf,
+  isNumeric,
+  listOf,
+  ownStorage,
+  type ResultType,
+  sharedStorage,
+  type ValueType,
+} from "./types.js";
 
 type UnitName = Pick<IrFunction, "unitId" | "name">;
 
@@ -98,6 +108,7 @@ export class PythonCode implements ModuleStorage {
   readonly dicts = new DictTypes((elements) => this.tuples.of(elements));
   readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
+  private anyType: OptionalType | undefined;
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */
   private bound = Known.NOTHING;
@@ -164,10 +175,10 @@ export class PythonCode implements ModuleStorage {
       return type;
     }
     const body = this.openBody(builder, owner);
-    body.inferred = new Inference(this.optionals);
+    if (!owner.definition.returns) body.inferred = new Inference(this.optionals);
     lowerStatements(body, owner.definition.body, false);
-    if (body.bound) body.inferred.addNothing("None", owner.definition);
-    return body.inferred.type;
+    if (body.bound) body.inferred?.addNothing("None", owner.definition);
+    return body.inferred?.type ?? owner.returns;
   }
 
   functionRef(owner: BodyOwner): IrFuncRef {
@@ -277,6 +288,17 @@ export class PythonCode implements ModuleStorage {
     const body = this.newBody(builder, this.module);
     this.moduleBodies.push(body);
     return body;
+  }
+
+  get any(): OptionalType {
+    this.anyType ??= this.optionals.of(
+      this.unions.recursive("Any", (union) => {
+        const any = this.optionals.of(union);
+        const nowhere = { position: { line: 0, column: 0 } };
+        return ["bool", "int", "float", "str", listOf(any), this.dicts.of("str", any, nowhere)];
+      }),
+    );
+    return this.anyType;
   }
 
   classId(): IrClassId {

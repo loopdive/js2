@@ -8,8 +8,9 @@ import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { reprOf } from "./texts.js";
 import { refuse } from "./diagnostics.js";
-import { EXCEPTIONS, LIMITS } from "./exceptions.js";
+import { EXCEPTIONS, LIMITS, moduleException } from "./exceptions.js";
 import { construct, type InstanceValue, present } from "./instances.js";
+import { isOwnCode } from "./library.js";
 import { intConstant } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
 import type { Expression, Node } from "./syntax.js";
@@ -43,7 +44,8 @@ export function newException(
   isWhole = false,
 ): NewException | undefined {
   const limited = body.module.isPrelude ? LIMITS.get(name) : undefined;
-  if (!limited && !isWhole && !EXCEPTIONS.has(name)) return undefined;
+  const ofModule = isOwnCode(body.module.name) ? moduleException(body.module.name, name) : undefined;
+  if (!limited && !ofModule && !isWhole && !EXCEPTIONS.has(name)) return undefined;
   if (name === "StopIteration" && !body.module.canHandle)
     refuse("StopIteration in a file that TypeScript imports is not supported", at);
   const isCall = at.kind === "call";
@@ -56,7 +58,7 @@ export function newException(
   const message: PythonValue = isKey ? { type: "str", id: reprOf(body, whole, at) } : whole;
   if (message.type !== "str") refuse(`the text of an exception has to be of type str, not ${message.type}`, given!);
   const constant = isKey ? undefined : given ? (given.kind === "str" ? given.value : undefined) : "";
-  return { name: limited ?? name, message, constant, isLimit: limited !== undefined };
+  return { name: limited ?? ofModule ?? name, message, constant, isLimit: limited !== undefined };
 }
 
 export const exceptionType = ({ prelude }: PythonBody): InstanceType => prelude.class("Exception")!;

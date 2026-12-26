@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The text of every value: `str(value)` and `repr(value)`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
+import { askAny, hasAnyOutside } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { joined } from "./containers.js";
@@ -11,7 +12,7 @@ import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
 import { isOptional, isOptionalValue, mapped } from "./optionals.js";
-import { eachArm, isUnion, isUnionValue } from "./unions.js";
+import { eachArm, isAny, isUnion, isUnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue, isView } from "./dictionaries.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
@@ -30,6 +31,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
   const inner = (inside: PythonValue): IrValueId =>
     inside.type === "str" && methods === STR ? inside.id : textBy(methods, body, inside, at);
+  if (hasAnyOutside(body, value)) return askAny(body, methods === STR ? "_text" : "_repr", [value], at).id;
   if (isOptionalValue(value)) return mapped(body, value, "str", inner, () => body.builder.emitStringConst("None")).id;
   if (isUnionValue(value)) return eachArm(body, value, "str", inner).id;
   if (isTupleValue(value)) return tupleText(body, value, at);
@@ -88,17 +90,19 @@ function requireText(body: PythonBody, type: ValueType, at: Node): void {
   else for (const each of partsOf(type)) requireText(body, each, at);
 }
 
-/** The types of the elements. */
+/** The types of the elements. Those of an `Any` never have code of the program. */
 const partsOf = (type: ValueType): readonly ValueType[] =>
-  isList(type) || isOptional(type)
-    ? [type.element]
-    : isTuple(type)
-      ? type.elements
-      : isUnion(type)
-        ? type.arms
-        : isDict(type)
-          ? [type.keyType, type.value]
-          : [];
+  isAny(type)
+    ? []
+    : isList(type) || isOptional(type)
+      ? [type.element]
+      : isTuple(type)
+        ? type.elements
+        : isUnion(type)
+          ? type.arms
+          : isDict(type)
+            ? [type.keyType, type.value]
+            : [];
 
 /** Whether code of the program gives values of this type their text. */
 export const hasOwnText = (type: ValueType): boolean => isInstance(type) || partsOf(type).some(hasOwnText);

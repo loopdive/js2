@@ -25,6 +25,12 @@ def _overflow() -> None:
 def _none_in_union() -> None:
     raise _UnionLimit("None where the type of the value has no None is not supported")
 
+def _other_type(wanted: str) -> None:
+    raise _UnionLimit(f"a value of another type than the declared {wanted} is not supported")
+
+def _unsupported(what: str) -> None:
+    raise _UnionLimit(f"{what} is not supported")
+
 def _no_exception() -> None:
     raise TypeError("exceptions must derive from BaseException")
 
@@ -290,6 +296,114 @@ def _insert(items: list[T], place: int, item: T) -> None:
         items[length] = items[length - 1]
         length -= 1
     items[length] = item
+
+def _joined(left: list[T], right: list[T]) -> list[T]:
+    items: list[T] = []
+    for item in left:
+        items.append(item)
+    for item in right:
+        items.append(item)
+    return items
+
+def _repeated_text(text: str, count: int) -> str:
+    result = ""
+    for _ in range(count):
+        result += text
+    return result
+
+def _is_space(code: int) -> bool:
+    if code < 128:
+        return code == 32 or 9 <= code <= 13 or 28 <= code <= 31
+    if code < 8192:
+        return code == 133 or code == 160 or code == 5760
+    return code <= 8202 or code == 8232 or code == 8233 or code == 8239 or code == 8287 or code == 12288
+
+def _strip(text: str) -> str:
+    start = 0
+    stop = len(text)
+    while start < stop and _is_space(_code_at(text, start)):
+        start += 1
+    while start < stop and _is_space(_code_at(text, stop - 1)):
+        stop -= 1
+    return _part_of(text, start, stop)
+
+def _digits_end(text: str, start: int) -> int:
+    # Behind the digits from start on, between which single underscores can stand.
+    place = start
+    size = len(text)
+    while place < size and 48 <= _code_at(text, place) <= 57:
+        place += 1
+        if place + 1 < size and _code_at(text, place) == 95 and 48 <= _code_at(text, place + 1) <= 57:
+            place += 1
+    return place
+
+def _after_sign(text: str, start: int) -> int:
+    return start + 1 if start < len(text) and (text[start] == "-" or text[start] == "+") else start
+
+def _int_of_text(text: str) -> int:
+    digits = _strip(text)
+    start = _after_sign(digits, 0)
+    if start == len(digits) or _digits_end(digits, start) != len(digits):
+        raise ValueError("invalid literal for int() with base 10: " + repr(text))
+    number = 0
+    for place in range(start, len(digits)):
+        if digits[place] != "_":
+            number = number * 10 + (_code_at(digits, place) - 48)
+    return -number if digits[0] == "-" else number
+
+def _float_of_text(text: str) -> float:
+    digits = _strip(text)
+    start = _after_sign(digits, 0)
+    size = len(digits)
+    sign = -1.0 if start == 1 and digits[0] == "-" else 1.0
+    if _is_word(digits, start, "infinity") or _is_word(digits, start, "inf"):
+        return sign * 1e999
+    if _is_word(digits, start, "nan"):
+        return _with_sign(1e999 - 1e999, sign)
+    place = _digits_end(digits, start)
+    count = place - start
+    if place < size and digits[place] == ".":
+        end = _digits_end(digits, place + 1)
+        count += end - place - 1
+        place = end
+    if count > 0 and place < size and (digits[place] == "e" or digits[place] == "E"):
+        exponent = _after_sign(digits, place + 1)
+        place = _digits_end(digits, exponent)
+        if place == exponent:
+            count = 0
+    if count == 0 or place != size:
+        raise ValueError("could not convert string to float: " + repr(text))
+    return _number_of(_without_underscores(digits))
+
+def _is_word(text: str, start: int, word: str) -> bool:
+    if len(text) - start != len(word):
+        return False
+    for place in range(len(word)):
+        code = _code_at(text, start + place)
+        if code != _code_at(word, place) and code != _code_at(word, place) - 32:
+            return False
+    return True
+
+def _without_underscores(text: str) -> str:
+    if not _has(text, "_"):
+        return text
+    result = ""
+    for char in text:
+        if char != "_":
+            result += char
+    return result
+
+def _ord(char: str) -> int:
+    if len(char) != 1:
+        raise TypeError(f"ord() expected a character, but string of length {len(char)} found")
+    return _code_at(char, 0)
+
+def _chr(code: int) -> str:
+    if code < 0 or code > 1114111:
+        raise ValueError("chr() arg not in range(0x110000)")
+    if code > 65535 or 55296 <= code <= 57343:
+        _unsupported("a character beyond U+FFFF or half of one")
+    return _char_of(code)
 
 def _repeated(items: list[T], count: int) -> list[T]:
     result: list[T] = []

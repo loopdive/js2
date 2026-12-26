@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Values of one of several types, `int | str`: a struct with the number of the type and the value. */
+/** Values of one of several types, `int | str`: a struct with the number of the type and the value. `Any` is one too. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf } from "./numbers.js";
-import { boxed, isOptional, isOptionalValue, mapped, nothing } from "./optionals.js";
+import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
 import { EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, unique, type ValueType } from "./types.js";
 
@@ -26,6 +26,8 @@ export class UnionType extends ReferenceType {
   constructor(
     readonly arms: readonly ValueType[],
     classId: IrClassId,
+    /** Of a union that contains itself: it is among the elements of its lists. */
+    private readonly name?: string,
   ) {
     super();
     const parameters = FIELDS.map(({ type }) => type);
@@ -34,12 +36,16 @@ export class UnionType extends ReferenceType {
     this.present = present;
   }
 
+  get containsItself(): boolean {
+    return this.name !== undefined;
+  }
+
   override get key(): string {
-    return keyOfUnion(this.arms);
+    return this.name ?? keyOfUnion(this.arms);
   }
 
   override toString(): string {
-    return this.arms.join(" | ");
+    return this.name ?? this.arms.join(" | ");
   }
 }
 
@@ -58,7 +64,22 @@ export class UnionTypes {
     if (arms.length === 1) return arms[0]!;
     return unique(this.known, keyOfUnion(arms), () => new UnionType(arms, this.classId()));
   }
+
+  /** The union `name` of the types that `armsOf` answers for it. */
+  recursive(name: string, armsOf: (union: UnionType) => readonly ValueType[]): UnionType {
+    const arms: ValueType[] = [];
+    const union = new UnionType(arms, this.classId(), name);
+    arms.push(...armsOf(union));
+    return union;
+  }
 }
+
+/**
+ * `Any`: None or a value of one of the types that JSON has. Where the program has not asked for the type, `any-code.ts`
+ * does, while the program runs. Also what is left of it for a value that is not None.
+ */
+export const isAny = (type: ValueType): boolean =>
+  isOptional(type) ? isAny(type.element) : isUnion(type) && type.containsItself;
 
 /** Whether a value of `type` can be each value of the type `given`. */
 function canHold(type: ValueType, given: ValueType): boolean {
@@ -81,10 +102,10 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
   return { type, id, isNot: type.arms.filter((each) => each !== value.type).map(keyOf) };
 }
 
-/** `value` as a value of `type`, if that has room for each value of its own type; else as it is. */
+/** `value` as a value of `type`, if that has room for each value of its own type or if it is `Any`; else as it is. */
 export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
   if (value.type === type) return value;
-  if (!canHold(type, value.type)) return value;
+  if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
   if (isOptional(type)) {
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     const missing = (): IrValueId => nothing(body, type).id;
@@ -94,6 +115,32 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   return isUnionValue(value)
     ? eachArm(body, value, wide, (inside) => united(body, wide, inside).id)
     : united(body, wide, value);
+}
+
+/** `value`, an `Any`, where the program declares the type `type`: Python goes on with any value there, this program ends. */
+function narrowed(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
+  if (isOptional(type)) {
+    if (!isOptionalValue(value)) return boxed(body, type, narrowed(body, value, type.element));
+    const missing = (): IrValueId => nothing(body, type).id;
+    return mapped(body, value, type, (inside) => boxed(body, type, narrowed(body, inside, type.element)).id, missing);
+  }
+  if (isOptionalValue(value)) {
+    if (!canHold(value.type, type)) return value;
+    body.failIf(isMissing(body, value), "_other_type", `${type}`);
+    return narrowed(body, unboxed(body, value), type);
+  }
+  const union = value as UnionValue;
+  const arm = union.type.arms.indexOf(type);
+  if (arm < 0) return value;
+  const { builder } = body;
+  body.failIf(builder.emitUnary("i32.eqz", isArm(body, union, arm), irBool()), "_other_type", `${type}`);
+  return inUnion(body, union, type);
+}
+
+/** Whether the value in `value` is of the type with this number. */
+function isArm({ builder }: PythonBody, { type, id }: UnionValue, index: number): IrValueId {
+  const arm = builder.emitClassGet(structOf(builder, id, type), "arm", I32);
+  return builder.emitBinary("i32.eq", arm, builder.emitConst({ kind: "i32", value: index }, I32), irBool());
 }
 
 /** The value in `value`, which is surely of the type `arm`. */
@@ -115,15 +162,12 @@ export function eachArm(
   type: ValueType,
   lower: (inside: PythonValue) => IrValueId,
 ): PythonValue {
-  const { builder } = body;
   const { arms } = value.type;
-  const isArm = (index: number): IrValueId => {
-    const arm = builder.emitClassGet(structOf(builder, value.id, value.type), "arm", I32);
-    return builder.emitBinary("i32.eq", arm, builder.emitConst({ kind: "i32", value: index }, I32), irBool());
-  };
   const from = (index: number): IrValueId => {
     const inside = (): IrValueId => lower(inUnion(body, value, arms[index]!));
-    return index + 1 === arms.length ? inside() : body.choose(type, isArm(index), inside, () => from(index + 1)).id;
+    return index + 1 === arms.length
+      ? inside()
+      : body.choose(type, isArm(body, value, index), inside, () => from(index + 1)).id;
   };
   return { type, id: from(0) };
 }

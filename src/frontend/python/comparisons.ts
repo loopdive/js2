@@ -1,18 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Comparisons of values of any type. */
 import type { IrValueId } from "../../ir/core/nodes.js";
+import { askAny, hasAny, hasAnyOutside } from "./any.js";
+import { ORDERS } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { isInstance } from "./classes.js";
-import { truthConstant } from "./constants.js";
+import { type InstanceType, isInstance } from "./classes.js";
+import { textConstant, truthConstant } from "./constants.js";
+import { ITERABLES_MODULE } from "./library.js";
 import { isListValue } from "./lists.js";
 import { refuse } from "./diagnostics.js";
-import { isInstanceValue, isSame, nameOf, ordered, orderOf, raiseNoOrder } from "./instances.js";
+import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from "./instances.js";
+import type { PythonFunction } from "./module.js";
 import { compared, textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { adapted, eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
-import type { ComparisonOperator, Expression, OrderComparison } from "./syntax.js";
+import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
+import { nameOf, nameOfType } from "./type-names.js";
 import { irTypeOf, isList, isNumeric, type ValueType } from "./types.js";
 
 export function comparison(
@@ -70,6 +75,7 @@ function equal(
 ): IrValueId {
   if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
   const isNegated = operator === "!=";
+  if (hasAnyOutside(body, left, right)) return unless(body, isNegated, askAny(body, "_same", [left, right], at).id);
   if (left.type === "str" && right.type === "str") return body.builder.emitStringEq(left.id, right.id, isNegated);
   // Without __eq__, two instances are equal if they are the same.
   if (isInstanceValue(left) && left.type === right.type)
@@ -77,7 +83,9 @@ function equal(
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   if (isListValue(left) && left.type === right.type)
     return unless(body, isNegated, body.callListPrelude("_equal_lists", left, right).id);
-  if (isDictValue(left) && left.type === right.type)
+  if (isListValue(left) && isListValue(right))
+    return unless(body, isNegated, body.callLibrary(ITERABLES_MODULE, "_have_same", [left, right], at)!.id);
+  if (isDictValue(left) && isDictValue(right))
     return unless(body, isNegated, askDict(body, "_equal", [left, right], at).id);
   if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
   if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
@@ -94,6 +102,7 @@ function inOrder(
   right: PythonValue,
   at: Expression,
 ): IrValueId {
+  if (hasAny(left, right)) return askAny(body, ORDERS[operator], [left, right], at).id;
   if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
@@ -104,6 +113,8 @@ function inOrder(
 
 function contains(body: PythonBody, container: PythonValue, given: PythonValue, at: Expression): IrValueId {
   const { type } = container;
+  const canBeUnlike = isList(type) || type === "str" || (isDict(type) && type.keyType === "str");
+  if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   const wanted = isDict(type) ? type.keyType : isList(type) ? type.element : given.type;
   const value = adapted(body, given, wanted);
   if (isDictValue(container) && value.type === container.type.keyType)
@@ -197,4 +208,30 @@ function areUnlike(left: ValueType, right: ValueType): boolean {
 function kindOf(type: ValueType): string {
   if (isNumeric(type)) return "number";
   return isInstance(type) ? "instance" : nameOf(type);
+}
+
+/** The method that can answer `operator` for two instances of `type`. */
+const orderOf = (type: InstanceType, operator: OrderComparison): PythonFunction | undefined =>
+  operator === "<" || operator === ">" ? type.method("__lt__") : undefined;
+
+/** The order of two instances; undefined if their class has none. */
+function ordered(
+  body: PythonBody,
+  operator: OrderComparison,
+  left: InstanceValue,
+  right: InstanceValue,
+  at: Node,
+): IrValueId | undefined {
+  const method = orderOf(left.type, operator);
+  if (!method) return undefined;
+  // Without `__gt__`, Python asks the right one whether it is less.
+  const [asked, other] = operator === "<" ? [left, right] : [right, left];
+  if (!isPresent(body, asked))
+    body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right));
+  return body.call(method, [present(body, asked), other], at)!.id;
+}
+
+/** Raise what Python raises for `left operator right` between values without an order. */
+function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue): void {
+  body.runPrelude("_no_order", textConstant(body, operator), nameOfType(body, left), nameOfType(body, right));
 }

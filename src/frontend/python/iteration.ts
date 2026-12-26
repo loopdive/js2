@@ -10,7 +10,8 @@ import { advance, current, elementOf, isIteratorValue, type IteratorValue } from
 import { isInstance } from "./classes.js";
 import { boxed, isOptional } from "./optionals.js";
 import { ITERABLES_MODULE } from "./library.js";
-import { callOf, rangeArguments } from "./loops.js";
+import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
+import { isEmpty } from "./literals.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { irTypeOf, isList, listOf } from "./types.js";
 
@@ -19,22 +20,22 @@ const iterables = ({ module }: PythonBody) => module.library(ITERABLES_MODULE)!;
 /** An iterator over the values of `value`. */
 export function iteratorOf(body: PythonBody, value: PythonValue, at: Node): IteratorValue {
   if (isIteratorValue(value)) return value;
-  const ofDict = dictIterator(body, value, at);
-  if (ofDict) return ofDict;
-  if (!elementOf(value.type)) refuse(`the values of ${value.type} one after the other are not supported`, at);
-  return callInstance(body, iterables(body).generic("_iterate")!, [value], at) as IteratorValue;
+  const iterable = iterableOf(body, value, at);
+  if (isIteratorValue(iterable)) return iterable;
+  if (!elementOf(iterable.type)) refuse(`the values of ${value.type} one after the other are not supported`, at);
+  return callInstance(body, iterables(body).generic("_iterate")!, [iterable], at) as IteratorValue;
 }
 
 /** The value of `expression` for code that takes its values once: a range is an iterator here. */
 function lowerOnce(body: PythonBody, expression: Expression): PythonValue {
   const range = callOf(body, expression, "range");
-  return range ? iteratorOfRange(body, range, "_range") : body.value(expression);
+  return range ? iteratorOfRange(body, range, "_range") : body.value(iterated(expression));
 }
 
 /** The same with an iterator for a dictionary too. */
 export function lowerIterable(body: PythonBody, expression: Expression): PythonValue {
   const value = lowerOnce(body, expression);
-  return dictIterator(body, value, expression) ?? value;
+  return iterableOf(body, value, expression);
 }
 
 const iteratorOfRange = (body: PythonBody, range: ExpressionOf<"call">, name: string): PythonValue =>
@@ -43,7 +44,7 @@ const iteratorOfRange = (body: PythonBody, range: ExpressionOf<"call">, name: st
 /** The value of `expression` for the code of a module of the library: a range, which no code can change, is a list there. */
 export function lowerForLibrary(body: PythonBody, expression: Expression): PythonValue {
   const range = callOf(body, expression, "range");
-  if (!range) return body.value(expression);
+  if (!range) return body.value(expression, isEmpty(expression) ? body.module.any : undefined);
   return callInstance(body, iterables(body).generic("list")!, [iteratorOfRange(body, range, "_range")], range)!;
 }
 
@@ -137,7 +138,7 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
     (arg) => (TAKING_ALL.has(name) && isGenerator(arg) ? comprehension(body, arg) : lowerOnce(body, arg)),
     (value, index) => {
       if (asksFirst) return iteratorOf(body, value, at);
-      return (index === 0 && dictIterator(body, value, at)) || value;
+      return index === 0 ? iterableOf(body, value, at) : value;
     },
   );
 }

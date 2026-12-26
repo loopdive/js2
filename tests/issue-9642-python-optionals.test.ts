@@ -23,7 +23,6 @@ it("refuses a value that can be None where it asks for one that is not", () => {
     [`${G}if x is not None:\n    g()\n    print(x + 1)`]: both,
     [`${F}print(x < y)`]: /'<' between int \| None and int \| None/,
     "x = None": /None needs a type here/,
-    "x = [None]": /None needs a type here/,
   };
   for (const [source, reason] of Object.entries(refused))
     expect(() => pythonProgram(source, "m.py"), source).toThrow(reason);

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's built-in exceptions. */
+import type { PythonBody } from "./body.js";
 import type { Expression } from "./syntax.js";
 import { refuse } from "./diagnostics.js";
 
@@ -20,7 +21,7 @@ const DERIVED: Readonly<Record<string, string>> = {
   RuntimeError: "NotImplementedError RecursionError",
   SyntaxError: "IndentationError",
   IndentationError: "TabError",
-  ValueError: "UnicodeError",
+  ValueError: "UnicodeError json.decoder.JSONDecodeError",
   UnicodeError: "UnicodeDecodeError UnicodeEncodeError UnicodeTranslateError",
   Warning:
     "BytesWarning DeprecationWarning EncodingWarning FutureWarning ImportWarning PendingDeprecationWarning ResourceWarning RuntimeWarning SyntaxWarning UnicodeWarning UserWarning",
@@ -34,9 +35,18 @@ const family = (name: string): readonly string[] => [
 
 const ALL: ReadonlySet<string> = new Set(family(ROOT));
 
+/** The exceptions of modules, by module and name, with the names in Python's own reports. */
+const OF_MODULES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  json: { JSONDecodeError: "json.decoder.JSONDecodeError" },
+};
+
+/** The full name of the exception `name` of `module`. */
+export const moduleException = (module: string, name: string): string | undefined =>
+  Object.hasOwn(OF_MODULES, module) && Object.hasOwn(OF_MODULES[module]!, name) ? OF_MODULES[module]![name] : undefined;
+
 /** The exceptions a program can raise: those whose message is the text they are raised with. */
 export const EXCEPTIONS: ReadonlySet<string> = new Set(
-  "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
+  "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError json.decoder.JSONDecodeError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
     " ",
   ),
 );
@@ -47,16 +57,23 @@ export const LIMITS: ReadonlyMap<string, string> = new Map([
   ["_UnionLimit", "TypeError"],
 ]);
 
+/** The full name of the exception that `expression` stands for. */
+function nameOf(body: PythonBody, expression: Expression): string | undefined {
+  const { module } = body;
+  if (expression.kind === "attribute" && expression.object.kind === "name") {
+    const { name } = expression.object;
+    return module.imports.has(name) && !body.isOwnName(name) ? moduleException(name, expression.name) : undefined;
+  }
+  if (expression.kind !== "name" || body.isOwnName(expression.name)) return undefined;
+  const { name } = expression;
+  return module.exception(name) ?? (ALL.has(name) ? name : undefined);
+}
+
 /** The exceptions a program can raise that `except type` handles; undefined: all of them. */
-export function handledBy(
-  type: Expression | undefined,
-  isOwnName: (name: string) => boolean,
-): readonly string[] | undefined {
+export function handledBy(body: PythonBody, type: Expression | undefined): readonly string[] | undefined {
   if (!type) return undefined;
   const names = (type.kind === "tuple" ? type.elements : [type]).flatMap((each) =>
-    each.kind === "name" && ALL.has(each.name) && !isOwnName(each.name)
-      ? family(each.name)
-      : refuse("only a built-in exception can be handled", each),
+    family(nameOf(body, each) ?? refuse("only a built-in exception can be handled", each)),
   );
   const handled = [...EXCEPTIONS].filter((name) => names.includes(name));
   return handled.length === EXCEPTIONS.size ? undefined : handled;

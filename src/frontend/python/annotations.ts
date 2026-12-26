@@ -10,7 +10,7 @@ export function requireBound(body: PythonBody, annotation: Annotation, members?:
   if (body.module.defersAnnotations) return;
   const requireName = (name: string): void => {
     if (members?.has(name)) refuse(`'${name}' can be the method of the class here`, annotation);
-    if (body.module.class(name)) body.useOfModule(name, annotation);
+    if (body.module.class(name) || (name === "Any" && body.module.knowsAny)) body.useOfModule(name, annotation);
   };
   if (annotation.kind === "name") requireName(annotation.name);
   else if (annotation.kind === "list") {

@@ -2,6 +2,8 @@
 /** Python's expressions as IR. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { askAny, hasAny, withMethod } from "./any.js";
+import { SUMS } from "./any-code.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, print } from "./builtins.js";
@@ -10,7 +12,8 @@ import { comparison } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
 import { callListMethod, indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { textConstant, truthConstant } from "./constants.js";
-import { newList } from "./lists.js";
+import { isListValue, newList } from "./lists.js";
+import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeBy, typeWithin } from "./literals.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
@@ -29,12 +32,14 @@ import {
   unboxed,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
-import { adapted, isUnion } from "./unions.js";
+import { adapted, isAny, isUnion } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
-import { internalDictCall, isDict, isDictValue, lowerDict } from "./dictionaries.js";
+import { internalDictCall, isDict, isDictValue } from "./dictionaries.js";
+import { isOwnCode } from "./library.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 import { textOf } from "./texts.js";
+import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
 import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
 
@@ -43,9 +48,6 @@ type Lower<K extends Expression["kind"]> = (
   expression: ExpressionOf<K>,
   expected?: ValueType,
 ) => PythonValue;
-
-/** What engines let one instruction take off the stack. */
-const MAX_ELEMENTS = 10_000;
 
 const unsupported =
   (what: string) =>
@@ -59,7 +61,9 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const types = expected && isTuple(expected) ? expected.elements : [];
     return newTuple(
       body,
-      elements.map((each, index) => lowerExpression(body, each, types[index])),
+      elements.map((each, index) =>
+        lowerExpression(body, each, types[index] ?? (each.kind === "none" ? body.module.any : undefined)),
+      ),
     );
   },
   set: unsupported("sets are"),
@@ -89,21 +93,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   name: (body, at) =>
     at.name === "__name__" && !body.isVariable(at.name) ? textConstant(body, "__main__") : body.read(at.name, at),
-  list: (body, at, expected) => {
-    if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
-    let element =
-      expected && isList(expected)
-        ? expected.element
-        : withNone(body, at.elements, (each) => lowerExpression(body, each));
-    const values = at.elements.map((each) => {
-      const value = lowerExpression(body, each, element);
-      element ??= value.type;
-      if (value.type !== element) refuse(`a ${listOf(element)} cannot hold a value of type ${value.type}`, each);
-      return value;
-    });
-    if (!element) return refuse("an empty list needs a type: name: list[int] = []", at);
-    return newList(body, listOf(element), values);
-  },
+  list: lowerList,
   format: (body, { parts }) =>
     joined(
       body,
@@ -111,6 +101,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     ),
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
+    if (hasAny(value)) return askAny(body, "_negative", [value], operand);
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
     return negated(body, numberOf(body, value));
   },
@@ -125,7 +116,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       const operator = at.operators[index]!;
       const missing = comparedToNothing(body, operator, left, operand);
       if (missing && index + 1 === at.operators.length) return missing;
-      const right = lowerExpression(body, operand, left.type);
+      // Only a literal gets its type from the other side: a comparison converts nothing.
+      const right = lowerExpression(body, operand, isLiteral(operand) ? left.type : undefined);
       const result = comparison(body, operator, left, right, at);
       if (index + 1 === at.operators.length) return result;
       return body.choose(
@@ -152,7 +144,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       at,
       lowerCondition(body, condition),
       () => arm(whenTrue, true, wanted),
-      (type) => arm(whenFalse, false, type),
+      (type) => arm(whenFalse, false, expected ?? (isLiteral(whenFalse) ? type : undefined)),
     );
   },
   attribute: (body, at) => {
@@ -186,24 +178,6 @@ export function lowerExpression(body: PythonBody, expression: Expression, expect
   if (missing === NONE && isInstance(expected)) return none(body, expected);
   if (isOptional(expected) && missing === expected.nothing) return nothing(body, expected);
   return adapted(body, lower(body, expression, typeWithin(expression, expected)), expected);
-}
-
-/** The type that `expression` can have by itself in a place of the type `type`; undefined if it can be one of several. */
-function typeWithin(expression: Expression, type: ValueType): ValueType | undefined {
-  if (isOptional(type)) return typeWithin(expression, type.element);
-  if (!isUnion(type)) return type;
-  const isWanted = { list: isList, dict: isDict }[expression.kind as string];
-  const [wanted, ...others] = isWanted ? type.arms.filter(isWanted) : [];
-  return others.length ? undefined : wanted;
-}
-
-/** The type of what `lower` gives, whose code is thrown away. */
-function typeBy({ builder }: PythonBody, lower: () => PythonValue): ValueType {
-  let type!: ValueType;
-  builder.collectBodyInstrs(() => {
-    type = lower().type;
-  });
-  return type;
 }
 
 /** The type that holds each of `values` if one of them is None and another one is not. */
@@ -278,14 +252,21 @@ export function operated(
   right: PythonValue,
   at: Expression,
 ): PythonValue {
+  const ofAny = hasAny(left, right) ? SUMS[operator] : undefined;
+  if (ofAny) return askAny(body, ofAny, [left, right], at);
   if (isNumeric(left.type) && isNumeric(right.type)) return calculated(body, operator, [left, right], at);
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
-  if (operator === "*" && isList(left.type) && right.type === "int")
-    return body.callListPrelude("_repeated", { ...left, type: left.type }, right);
+  if (operator === "+" && isListValue(left) && left.type === right.type)
+    return body.callListPrelude("_joined", left, right);
+  if (operator === "*") {
+    const [sequence, count] = left.type === "int" ? [right, left] : [left, right];
+    if (count.type === "int" && isListValue(sequence)) return body.callListPrelude("_repeated", sequence, count);
+    if (count.type === "int" && sequence.type === "str") return body.callPrelude("_repeated_text", sequence, count);
+  }
   return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
 }
 
-/** One of two values of the same type. */
+/** One of two values, in a type for both. `whenFalse` gets the type of the other one, which a literal can need. */
 function chosen(
   body: PythonBody,
   at: Expression,
@@ -303,17 +284,21 @@ function chosen(
   };
   const then = arm(whenTrue);
   const otherwise = arm(() => whenFalse(then.value.type));
-  const { type, isNot } = then.value;
-  if (type !== otherwise.value.type) refuse("both values have to be of one type", at);
+  const type = commonType(body, [then.value.type, otherwise.value.type], false)!;
+  const [ifTrue, ifFalse] = [then, otherwise].map(({ value, instructions }): Arm => {
+    const held = arm(() => adapted(body, value, type));
+    if (held.value.type !== type) refuse("both values have to be of one type", at);
+    return { value: held.value, instructions: [...instructions, ...held.instructions] };
+  });
   const id = builder.emitIfElse({
     cond: condition,
-    then: then.instructions,
-    thenValue: then.value.id,
-    else: otherwise.instructions,
-    elseValue: otherwise.value.id,
+    then: ifTrue!.instructions,
+    thenValue: ifTrue!.value.id,
+    else: ifFalse!.instructions,
+    elseValue: ifFalse!.value.id,
     resultType: irTypeOf(type),
   });
-  return { type, id, isNot: isNot?.filter((kind) => otherwise.value.isNot?.includes(kind)) };
+  return { type, id, isNot: ifTrue!.value.isNot?.filter((kind) => ifFalse!.value.isNot?.includes(kind)) };
 }
 
 interface Arm {
@@ -328,7 +313,9 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
   const type = !isAnd && isOptionalValue(left) ? left.type.element : left.type;
   const kept = (): PythonValue => (type !== left.type ? unboxed(body, left as OptionalValue) : left);
   const right = (): PythonValue =>
-    body.where(factsWhere(body, at.left, isAnd), () => lowerExpression(body, at.right, type));
+    body.where(factsWhere(body, at.left, isAnd), () =>
+      lowerExpression(body, at.right, isLiteral(at.right) ? type : undefined),
+    );
   const condition = truth(body, left);
   return isAnd ? chosen(body, at, condition, right, kept) : chosen(body, at, condition, kept, right);
 }
@@ -386,7 +373,14 @@ function callNamed(
   }
   const call = builtin(name);
   if (call) return call(body, args, at);
-  return runtimeCall(body, name, args) ?? refuse(`the function '${name}' is not defined or not supported`, at);
+  const inside = runtimeCall(body, name, args);
+  if (inside) return inside;
+  if (isOwnCode(module.name)) {
+    if (name === "_type_name") return nameOfType(body, args[0]!);
+    const support = body.prelude.function(name);
+    if (support) return body.call(support, args, at);
+  }
+  return refuse(`the function '${name}' is not defined or not supported`, at);
 }
 
 /** The arguments of the call `at` of `callee`, whose first `given` parameters get their values elsewhere. */
@@ -415,14 +409,15 @@ function lowerAttributeCall(
   const args = (): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg));
   if (object.kind === "name" && body.module.imports.has(object.name) && !body.isOwnName(object.name)) {
     body.useOfModule(object.name, object);
-    const generic = body.module.library(object.name)?.generic(name);
+    const generic = body.module.library(object.name)?.offered(name);
     if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg));
     refuseKeywords(at);
     const library = LIBRARY[object.name] ?? {};
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
     return library[name]!(body, args(), at);
   }
-  const receiver = lowerExpression(body, object);
+  const given = lowerExpression(body, object);
+  const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
   if (isList(receiver.type) && name === "sort") {
     sort(body, object, receiver, at);
@@ -431,10 +426,10 @@ function lowerAttributeCall(
   if (!isInstanceValue(receiver)) {
     refuseKeywords(at);
     const element = isList(receiver.type) ? receiver.type.element : undefined;
-    const given = at.args.map((arg, index) =>
+    const values = at.args.map((arg, index) =>
       lowerExpression(body, arg, index === ELEMENT_ARGUMENT[name] ? element : undefined),
     );
-    return callListMethod(body, receiver, name, given, at);
+    return callListMethod(body, receiver, name, values, at);
   }
   const { instance, method } = methodOf(body, receiver, name, at);
   return body.call(method, [instance, ...argumentsOf(body, at, name, method, 1)], at);

@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The names of types in the messages of a running program. */
+import type { IrValueId } from "../../ir/core/nodes.js";
+import type { PythonBody, PythonValue } from "./body.js";
+import { isInstance } from "./classes.js";
+import { textConstant } from "./constants.js";
+import { isDict } from "./dictionaries.js";
+import { isInstanceValue, isNotNone, isPresent, present } from "./instances.js";
+import { isOptionalValue, mapped } from "./optionals.js";
+import { isTuple } from "./tuples.js";
+import { isList, type ValueType } from "./types.js";
+import { eachArm, isUnionValue } from "./unions.js";
+
+/** `type(value).__name__` */
+export function nameOfType(body: PythonBody, value: PythonValue): PythonValue {
+  const { type } = value;
+  const ofNone = (): IrValueId => textConstant(body, "NoneType").id;
+  const ofInside = (inside: PythonValue): IrValueId => nameOfType(body, inside).id;
+  if (isOptionalValue(value)) return mapped(body, value, "str", ofInside, ofNone);
+  if (isUnionValue(value)) return eachArm(body, value, "str", ofInside);
+  if (isInstanceValue(value) && !isPresent(body, value))
+    return body.choose("str", isNotNone(body, value), () => ofInside(present(body, value)), ofNone);
+  // All exceptions are of one class here.
+  if (isInstance(type) && type.module.isPrelude) return body.call(type.method("_get_name")!, [value], type.definition)!;
+  return textConstant(body, nameOf(type));
+}
+
+/** The name of `type` without those of its elements. */
+export const nameOf = (type: ValueType): string =>
+  isTuple(type) ? "tuple" : isList(type) ? "list" : isDict(type) ? "dict" : `${type}`;

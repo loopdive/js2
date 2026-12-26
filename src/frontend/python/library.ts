@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules of Python's own library that are here as Python. */
 import { pythonLibrary } from "../../stdlib/generated/python-library.js";
+import { ANY } from "./any-code.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { ITERABLES } from "./iterables.js";
+import { JSON_MODULE } from "./json-code.js";
 import { parsePython } from "./parser.js";
 import type { ImportedNames, Statement } from "./syntax.js";
 
@@ -12,9 +14,14 @@ export const ITERABLES_MODULE = "<iterables>";
 /** The name of `dictionary-code.ts`. */
 export const DICTIONARIES_MODULE = "<dictionaries>";
 
+/** The name of `any-code.ts`. */
+export const ANY_MODULE = "<any>";
+
 const OWN: ReadonlyMap<string, string> = new Map([
   [ITERABLES_MODULE, ITERABLES],
   [DICTIONARIES_MODULE, DICTIONARIES],
+  [ANY_MODULE, ANY],
+  ["json", JSON_MODULE],
 ]);
 
 export const isOwnCode = (name: string): boolean => OWN.has(name);
@@ -24,7 +31,7 @@ export const TYPING: ReadonlySet<string> = new Set(["typing", "collections.abc"]
 
 /** Whether `statement` imports from one of them, whatever files the program has. */
 export const isLibrary = ({ module }: ImportedNames): boolean =>
-  TYPING.has(module) || pythonLibrary(module) !== undefined;
+  TYPING.has(module) || OWN.has(module) || pythonLibrary(module) !== undefined;
 
 /** The code of the module `name`; undefined if it is not here. */
 export function libraryCode(name: string): readonly Statement[] | undefined {

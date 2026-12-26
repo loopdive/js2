@@ -2,6 +2,7 @@
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
+import { hasAny, runAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
 import { LIBRARY } from "./builtins.js";
@@ -23,6 +24,7 @@ import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, Statem
 import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
 import { isList } from "./types.js";
 
+const ONLY_KEYS = "'del' is only supported for a key of a dictionary";
 const NESTED_IMPORT = "an import inside of another statement is not supported";
 
 /** `nested`: the statement stands inside another one, and what it assigns may not reach what follows. */
@@ -38,10 +40,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   with: unsupported("'with'"),
   delete: (body, { targets }) => {
     for (const target of targets) {
-      const dict = target.kind === "index" ? lowerExpression(body, target.object) : undefined;
-      if (!dict || !isDictValue(dict)) return refuse("'del' is only supported for a key of a dictionary", target);
-      const key = lowerAs(body, (target as ExpressionOf<"index">).index, dict.type.keyType, "the key");
-      removeItem(body, dict, key, target);
+      if (target.kind !== "index") return refuse(ONLY_KEYS, target);
+      const object = lowerExpression(body, target.object);
+      if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
+      else if (!isDictValue(object)) refuse(ONLY_KEYS, target);
+      else removeItem(body, object, lowerAs(body, target.index, object.type.keyType, "the key"), target);
     }
   },
   declaration: unsupported("a declaration without a value"),

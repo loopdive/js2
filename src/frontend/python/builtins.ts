@@ -2,6 +2,7 @@
 /** Python's built-in functions and those of `math`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
@@ -27,6 +28,15 @@ const ofValue =
   (name: string, call: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue): Builtin =>
   (body, [value, ...more], at) =>
     value && !more.length ? call(body, value, at) : refuse(`${name} takes one value`, at);
+
+/** `int` or `float`: `ofAny` in `any-code.ts` and `ofText` in the prelude do it for what is no number. */
+const converting =
+  (ofAny: string, ofText: string, ofNumber: Builtin): Builtin =>
+  (body, args, at) => {
+    const [value, more] = args;
+    if (value && !more && hasAny(value)) return askAny(body, ofAny, [value], at);
+    return value?.type === "str" && !more ? body.callPrelude(ofText, value) : ofNumber(body, args, at);
+  };
 
 /** The first of the arguments that no other one precedes in the order of `operator`. */
 const extreme =
@@ -58,8 +68,18 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
     type: "bool",
     id: truth(body, value),
   })),
-  float: ofNumber("float", asFloat),
-  int: ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+  float: converting("_to_float", "_float_of_text", ofNumber("float", asFloat)),
+  int: converting(
+    "_to_int",
+    "_int_of_text",
+    ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+  ),
+  ord: ofValue("ord", (body, value, at) =>
+    value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),
+  ),
+  chr: ofValue("chr", (body, value, at) =>
+    value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at),
+  ),
   abs: ofNumber("abs", (body, value) => {
     const id = body.builder.emitUnary("f64.abs", value.id, F64);
     if (value.type === "float") return { type: "float", id };

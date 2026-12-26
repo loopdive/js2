@@ -172,7 +172,7 @@ def _pairs(keys, values, places):
     for place in places:
         yield keys[place], values[place]
 
-def _equal(left, right):
+def _equal(left, right) -> bool:
     if len(left) != len(right):
         return False
     for key, value in left.items():
@@ -181,7 +181,7 @@ def _equal(left, right):
             return False
     return True
 
-def _text(d):
+def _text(d) -> str:
     text = "{"
     for key, value in d.items():
         if len(text) > 1:

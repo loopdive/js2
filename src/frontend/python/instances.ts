@@ -4,12 +4,11 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
-import { textConstant, truthConstant } from "./constants.js";
+import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { PythonFunction } from "./module.js";
-import type { Node, OrderComparison } from "./syntax.js";
+import type { Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
-import { isTuple } from "./tuples.js";
 import { isList, ownStorage, type ValueType } from "./types.js";
 
 export type InstanceValue = PythonValue & { readonly type: InstanceType };
@@ -102,48 +101,6 @@ export function construct(body: PythonBody, type: InstanceType, args: readonly P
   const made = body.builder.emitCall(type.module.constructorRef(type), ids, type.irType);
   return present(body, { type, id: made });
 }
-
-/** The method that can answer `operator` for two instances of `type`. */
-export const orderOf = (type: InstanceType, operator: OrderComparison): PythonFunction | undefined =>
-  operator === "<" || operator === ">" ? type.method("__lt__") : undefined;
-
-/** The order of two instances; undefined if their class has none. */
-export function ordered(
-  body: PythonBody,
-  operator: OrderComparison,
-  left: InstanceValue,
-  right: InstanceValue,
-  at: Node,
-): IrValueId | undefined {
-  const method = orderOf(left.type, operator);
-  if (!method) return undefined;
-  // Without `__gt__`, Python asks the right one whether it is less.
-  const [asked, other] = operator === "<" ? [left, right] : [right, left];
-  if (!isPresent(body, asked))
-    body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right));
-  return body.call(method, [present(body, asked), other], at)!.id;
-}
-
-/** Raise what Python raises for `left operator right` between values without an order. */
-export function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue): void {
-  const typeOf = (value: PythonValue): PythonValue => {
-    if (!isInstanceValue(value) || isPresent(body, value)) return nameOfType(body, value);
-    const name = (): IrValueId => nameOfType(body, { ...value, ...present(body, value) }).id;
-    return body.choose("str", isNotNone(body, value), name, () => textConstant(body, "NoneType").id);
-  };
-  body.runPrelude("_no_order", textConstant(body, operator), typeOf(left), typeOf(right));
-}
-
-/** `type(value).__name__` for a value that is not None. */
-function nameOfType(body: PythonBody, value: PythonValue): PythonValue {
-  const { type } = value;
-  // All exceptions are of one class here.
-  if (isInstance(type) && type.module.isPrelude) return body.call(type.method("_get_name")!, [value], type.definition)!;
-  return textConstant(body, nameOf(type));
-}
-
-/** The name of `type` without those of its elements. */
-export const nameOf = (type: ValueType): string => (isTuple(type) ? "tuple" : isList(type) ? "list" : `${type}`);
 
 /** Whether two values of one class are the same instance, or both None. */
 export function isSame(body: PythonBody, left: InstanceValue, right: InstanceValue): IrValueId {

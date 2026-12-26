@@ -9,7 +9,6 @@ const D = "d: dict[str, int] = {}\n";
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {
     "d = {}": /an empty dictionary needs a type/,
-    "d = {'a': 1, 2: 1}": /the keys of a dict\[str, int\] are not of type int/,
     "d = {[1]: 1}": /list\[int\] as the type of a key is not supported/,
     [`${D}d[1] = 2`]: /the keys of a dict\[str, int\] are not of type int/,
     [`${D}print(d[1])`]: /the keys of a dict\[str, int\] are not of type int/,

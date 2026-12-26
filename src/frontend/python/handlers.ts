@@ -79,7 +79,7 @@ function settled(body: PythonBody, statement: StatementOf<"try">, lower: LowerNe
     [statements, otherwise].forEach(lower);
     return true;
   }
-  const handler = handlers.find(({ type }) => handledBy(type, () => false)?.includes(failure) ?? true);
+  const handler = handlers.find(({ type }) => handledBy(body, type)?.includes(failure) ?? true);
   if (!handler || handler.name !== undefined) return false;
   lower(handler.body);
   return true;
@@ -141,7 +141,7 @@ function handleBy(
 function takes(body: PythonBody, handler: ExceptionHandler, slot: number): IrValueId {
   const { type } = handler;
   const { builder } = body;
-  const taken = handledBy(type, (name) => body.isOwnName(name));
+  const taken = handledBy(body, type);
   const isNamed = (other: string): IrValueId => builder.emitStringEq(name, builder.emitStringConst(other), false);
   if (!taken?.length) return truthConstant(body, !taken).id;
   const name = asked(body, caught(body, slot), "_get_name", handler).id;

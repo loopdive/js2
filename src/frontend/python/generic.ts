@@ -3,15 +3,17 @@
  * Functions without types, those of Python's library: every combination of argument types gets a function of its own,
  * whose result has the type that its code returns. An argument that is None or a function is a part of that combination.
  */
+import type { IrValueId } from "../../ir/core/nodes.js";
 import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { decidedTest } from "./narrowing.js";
+import { decidedTest, typeTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
 import { isOwnCode } from "./library.js";
 import type { PythonModule } from "./module.js";
+import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
 import { keyOf, ReferenceType, type ValueType } from "./types.js";
@@ -61,40 +63,39 @@ export function callGeneric(
   const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
     "id" in arg ? given(arg, index) : arg,
   );
-  const types = args.map((arg) => ("id" in arg ? arg.type : arg));
-  const values = args.filter((arg) => "id" in arg);
-  return called(body, { module, definition }, types, values, at);
+  return callInstance(body, { module, definition }, args, at);
 }
 
-/** Call `generic` with `values`, one for each parameter. */
-export const callInstance = (
+/** Call `generic` with `args`, one for each parameter. */
+export function callInstance(
   body: PythonBody,
   generic: GenericFunction,
-  values: readonly PythonValue[],
-  at: Node,
-): PythonValue | undefined =>
-  called(
-    body,
-    generic,
-    values.map(({ type }) => type),
-    values,
-    at,
-  );
-
-function called(
-  body: PythonBody,
-  { module, definition }: GenericFunction,
-  types: readonly ArgumentType[],
-  values: readonly PythonValue[],
+  args: readonly Argument[],
   at: Node,
 ): PythonValue | undefined {
+  const { module, definition } = generic;
+  const { returns } = definition;
+  const union = args.find((arg): arg is UnionValue => "id" in arg && isUnionValue(arg) && !isAny(arg.type));
+  if (union && returns && returns.kind !== "none" && isOwnCode(module.name)) {
+    // Our own code asks for the type of a value, and gets a function for each that this one can have.
+    const ofArm = (value: PythonValue): IrValueId =>
+      callInstance(
+        body,
+        generic,
+        args.map((arg) => (arg === union ? value : arg)),
+        at,
+      )!.id;
+    return eachArm(body, union, module.typeOf(returns), ofArm);
+  }
+  const types = args.map((arg) => ("id" in arg ? arg.type : arg));
+  const values = args.filter((arg) => "id" in arg);
   try {
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {
     if (!(error instanceof PythonCompileError)) throw error;
-    const args = types.map((type) => (isConstant(type) ? constantName(type) : `${type}`)).join(", ");
+    const names = types.map((type) => (isConstant(type) ? constantName(type) : `${type}`)).join(", ");
     const origin = isOwnCode(module.name) ? "" : ` of the module ${module.name}`;
-    return refuse(`${definition.name}(${args})${origin}: ${error.detail}`, at);
+    return refuse(`${definition.name}(${names})${origin}: ${error.detail}`, at);
   }
 }
 
@@ -147,11 +148,14 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
     return inner === undefined ? undefined : !inner;
   }
   if (condition.kind === "and" || condition.kind === "or") {
+    const isAnd = condition.kind === "and";
     const left = decided(body, condition.left);
-    return left === (condition.kind === "and") ? decided(body, condition.right) : left;
+    if (left === isAnd) return decided(body, condition.right);
+    // What is on the left has no effect that is lost if the right side decides alone.
+    const canSkip = left === undefined && typeTest(body, condition.left)?.value.kind === "name";
+    return canSkip && decided(body, condition.right) === !isAnd ? !isAnd : left;
   }
-  if (condition.kind === "call")
-    return isOwnCode(body.module.name) ? decidedByType(body, condition) : decidedTest(body, condition);
+  if (condition.kind === "call") return decidedByType(body, condition) ?? decidedTest(body, condition);
   if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
@@ -176,6 +180,12 @@ const QUESTIONS: Readonly<Record<string, (element: ValueType | undefined) => boo
 
 /** The answer to `_question(name)`; undefined for another call. */
 function decidedByType(body: PythonBody, { callee, args: [of] }: ExpressionOf<"call">): boolean | undefined {
-  if (callee.kind !== "name" || !Object.hasOwn(QUESTIONS, callee.name) || of?.kind !== "name") return undefined;
+  if (
+    !isOwnCode(body.module.name) ||
+    callee.kind !== "name" ||
+    !Object.hasOwn(QUESTIONS, callee.name) ||
+    of?.kind !== "name"
+  )
+    return undefined;
   return QUESTIONS[callee.name]!(elementOf(body.typeOf(of.name)!));
 }
