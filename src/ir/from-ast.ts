@@ -4274,7 +4274,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // receiver calls the resolver's delete helper (`lowerDynamicDelete`). Any
   // other form demotes.
   if (ts.isDeleteExpression(expr)) {
-    const deleted = lowerDelete(expr, {
+    return lowerDelete(expr, {
       builder: cx.builder,
       resolver: cx.resolver,
       funcName: cx.funcName,
@@ -4283,10 +4283,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       lowerIndexedArgument: (operand) => lowerIndexedArgument(operand, cx, "delete"),
       lowerKey: (operand) => lowerCarrierOperand(operand, "delete", cx),
       boxReceiver: (value, source) => boxedOperand(value, source, cx),
+      lowerChainDelete: (chain, symbol) => lowerPreparedOptionalChain(chain, cx, symbol),
       classifyIdentifier: (name) => classifyIdentifierRead(name, cx),
     });
-    if (deleted !== null) return deleted;
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
   if (ts.isYieldExpression(expr)) return lowerYield(expr, cx);
   // Prepared consumers apply their own conversions to the JS value of void.
@@ -14297,7 +14296,7 @@ function lowerSkippableBody(cx: LowerCtx, lower: (branch: LowerCtx) => void): Ir
 }
 
 /** (#8587) An optional chain on the Prepared lane, the call of a parenthesized one, or `undefined` for any other expression. */
-function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
+function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx, deletes?: string): IrValueId | undefined {
   if (!isChainExpression(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
   const host = (branch: LowerCtx): OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
@@ -14305,7 +14304,7 @@ function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueI
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
     superReference: (callee) => superReference(callee, boundReferenceHost(branch)),
   });
-  return lowerOptionalChain(expr, host(cx));
+  return lowerOptionalChain(expr, host(cx), deletes);
 }
 
 /**

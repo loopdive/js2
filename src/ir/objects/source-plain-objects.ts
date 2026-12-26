@@ -996,7 +996,7 @@ export function programObjects(
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
-  const symbolMethods = namesSymbol ? regexpSymbolMethods(sourceFiles) : undefined;
+  const symbolMethods = regexpSymbolMethods(sourceFiles, namesSymbol, realmFamilies.has("proxy"));
   // A literal key calls a String method too (`s["match"](…)`).
   const readsPatternMethod = [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
   const mayCallOnString = callsStringMethods || readsPatternMethod || wrappers.has("String");
@@ -1296,12 +1296,19 @@ const symbolMember = (node: ts.Node): string | undefined => {
 };
 
 /**
- * (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. Any use of `Symbol` but a call or a
+ * (#8389) `ProgramObjects.regexpSymbolMethods`. A proxy's traps are handed every symbol a built-in reads. Else the program
+ * names `Symbol`, and any use of `Symbol` but a call or a
  * member spelled by its name hands it on, and so does `Symbol.prototype`, whose `constructor` it is. The remaining
  * ways to it (a symbol's own `constructor`, `globalThis.Symbol`) stop by name or at run time.
  */
-function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
+function regexpSymbolMethods(
+  sourceFiles: readonly ts.SourceFile[],
+  namesSymbol: boolean,
+  holdsProxies: boolean,
+): ReadonlySet<string> | undefined {
   const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
+  if (holdsProxies) return names;
+  if (!namesSymbol) return undefined;
   const spelled = new Set<string>();
   let handedOn = false;
   const visit = (node: ts.Node): void => {

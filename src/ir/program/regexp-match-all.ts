@@ -9,7 +9,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { getNamed } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -29,7 +29,7 @@ const matchAll =
   (b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, subject: IrValueId): Arm =>
   (result) => {
     const [ctor, flags, last, length, boxed] = Array.from({ length: 5 }, b.fresh);
-    const lastIndex = getNamed(b, regexp, "lastIndex", last);
+    const lastIndex = getNamedOf(b, regexp, "lastIndex", last);
     const iterate =
       (matcher: IrValueId): Arm =>
       (r) => [
@@ -43,7 +43,7 @@ const matchAll =
     return [
       ...speciesConstructor(b, instr, regexp, ctor, REGEXP_ID),
       ...flagsString(b, instr, regexp, flags),
-      ...overSpeciesCopy(b, instr, "RegExp.prototype[Symbol.matchAll]", ctor, [regexp, flags], iterate)(result),
+      ...overSpeciesCopy(b, instr, ctor, [regexp, flags], iterate)(result),
     ];
   };
 

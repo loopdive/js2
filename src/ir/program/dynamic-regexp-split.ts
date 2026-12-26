@@ -12,7 +12,8 @@ import { INDEX, POSITION, indexLoop, readSlot, writeSlot } from "./dynamic-index
 import { lengthNumber, uint32 } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { getNamed, namedKey, realmCall } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { namedKey, realmCall } from "./dynamic-realm-calls.js";
 import { onObjectReceiver, regexpExecution, shadowedProtocol, unlessSubclassMade } from "./dynamic-regexp-test.js";
 import { splitLimit } from "./dynamic-string-split.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
@@ -112,7 +113,7 @@ const splitBySpecies =
     return [
       ...body,
       b.branch(sticky, (r) => [carried(flags, r)], withSticky, stickyFlags, CARRIER),
-      ...overSpeciesCopy(b, instr, METHOD, species, [regexp, stickyFlags], collect)(result),
+      ...overSpeciesCopy(b, instr, species, [regexp, stickyFlags], collect)(result),
     ];
   };
 
@@ -270,7 +271,7 @@ function takeSeparator(
   advance: () => IrInstr[],
 ): IrInstr[] {
   const [lastIndex, length, previous, stuck, part] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, splitter, "lastIndex", lastIndex);
+  const read = getNamedOf(b, splitter, "lastIndex", lastIndex);
   const body = [...read.instrs, read.get, ...lengthNumber(b, instr, lastIndex, length)];
   const p = positions(b.fresh, body);
   const end = p.min(p.integer(length), size);
