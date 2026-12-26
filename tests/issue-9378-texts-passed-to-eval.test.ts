@@ -64,6 +64,10 @@ describe("#9378 texts that reach Function through the program", () => {
       var made = 0;
       function make(c) { return Function(c); }
       make("made = 1")(); print([made].join()); make("made = 2; let own = 3;")(); print([made].join());`,
+    "a list of a hundred texts": `
+      var rows = [${Array.from({ length: 100 }, (_, i) => `{ source: "${i} + 1" }`).join(", ")}], sum = 0;
+      rows.forEach((row) => { sum += new Function("return " + row.source)(); });
+      print(String(sum));`,
     "a function the program has no place for": `
       function make(a, b) { return Function(a, b); }
       var f = make("a, b = 1", "return eval(a) + b"); print([f.length, f.name, String(f).split("\\n").join("/")].join());`,
