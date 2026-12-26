@@ -3,6 +3,7 @@
 // (#8869, #8944) Which fields a constructor always gives its object before anything can read them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { definedName, type OwnDefinition } from "./own-definitions.js";
 
 /** What runs on a new object, in order: that of a parent with `super(…)`, or first where there is no body. */
 export interface Start {
@@ -21,6 +22,8 @@ export interface NewObject {
   functions(callee: ts.Expression): readonly ts.FunctionLikeDeclaration[] | undefined;
   /** `callee` is `call` or `apply` of the language. */
   isCallOrApply(callee: ts.Expression): boolean;
+  /** What the call defines on the object with values alone, as {@link ownDefinitions} says. */
+  definitions(call: ts.CallExpression): readonly OwnDefinition[] | undefined;
   /** Reading or storing the field calls a function. */
   hasAccessor(name: string): boolean;
 }
@@ -159,6 +162,12 @@ class Walk {
     if (created) {
       node.arguments.forEach(this.#read);
       this.#create(created);
+      return;
+    }
+    const definitions = this.object.definitions(node);
+    if (definitions) {
+      definitions.forEach(({ initializer }) => this.#read(initializer));
+      definitions.forEach((each) => this.#store(definedName(each)));
       return;
     }
     const { callee, args } = this.#calledOnThis(node) ?? {};

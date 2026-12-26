@@ -7,7 +7,8 @@ import { engineAnswerOf, run } from "./helpers/sealed-programs.js";
 type Row = [name: string, code: string, answers: string, sealed: string[]];
 
 const testOf = (code: string, answers: string): string =>
-  `var log = ""; ${code} function test() { return [${answers}].join(); }`;
+  `var log = ""; function tried(f) { try { return f(); } catch (e) { return e instanceof TypeError; } }
+   ${code} function test() { return [${answers}].join(); }`;
 
 const A = `class A { constructor(a) { this.a = a; this.b = 1; } sum() { return this.a + this.b; } }`;
 const USES = "new A(3).sum(), new A(4).a, new A(5).b, new A(6).sum()";
@@ -129,11 +130,106 @@ const BRANCHES: Row[] = [
   ],
 ];
 
+const definedBy = (define: string, more = ""): string =>
+  `var count = 0; class A { constructor(a) { this.a = a; ${define} } ${more} }`;
+const ONE = `Object.defineProperty(this, "id", { value: count++ });`;
+const IDS = "new A(3).id, new A(4).id, new A(5).a";
+
+const DEFINITIONS: Row[] = [
+  ["one property", definedBy(ONE), IDS, ["A"]],
+  [
+    "several, whose values run in order before the first define",
+    `${definedBy(`Object.defineProperties(this, { p: { configurable: true, enumerable: true, value: l(this.a) }, "q": { value: new V(l(2)) }, r: { value: l(3), writable: true } });`)}
+     function l(v) { log += v; return v; } class V { constructor(x) { this.x = x; } }`,
+    "new A(1).p, new A(5).q.x, new A(6).r, log",
+    ["A", "V"],
+  ],
+  [
+    "the values of a local",
+    definedBy(`const v = a + 0.5; Object.defineProperties(this, { v: { value: v } });`),
+    "new A(3).v, new A(4).v",
+    ["A"],
+  ],
+  [
+    "heirs",
+    `${definedBy(ONE)} class B extends A { constructor(a) { super(a); this.b = this.id; } }`,
+    `${IDS}, new B(1).b, new B(2).id`,
+    ["A", "B"],
+  ],
+  [
+    "an heir that is no struct",
+    `${definedBy(ONE)} class B extends A { constructor(a) { super(a); this.b = this.id; } }`,
+    `${IDS}, new B(1).b, Object.keys(new B(2))`,
+    ["A"],
+  ],
+  ["a read before the define", definedBy(`this.b = this.id; ${ONE}`), "String(new A(1).b), new A(2).id", ["A"]],
+  ["a define that is not reached", definedBy(`if (a > 3) return; ${ONE}`), "String(new A(5).id), new A(2).id", ["A"]],
+  ["a method on the prototype that it covers", definedBy(ONE, "id() {}"), IDS, ["A"]],
+  ["a getter on the prototype that it covers", definedBy(ONE, "get id() { return 'getter'; }"), IDS, []],
+  [
+    "a later store, which throws",
+    `${definedBy(ONE, "set(v) { this.id = v; return this.id; }")}`,
+    `${IDS}, tried(() => new A(1).set(9))`,
+    [],
+  ],
+  ["a later step", definedBy(ONE, "next() { this.id++; return this.id; }"), `${IDS}, tried(() => new A(1).next())`, []],
+  [
+    "a later store under a computed key",
+    definedBy(ONE, "set(k, v) { this[k] = v; return this.id; }"),
+    `${IDS}, tried(() => new A(1).set("i" + "d", 9))`,
+    [],
+  ],
+  [
+    "a store before the define",
+    definedBy(`this.id = 7; ${ONE}`, "set(v) { this.id = v; return this.id; }"),
+    `${IDS}, tried(() => new A(1).set(9))`,
+    [],
+  ],
+  ["a field of an heir", `${definedBy(ONE)} class B extends A { id = 5; }`, `${IDS}, tried(() => new B(1).id)`, ["A"]],
+  [
+    "two defines",
+    definedBy(`${ONE} try { again(this); } catch (e) { log += e instanceof TypeError; }`) +
+      ` function again(o) { Object.defineProperty(o, "id", { value: 1 }); }`,
+    `${IDS}, log`,
+    [],
+  ],
+  [
+    "a define in a loop",
+    definedBy(`for (var i = 0; i < 2; i++) Object.defineProperty(this, "id", { value: i, configurable: true });`),
+    IDS,
+    [],
+  ],
+  ["a getter", definedBy(`Object.defineProperty(this, "id", { get() { return 8; } });`), IDS, []],
+  ["a descriptor made elsewhere", definedBy(`var d = { value: 8 }; Object.defineProperty(this, "id", d);`), IDS, []],
+  [
+    "another function under the name",
+    `var real = Object.defineProperty; Object.defineProperty = function (o, k, d) { return real(o, k, { value: d.value + 100 }); }; ${definedBy(ONE)}`,
+    IDS,
+    [],
+  ],
+  ...["Object(Object)", "new Object(Object)", "Object.prototype.valueOf.call(Object)", "Object.assign(Object, {})"].map(
+    (object): Row => [
+      `the same through ${object}`,
+      `var real = Object.defineProperty; ${object}.defineProperty = function (o, k, d) { return real(o, k, { value: d.value + 100 }); }; ${definedBy(ONE)}`,
+      IDS,
+      [],
+    ],
+  ),
+  ["Object.keys", definedBy(ONE), `${IDS}, Object.keys(new A(1))`, []],
+  [
+    "methods defined on a prototype",
+    `${A} Object.defineProperty(A.prototype, "twice", { value: function () { return this.a * 2; } });`,
+    `${USES}, new A(4).twice()`,
+    ["A"],
+  ],
+];
+
 describe("#9664 classes of a scene", { timeout: 120_000 }, () => {
   describe.each([
     ["an empty parent", EMPTY_PARENTS],
     ["a read through super", SUPER],
     ["a branch behind typeof", BRANCHES],
+    ["a define on this", DEFINITIONS],
   ])("%s", (_, rows) => {
     it.each(rows)("%s", async (_name, code, answers, sealed) => {
       const source = testOf(code, answers);

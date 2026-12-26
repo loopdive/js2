@@ -135,6 +135,7 @@ export class Definitions {
     for (const object of objectsOf(target))
       for (const name of names) {
         object.definesItself(name, isCertain);
+        object.defineOnce(name, "several");
         if (isAlways && isCertain) object.always(name);
       }
   }

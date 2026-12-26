@@ -97,7 +97,7 @@ function refusalOf(object: AbstractObject): string | undefined {
   if (!names) return "properties that the file does not name";
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
-  const fixed = names.find((name) => object.isFixed(name));
+  const fixed = names.find((name) => object.isFixed(name) && !object.isDefinedOnce(name));
   if (fixed) return `\`${fixed}\` is not a plain field`;
   const changed = names.find((name) => inheritedFrom(object, name).some((above) => canChange(above, name, object)));
   return changed && `\`${changed}\` can change in the prototype`;

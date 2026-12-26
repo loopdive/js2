@@ -24,6 +24,7 @@ import {
   type SealedCallLowering,
   sealedCallLowering,
 } from "./sealed-calls.js";
+import { lowerDefinitions } from "./sealed-definitions.js";
 import type { SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
@@ -193,18 +194,21 @@ export function sealedSites(
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
     new SealedMember(accesses.get(access)!, shapes, homes, bodies).present().read(builder, receiver),
   );
+  const member = (node: ts.Node): MemberSite | undefined => {
+    const access = accesses.get(node);
+    if (access) return new SealedMember(access, shapes, homes, bodies);
+    if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
+    const array = arrays.accesses.get(node);
+    return array && new ProvenArrayMember(node, array, shapes);
+  };
   return {
     call: (call, builder, source) =>
-      lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
+      lowerDefinitions(facts.definitions.get(call), builder, shapes, member, source) ??
+      lowerCall(call, builder, source) ??
+      lowerArrayCall(call, builder, arrays, shapes, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
-    member(node) {
-      const access = accesses.get(node);
-      if (access) return new SealedMember(access, shapes, homes, bodies);
-      if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
-      const array = arrays.accesses.get(node);
-      return array && new ProvenArrayMember(node, array, shapes);
-    },
+    member,
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       return array && makeProvenArray(builder, expr, array, shapes, source);

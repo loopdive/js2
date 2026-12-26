@@ -141,6 +141,11 @@ export class Outside {
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
   }
 
+  /** Whether the file stores something under `key` in an object that it does not know, which can be any that others have. */
+  mayHaveStored(key: string): boolean {
+    return this.#anyHandedOut.offers(key);
+  }
+
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
     const keys = [...this.#shared.keys()].filter(

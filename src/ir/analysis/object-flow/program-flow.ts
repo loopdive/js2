@@ -232,6 +232,7 @@ export class ProgramFlow implements Machine {
   }
 
   store(into: Known, key: Key, value: Known): void {
+    if (typeof key === "string") for (const object of objectsOf(into)) object.defineOnce(key, "several");
     this.#put(into, key, value, (setter, self) => this.call(setter, self, { listed: [value] }, this.source));
   }
 

@@ -7,6 +7,7 @@ import { privateMethods } from "../../../shared/class-syntax.js";
 import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
+import { ownDefinitions } from "./own-definitions.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
 import {
   From,
@@ -319,6 +320,7 @@ export class Functions {
             : this.flow.valueAt(callee),
         ),
       isCallOrApply: (callee) => this.#isCallOrApply(callee),
+      definitions: (call) => ownDefinitions(call, this.flow)?.each,
       hasAccessor: (name) => instance.runsCode(name),
     };
     instance.startWith(fieldsFromTheStart(start, callable));

@@ -152,6 +152,8 @@ export class AbstractObject {
   readonly #always = new Set<string>();
   /** Whether every definition of the property is certain, where there is one. */
   readonly #defined = new Map<string, boolean>();
+  /** (#9664) The one define that gives each such object the property, or "several" where other code stores it too. */
+  readonly #definitions = new Map<string, ts.Node | "several">();
   #start?: Fields;
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
@@ -251,6 +253,20 @@ export class AbstractObject {
 
   isDefinedForCertain(name: string): boolean {
     return this.#defined.get(name) === true;
+  }
+
+  /** `at` gives the property to each such object, and only once. */
+  defineOnce(name: string, at: ts.Node | "several"): void {
+    const before = this.#definitions.get(name);
+    if (before === at || before === "several") return;
+    this.#definitions.set(name, before ? "several" : at);
+    this.progress.growth.count++;
+  }
+
+  /** Whether one define gives the property, so that it is a plain field although a store would fail. */
+  isDefinedOnce(name: string): boolean {
+    const definition = this.#definitions.get(name);
+    return definition !== undefined && definition !== "several" && !this.#hasAccessor(name);
   }
 
   /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
