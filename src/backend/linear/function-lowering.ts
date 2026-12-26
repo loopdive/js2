@@ -16,7 +16,7 @@ import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/mod
 import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
-import { call, get, I32, i64, op, set, when } from "./emit.js";
+import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
@@ -59,6 +59,8 @@ export interface NeutralBody {
   readonly body: readonly NeutralInstr[];
   /** A host can call it. */
   readonly exported: boolean;
+  /** (#9466) It is tidy, and gives back all that it allocates. */
+  readonly givesBack: boolean;
 }
 
 interface Label {
@@ -120,10 +122,16 @@ class FunctionLowering implements FunctionLocals {
     this.#temporaries.push(giveBack(local));
     return local;
   }
+  /** A return leads behind the function's code, where something is given back. */
+  get #hasEnd(): boolean {
+    return this.#fn.givesBack || this.#temporaries.length > 0;
+  }
   /** Every way out that is no exception and no tail call leads behind the block. */
   #givingBack(body: Instr[]): Instr[] {
     const typeIdx = this.#module.signature({ kind: "func", params: [], results: this.#fn.signature.results });
-    return [{ op: "block", blockType: { kind: "type", typeIdx }, body }, ...this.#temporaries.flat()];
+    const block: Instr = { op: "block", blockType: { kind: "type", typeIdx }, body };
+    if (this.#fn.givesBack) return this.#module.heap.leavingNothing(block, this.fresh("i32"));
+    return [block, ...this.#temporaries.flat()];
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {
@@ -131,7 +139,7 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const code = this.#sequence(this.#fn.body, signature.results);
-    const body = this.#temporaries.length > 0 ? this.#givingBack(code) : code;
+    const body = this.#hasEnd ? this.#givingBack(code) : code;
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
       types.encoding.nil === 0n
@@ -255,7 +263,11 @@ class FunctionLowering implements FunctionLocals {
     const region = regions.passVariables(() => this.fresh("i32"));
     const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
     this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
-    const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));
+    const live = [...this.#live.get(loop)!].map((local) => ({
+      type: this.#locals[local]!,
+      read: get(local),
+      write: set(local),
+    }));
     const passes = this.#loop(loop, blockType, results, region, regions.pass(region, live));
     return [...regions.beforePasses(region), passes, ...regions.afterPasses(region)];
   }
@@ -356,7 +368,7 @@ class FunctionLowering implements FunctionLocals {
           const value = this.scratch(types.carrier(type).kind as CoreKind);
           stack.emit([set(value), ...regions.writtenToGlobal({ type, read: get(value) }), get(value)]);
         }
-        stack.emit([{ op: "global.set", index }]);
+        stack.emit([writeGlobal(index)]);
         return true;
       }
       case "nop":
@@ -458,7 +470,7 @@ class FunctionLowering implements FunctionLocals {
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
         stack.emit(this.#leave(this.#labels.length));
-        if (this.#temporaries.length === 0) break;
+        if (!this.#hasEnd) break;
         stack.emit([{ op: "br", depth: this.#labels.length - 1 }]);
         return false;
       case "return_call": {

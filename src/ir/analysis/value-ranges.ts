@@ -25,6 +25,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
+import { CheckedMagnitudes } from "./checked-magnitudes.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
 import {
   int32Range,
@@ -80,6 +81,7 @@ export class IntegerRanges {
   readonly defs: IrDefinitions;
   private readonly parameters: ReadonlyMap<IrValueId, number>;
   private readonly reaching: SlotSsa["reaching"];
+  private readonly checked: CheckedMagnitudes;
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values = new Map<IrValueId, Found>();
   private readonly places = new Map<SlotPlace, RangeJoin>();
@@ -97,6 +99,7 @@ export class IntegerRanges {
       this.addPlaces(this.reaching.get(value));
       this.steps.push(def);
     }
+    this.checked = new CheckedMagnitudes(fn, this.defs, this.reaching, (value) => this.rangeOf(value));
     // The map grows while it is walked.
     for (const place of this.places.keys()) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
   }
@@ -129,6 +132,11 @@ export class IntegerRanges {
   /** The integers `value` can be, or `undefined` when it may be anything else. */
   rangeOf(value: IrValueId): IntegerRange | undefined {
     return withoutNaN(this.found(value));
+  }
+
+  /** Whether nothing tells `-0` from 0 in `value`, so that a range with 0 may stand for both. */
+  areZerosAlike(value: IrValueId): boolean {
+    return this.program.areZerosAlike(value);
   }
 
   /** The integers `value` can be beside NaN, or `undefined` when it may be anything else. */
@@ -322,15 +330,21 @@ export class IntegerRanges {
     return passing.min <= passing.max ? rangeBetween(passing.min, passing.max) : undefined;
   }
 
-  /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */
-  private limitOf({ bound, power, excludesNaN }: SlotTest, direction: 1 | -1): number | undefined {
+  /**
+   * The farthest the bound of a test can be on the way `direction`. It may be a fraction where the bound is a constant,
+   * or where a branch in front of the test has checked it.
+   */
+  private limitOf({ comparison, bound, power, excludesNaN }: SlotTest, direction: 1 | -1): number | undefined {
     const found = this.numbersOf(bound);
     const range = found && excludesNaN ? integersOf(found) : withoutNaN(found);
     // A square that is bounded from above bounds the slot on both ways.
-    if (range) return direction > 0 || power === 2 ? range.max : range.min;
+    const isUpper = direction > 0 || power === 2;
+    if (range) return isUpper ? range.max : range.min;
     const def = this.defs.get(bound);
-    if (def?.kind !== "const" || def.value.kind !== "f64" || !Number.isFinite(def.value.value)) return undefined;
-    return def.value.value;
+    if (def?.kind === "const")
+      return def.value.kind === "f64" && Number.isFinite(def.value.value) ? def.value.value : undefined;
+    const magnitude = this.checked.at(comparison, bound);
+    return magnitude === undefined || isUpper ? magnitude : -magnitude;
   }
 }
 

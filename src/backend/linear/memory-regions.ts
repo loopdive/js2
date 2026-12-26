@@ -28,11 +28,13 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
+import type { Collector, Variable as CollectedVariable } from "./collector.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
+import { call, get, I32, i32, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
+import { REGION_SIZE } from "./static-image.js";
 import { addressOf, type WeakRecords } from "./weak-records.js";
 
 /** A global or a local variable that can refer to an object. */
@@ -45,6 +47,8 @@ export interface Root {
 export interface PassVariables {
   /** The local with the region of the passes, or 0 while they have none. */
   readonly region: number;
+  /** The local with the end of the heap when the loop began to run. */
+  readonly start: number;
   /** The local with the address behind which the loop looks at its memory. */
   readonly limit: number;
   /** The global with the bytes the loop lets the heap grow before it tries a region again. */
@@ -62,7 +66,6 @@ const WORDS = {
   /** The oldest object that got a reference to something at or behind `start`; `NOTHING` when none did. */
   oldest: 8,
 } as const;
-export const BLOCK_SIZE = 12;
 const NOTHING = -1;
 /** A loop with a region looks at it each time it has allocated this many bytes: after each pass would cost more than it brings. */
 const BATCH = 1 << 14;
@@ -71,9 +74,6 @@ const MAX_PATIENCE = 1 << 28;
 /** So many regions are searched for the one a write matters to, then one that is too far inside counts. */
 const SEARCHED = 8;
 
-const readGlobal = (index: number): Instr => ({ op: "global.get", index });
-const writeGlobal = (index: number): Instr => ({ op: "global.set", index });
-
 type Variable = "innermost" | "start" | "newestInGlobal";
 
 export class MemoryRegions {
@@ -81,6 +81,7 @@ export class MemoryRegions {
   readonly #types: DeclaredTypes;
   readonly #allocator: BumpAllocator;
   readonly #globals: readonly Root[];
+  readonly #collector: Collector;
   readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
   readonly #variables = new Map<Variable, number>();
@@ -92,7 +93,9 @@ export class MemoryRegions {
     globals: readonly Root[],
     free: FreeRecords,
     caches: WeakRecords,
+    collector: Collector,
   ) {
+    this.#collector = collector;
     this.#sink = sink;
     this.#types = types;
     this.#allocator = allocator;
@@ -228,13 +231,17 @@ export class MemoryRegions {
     return {
       region: fresh(),
       limit: fresh(),
+      start: fresh(),
       patience: global("__region_patience", BATCH),
       due: global("__region_due", 0),
     };
   }
   /** `[] -> []`: a loop begins. */
-  beforePasses({ region, limit, patience, due }: PassVariables): Instr[] {
-    return [i32(0), set(region), readGlobal(due), readGlobal(patience), this.#firstLimit(), set(limit)];
+  beforePasses({ region, start, limit, patience, due }: PassVariables): Instr[] {
+    return [
+      ...[i32(0), set(region), this.#allocator.top, set(start)],
+      ...[readGlobal(due), readGlobal(patience), this.#firstLimit(), set(limit)],
+    ];
   }
   /**
    * `[due, patience] -> [i32]`: the limit of a run. It is `due`, but a run that allocates less than a batch never looks,
@@ -246,23 +253,58 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       ...[top, get(farthest), op("i32.add"), set(farthest)],
       ...[get(due), get(farthest), get(due), get(farthest), op("i32.lt_u"), op("select")],
-      ...[...this.#afterBatch(), this.#newer()],
+      ...[...this.#afterBatch(), this.#newer(), ...this.#beforeCollection()],
     ];
     return call(this.#sink.helper("__region_first_limit", [I32, I32], [I32], [], body));
+  }
+  /** `[address] -> [address]`: no later than when the heap has to be collected. */
+  #beforeCollection(): Instr[] {
+    const { loopLimit: limit } = this.#collector;
+    const body = (): Instr[] => [
+      ...[limit, get(0), limit, get(0), op("i32.lt_u"), limit, this.#allocator.top, op("i32.gt_u")],
+      ...[op("i32.and"), op("select")],
+    ];
+    return [call(this.#sink.helper("__before_collection", [I32], [I32], [], body))];
   }
   /** `[] -> [address]`: a batch behind the top of the heap. */
   #afterBatch(): Instr[] {
     return [this.#allocator.top, i32(BATCH), op("i32.add")];
   }
-  /** `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. */
-  pass({ region, limit, patience, due }: PassVariables, live: readonly Root[]): Instr[] {
+  /**
+   * `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. When the heap has
+   * grown enough, everything the loop has allocated is collected, and every region that began since then ends. Otherwise
+   * the loop looks whether its own region can give something back.
+   */
+  pass({ region, limit, start, patience, due }: PassVariables, live: readonly CollectedVariable[]): Instr[] {
+    const look = [
+      ...[get(region), ...this.newest(live), readGlobal(patience), this.#look()],
+      ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
+    ];
+    const collect = [
+      get(start),
+      this.#leaveAll(),
+      i32(0),
+      set(region),
+      ...this.#collector.inLoop(start, live),
+      ...this.#free.clear(),
+      ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
+    ];
     return [
       ...[this.#allocator.top, get(limit), op("i32.gt_u")],
-      when([
-        ...[get(region), ...this.newest(live), readGlobal(patience), this.#look()],
-        ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
-      ]),
+      when([...this.#collector.isDue(start), when(collect, look)]),
     ];
+  }
+  /**
+   * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one
+   * where the loop would wait longer, and would never show whether its passes still build something.
+   */
+  #afterCollection(): Instr {
+    const patience = 0;
+    const body = (): Instr[] => [
+      ...[get(patience), i32(1), op("i32.shr_u"), i32(BATCH), this.#newer(), set(patience)],
+      ...[this.#allocator.top, get(patience), op("i32.add"), ...this.#beforeCollection(), get(patience)],
+    ];
+    return call(this.#sink.helper("__region_after_collection", [I32], [I32, I32], [], body));
   }
   /**
    * `[region or 0, newest live address, patience] -> [region or 0, limit, due, patience]`: begins a region or tries to
@@ -272,7 +314,7 @@ export class MemoryRegions {
     const { top, allocate } = this.#allocator;
     const [region, newest, patience, due] = [0, 1, 2, 3];
     const hadToStay = (): Instr[] => [
-      ...this.leave(region),
+      ...this.leave(get(region)),
       ...[i32(0), set(region)],
       ...[get(patience), i32(MAX_PATIENCE), op("i32.lt_u")],
       when([get(patience), i32(1), op("i32.shl"), set(patience)]),
@@ -280,13 +322,18 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       get(region),
       when(
-        [get(region), get(newest), this.giveBack(), when([i32(BATCH), set(patience)], hadToStay())],
-        [i32(BLOCK_SIZE), call(allocate), set(region), ...this.begin(region)],
+        [
+          get(region),
+          get(newest),
+          this.giveBack(),
+          when([i32(BATCH), set(patience), this.#collector.lowerLoopLimit()], hadToStay()),
+        ],
+        [i32(REGION_SIZE), call(allocate), set(region), ...this.begin(region)],
       ),
       get(region),
       // Until a region has shown whether the memory stays, the next run tries at once: a short one ends before that.
       ...[top, get(region), when([i32(0)], [get(patience)], I32), op("i32.add"), set(due)],
-      ...[get(due), ...this.#afterBatch(), this.#newer()],
+      ...[get(due), ...this.#afterBatch(), this.#newer(), ...this.#beforeCollection()],
       get(due),
       get(patience),
     ];
@@ -294,11 +341,11 @@ export class MemoryRegions {
   }
   /** `[] -> []`: control leaves the loop. */
   afterPasses({ region }: PassVariables): Instr[] {
-    return [get(region), when(this.leave(region))];
+    return [get(region), when(this.leave(get(region)))];
   }
 
   /** `[] -> []`: the region ends, and what it still holds belongs to the one around it. */
-  leave(region: number): Instr[] {
+  leave(region: Instr): Instr[] {
     const parent = 1;
     const body = (): Instr[] => [
       ...this.closeInner(0),
@@ -312,12 +359,29 @@ export class MemoryRegions {
       // Its own block goes, too, when nothing lies behind it.
       this.#allocator.top,
       get(0),
-      i32(BLOCK_SIZE + 4),
+      i32(REGION_SIZE + 4),
       op("i32.add"),
       op("i32.eq"),
       when(this.#allocator.release([get(0), i32(BLOCK_HEADER.size), op("i32.sub")])),
     ];
-    return [get(region), call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
+    return [region, call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
+  }
+  /**
+   * `[address] -> []`: every region that began at the address or behind it ends. The block of a call from the host lies
+   * before all others, also when the host called while this loop was running: it stays, but can give nothing back.
+   */
+  #leaveAll(): Instr {
+    const [from, region] = [0, 1];
+    const innermost = this.#read("innermost");
+    const isNewer = [...word(region, "start"), get(from), op("i32.gt_u")];
+    const body = (): Instr[] => [
+      loop([
+        ...[innermost, tee(region), get(from), op("i32.lt_u"), { op: "br_if", depth: 1 } as Instr],
+        ...this.leave(get(region)),
+      ]),
+      ...[get(region), when([...isNewer, when(put(region, "oldest", [i32(0)]))])],
+    ];
+    return call(this.#sink.helper("__region_leave_all", [I32], [], [I32], body));
   }
   /**
    * `[] -> []`: end every region that is still open inside `region`. When the host called the program meanwhile, `region`

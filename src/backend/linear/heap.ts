@@ -120,6 +120,10 @@ export class Heap {
     });
   }
 
+  /** The `code` of a tidy function, and the memory it allocated goes. The local `start` is for its beginning. */
+  leavingNothing(code: Instr, start: number): Instr[] {
+    return [this.#allocator.top, set(start), code, ...this.#allocator.releaseAny(get(start))];
+  }
   /** `[] -> []`: the record in the local `address`, or none where that is 0, is no longer in use. */
   giveBack(type: number, address: number): Instr[] {
     return [get(address), when([get(address), call(this.#giveBackBlock(type))])];

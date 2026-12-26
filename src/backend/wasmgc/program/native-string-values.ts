@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import type { CopyingConcatSlots, LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
@@ -123,6 +123,7 @@ import { planNativeStringOutputResources, type NativeStringOutputPhysicalPlan } 
 import {
   reserveNativeStringOutputResources,
   nativeStringOutputReservationInventory,
+  copyingConcatSlots,
   fillNativeStringOutputResources,
   requireCompletedNativeStringOutput,
   publishNativeStringOutput,
@@ -731,8 +732,12 @@ export function fillNativeStringValueResources(
         readonly bigints: NativeBigIntReservations;
       }
     | undefined,
-  module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
-  options?: { readonly mapTruthinessSites?: boolean; readonly backend?: string },
+  module?: {
+    types: TypeDef[];
+    literalStringEquality?: LiteralStringEqualitySlots;
+    copyingConcat?: CopyingConcatSlots;
+  },
+  options?: { readonly mapTruthinessSites?: boolean },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -756,8 +761,9 @@ export function fillNativeStringValueResources(
       );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
-  if (pack.output) fillNativeStringOutputResources(tx, pack.output, options?.backend !== "linear");
+  if (pack.output) fillNativeStringOutputResources(tx, pack.output);
   if (module) {
+    if (pack.output) module.copyingConcat = copyingConcatSlots(tx, pack.output);
     const strictEq = pack.number?.dynamicValues?.strictEq;
     if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
       module.literalStringEquality = {

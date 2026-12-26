@@ -5,8 +5,8 @@
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import { I32, i32 } from "./emit.js";
 import type { DeclaredTypes } from "./declared-types.js";
+import { i32, I32, readGlobal, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 
 interface FreeList {
@@ -29,7 +29,7 @@ export class FreeRecords {
     const add = (type: number): void => {
       if (this.#lists.has(type)) return;
       const index = sink.addGlobal({ name: `__free_${type}`, type: I32, mutable: true, init: [i32(0)] });
-      this.#lists.set(type, { read: { op: "global.get", index }, write: { op: "global.set", index } });
+      this.#lists.set(type, { read: readGlobal(index), write: writeGlobal(index) });
     };
     let marksObjects = false;
     for (const { body } of functions)
@@ -41,6 +41,10 @@ export class FreeRecords {
     if (this.object !== undefined) add(this.object);
   }
 
+  /** Whether what `instr` makes may be in an older block. */
+  mayServe({ type, isTemporary }: Extract<NeutralInstr, { op: "record.new" }>): boolean {
+    return isTemporary === true || type === this.object;
+  }
   of(type: number): FreeList {
     return this.#lists.get(type)!;
   }

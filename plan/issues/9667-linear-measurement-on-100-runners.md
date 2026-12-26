@@ -34,4 +34,5 @@ of a WasmGC measurement does not change.
 ## Result
 
 240 shards of about 12 minutes on 100 runners take about 30 to 40 minutes instead of three hours (estimate). The step
-after this one is a single run that measures both backends from one IR (#9668).
+after this one is a single run that measures both backends from one IR (#9668). It replaces the lanes of the refresh
+script, and with them the rule that one waits for the other.

@@ -7,6 +7,7 @@ import { emitBinary } from "../../src/emit/binary.js";
 import { createEmptyModule } from "../../src/ir/types.js";
 import type { ValType } from "../../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js";
+import type { RecordRole } from "../../src/wasm/model/record-roles.js";
 import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
 import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
@@ -51,11 +52,13 @@ export const reserveRecord = (
   name: string,
   types: readonly ValType[],
   superTypeIdx = -1,
+  role?: RecordRole,
 ): number =>
   tx.reserveType(name, {
     kind: "struct",
     name,
     superTypeIdx,
+    ...(role && { role }),
     fields: types.map((type, index) => ({ name: `f${index}`, type, mutable: true })),
   }).typeIndex;
 

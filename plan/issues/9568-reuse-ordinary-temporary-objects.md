@@ -62,10 +62,10 @@ calls every object temporary makes the test fail; WasmGC output byte-identical; 
 
 ## Result
 
-Measured on 2026-12-26 against main at c1943e2d2, linear memory, Node 22:
+Measured on 2026-12-26 against main at 51f52d784, linear memory, Node 22:
 
-- Acorn parsing its own 230 kB in one call: 6,683,160 to 6,089,040 bytes, 8.9 % less. Median time 23.3 and 23.4 ms,
-  minimum 22.2 and 22.3 ms, which is no difference. 23 of 23 syntax trees exact.
+- Acorn parsing its own 230 kB in one call: 6,683,520 to 6,088,848 bytes, 8.9 % less. Median time 24.0 and 23.9 ms,
+  minimum 23.3 and 22.9 ms, which is no difference. 23 of 23 syntax trees exact.
 - WasmGC: 805 programs and Acorn byte-identical.
 
 Measured on 2026-12-25 against `claude/train-speed-2` at aedcbb7a7, which is on main since:
@@ -78,6 +78,16 @@ Measured on 2026-12-25 against `claude/train-speed-2` at aedcbb7a7, which is on 
 
 Not covered: in a program with a `class`, ordinary objects had a property table from the start in every case tried, so they
 stay as before. The same goes for programs with a `Proxy`, and for `new` with a spread argument, which gets no mark.
+
+## With the collector of 9466
+
+[9466](9466-collect-in-long-loops.md) lets a function release all it allocated where nothing of it can stay, unless it makes
+a record that may be in an older block. Here every ordinary object may be, not only a marked one. `FreeRecords.mayServe` says
+so now for both. Without it the older block went on referring to released memory, and the collector followed that: the test
+in `tests/issue-9466-memory-of-a-function.test.ts` for records of the role `object` stops with a trap then.
+
+Random programs on linear memory without structs: 48 with a collector that runs all the time and 70 without that, no wrong
+answer. An earlier one ran out of stack in unoptimized code; main does the same with it, and optimized the answer is right.
 
 ## Review
 
