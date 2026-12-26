@@ -46,8 +46,8 @@ Everything extends the scan that exists (`src/ir/realm/global-names-by-key.ts`, 
   name. `this[type.name] = …` says that a built-in is replaced, so there the bare names read the object.
 - `builtin-global-binding.ts`: a built-in the program may have replaced is read from the global object inside a `with`
   too. The object records of the `with` have been asked before.
-- `METHOD_ALIASES` (`src/shared/contracts/realm-method.ts`) replaces the table for `trimLeft`/`trimRight` and the row for `toGMTString`; the
-  scan of unspelled method names reads the same table.
+- The scan of unspelled method names knows a method's older name (`trimLeft`) by `builtinMethodName`
+  (`src/runtime/contracts/method-aliases.ts`, #9738).
 - `answeringOperands` next to `yieldsEitherOperand` (`analysis/carrier-expression.ts`): the operands that may be an
   expression's value. It replaces the operator table of `global-names-by-key.ts`.
 - `receiverless-calls.ts`: a call through an operator, or of a template's tag, may run a method without a receiver.

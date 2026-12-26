@@ -119,14 +119,14 @@ it(
       "Sep 13 275760 00:00:01",
       "Jan 1 999999",
       "Jan 1 200010:00",
+      "Sat Jan 012000",
     ];
     await agrees(`var strings = ${JSON.stringify([...times.map((time) => day + time), ...years])}, out = "";
 for (var i = 0; i < strings.length; i++) out += new Date(strings[i]).getTime() + ",";
 var times = [0, 253402300799000, 253402300800000, 8.64e15];
 for (var i = 0; i < times.length; i++) out += new Date(new Date(times[i]).toString()).getTime() === times[i];`);
-    // Node reads a time behind a comment, a zone behind one and a year of six digits; here they are no date, and
-    // never a wrong time.
-    const unread = [day + "(a) 10:00", day + "10:00 (a) PST", day + "10:00 5", "Sat Jan 012000"];
+    // Node reads a time behind a comment and a zone behind one; here they are no date, and never a wrong time.
+    const unread = [day + "(a) 10:00", day + "10:00 (a) PST", day + "10:00 5"];
     expect(
       await runPrepared(
         `var s = ${JSON.stringify(unread)}; for (var i = 0; i < s.length; i++) if (!isNaN(new Date(s[i]).getTime())) throw 1;`,
