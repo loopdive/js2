@@ -1,10 +1,10 @@
 ---
 id: 6651
 title: "ES2015 standalone → 100%: cluster execution plan from the 2026-09-20 census"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-20
-updated: 2026-10-07
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -7519,3 +7519,7 @@ changed-root selector reported 41 changed root files from the uncommitted main
 merge and skipped execution under its existing >20 mass-edit rule; this is
 not a 41-test pass claim. Commit/push outcomes and required live CI still need
 their own actual receipts; old green PR-event Test262 stubs are not a census.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-07. The open points above are unchanged.

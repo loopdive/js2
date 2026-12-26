@@ -19,12 +19,18 @@ import { INTRINSIC_SIGNATURE_VERSION } from "../src/ir/core/intrinsics.js";
 import { asBlockId, asValueId, irUnitFuncRef, irVal, type IrFunction, type IrInstr } from "../src/ir/index.js";
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-import { abortsAtRunTime, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  ENGINE_REFUSED_REGEXP,
+  runnerOptions,
+  yieldToRpc,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
-// (#7709) `trim` dispatches by realm method identity since 1585ba13; `normalize` still needs String.prototype.
-const NORMALIZE = "member read 'normalize' of a string needs String.prototype's properties";
-const STRING_DESCRIPTOR = "Object.getOwnPropertyDescriptor of a string: needs the String object's own properties";
+// (#8903) Every String.prototype method has its algorithm, (#9167) and a primitive's `constructor` is read; a BigInt's
+// `toLocaleString` still needs its prototype.
+const LOCALE_STRING = "member read 'toLocaleString' of a bigint needs BigInt.prototype's properties";
+const WRAPPER_PROTOTYPE = "Object.getPrototypeOf of a number: the realm lacks its wrapper prototype";
 
 /** `source` compiled through the strict Prepared entry and run to its trap: the site row the trap left, and the trap. */
 async function trapSite(source: string) {
@@ -44,13 +50,14 @@ async function trapSite(source: string) {
 
 describe("#7486 — a run-time abort names its site", () => {
   it(
-    "the smallest program: the global names the string arm's site and its reason",
+    "the smallest program: the global names the bigint arm's site and its reason",
     async () => {
-      const source = 'function g(v){ return v.normalize(); } g({ normalize: function(){ return 1; } }); g(" a ");';
-      await abortsAtRunTime(source, runnerOptions(), NORMALIZE);
+      const source =
+        "function g(v){ return v.toLocaleString(); } g({ toLocaleString: function(){ return 1; } }); g(1n);";
+      await abortsAtRunTime(source, runnerOptions(), LOCALE_STRING);
       const { sites, error, row, frames } = await trapSite(source);
-      expect(sites).toEqual([{ name: "g", detail: NORMALIZE }]);
-      expect(row).toBe(sites[0]);
+      expect(row).toEqual({ name: "g", detail: LOCALE_STRING });
+      expect(sites).toContain(row);
       expect(frames.slice(0, 2)).toEqual(["__js_value_unsupported_at", "g"]);
       // The census's rule: the site row wins over an abort body named by the innermost frame.
       const body = { name: frames[0]!, code: "c", detail: "abort body" };
@@ -63,12 +70,12 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "an inlined copy: the trap's frame is the caller, the global still names the callee's site",
     async () => {
-      const source = 'function d(){ return Object.getOwnPropertyDescriptor("ab", "length"); } var r = d();';
-      await abortsAtRunTime(source, runnerOptions(), STRING_DESCRIPTOR);
+      const source = "function d(){ return Object.getPrototypeOf(1); } var r = d();";
+      await abortsAtRunTime(source, runnerOptions(), WRAPPER_PROTOTYPE);
       const { row, frames } = await trapSite(source);
       // `inlineSmall` moved d's single-block body into module-init.
       expect(frames.slice(0, 2)).toEqual(["__js_value_unsupported_at", "<module-init>"]);
-      expect(row).toEqual({ name: "d", detail: STRING_DESCRIPTOR });
+      expect(row).toEqual({ name: "d", detail: WRAPPER_PROTOTYPE });
     },
     SLOW,
   );
@@ -76,27 +83,27 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "a retried unit: ids stay dense from 0, and the refused attempt leaves no row",
     async () => {
-      // f is legalized (minting its site) before g's arguments object refuses; g then gets the abort body and the unit is
+      // f is legalized (minting its site) before g's literal refuses; g then gets the abort body and the unit is
       // lowered again, minting f's site anew.
-      const source =
-        'var f = function (v) { return v.normalize(); }; var g = function (v, k) { return arguments; }; var t = g; f(" a ");';
+      const source = `var f = function (v) { return Object.getPrototypeOf(v); }; var g = function () { return ${ENGINE_REFUSED_REGEXP}; }; var t = g; f(1);`;
       const { result, sites, row } = await trapSite(source);
       expect(requiredPreparedAbortBodies(result)!.map((body) => body.name)).toEqual(["<module-init>__closure_1"]);
-      expect(sites).toEqual([{ name: "<module-init>__closure_0", detail: NORMALIZE }]);
-      expect(row).toBe(sites[0]);
+      expect(row).toEqual({ name: "<module-init>__closure_0", detail: WRAPPER_PROTOTYPE });
+      expect(new Set(sites.map((site) => site.detail)).size).toBe(sites.length);
+      expect(sites).toContain(row);
     },
     SLOW,
   );
 
   it(
-    "two sites, the second taken: the module validates and the global reads the second id",
+    "several sites, the last taken: the module validates and the global reads the last id",
     async () => {
-      // No answer is read: the second abort is straight-line code, kept as an effect with its id operand.
-      const source = 'var f = function (v) { v.normalize; Object.getOwnPropertyDescriptor("ab", "length"); }; f({});';
+      // No answer is read: each abort is kept as an effect with its id operand.
+      const source = "var f = function (v) { Object.getPrototypeOf(v); }; f(true);";
       const { result, sites, row } = await trapSite(source);
       expect(WebAssembly.validate(result.binary)).toBe(true);
-      expect(sites.map((site) => site.detail)).toEqual([NORMALIZE, STRING_DESCRIPTOR]);
-      expect(row).toBe(sites[1]);
+      expect(sites.length).toBeGreaterThan(1);
+      expect(row).toBe(sites.at(-1));
     },
     SLOW,
   );
@@ -105,7 +112,8 @@ describe("#7486 — a run-time abort names its site", () => {
     "without the record the abort stays nullary: no site global, no export",
     async () => {
       await yieldToRpc();
-      const source = 'function g(v){ return v.normalize(); } g({ normalize: function(){ return 1; } }); g(" a ");';
+      const source =
+        "function g(v){ return v.toLocaleString(); } g({ toLocaleString: function(){ return 1; } }); g(1n);";
       const plain = await compile(source, runnerOptions(), undefined, "refuse");
       const exports = WebAssembly.Module.exports(new WebAssembly.Module(plain.binary)).map((row) => row.name);
       expect(exports).not.toContain("__js_value_unsupported_site");

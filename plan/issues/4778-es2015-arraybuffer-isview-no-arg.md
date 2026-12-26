@@ -1,9 +1,10 @@
 ---
 id: 4778
 title: "ES2015 standalone ArrayBuffer.isView no-argument call"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -163,3 +164,7 @@ marked ready and enqueued only while current, mergeable, and thread-clean.
 - `src/codegen/expressions/call-namespace-static.ts`
 - `tests/issue-4778-arraybuffer-isview-no-arg.test.ts`
 - this issue record
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5072 (`14dfc8c105`, 2026-08-27); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

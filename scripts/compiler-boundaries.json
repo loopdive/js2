@@ -573,6 +573,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
+        "src/runtime/wasmgc/values/string-normalized-below-body.ts",
         "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
@@ -635,6 +636,8 @@
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
         "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
+        "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+        "src/runtime/wasmgc/values/frozen-built-ins-body.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
@@ -2219,6 +2222,10 @@
   ],
   "nonModules": [
     {
+      "path": "src/frontend/python/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/experimental/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2504,6 +2511,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
+      "path": "src/frontend/python",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Python source to typed IR (#9491) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
@@ -2864,6 +2879,14 @@
       "nextBoundary": "Frontend emit helper for CopyDataProperties (object spread, object rest elements); moves with define-data-property.ts when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/objects/boxed-constants.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9161",
+      "nextBoundary": "Emit helpers for boxed String and Boolean constants; moves with define-data-property.ts when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/objects/define-data-property.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2934,6 +2957,14 @@
       "destination": "ir-core",
       "owner": "8591",
       "nextBoundary": "Frontend emit helper for the scope of using declarations (resources added, disposed in a try); separate the TypeScript questions about declaration lists from the pure IR calls when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/bindings/assignment-patterns.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8113",
+      "nextBoundary": "Frontend source-shape reader for destructuring (#8113): a binding pattern and an assignment pattern read as one shape for the dynamic pattern walk, and which nodes an assignment pattern types; move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
@@ -3038,6 +3069,14 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "Frontend function declarations read as values (the walk, their startup homes and module-init trampolines); moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/classes/class-decorators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of the decorators of a class and its elements (#9161); moves with class-values.ts."
     },
     {
       "path": "src/ir/classes/class-values.ts",
@@ -4682,6 +4721,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/passed-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9324",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/program-flow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5594,7 +5641,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/bridge-calls.ts",
+      "path": "src/ir/realm/compiler-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -6298,6 +6345,14 @@
       "nextBoundary": "The keys a source declares on the global object, as data for the realm (#8718); moves with script-var-properties.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/script-function-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8897",
+      "nextBoundary": "Source plan of the Script functions a program observes as global object properties (#8897); moves with script-var-properties.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/script-var-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6964,6 +7019,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -7051,6 +7111,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/source-object-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/frozen-built-ins-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -7741,12 +7811,22 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/program-accessors.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-error-family.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
     {
       "path": "src/runtime/contracts/realm-error-stack.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/realm-regexp-legacy.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
@@ -7836,6 +7916,14 @@
       "destination": "compiler",
       "owner": "9365",
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: rewrites a declaration TypeScript cannot parse before the program is compiled (#9365)."
+    },
+    {
+      "path": "src/ir-option/ses-package.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9315",
+      "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
     },
     {
       "path": "src/test262/prepared-inlined-evals.ts",
@@ -8440,6 +8528,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-locale-compare.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-raw.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8465,6 +8558,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-legacy-statics.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-to-string.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8475,17 +8573,17 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/string-regexp-protocol.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
       "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-date.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/date-to-json.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -8733,6 +8831,19 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/dynamic/guarded-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9190",
+      "nextBoundary": "Decides which computed keys the source spells and lowers the key operand. Move the recognition with the frontend and retain symbolic key lowering in IR."
+    },
+    {
+      "path": "src/ir/program/dynamic-guarded-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-code-point.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -8876,6 +8987,11 @@
     },
     {
       "path": "src/ir/program/to-primitive-variants.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/date-to-primitive.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -9055,6 +9171,11 @@
       "destination": "frontend-ts",
       "owner": "8686",
       "nextBoundary": "Frontend source-shape reader (#8686, moved out of source-dynamic-contracts.ts): whether a catch clause reads its payload; move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/program/dynamic-proto-accessor.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-error-stack.ts",
@@ -9551,6 +9672,14 @@
       "destination": "compiler",
       "owner": "9316",
       "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
+    },
+    {
+      "path": "src/run/warm-compiler.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9437",
+      "nextBoundary": "Moves with src/run/run-program.ts, whose builds it hands to a process in the background."
     },
     {
       "path": "src/run/program-files.ts",

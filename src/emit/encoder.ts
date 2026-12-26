@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { BranchHint } from "./branch-hint-section.js";
+
 /**
  * (#4415) One shared encoder for names. `new TextEncoder()` per `name()` call
  * allocated one object per import, export, function name and custom-section
@@ -7,7 +9,15 @@
  */
 const NAME_ENCODER = new TextEncoder();
 
+/** Finished code, to be copied to one or more places. */
+export interface EncodedCode {
+  readonly bytes: Uint8Array;
+  readonly branchHints: readonly BranchHint[];
+}
+
 export class WasmEncoder {
+  /** What the compiler knows of the branches in the code written so far. */
+  readonly branchHints: BranchHint[] = [];
   /**
    * (#4415) A growable `Uint8Array`, not `number[]`.
    *
@@ -49,6 +59,11 @@ export class WasmEncoder {
       return;
     }
     for (const b of bs) this.buf[this.len++] = b & 0xff;
+  }
+
+  code({ bytes, branchHints }: EncodedCode): void {
+    for (const { offset, usually } of branchHints) this.branchHints.push({ offset: this.len + offset, usually });
+    this.bytes(bytes);
   }
 
   /** Unsigned LEB128 */

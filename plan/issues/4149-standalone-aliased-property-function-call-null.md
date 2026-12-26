@@ -1,7 +1,9 @@
 ---
 id: 4149
 title: "standalone: property-function stored through one alias returns null when called through another"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 priority: high
 goal: standalone-gap
@@ -161,3 +163,7 @@ lowering — and #4154 was deferred to a follow-up. It is no longer deferred:
 throw a catchable TypeError and are expected to flip `fail` → **pass** rather
 than `fail` → `fail`. The declaration is removed; `illegal_cast` should not
 grow.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4149.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `84a1d177e8` (2026-08-04).

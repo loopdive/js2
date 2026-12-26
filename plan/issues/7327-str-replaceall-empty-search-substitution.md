@@ -1,10 +1,11 @@
 ---
 id: 7327
 title: "__str_replaceAll with an empty search inserts $-patterns literally instead of GetSubstitution"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: easy
@@ -49,3 +50,7 @@ path.
 
 - The four rows above match node on gc and standalone.
 - `test262/test/built-ins/String/prototype/replaceAll/` shows no new failures.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7327.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

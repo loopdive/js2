@@ -42,6 +42,7 @@ import {
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../../shared/contracts/ascii-word-entry.js";
+import { throwTypeError } from "../../../runtime/contracts/realm-catalog-rows.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
@@ -94,6 +95,14 @@ import {
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
+import {
+  buildBuiltInLinkDefinition,
+  buildFreezeBuiltInsDefinition,
+  buildHardenMarkDefinition,
+  buildMayOverrideDefinition,
+  isFrozenBuiltIn,
+} from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
+import { buildFindsBuiltInDefinition, LINK_KEYS } from "../../../runtime/wasmgc/values/built-in-key-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
@@ -384,6 +393,7 @@ function objectIntegrityOperands(
   return {
     ...objectStaticOperands(dependencies, tx, d),
     partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
+    ...(d.freezesBuiltIns && { isFrozenBuiltIn: isFrozenBuiltIn(d) }),
   };
 }
 function sourceFunctionInit(
@@ -556,6 +566,11 @@ const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = [])
       ...after,
     ],
   }),
+});
+/** (#9262) A row over the built-ins as the realm stores them. */
+const builtInRow = (signature: Signature, build: typeof buildFreezeBuiltInsDefinition): Row => ({
+  signature,
+  body: ({ kernel }, tx) => build(nativeBuiltinFunctionOperands(tx, kernel)),
 });
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF: NativeSourceObjectOperation = {
@@ -1025,8 +1040,7 @@ const ROWS = {
       const value = (id: string): readonly NeutralInstr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
-        // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
-        // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
+        // (#9214) The other bootstrap entry, %ThrowTypeError%, is a value of every realm.
         const held =
           id === FUNCTION_PROTOTYPE_ID
             ? intrinsics.some(
@@ -1034,7 +1048,7 @@ const ROWS = {
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : kernel.entries.some((entry) => entry.id === id);
+            : id === throwTypeError || kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return object && readBuiltinRealmGlobal(d, object.global);
@@ -1117,6 +1131,19 @@ const ROWS = {
       });
     },
   },
+  "js.object.finds-built-in": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: LINK_KEYS,
+    body: (dependencies, tx) => {
+      const key = literalKey(tx, dependencies);
+      const linkKeys = { constructor: key("constructor"), prototype: key("prototype") };
+      return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
+    },
+  },
+  "js.object.built-in-link": builtInRow({ params: [EXTERNREF], results: [EXTERNREF] }, buildBuiltInLinkDefinition),
+  "js.object.harden-mark": builtInRow({ params: [EXTERNREF, I32], results: [I32] }, buildHardenMarkDefinition),
+  "js.object.freeze-built-ins": builtInRow({ params: [I32], results: [] }, buildFreezeBuiltInsDefinition),
+  "js.object.may-override": builtInRow({ params: [EXTERNREF, EXTERNREF], results: [I32] }, buildMayOverrideDefinition),
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildStringBuffer(stringLayout(tx, kernel)),

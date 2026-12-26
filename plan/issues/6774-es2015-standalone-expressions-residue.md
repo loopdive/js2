@@ -1,10 +1,10 @@
 ---
 id: 6774
 title: "ES2015 standalone expressions residue: new.target as a value, super() in arrows / value / fnctor override, computed symbol & numeric keys, tagged-template freeze/this/new/dynamic tag, eval-in-parameter var scope + rest-element params, destructuring member targets, with-routed calls, method-slot delete, loose-eq @@toPrimitive, instanceof chain for native carriers, dynamic-call tail calls"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-30
-updated: 2026-10-02
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1490,3 +1490,7 @@ were the same (587,273) before and after the changes.
 (S9/S10/S20) and = `489d0aac` (merge, S22, this record). That includes
 import-cycles (largest SCC 697) and flat-dir (829/829). The S22 grant is in
 the frontmatter (`class-bodies.ts::compileSuperCall` +5).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

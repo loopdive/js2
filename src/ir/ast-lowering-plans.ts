@@ -945,7 +945,7 @@ export interface IrFromAstResolver
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
   /** (#8093) `ns.x` of a namespace import `ns`: the home of the export `x` names (§10.4.6.8 [[Get]]). */
   resolveNamespaceExport?(access: ts.PropertyAccessExpression): ModuleBindingGlobal | undefined;
-  ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
+  ownsScriptVarProperty?(node: ts.VariableDeclaration | ts.FunctionDeclaration): boolean;
   ownsEvalVar?(node: ts.Node): boolean;
   readsEvalGlobalProperty?(node: ts.Identifier): boolean;
   readsScriptVarProperty?(node: ts.Identifier): boolean;
@@ -1100,6 +1100,8 @@ export interface IrFromAstResolver
    * the dynamic carrier is not an externref.
    */
   dynamicDeleteSymbol?(site: ts.DeleteExpression): string | undefined;
+  /** (#9190) The texts that the source spells for a computed key. Only a build with `guardKeys` answers. */
+  spelledKeys?(key: ts.Expression): readonly string[];
   /**
    * (#7471) The delete boxes a raw externref receiver (a Prepared function-local object) onto the carrier, as a read
    * and a write do. Only the Prepared native lane answers, so the ordinary pipeline's delete keeps the dynamic
