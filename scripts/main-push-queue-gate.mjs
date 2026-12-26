@@ -64,8 +64,9 @@
 //
 // THE CHEAP MOMENT (#9610). With `--wait-minutes`, a push past the floor waits for
 // the moment a round has landed and the next groups have just been built: then
-// a rebuild throws away a minute or two instead of a whole round. When no such
-// moment comes in time, the push proceeds as before.
+// a rebuild throws away a minute or two instead of a whole round. No such moment
+// in that time means that a round has taken unusually long, so a push would throw
+// away the most: it defers to the next run (#9804), up to twice the floor.
 //
 // READ THE FRESHNESS FROM THE ARTIFACT, NOT FROM `git log`. The obvious
 // implementation — `git log -1 --format=%ct -- <path>` — returns EMPTY, not an
@@ -179,7 +180,7 @@ export function oldestGroupAge({ repo, nowMs, exec = execFileSync }) {
 
 /**
  * Waits until a push throws away at most CHEAP_MS of checking, or until `limitMs` is over.
- * @returns {string} how it ended, for the log
+ * @returns {{cheap: boolean, said: string}} whether the moment came, and how it ended, for the log
  */
 export function awaitCheapMoment({ age, limitMs, now = Date.now, sleep = sleepSync }) {
   const started = now();
@@ -187,12 +188,13 @@ export function awaitCheapMoment({ age, limitMs, now = Date.now, sleep = sleepSy
     let last;
     try {
       const ms = age();
-      if (ms <= CHEAP_MS) return `the oldest merge group is ${Math.round(ms / 1000)} s old`;
+      if (ms <= CHEAP_MS) return { cheap: true, said: `the oldest merge group is ${Math.round(ms / 1000)} s old` };
       last = `the oldest merge group is ${Math.round(ms / 60_000)} min old`;
     } catch {
       last = "the merge groups could not be read";
     }
-    if (now() - started >= limitMs) return `no cheap moment in ${limitMs / 60_000} min; ${last}`;
+    if (now() - started >= limitMs)
+      return { cheap: false, said: `no cheap moment in ${limitMs / 60_000} min; ${last}` };
     sleep(POLL_MS);
   }
 }
@@ -322,7 +324,7 @@ function main(argv) {
     override: args.queueLenOverride,
   });
   const ageHours = readArtifactAgeHours(args.lastRefresh, nowMs);
-  const { decision, why, warnings, costsRebuild } = decide({
+  let { decision, why, warnings, costsRebuild } = decide({
     force: args.force,
     queueLen,
     ageHours,
@@ -335,7 +337,12 @@ function main(argv) {
   }
   if (costsRebuild && args.waitMinutes > 0) {
     const age = () => oldestGroupAge({ repo: args.repo, nowMs: Date.now() });
-    console.log(`main-push-queue-gate: ${awaitCheapMoment({ age, limitMs: args.waitMinutes * 60_000 })}`);
+    const { cheap, said } = awaitCheapMoment({ age, limitMs: args.waitMinutes * 60_000 });
+    console.log(`main-push-queue-gate: ${said}`);
+    if (!cheap && ageHours < 2 * args.staleAfterHours) {
+      decision = "defer";
+      why = `a push now throws away a long round; the next run tries again (artifact-age=${ageHours.toFixed(1)}h, at the latest at ${2 * args.staleAfterHours}h)`;
+    }
   }
   // Last line is always the verdict, so it survives a bad pipe.
   console.log(`main-push-queue-gate: ${decision.toUpperCase()} (${args.reason}) — ${why}`);
