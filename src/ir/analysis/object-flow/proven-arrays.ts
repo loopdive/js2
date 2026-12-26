@@ -55,13 +55,14 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   }
   const madeAt = new Map<ts.Node, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
+  const printed = flow.conversions.printed();
+  const showsUndefined = (array: AbstractObject): boolean => printed.has(array) && !keepsHolesApart(array);
   for (const object of flow.objects()) {
     const { at } = object.origin;
     if (!object.isIterable || object.isBuiltIn || !isMaker(at) || !isOnly(known.expression(at), object)) continue;
     madeAt.set(at, [...(madeAt.get(at) ?? []), object]);
     const elements = kindHeldBy(object);
-    const form = flow.conversions.printed().has(object) && !keepsHolesApart(object) ? "dense" : "growing";
-    if (elements && !(form === "dense" && hasOmission(object))) accepted.set(object, { elements, form });
+    if (elements) accepted.set(object, { elements, form: "growing" });
   }
   const uses = new ArrayUses(known);
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
@@ -75,9 +76,29 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   };
   if (uses.areAll || inheritsIndexes()) accepted.clear();
   uses.others.forEach(refuse);
-  for (const [array, { elements }] of accepted)
-    if (api.isArrayLiteralExpression(array.origin.at as ts.Node) && !uses.changed.has(array) && !hasOmission(array))
-      accepted.set(array, { elements: isOnlyInt32(array.indexed()) ? "int32" : elements, form: "fixed" });
+  /** What can stand for all of the `arrays`. */
+  const commonKind = (arrays: readonly AbstractObject[]): ArrayKind | undefined => {
+    const kinds = arrays.map((array) => accepted.get(array)!);
+    const elements = commonElements(kinds);
+    if (!elements) return undefined;
+    if (kinds.every(({ form }) => form === "fixed")) return { elements, form: "fixed" };
+    const isDense = kinds.some(({ form }) => form === "dense") || arrays.some(showsUndefined);
+    if (isDense && arrays.some(hasOmission)) return undefined;
+    return { elements: elements === "int32" ? "number" : elements, form: isDense ? "dense" : "growing" };
+  };
+  const unite = (arrays: readonly AbstractObject[], canUnite = true): void => {
+    const kind = canUnite ? commonKind(arrays) : undefined;
+    for (const array of arrays) {
+      if (kind) accepted.set(array, kind);
+      else refuse(array);
+    }
+  };
+  for (const [array, { elements }] of accepted) {
+    const isUnchanged = api.isArrayLiteralExpression(array.origin.at as ts.Node) && !uses.changed.has(array);
+    if (isUnchanged && !(printed.has(array) && hasOmission(array)))
+      accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });
+    else unite([array]);
+  }
   const kindOf = ({ types, open }: Known): ArrayKind | undefined => {
     const present = [...types].filter((type) => !isNullish(type));
     const [kind, ...others] = present.map((type) => (typeof type === "string" ? undefined : accepted.get(type)));
@@ -92,11 +113,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
       isSettled = false;
       const isOnlyArrays =
         !value.open && [...value.types].every((type) => isNullish(type) || arrays.includes(type as AbstractObject));
-      const kind = isOnlyArrays ? commonKind(arrays.map((array) => accepted.get(array)!)) : undefined;
-      for (const array of arrays) {
-        if (kind && !(kind.form === "dense" && arrays.some(hasOmission))) accepted.set(array, kind);
-        else refuse(array);
-      }
+      unite(arrays, isOnlyArrays);
     };
     for (const objects of madeAt.values()) agree({ types: new Set(objects) });
     uses.receivers.forEach(agree);
@@ -143,14 +160,16 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
 export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
   one.elements === other.elements && one.form === other.form;
 
-/** What can stand for arrays of all the kinds. */
-function commonKind(kinds: readonly ArrayKind[]): ArrayKind | undefined {
-  const form = (["dense", "growing"] as const).find((each) => kinds.some((kind) => kind.form === each)) ?? "fixed";
-  const held = new Set(kinds.map(({ elements }) => elements));
-  if (held.has("value")) return held.size === 1 ? { elements: "value", form } : undefined;
-  return form === "fixed" && held.size === 1 ? kinds[0] : { elements: "number", form };
+/** What the elements of all the kinds have in common. */
+function commonElements(kinds: readonly ArrayKind[]): ElementKind | undefined {
+  const [first, ...others] = new Set(kinds.map(({ elements }) => elements));
+  if (others.length === 0) return first;
+  return first === "value" || others.includes("value") ? undefined : "number";
 }
 
 /** Whether a literal with a hole, as `[1, , 3]`, makes the array. */
 const hasOmission = ({ origin: { at } }: AbstractObject): boolean =>
   typeof at !== "string" && api.isArrayLiteralExpression(at) && at.elements.some(api.isOmittedExpression);
+
+/** Whether every element of the literal's array is there, and an int32. */
+const isPacked = (array: AbstractObject): boolean => !hasOmission(array) && isOnlyInt32(array.indexed());

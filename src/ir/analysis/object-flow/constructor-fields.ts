@@ -3,6 +3,7 @@
 // (#8869, #8944) Which fields a constructor always gives its object before anything can read them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isStoreTarget } from "../../../shared/binding-writes.js";
 import { definedName, isEnumerable, type OwnDefinition } from "./own-definitions.js";
 
 /** What runs on a new object, in order: that of a parent with `super(…)`, or first where there is no body. */
@@ -55,7 +56,7 @@ class Walk {
   /** Fields that code reads before it has stored them. */
   readonly #early = new Set<string>();
   readonly #hidden = new Set<string>();
-  /** Two ways through the code store different fields, or the same ones in another order. */
+  /** Two ways through the code store different fields or the same ones in another order, or a store is not followed. */
   #isAnyOrder = false;
   /** Something can see the object from here on, so later stores come too late. */
   #isSeen = false;
@@ -118,7 +119,11 @@ class Walk {
 
   #store(name: string): void {
     if (this.object.hasAccessor(name)) this.#isSeen = true;
-    if (this.#isSeen || this.#mayBeOver || this.#stored === "all") return;
+    if (this.#isSeen || this.#stored === "all") return;
+    if (this.#mayBeOver) {
+      this.#isAnyOrder ||= !this.#stored.has(name);
+      return;
+    }
     this.#stored = new Set([...this.#stored, name]);
   }
 
@@ -127,6 +132,8 @@ class Walk {
     if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.EqualsToken) this.#assign(node);
     else if (isFieldOfThis(node)) {
       if (api.isPrivateIdentifier(node.name)) this.#load(privateMethodMark(node.name.text));
+      // `this.n++` or `[this.n] = …`
+      if (isStoreTarget(node) && this.#stored !== "all") this.#isAnyOrder ||= !this.#stored.has(node.name.text);
       this.#load(node.name.text);
     } else if (showsThis(node)) this.#isSeen = true;
     else if (api.isCallExpression(node))
@@ -215,6 +222,7 @@ class Walk {
 /** The fields that are stored before anything else can see the new object, and before the constructor can leave. */
 export const fieldsFromTheStart = (start: Start, object: NewObject): Fields => walked(start, object).stored;
 
+/** Printing asks for it once the analysis is at its end, when the functions that a constructor calls are known. */
 export const orderFromTheStart = (start: Start, object: NewObject): StartOrder | undefined =>
   walked(start, object).order;
 

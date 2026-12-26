@@ -112,8 +112,34 @@ const PROGRAMS: readonly (readonly [name: string, source: string, sealed: readon
     ["Holes", "Late"],
   ],
   [
+    "fields after an early return, and ones that a compound assignment makes",
+    `class P { constructor(x) { this.a = x; if (x > 1) return; this.b = 2; } sum() { return this.a + this.a + this.a; } }
+     class Q extends P { constructor(x) { super(x); this.c = 3; } all() { return this.c + this.a + this.c + this.sum(); } }
+     class I { constructor(x) { this.init(x); this.c = 3; } init(x) { this.a = x; if (x > 1) return; this.b = 2; } sum() { return this.a + this.c + this.a + this.c; } }
+     class N { constructor(x) { this.n++; this.m = x; } sum() { return this.m + this.m + this.m + this.m; } }
+     class D { constructor(x) { [this.d] = [x]; this.m = x; } sum() { return this.m + this.d + this.m + this.d; } }
+     console.log(new Q(1).all() + new Q(5).all(), new Q(1), new Q(5)); console.log(new I(1).sum() + new I(4).sum(), new I(1), new I(4));
+     console.log(new N(1).sum(), new N(1), new D(2).sum(), new D(2));`,
+    [],
+  ],
+  [
+    "`Symbol.toPrimitive`, which `%s` and `%d` call",
+    `class V { constructor(x) { this.x = x; this.n = 0; } sum() { return this.x + this.x + this.x + this.n; } [Symbol.toPrimitive](h) { this.n = h; return this === b ? 5 : 6; } }
+     class K { constructor(x) { this.k = x; } sum() { return this.k + this.k + this.k + this.k; } }
+     const a = new V(1), b = new V(2); console.log(a.sum() + b.sum() + new K(1).sum(), new K(2).sum(), new K(3));
+     console.log("%s %d", a, b); console.log(a.sum(), b.sum(), a);`,
+    ["K"],
+  ],
+  [
+    "an unchanged array with undefined, read where a growing one is",
+    `class A { constructor(x) { this.x = x; this.fix = [undefined, x]; this.grow = []; this.hole = [1, , 2]; } add(v) { this.grow.push(v); return this.x; } pick(c) { const l = c ? this.fix : this.grow; return l[1]; } sum() { return this.x + this.x + this.hole[2]; } }
+     const a = new A(1), b = new A(2); a.add(4); a.add(5); b.add(3); b.add(7);
+     console.log(a.sum() + b.sum() + a.pick(true) + b.pick(false), a, b);`,
+    ["A"],
+  ],
+  [
     "structs inside of ordinary objects",
-    `class V { constructor(x) { this.x = x; this.y = 1; } sum() { return this.x + this.y; } }
+    `class V { constructor(x) { this.x = x; this.y = 0; this.y += 1; } sum() { return this.x + this.y; } }
      const a = new V(1), b = new V(2), o = {}; o.k = a;
      const f = () => a; f.v = b;
      console.log(a.sum() + b.sum() + a.x + b.x, o, f, { ...o });

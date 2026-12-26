@@ -216,18 +216,13 @@ const readsThis = (fn: SealedFunction): boolean =>
 const startsWithFields = (fn: SealedFunction): boolean =>
   api.isConstructorDeclaration(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
 
-/**
- * (#9664) Whether the function or class cannot be made by several bodies with its text around it. A plain function is
- * lowered once for each.
- */
-const hasOneUnit = (node: ts.Node): boolean =>
-  api.isClassLike(node) ||
-  (api.isFunctionLike(node) &&
-    !(
-      (api.isFunctionDeclaration(node) || api.isFunctionExpression(node) || api.isArrowFunction(node)) &&
-      !node.asteriskToken &&
-      !node.modifiers?.length
-    ));
+/** (#9664) Whether each body that has the function in its text can make its own: neither async nor a generator. */
+const canHaveCopies = (node: ts.Node): boolean =>
+  (api.isFunctionDeclaration(node) || api.isFunctionExpression(node) || api.isArrowFunction(node)) &&
+  !node.asteriskToken &&
+  !node.modifiers?.length;
+
+const hasOneUnit = (node: ts.Node): boolean => isFunctionOrClass(node) && !canHaveCopies(node);
 
 const makesFunctions = (code: ts.Node): boolean => nodesOf(code, isFunctionOrClass).length > 0;
 

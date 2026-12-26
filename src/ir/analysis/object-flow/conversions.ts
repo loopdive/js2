@@ -55,8 +55,7 @@ export class Conversions {
   readonly #roots: Cell;
   readonly #addends: Cell;
   readonly #printed: Cell;
-
-  /** What the console may call on what it prints; asked for only once it prints something. */
+  /** What the console may call on what it prints, from the first thing that it prints on. */
   #textMethods: Set<string> | undefined;
 
   constructor(
@@ -95,7 +94,7 @@ export class Conversions {
 
   /**
    * What is converted, with all that a built-in could take out of it: what it holds, and what its functions give.
-   * `isApart`: leaves out such an object as long as only `+` converts it.
+   * `isApart`: leaves out such an object as long as only `+` converts it, by default one whose text shows nothing of it.
    */
   reached(isApart: (object: AbstractObject) => boolean = hasNoText): ReadonlySet<AbstractObject> {
     const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));

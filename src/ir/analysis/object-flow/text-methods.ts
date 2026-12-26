@@ -12,10 +12,16 @@ const ALWAYS = ["toString", "valueOf", "toLocaleString"];
 /** `"%j"`, and what becomes that with another text, as `"%" + letter`. */
 const JSON_DIRECTIVE = /%(j|$)/;
 
-/** What gives `Symbol.toStringTag` or `util.inspect.custom`, or symbols that may be one of them. */
-const SYMBOL_SOURCES: ReadonlySet<string> = new Set(["toStringTag", "custom", "getOwnPropertySymbols", "ownKeys"]);
+/** What gives a symbol that the console looks for, `util.inspect.custom` among them, or symbols that may be one of them. */
+const SYMBOL_SOURCES: ReadonlySet<string> = new Set([
+  "toPrimitive",
+  "toStringTag",
+  "custom",
+  "getOwnPropertySymbols",
+  "ownKeys",
+]);
 
-/** Whether `name` is the global `Symbol` in another use than `Symbol.iterator` and `Symbol("text")`. */
+/** Whether `name` is the global `Symbol` in another use than `Symbol("text")` or `Symbol.iterator`, whose name tells all. */
 function handsOutSymbols(name: ts.Identifier): boolean {
   const { parent } = name;
   if (name.text !== "Symbol") return false;
