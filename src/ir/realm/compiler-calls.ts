@@ -38,6 +38,7 @@ import {
   UNMARK_HARDENED,
 } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { type LaneResolver, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -48,7 +49,7 @@ import { isLibrarySource } from "../realm-library/program-parts.js";
 
 interface CompilerCallHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: { realmJobs?(): boolean };
+  readonly resolver?: LaneResolver & { realmJobs?(): boolean };
 }
 
 /** Lowers a call whose arguments are `args`, of the types `params`; it answers a value, or nothing. */
@@ -161,11 +162,11 @@ export function lowerCompilerCall<Host extends CompilerCallHost>(
   lower: (argument: ts.Expression, host: Host, type: IrType) => IrValueId,
 ): IrValueId | null | undefined {
   const { expression, arguments: args } = call;
-  if (!ts.isIdentifier(expression)) return undefined;
+  const { builder, resolver } = host;
+  if (!ts.isIdentifier(expression) || !onPreparedDynamicLane(resolver)) return undefined;
   const jobs = JOB_CALLS.get(expression.text);
   const operation = jobs ?? (isCompilerSource(call.getSourceFile()) ? COMPILER_CALLS.get(expression.text) : undefined);
   if (!operation) return undefined;
-  const { builder } = host;
   const numberOf = (argument: ts.Expression): IrValueId => {
     const value = lower(argument, host, F64);
     // The compiler's own libraries pass numbers only, which untyped code may hold as a dynamic value.
