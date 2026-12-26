@@ -8,7 +8,7 @@
  * counters are f64 too, so no loop is unrolled or widened (#8495).
  */
 import type { IntegerRange } from "../analysis/integer-range.js";
-import { mapWithRanges } from "../analysis/program-ranges.js";
+import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import {
   type IrBinop,
@@ -29,9 +29,9 @@ const NOTHING = { result: null, resultType: null } as const;
 
 type ElementAccess = IrInstrBufferGet | IrInstrBufferSet | IrInstrVecGet | IrInstrVecSet;
 
-/** `functions` are all of a program, as for `narrowIntegers`. */
-export function checkProofs(functions: readonly IrFunction[]): readonly IrFunction[] {
-  return mapWithRanges(functions, (fn, ranges) => new ProofChecks(fn, ranges).apply());
+/** Takes what `narrowIntegers` takes. */
+export function checkProofs(functions: readonly IrFunction[], program: ProgramRanges): readonly IrFunction[] {
+  return functions.map((fn) => (fn.asyncPlan ? fn : new ProofChecks(fn, program.rangesOf(fn)).apply()));
 }
 
 class ProofChecks {

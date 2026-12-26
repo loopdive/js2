@@ -15,9 +15,11 @@ import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { projectConversion } from "../passes/project-conversion.js";
+import { repeatComparisons } from "../passes/repeat-comparisons.js";
+import { searchInRuns } from "../passes/search-in-runs.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
-import { slotsToValues } from "../passes/slots-to-values.js";
+import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { widenLoops } from "../passes/widen-loops.js";
@@ -57,6 +59,8 @@ export interface FunctionPassChoices {
   readonly groupsIterations: boolean;
   /** (#8495) Whether the target has vectors, and nobody behind this compiler picks wider ones. */
   readonly widensLoops: boolean;
+  /** Whether a search compares several elements at once. */
+  readonly searchesInRuns: boolean;
   readonly batch: StringConcatManyPolicy["batch"];
   readonly verifyDominanceNaive: boolean;
   readonly verifyIntermediateAllocations: boolean;
@@ -94,7 +98,11 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
     }),
-    unrolled: stage("unrolled", (fn) => hygiene(groupsIterations ? unrollAndJam(hygiene(fn)) : hygiene(fn))),
+    /** After the ranges are read, which is what `splitTestedValues` made slots for: they are in the way of all that follows. */
+    unrolled: stage("unrolled", (fn) => {
+      const clean = hygiene(plainSlotsToValues(fn));
+      return groupsIterations ? hygiene(unrollAndJam(clean)) : clean;
+    }),
     /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
     afterInlining: stage("after inlining", (fn) => {
       const optimized = hygiene(widensLoops ? widenLoops(fn) : fn);
@@ -102,12 +110,13 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
+      const searched = choices.searchesInRuns ? hygiene(searchInRuns(batched)) : batched;
+      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(searched)))));
     }),
     /** After `unfoldRecursion`, which is no stage for the same reason. */
     finished: stage("finished", (fn) => {
       const clean = hygiene(fn);
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean));
+      return validate(repeatComparisons(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean)));
     }),
   };
 }

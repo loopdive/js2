@@ -14,8 +14,8 @@
 import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { neverFails, receiverOf } from "../analysis/speculation.js";
-import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
+import { mayTrap, neverFails, receiverOf } from "../analysis/speculation.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import {
   asValueId,
   directUses,
@@ -28,6 +28,7 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
+import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
 
@@ -74,8 +75,9 @@ function isCheap(instr: IrInstr): boolean {
     case "slot.read":
       return true;
     case "unary":
+      return !SLOW_OPERATORS.has(instr.op);
     case "binary":
-      return !SLOW_OPERATORS.has(instr.op) && !instr.op.startsWith("js.");
+      return !SLOW_OPERATORS.has(instr.op) && !mayTrap(instr.op) && !isWordOperator(instr.op);
     default:
       return false;
   }

@@ -45,7 +45,7 @@ function carrierSignature(signature: IrClosureSignature): IrClosureSignature {
 /** `instr` with its result type, and a closure allocation's signature and captures, in carrier form. */
 export function inCarrierForm(instr: IrInstr): IrInstr {
   const typed =
-    instr.kind === "closure.new" && containsDynamic(instr.signature)
+    instr.kind === "closure.new" && containsDynamic([instr.signature, instr.captureFieldTypes])
       ? {
           ...instr,
           signature: carrierSignature(instr.signature),

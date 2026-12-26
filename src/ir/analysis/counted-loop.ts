@@ -70,7 +70,7 @@ export function hasFullGroup({ first, last, step }: CountedLoop, copies: number)
 }
 
 /** What only counts may do. A read of an element stays out: the body may store it. */
-const COUNTING: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
+export const COUNTING: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
   "const",
   "unary",
   "binary",
@@ -79,13 +79,21 @@ const COUNTING: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
   "vec.len",
 ]);
 
-/** The condition and the update, which run once for a whole group, do nothing but count, and the body uses no test. */
-export function onlyCounts({ cond, body, update }: IrInstrForLoop, { slot }: CountedLoop): boolean {
-  const counts = [...cond, ...update].every((instr) =>
-    instr.kind === "slot.write" ? instr.slotIndex === slot : COUNTING.has(instr.kind),
+/** The condition and the update, which run once for a whole group, do nothing but step the counter and `compute`. */
+export function onlyCounts(
+  { cond, update }: IrInstrForLoop,
+  { slot }: CountedLoop,
+  compute: ReadonlySet<IrInstr["kind"]> = COUNTING,
+): boolean {
+  return [...cond, ...update].every((instr) =>
+    instr.kind === "slot.write" ? instr.slotIndex === slot : compute.has(instr.kind),
   );
-  const tested = new Set(cond.map((instr) => instr.result));
-  return counts && !body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
+}
+
+/** The condition computes for the last iteration of a group what the others would need of their own. */
+export function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean = () => true): boolean {
+  const tested = new Set(cond.filter(varies).map((instr) => instr.result));
+  return body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
 }
 
 export function slotsWrittenIn(loop: IrInstrForLoop): ReadonlySet<number> {

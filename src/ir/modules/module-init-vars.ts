@@ -17,6 +17,7 @@
 // represent.
 
 import {
+  isConstantDeclarationList,
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
   moduleInitVarLists,
@@ -87,9 +88,11 @@ export function listBindsModuleInitGlobals(
   );
 }
 
-/** The `let`/`const` flag of a module binding declaration; a leaf's is its declaration list's. */
+/** The `let`/`const` flag of a module binding declaration, a resource's `const`; a leaf's is its declaration list's. */
 export function moduleBindingLexicalFlags(declaration: ts.VariableDeclaration | ts.BindingElement): ts.NodeFlags {
-  return (bindingDeclarationList(declaration)?.flags ?? ts.NodeFlags.None) & (ts.NodeFlags.Let | ts.NodeFlags.Const);
+  const list = bindingDeclarationList(declaration);
+  if (list === undefined) return ts.NodeFlags.None;
+  return isConstantDeclarationList(list) ? ts.NodeFlags.Const : list.flags & ts.NodeFlags.Let;
 }
 
 type VarBinding = ts.VariableDeclaration | BindingLeaf;

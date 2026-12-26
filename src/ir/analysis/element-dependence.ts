@@ -64,7 +64,7 @@ export function accessesOf({ outer, inner, counter, innerCounter, written, facts
   };
   const formOf = affineForms(facts, termOf);
   const accesses: VecAccess[] = [];
-  for (const instr of outer.body) {
+  for (const instr of [...outer.cond, ...outer.body]) {
     const inInner = instr === inner;
     for (const part of instr === inner ? partsOf(inner) : [instr]) {
       forEachInstrDeep(part, (access) => {

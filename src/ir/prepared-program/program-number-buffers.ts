@@ -2,8 +2,9 @@
 /**
  * (#8886) The memory of the number buffers a program's bodies name: one array type for each element, and for each
  * buffer a constant global with its array. Linear memory lays such an array out at compile time, so its address is a
- * constant. A program that addresses memory itself gets an empty one, which its platform gives a size. (#9472) A buffer
- * that is a value too has the array type of the vectors, and another constant global with the vector of that array.
+ * constant. A program that addresses memory itself gets an empty one, which its platform gives a size.
+ * (#9472) A buffer that is a value too has the array type of the vectors, and another constant global with the vector of
+ * that array.
  */
 import type { NativeVectorLayout } from "../../backend/wasmgc/resources/native-vectors.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -38,9 +39,8 @@ export function reserveNumberBuffers(
   let addressesMemory = false;
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
+      if ("buffer" in instr) buffers.set(instr.buffer.id, instr.buffer);
       if (instr.kind === "buffer.value") values.add(instr.buffer.id);
-      if (instr.kind === "buffer.get" || instr.kind === "buffer.set" || instr.kind === "buffer.value")
-        buffers.set(instr.buffer.id, instr.buffer);
       else if (instr.kind.startsWith("memory.")) addressesMemory = true;
     });
   if (addressesMemory) tx.reserveMemory("physical:addressed-memory", { min: 0 });

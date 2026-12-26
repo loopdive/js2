@@ -10,6 +10,7 @@ import { isReceiverBindingFunction } from "../shared/body-references-own-this.js
 import { hasUseStrictPrologue, isModuleSourceFile } from "../shared/is-strict-function.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { exportCarrierProjection } from "../ir/dynamic/source-dynamic-contracts.js";
+import { isRealmCode } from "../ir/realm/realm-code.js";
 
 /**
  * `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. It states
@@ -24,6 +25,8 @@ export function preparedCodeStrictness(
   return (node) => {
     for (let scope: ts.Node | undefined = node; scope; scope = scope.parent) {
       if (ts.isClassDeclaration(scope) || ts.isClassExpression(scope)) return true;
+      // (#9218) A text given to another realm is code of its own, whatever the Script it is written into.
+      if (isRealmCode(scope)) return false;
       if (ts.isSourceFile(scope))
         return (
           isLibrarySource(scope) ||

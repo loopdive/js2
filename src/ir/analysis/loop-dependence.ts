@@ -12,7 +12,15 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { addScaled, type SlotFacts } from "./affine-index.js";
-import { type CountedLoop, countedLoopOf, hasFullGroup, onlyCounts, slotsWrittenIn } from "./counted-loop.js";
+import {
+  COUNTING,
+  type CountedLoop,
+  countedLoopOf,
+  hasFullGroup,
+  onlyCounts,
+  slotsWrittenIn,
+  usesTest,
+} from "./counted-loop.js";
 import { accessesOf, elementsAreApart, type LoopScope, partsOf, type VecAccess } from "./element-dependence.js";
 import type { SlotDef } from "./slot-ssa.js";
 
@@ -43,6 +51,9 @@ const JAMMABLE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
   "if.stmt",
 ]);
 
+/** The condition may read an element too: `elementsAreApart` asks about it. */
+const SHARED: ReadonlySet<IrInstr["kind"]> = new Set([...COUNTING, "vec.get"]);
+
 /** The largest nest measured has 225 instructions and gains; four copies of more are much code without evidence. */
 const MAX_INSTRUCTIONS = 240;
 
@@ -63,7 +74,7 @@ export function jammableNest(outer: IrInstrForLoop, copies: number, facts: SlotF
   const nest: Nest = { outer, inner, counter, innerCounter, written: slotsWrittenIn(outer), facts };
   if (!consistsOfJammable(nest) || !slotsStartAfresh(nest)) return undefined;
   const variance = varianceOf(nest);
-  if (!runsAlike(inner, variance.varies)) return undefined;
+  if (!runsAlike(inner, variance.varies) || usesTest(outer, variance.varies)) return undefined;
   if (!lastCopyDecides(variance.ownSlots, nest)) return undefined;
   const accesses = accessesOf(nest);
   const jammable = elementsAreApart(accesses, copies, nest) && isWorthwhile(accesses, variance.ownSlots, nest);
@@ -78,7 +89,7 @@ function consistsOfJammable({ outer, inner, counter }: Nest): boolean {
     size++;
     known &&= instr === outer || instr === inner || JAMMABLE.has(instr.kind);
   });
-  return known && onlyCounts(outer, counter) && size <= MAX_INSTRUCTIONS;
+  return known && onlyCounts(outer, counter, SHARED) && size <= MAX_INSTRUCTIONS;
 }
 
 /**
@@ -148,7 +159,7 @@ function varianceOf({ outer, inner, counter }: Nest): Pick<JammableNest, "ownSlo
     });
     return nested || collectUses(instr).some((value) => values.has(value));
   };
-  const parts = outer.body.flatMap((instr) => (instr === inner ? partsOf(inner) : [instr]));
+  const parts = [...outer.cond, ...outer.body.flatMap((instr) => (instr === inner ? partsOf(inner) : [instr]))];
   let known: number;
   do {
     known = values.size + ownSlots.size;

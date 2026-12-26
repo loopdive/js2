@@ -68,12 +68,22 @@ export class CModule {
     const { start, allocations } = this.home;
     const builder = new IrFunctionBuilder(start, [], false, allocations);
     builder.openBlock();
-    builder.emitGlobalSet(this.stackPointer, builder.emitConst({ kind: "i32", value: STACK_SIZE }, I32));
+    this.begin(builder);
     const { ref } = this.function(START, this.units[0]!, at);
     builder.emitCall(ref, [], null);
     builder.terminate({ kind: "return", values: [] });
-    for (let next = this.waiting.pop(); next; next = this.waiting.pop()) next();
+    this.finish();
     return { id: start, position: at.position, exported: false, code: builder.finish() };
+  }
+
+  /** What the program does before it calls one of the functions. */
+  begin(builder: IrFunctionBuilder): void {
+    builder.emitGlobalSet(this.stackPointer, builder.emitConst({ kind: "i32", value: STACK_SIZE }, I32));
+  }
+
+  /** Translates the functions that were asked for, with all that they call. */
+  finish(): void {
+    for (let next = this.waiting.pop(); next; next = this.waiting.pop()) next();
   }
 
   get functions(): readonly ProgramFunction[] {

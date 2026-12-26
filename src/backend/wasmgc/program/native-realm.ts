@@ -38,11 +38,7 @@ import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../r
 import { reserveNativeRealmPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveRealmRegExps } from "./native-realm-regexps.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -427,21 +423,19 @@ function beginRealm(
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
+  const { features, globalKeys } = requirements.description;
+  const readsStrings = features.some((feature) => stringCursorFeatures.has(feature));
   const builtinRows = {
     key: key + ":builtins",
     intrinsics,
-    ...familyObjects(
-      held,
-      entryOf,
-      requirements.description.features.some((feature) => stringCursorFeatures.has(feature)),
-    ),
-    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
+    ...familyObjects(held, entryOf, readsStrings),
+    ...(globalKeys && { globalKeys }),
   };
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
     {
       ...builtinRows,
-      ...objectModes(requirements.description.features),
+      ...objectModes(features),
     },
     {
       arguments: substrate.arguments,
