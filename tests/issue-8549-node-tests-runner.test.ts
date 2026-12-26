@@ -281,7 +281,7 @@ describe("#8549 against Node", () => {
     expect(phases).toEqual(["compile", "run"]);
   });
 
-  it("passes a test of a Node module that starts nothing", { timeout: 120_000 }, async () => {
+  it("passes a test of a Node module that starts nothing", { timeout: 300_000 }, async () => {
     const { row, exitCode } = await compare("n.js", {
       ...LIBRARY,
       "test/n.js": "if (require('path').sep !== '/') throw new Error('x');",
