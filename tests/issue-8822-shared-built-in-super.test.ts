@@ -6,7 +6,7 @@
 // in tests/issue-8441-ir-class-extends-builtins.test.ts.
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -90,6 +90,12 @@ class M extends Bound {}
 var m = new M();
 var out = [m.get(1), m instanceof M, new Named([[3, 4]]).get(3)].join();`,
   ],
+  [
+    "a RegExp parent in a program that reads a `Symbol` of its own",
+    `function own(Symbol) { return Symbol; }
+class D extends RegExp { constructor(v) { super(v); } }
+var out = [new D("a").test("a"), new D("a").test("b"), own(1)].join();`,
+  ],
 ])(
   "agrees with node: %s",
   async (_name, source) => {
@@ -126,12 +132,3 @@ var out = String(new B(1).v);`;
   },
   SLOW,
 );
-
-it("keeps the site's own refusal in a program that reads a `Symbol` of its own", async () => {
-  // The conversion of the pattern refuses, at the `super(…)` that asks for it.
-  const source = `function own(Symbol) { return Symbol; }
-class D extends RegExp { constructor(v) { super(v); } }
-var out = String(new D("a").test("a"));
-own(1);`;
-  expect(await refusal(source)).toContain("ToPrimitive of an object in a program that names 'Symbol'");
-});
