@@ -33,11 +33,11 @@ print objects on a compiled library (#9263).
 | Part | Where |
 |---|---|
 | Every module that a program without a system can import, compiled as one image (#9482) with the console, the timers and the web classes, because a program is on one library only | `src/compiler/node-image.ts`; `imageWith` in `library-image.ts` makes it and `HOST_IMAGE` |
-| The program's file with Node's library becomes two lines that take the loader from a global and delete it | `FILES_ON_IMAGE` |
+| The program's file with Node's library becomes two lines that take the loader from a global and delete it. Only a file that runs before the first import of a module of Node can find it | `FILES_ON_IMAGE` |
 | The one place that chooses an image for a program, for printing (#9263) and for Node's modules | `src/ir-option/on-stored-image.ts` |
 | A program that does not fit is compiled as ever, with a warning: its files are others then, so that compile begins anew | `needsImage` in `src/test262/test262-prepared-entry.ts` |
 | Node's modules pick built-ins by a value and read the time unasked, so such a program carries the whole library and asks its host for everything | `actsUnasked` |
-| The library is never compiled in a user's build, only read: that takes minutes and more memory than a process has | `storedLibrary` |
+| The library is never compiled in a user's build, only read, by a name: its text of 2.1 MB takes 2 s to make | `storedLibrary`, `NODE_LIBRARY`; the text is apart, in `src/compiler/node-image-text.ts` |
 | The package holds it | `scripts/build-compiled-libraries.mts` |
 
 What a library lacked for these programs:
@@ -54,8 +54,8 @@ byte-identical.
 
 ## Result
 
-2026-12-26 on main `64ecbe033b5` with #9595, Node 22, a 4-core cloud container. The library holds 28 modules and compiles in 355 s
-with 9.3 GB of memory; it has 55.6 MB, 3.1 MB with Brotli (quality 9). Compile times of one program, two or three at once:
+2026-12-26 on main `64ecbe033b5` with #9595, Node 22, a 4-core cloud container. The library holds 29 modules and compiles in 355 s
+with 9.3 GB of memory; it has 55.6 MB, 2.7 MB as shipped (Brotli). Compile times of one program, two or three at once:
 
 | A program with | without the library | on it |
 |---|---|---|
@@ -75,7 +75,11 @@ Node 22. The 805 proving programs keep their bytes.
 
 Not covered:
 
-- WASI commands (`fs`, `http`, `net`), pages, linear memory, `freezeBuiltIns`, `guardKeys` and `hideTime` get no library (#9263).
+- WASI commands (`fs`, `http`, `net`), pages, linear memory, `freezeBuiltIns`, `guardKeys` and `hideTime` get no library (#9263),
+  and since this change nor do `jsStringBuiltins` and `sourceMap`, which a library silently broke or dropped, also the console's.
+- A program whose first file is a script: what its host calls to wake it is an export, which would make it a module.
+- `globalThis["str" + "ucturedClone"]` finds more on the library than off it, where only named globals join the program.
+- A program that needs `Intl` or `Iterator.zip` too is compiled twice, with 10 % more time.
 - A program on the library carries all of it that a value can lead to. To leave out more (#9366) needs a proof about the names that
   Node's own library puts together.
 - Its host must give it a clock, a wake-up and random numbers, also where the program's own text asks for none.

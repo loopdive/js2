@@ -506,6 +506,12 @@ linked to a console library that is compiled once. The first such build takes
 about a minute longer, and later ones about half the time of a build without
 the cache. The module has about 2 MB, or 3 MB where the program picks
 built-ins by names made at run time (`Math[name]()`). `--emit-wat` compiles without the library.
+
+A program that imports modules of Node (`node:util`, `node:crypto` and the like) is linked to a second library, which holds
+them all and ships with the package. Such a build takes about ten seconds instead of one to two minutes, without a
+first one that is slower. The module has about 17 MB, and always asks its host for the time, a wake-up and random
+numbers. WASI commands and programs whose first file neither imports nor exports anything are compiled without it.
+
 A program that does not fit on the library is compiled as without the cache,
 and a warning says why.
 

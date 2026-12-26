@@ -6,10 +6,10 @@
 import { type CompiledLibrary, decodeLibrary } from "../compiler/program-library.js";
 import { compileRealmLibrary } from "../test262/compile-realm-library.js";
 
-/** Compiled libraries by the texts they come from. A store may forget. */
+/** Compiled libraries by the texts they come from, or a name (`NODE_LIBRARY`). A store may forget. */
 export interface LibraryStore {
-  read(text: string): Uint8Array | undefined;
-  write(text: string, compiled: Uint8Array): void;
+  read(question: string): Uint8Array | undefined;
+  write(question: string, compiled: Uint8Array): void;
 }
 
 let store: LibraryStore | undefined;
@@ -34,8 +34,8 @@ export const compileForStore = (text: string): Promise<Uint8Array> => compileRea
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 
-/** The library of the Module `text`, where the store has it. */
-export const storedLibrary = (text: string): CompiledLibrary | undefined => decoded(store?.read(text));
+/** The library that the store has for `question`. */
+export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(store?.read(question));
 
 /**
  * The library of the Module `text`, compiled now unless the store has it; undefined without a store. A test brings its

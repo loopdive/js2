@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { MultiTypedAST } from "../checker/index.js";
+import { holdsNodeLibrary } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { CONSOLE_IMAGE } from "../compiler/library-image.js";
+import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
 import type { CompileError, CompileResult } from "../index.js";
-import { LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
+import { ts } from "../ts-api.js";
 import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 
@@ -21,23 +23,43 @@ export type OnImage = Pick<Test262CompileOptions, "libraryImages" | "realmLibrar
   readonly waits?: boolean;
 };
 
-/**
- * (#9294) How a program that holds Node's library is on the image of it, or undefined where the store has none: to compile
- * that takes minutes and more memory than a process has, so a build does not begin it.
- */
-async function onNodeImage(): Promise<OnImage | undefined> {
-  const { FILES_ON_IMAGE, NODE_ON_IMAGE, nodeImage } = await import("../compiler/node-image.js");
-  const source = nodeImage();
-  const library = storedLibrary(source.text);
-  return (
-    library && {
-      files: FILES_ON_IMAGE,
-      waits: true,
-      realmLibraries: [NODE_ON_IMAGE],
-      libraryImages: [{ source, load: () => library }],
-      needsImage: true,
-    }
-  );
+interface QuickCompile {
+  readonly result: CompileResult;
+  readonly warnings: readonly CompileError[];
+}
+type CompileWith = (onImage: OnImage) => Promise<CompileResult>;
+
+const slowerBuild = ({ entryFile }: MultiTypedAST, message: string): CompileError[] => [
+  { message, line: 1, column: 1, severity: "warning", file: entryFile.fileName },
+];
+
+/** (#9294) On Node's library, where the store has it: to compile that takes minutes and more memory than a process has. */
+async function compileOnNode(ast: MultiTypedAST, compileWith: CompileWith): Promise<QuickCompile> {
+  // What wakes a program is exported by its entry, which makes a module of a script.
+  const library = ts.isExternalModule(ast.entryFile) ? storedLibrary(NODE_LIBRARY) : undefined;
+  if (!library) return { result: await compileWith({}), warnings: [] };
+  const quick = await compileWith({
+    files: FILES_ON_IMAGE,
+    waits: true,
+    realmLibraries: [NODE_ON_IMAGE],
+    libraryImages: [{ source: NODE_IMAGE, load: () => library }],
+    needsImage: true,
+  });
+  if (quick.success) return { result: quick, warnings: [] };
+  const result = await compileWith({});
+  // What the program's own fault is, that compile says too.
+  return { result, warnings: result.success ? slowerBuild(ast, quick.errors[0]!.message) : [] };
+}
+
+async function compileOnConsole(ast: MultiTypedAST, compileWith: CompileWith): Promise<QuickCompile> {
+  let warnings: CompileError[] = [];
+  const library = await compiledLibrary(CONSOLE_IMAGE.text).catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    warnings = slowerBuild(ast, `The console library does not compile, so this build takes longer (${reason}).`);
+    return undefined;
+  });
+  const libraryImages = library && [{ source: CONSOLE_IMAGE, load: () => library }];
+  return { result: await compileWith({ libraryImages }), warnings };
 }
 
 /**
@@ -49,27 +71,12 @@ async function onNodeImage(): Promise<OnImage | undefined> {
 export async function compileOnStoredImage(
   ast: MultiTypedAST,
   fitsNone: boolean,
-  compileWith: (onImage: OnImage) => Promise<CompileResult>,
-): Promise<{ readonly result: CompileResult; readonly warnings: readonly CompileError[] }> {
-  const { sourceFiles, checker, entryFile } = ast;
-  if (fitsNone || !hasLibraryStore()) return { result: await compileWith({}), warnings: [] };
-  if (sourceFiles.some(({ fileName }) => fileName.endsWith(LIBRARY_FILE))) {
-    const onImage = await onNodeImage();
-    const quick = onImage && (await compileWith(onImage));
-    if (quick?.success) return { result: quick, warnings: [] };
-    const result = await compileWith({});
-    // What the program's own fault is, that compile says too.
-    return { result, warnings: quick && result.success ? [{ ...quick.errors[0]!, severity: "warning" }] : [] };
+  compileWith: CompileWith,
+): Promise<QuickCompile> {
+  if (!fitsNone && hasLibraryStore()) {
+    if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
+    if (!ownSources(ast).some(({ text }) => NEEDS_MORE.test(text)) && mayPrintObjects(ast.sourceFiles, ast.checker))
+      return compileOnConsole(ast, compileWith);
   }
-  if (ownSources(ast).some(({ text }) => NEEDS_MORE.test(text)) || !mayPrintObjects(sourceFiles, checker))
-    return { result: await compileWith({}), warnings: [] };
-  const warnings: CompileError[] = [];
-  const library = await compiledLibrary(CONSOLE_IMAGE.text).catch((error: unknown) => {
-    const reason = error instanceof Error ? error.message : String(error);
-    const message = `The console library does not compile, so this build takes longer (${reason}).`;
-    warnings.push({ message, line: 1, column: 1, severity: "warning", file: entryFile.fileName });
-    return undefined;
-  });
-  const libraryImages = library && [{ source: CONSOLE_IMAGE, load: () => library }];
-  return { result: await compileWith({ libraryImages }), warnings };
+  return { result: await compileWith({}), warnings: [] };
 }

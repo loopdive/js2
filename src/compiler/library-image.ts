@@ -13,10 +13,7 @@ import type { SourceSupply } from "./realm-library-supply.js";
 import { namesBuiltinsAtRunTime, obtainableGlobals } from "./run-time-names.js";
 import { joinWebLibrary } from "./web-library.js";
 
-/** What an image is compiled from. */
-export interface LibraryImageSource {
-  /** The Module to compile. */
-  readonly text: string;
+export interface LibraryImageContent {
   /** The names of the libraries it holds. */
   readonly holds: readonly string[];
   readonly globals: readonly string[];
@@ -24,8 +21,14 @@ export interface LibraryImageSource {
   readonly actsUnasked?: boolean;
 }
 
+/** What an image is compiled from. */
+export interface LibraryImageSource extends LibraryImageContent {
+  /** The Module to compile. */
+  readonly text: string;
+}
+
 export interface LibraryImage {
-  readonly source: LibraryImageSource;
+  readonly source: LibraryImageContent;
   /** Asked for each program that needs one of its libraries, and never for another. */
   readonly load: () => CompiledLibrary;
 }
@@ -48,7 +51,7 @@ export const HOST_IMAGE: LibraryImageSource = imageWith(HOST_LIBRARIES);
 
 /**
  * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells: the realm
- * brings a clock with things that never read it, such as every `constructor`.
+ * brings a clock with things that never read it, such as every `constructor`. No library but Node's draws random numbers.
  */
 function neededSlots({ sourceFiles, checker }: MultiTypedAST): number | undefined {
   const mayObtain = obtainableGlobals(sourceFiles, checker);

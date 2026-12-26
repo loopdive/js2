@@ -11,20 +11,21 @@ import { dirname, join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
 import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
-import { nodeImage } from "../src/compiler/node-image.js";
+import { NODE_LIBRARY } from "../src/compiler/node-image.js";
+import { nodeImageText } from "../src/compiler/node-image-text.js";
 import { compileForStore } from "../src/ir-option/compiled-library-store.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 
 const DIST = join(import.meta.dirname, "../dist");
 
 setPreparedValidation(false);
-for (const [name, text] of [
-  ["console", WHOLE_CONSOLE],
-  ["node", nodeImage().text],
+for (const [name, question, text] of [
+  ["console", WHOLE_CONSOLE, WHOLE_CONSOLE],
+  ["node", NODE_LIBRARY, nodeImageText()],
 ] as const) {
   const compiled = await compileForStore(text);
   const shipped = brotliCompressSync(compiled, { params: { [constants.BROTLI_PARAM_LGWIN]: 24 } });
-  const file = join(DIST, shippedLibraryFile(text));
+  const file = join(DIST, shippedLibraryFile(question));
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, shipped);
   console.log(`${name} library: ${compiled.length} bytes, ${shipped.length} in ${file}`);
