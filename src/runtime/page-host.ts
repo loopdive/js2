@@ -20,6 +20,7 @@ import { pageExchange } from "./page-line.js";
 import { bytesOf, type Holder, isHolder, isPageList, isRecord, tagOf, takesValue } from "./page-values.js";
 import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
+import { scopedDocument } from "./page-document.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
@@ -43,6 +44,7 @@ const MAKERS = new Set([
   "createComment",
   "createDocumentFragment",
   "createEvent",
+  "importNode",
 ]);
 
 /**
@@ -64,20 +66,11 @@ const PART_OF_WINDOW = new RegExp(
 const MOVERS =
   /^(?:append|appendChild|prepend|insertBefore|insertAdjacentElement|replaceChild|replaceChildren|replaceWith|after|before)$/;
 
-const DOCUMENT_NODE = 9;
-
 const isObject = (value: unknown): value is Holder => isHolder(value) && typeof value === "object";
 
 /** Stands for an object of the page that cannot be read, such as the storage of a page without an origin. */
 class Unreadable {
   constructor(readonly reason: unknown) {}
-}
-
-/** `document` for a program that lives in `root`. */
-function documentOf(root: PageRoot): Holder {
-  if (!("nodeType" in root) || root.nodeType === DOCUMENT_NODE) return root;
-  const byId = (id: unknown): Element | null => root.querySelector(`[id=${JSON.stringify(String(id))}]`);
-  return { body: root, getElementById: byId };
 }
 
 type CallRequest = Extract<PageRequest, readonly ["call" | "new", ...unknown[]]>;
@@ -110,11 +103,16 @@ export class PageHost {
     { domRoot: root, pageGlobals: globals = {} }: PageOptions,
     private readonly exports: ProgramExports,
   ) {
-    this.isWhole = root !== undefined && "nodeType" in root && root.nodeType === DOCUMENT_NODE;
-    if (root) {
-      this.document = documentOf(root);
-      this.body = this.document.body as Holder;
-      this.part = new DomSubtree("nodeType" in root ? root : this.body);
+    if (root && "nodeType" in root) {
+      this.part = new DomSubtree(root);
+      this.isWhole = this.part.isDocument;
+      this.document = this.isWhole ? root : scopedDocument(root as Element | ShadowRoot, this.part);
+      this.body = this.document.body;
+    } else {
+      this.isWhole = false;
+      this.document = root;
+      this.body = root?.body as Holder | undefined;
+      if (this.body) this.part = new DomSubtree(this.body);
     }
     const window = this.body?.ownerDocument?.defaultView as Holder | undefined;
     // A function of the window works on the window alone.
@@ -215,9 +213,11 @@ export class PageHost {
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
 
-  private run([operation, id, member, ...wires]: CallRequest): PageReply {
+  private run(request: CallRequest): PageReply {
+    const [operation, id, member] = request;
     const receiver = this.receiver(id, member);
-    const args = wires.map((wire) => this.fromProgram(wire));
+    const args: unknown[] = [];
+    for (let i = 3; i < request.length; i++) args.push(this.fromProgram(request[i]!));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
     if (typeof receiver[member] !== "function") {

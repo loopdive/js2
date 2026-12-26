@@ -2,6 +2,7 @@
 
 import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf, holdersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -83,7 +84,10 @@ export function cursorLiteralArguments(
       if (op.op === "function.value") markEscaped(indexOf(op));
     });
 
+  const calls = callersOf(mod, owners);
+  const holds = holdersOf(mod, owners);
   for (const [caller, fn] of mod.functions.entries()) {
+    if (!calls(fn.body) && !holds(fn.body)) continue;
     const pending = [fn.body];
     const seen = new WeakSet<NeutralInstr[]>();
     while (pending.length) {
