@@ -14,7 +14,7 @@
  * that holds it.
  */
 import { bindingOf, namesakesOf } from "../ir/analysis/ast-scope.js";
-import { isFilledArray } from "../shared/filled-arrays.js";
+import { isSizedArray } from "../shared/sized-arrays.js";
 import { yieldsOperandOrSum, yieldsRight } from "../ir/analysis/carrier-expression.js";
 import {
   isBitwiseOperator,
@@ -43,10 +43,11 @@ const READING_METHODS: ReadonlySet<string> = new Set([
   "reverse",
   "shift",
   "slice",
+  "sort",
 ]);
 
 /** Methods that answer the array itself, under which other code may store into it. */
-const ANSWERS_ITSELF: ReadonlySet<string> = new Set(["fill", "reverse"]);
+const ANSWERS_ITSELF: ReadonlySet<string> = new Set(["fill", "reverse", "sort"]);
 
 /** A variable without a type of its own, and its first value. */
 type Untyped = ts.VariableDeclaration & { readonly name: ts.Identifier; readonly initializer: ts.Expression };
@@ -103,7 +104,7 @@ const elementsOf = ({ initializer }: Untyped): readonly ts.Expression[] | undefi
 function elementsIn(value: ts.Expression): readonly ts.Expression[] | undefined {
   const node = skipOuterExpressions(value);
   if (ts.isArrayLiteralExpression(node)) return node.elements;
-  if (isFilledArray(node)) return bindingOf(node.expression) === undefined ? [] : undefined;
+  if (isSizedArray(node)) return bindingOf(node.expression) === undefined ? [] : undefined;
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || ts.isOptionalChain(node))
     return undefined;
   const { name, expression: array } = node.expression;

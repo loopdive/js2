@@ -14,7 +14,8 @@ import { irValueTypes } from "./value-types.js";
 type Origin = number | "unknown";
 type Call = { target: IrFunction; args: readonly IrValueId[]; result: IrValueId | null };
 
-function directTargets(functions: readonly IrFunction[]) {
+/** The function of the program that a call names, where it passes as many operands as that has parameters. */
+export function directTargets(functions: readonly IrFunction[]) {
   const targets = new Map<IrFunction["unitId"], IrFunction | undefined>();
   for (const fn of functions) targets.set(fn.unitId, targets.has(fn.unitId) ? undefined : fn);
   return (call: Extract<IrInstr, { kind: "call" }>) => {
