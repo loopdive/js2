@@ -3281,10 +3281,7 @@ function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerC
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
-  if (isPatternDeclaration(d)) {
-    lowerDeclarationPattern(d, isConst, cx);
-    return;
-  }
+  if (isPatternDeclaration(d)) return void lowerDeclarationPattern(d, isConst, cx);
   if (!ts.isIdentifier(d.name)) {
     demoteToLegacy(
       "body-shape-rejected",
@@ -3298,6 +3295,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     const resource = lowerDynamicStoreOperand(d.initializer!, cx);
     disposal.resourceScopeOf(list, cx).add(list, resource);
     if (initializeEntryLexical(d, () => resource, cx)) return;
+    const home = cx.moduleBindings?.get(name);
+    if (home) return void storeModuleBinding(name, home, resource, cx);
     refuseRedeclaration(d, name, cx);
     return void bindLocalName(d, name, resource, true, cx);
   }

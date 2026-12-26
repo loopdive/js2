@@ -146,6 +146,7 @@ import {
   BUFFER_FAMILY_CONTRACTS,
   NATIVE_VALUE_INTRINSICS,
   realmIntrinsicSelector,
+  NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_INTRINSIC_SELECTORS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
@@ -304,6 +305,11 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/**
+ * (#9218) The intrinsics `js.object.intrinsic` answers only where the program asks for them. Many programs hold them and
+ * few ask, so an answer in each would be dead code.
+ */
+const WHERE_ASKED: ReadonlySet<string> = new Set(NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`));
 /** The realm's global object, whatever the function's operands. */
 const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
@@ -1045,6 +1051,7 @@ const ROWS = {
       const { root, intrinsics } = kernel.requests.requirements;
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const value = (id: string): readonly NeutralInstr[] | undefined => {
+        if (WHERE_ASKED.has(id) && !intrinsicSelectors.has(realmIntrinsicSelector(id))) return undefined;
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
         // (#9214) The other bootstrap entry, %ThrowTypeError%, is a value of every realm.
