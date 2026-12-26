@@ -91,18 +91,19 @@ describe("#7354 O1 — Object.defineProperties and Object.create", () => {
 
 describe("#7354 O1 — what stays a refusal", () => {
   it(
-    "(18) a spread argument and a computed static refuse by name",
+    "(18) a spread argument refuses by name",
     async () => {
       expect(await refusal("var o = {}; var a = ['p', {}]; Object.defineProperty(o, ...a);", runnerOptions())).toMatch(
         /Object\.defineProperty is not an admitted/,
-      );
-      expect(await refusal("var o = {}; Object['defineProperty'](o, 'p', {value: 1});", runnerOptions())).toMatch(
-        /Object/,
       );
     },
     SLOW,
   );
   it.each([
+    [
+      "a computed static",
+      "var o = {}; Object['defineProperty'](o, 'p', {value: 1}); var out = o.p + Object.keys(o).join();",
+    ],
     [
       "a prototype that is a function",
       "function F(){} var o = Object.create(F); var out = typeof o + (Object.getPrototypeOf(o) === F);",
