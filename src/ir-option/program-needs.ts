@@ -4,7 +4,7 @@
  * a wake-up call and the page.
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
-import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import { isDomDeclaration, isNodeDeclaration, type MultiTypedAST } from "../checker/index.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
@@ -63,7 +63,7 @@ function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
   if (HOST_NAMES.some((names) => names.has(name))) return true;
   if (GLOBAL_VALUE_NAMES.has(name)) return false;
   const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
-  return global?.declarations?.some(isDomDeclaration) === true;
+  return global?.declarations?.some((of) => isDomDeclaration(of) || isNodeDeclaration(of)) === true;
 }
 
 /** Whether `file` reads the imported `name` as a value: in TypeScript an import that only names types leaves no trace. */

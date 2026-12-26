@@ -15,6 +15,8 @@ import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } fro
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
+import { ES_BASE_LIB_NAMES } from "./es-base-library.js";
+import { nodePartOf } from "./node-library.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { type FindTypes, flowChecker } from "./flow-checker.js";
@@ -196,92 +198,9 @@ const TS_LIB_NAMES = new Set([
  */
 const DOM_LIB_NAME = "lib.d.ts";
 const DOM_FREE_LIB_NAME = "lib.no-dom.d.ts";
+/** What the second has beside ECMAScript (`node-library.ts`). */
+const NODE_PART_NAME = "lib.node-part.d.ts";
 const HOSTLESS_LIB_NAME = "lib.no-host.d.ts";
-
-/**
- * The ES base sub-libs shared by BOTH the web (DOM) and node (DOM-free)
- * composites. We list the sub-files (e.g. lib.es2015.collection.d.ts) rather
- * than the umbrella files (lib.es2015.d.ts) because umbrella files only contain
- * /// <reference lib="..."> directives which are NOT resolved when the content
- * is concatenated into a single source file.
- */
-const ES_BASE_LIB_NAMES = [
-  // ES5 base
-  "lib.es5.d.ts",
-  // ES2015 sub-libs (from lib.es2015.d.ts references)
-  "lib.es2015.core.d.ts",
-  "lib.es2015.collection.d.ts",
-  "lib.es2015.generator.d.ts",
-  "lib.es2015.iterable.d.ts",
-  "lib.es2015.promise.d.ts",
-  "lib.es2015.proxy.d.ts",
-  "lib.es2015.reflect.d.ts",
-  "lib.es2015.symbol.d.ts",
-  "lib.es2015.symbol.wellknown.d.ts",
-  // ES2016
-  "lib.es2016.array.include.d.ts",
-  "lib.es2016.intl.d.ts",
-  // ES2017
-  "lib.es2017.object.d.ts",
-  "lib.es2017.string.d.ts",
-  "lib.es2017.intl.d.ts",
-  "lib.es2017.typedarrays.d.ts",
-  "lib.es2017.date.d.ts",
-  "lib.es2017.sharedmemory.d.ts",
-  // ES2018
-  "lib.es2018.asyncgenerator.d.ts",
-  "lib.es2018.asynciterable.d.ts",
-  "lib.es2018.intl.d.ts",
-  "lib.es2018.promise.d.ts",
-  "lib.es2018.regexp.d.ts",
-  // ES2019
-  "lib.es2019.array.d.ts",
-  "lib.es2019.intl.d.ts",
-  "lib.es2019.object.d.ts",
-  "lib.es2019.string.d.ts",
-  "lib.es2019.symbol.d.ts",
-  // ES2020
-  "lib.es2020.bigint.d.ts",
-  "lib.es2020.date.d.ts",
-  "lib.es2020.intl.d.ts",
-  "lib.es2020.number.d.ts",
-  "lib.es2020.promise.d.ts",
-  "lib.es2020.sharedmemory.d.ts",
-  "lib.es2020.string.d.ts",
-  "lib.es2020.symbol.wellknown.d.ts",
-  // ES2021
-  "lib.es2021.intl.d.ts",
-  "lib.es2021.promise.d.ts",
-  "lib.es2021.string.d.ts",
-  "lib.es2021.weakref.d.ts",
-  // ES2022
-  "lib.es2022.array.d.ts",
-  "lib.es2022.error.d.ts",
-  "lib.es2022.intl.d.ts",
-  "lib.es2022.object.d.ts",
-  "lib.es2022.regexp.d.ts",
-  "lib.es2022.string.d.ts",
-  // ES2023
-  "lib.es2023.array.d.ts",
-  "lib.es2023.collection.d.ts",
-  "lib.es2023.intl.d.ts",
-  // ES2024
-  // ArrayBuffer resize/transfer + maxByteLength/resizable/detached. Keeping the
-  // checker aware of these built-ins is semantic, not merely diagnostic: the
-  // return type of `buffer.transfer()` must remain ArrayBuffer so downstream
-  // native buffer getters and TypedArray-on-buffer construction stay on their
-  // canonical typed paths instead of widening to the generic `any` MOP.
-  "lib.es2024.arraybuffer.d.ts",
-  "lib.es2024.collection.d.ts",
-  // ES2024 String.prototype.isWellFormed / toWellFormed (#3068) — required so
-  // the checker types these methods' results as boolean/string (else `X === y`
-  // on an `any` result silently picks reference equality).
-  "lib.es2024.string.d.ts",
-  // ESNext — Set methods (union, intersection, difference, etc.)
-  "lib.esnext.collection.d.ts",
-  // ESNext — DisposableStack / AsyncDisposableStack (#1036)
-  "lib.esnext.disposable.d.ts",
-];
 
 /** The `console` of a standalone realm (`native-realm-catalog.ts`). */
 const REALM_CONSOLE_DTS = `interface Console {
@@ -299,7 +218,7 @@ function getLibSource(name: string): string | undefined {
   //   - `lib.d.ts` (DOM_LIB_NAME)   → ES base + DOM (the historical default;
   //                                   web/browser ambient surface — `window`,
   //                                   `document`, … in scope).
-  //   - `lib.no-dom.d.ts`           → ES base, NO DOM (the `--platform node`
+  //   - `lib.no-dom.d.ts`           → ES base, Node's globals, NO DOM (the `--platform node`
   //     (DOM_FREE_LIB_NAME)           ambient surface — DOM-only globals are NOT
   //                                   in scope, so `window.stop` in a node host
   //                                   is a clear type error).
@@ -311,11 +230,14 @@ function getLibSource(name: string): string | undefined {
     const parts = ES_BASE_LIB_NAMES.map((n) => getLibSource(n) ?? "");
     // DOM (decorators loaded via /// <reference> in lib.es5.d.ts).
     if (name === DOM_LIB_NAME) parts.push(getLibSource("lib.dom.d.ts") ?? "");
+    if (name === DOM_FREE_LIB_NAME) parts.push(getLibSource(NODE_PART_NAME) ?? "");
     if (name === HOSTLESS_LIB_NAME) parts.push(REALM_CONSOLE_DTS);
     const content = parts.join("\n");
     LIB_FILES[name] = content;
     return content;
   }
+
+  if (name === NODE_PART_NAME) return (LIB_FILES[name] = nodePartOf(getLibSource("lib.dom.d.ts") ?? ""));
 
   // Any lib.*.d.ts file — read from typescript package
   if (name.startsWith("lib.") && name.endsWith(".d.ts")) {
@@ -331,10 +253,17 @@ function getLibSource(name: string): string | undefined {
 }
 
 /** (#9168, #9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
-export function isDomDeclaration(declaration: ts.Node): boolean {
+export const isDomDeclaration = (declaration: ts.Node): boolean => isAtEndOf(DOM_LIB_NAME, "lib.dom.d.ts", declaration);
+
+/** (#9832) The same for the part that a program for Node has instead. */
+export const isNodeDeclaration = (declaration: ts.Node): boolean =>
+  isAtEndOf(DOM_FREE_LIB_NAME, NODE_PART_NAME, declaration);
+
+function isAtEndOf(library: string, part: string, declaration: ts.Node): boolean {
   const { fileName, text } = declaration.getSourceFile();
-  const dom = getLibSource("lib.dom.d.ts") ?? "";
-  return fileName.replace(/^.*\//, "") === DOM_LIB_NAME && declaration.pos >= text.length - dom.length;
+  return (
+    fileName.replace(/^.*\//, "") === library && declaration.pos >= text.length - (getLibSource(part) ?? "").length
+  );
 }
 
 /** Check if a file name is a known lib file */

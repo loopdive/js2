@@ -3762,6 +3762,19 @@
       "layer": "frontend-ts"
     },
     {
+      "path": "src/checker/es-base-library.ts",
+      "state": "unmigrated",
+      "layer": "frontend-ts"
+    },
+    {
+      "path": "src/checker/node-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9832",
+      "nextBoundary": "It moves with the checker's other library files when their TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/ordinary-require.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
