@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, realmConstructorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
@@ -55,15 +55,19 @@ export function sharedNamedAccess(symbol: string): SharedFunction | undefined {
 
 /**
  * (#9600) Whether a site leaves the receivers of an access by `name` that are no ordinary object to a shared function:
- * where one may be a proxy, the read base and the [[Set]] that keep a site short elsewhere do not apply.
+ * where one may be a proxy, the read base and the [[Set]] that keep a site short elsewhere do not apply. What the site
+ * knows of a built-in constructor is shorter still.
  */
 export const sharesNamed = (b: MemberAccessBuilders, recv: IrValueId, name: string): boolean => {
-  if (!b.propertyReadBase || !b.sharedNames?.has(name)) return false;
+  if (!b.propertyReadBase || !b.sharedNames?.has(name) || realmConstructorOf(recv, b.definitions)) return false;
   const kinds = b.kindsOf(recv);
   return kinds.includes("object") && kinds.includes("proxy");
 };
 
-/** `ordinary` where the receiver is an ordinary object, else the shared function of `access` on `args`. */
+/**
+ * `ordinary` where the receiver is an ordinary object, else the shared function of `access` on `args`. An object linked
+ * to a proxy after it was made is of the proxy kind (#9401) and has the ordinary carrier, so that kind is asked first.
+ */
 export function ordinaryOrShared(
   b: MemberAccessBuilders,
   instr: Pick<IrInstr, "site"> & { readonly recv: IrValueId },
@@ -72,9 +76,11 @@ export function ordinaryOrShared(
   result: IrValueId,
   ordinary: Arm,
 ): IrInstr[] {
-  const isOrdinary = b.fresh();
-  return [
-    realmCall("js.object.is-ordinary-carrier", [instr.recv], isOrdinary),
-    b.branch(isOrdinary, ordinary, (r) => [sharedNamedCall(instr, access, args, r)], result, b.carrier),
-  ];
+  const shared: Arm = (r) => [sharedNamedCall(instr, access, args, r)];
+  const where = (test: "is-ordinary-carrier" | "is-proxy", then: Arm, otherwise: Arm): Arm => {
+    const holds = b.fresh();
+    return (r) => [realmCall(`js.object.${test}`, [instr.recv], holds), b.branch(holds, then, otherwise, r, b.carrier)];
+  };
+  const byCarrier = where("is-ordinary-carrier", ordinary, shared);
+  return (b.objects.setsPrototypeOf ? where("is-proxy", shared, byCarrier) : byCarrier)(result);
 }

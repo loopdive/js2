@@ -1,9 +1,10 @@
 ---
 id: 9600
 title: "Prepared path: a large program writes a method's call and a named member's access once per name"
-status: in-progress
+status: done
 created: 2026-12-26
 updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -49,25 +50,26 @@ shared read base and [[Set]] apply (#7756, #8090), which a program that holds a 
 Acceptance criteria: the bundle compiles in clearly less time and memory and its recorded session stays byte for byte
 node's; the speed guard (Octane, Acorn) shows no loss; one body per algorithm; the ratchets pass without a grant.
 
-## State (2026-12-26, paused before a pull request)
+## Result (2026-12-26)
 
-Measured on main 42e7ee0bf plus this branch, 4 cores, Node 25.9:
+Main 29deacffe plus this change, Node 24, 4 cores, one compile per process:
 
-| | Before (7ddf802cf, with a CPU profiler) | This branch (no profiler) |
+| Program | Before | After |
 | --- | --- | --- |
-| Compile time of the bundle | 803 s | 427 s |
-| Highest live heap after a collection | 5.5 GB | 2.5 GB |
-| Wasm | 33.9 MB | 21.4 MB |
+| a small web app on `hono` (44 KB bundle) | 51.0 s, 451,000 IR instructions | 35.8 s, 286,000 |
+| Acorn as one file | 28.8 s, 210,000 | 26.7 s, 179,000 |
 
-The recorded session of the bundle is byte for byte node's. The 805 proving programs keep their bytes. The speed guard
-against 42e7ee0bf: Acorn 1.01 times as long (WasmGC) and 1.01 times as fast (linear), crypto 1.00, five programs the same
-code. In a micro benchmark a shared call costs `slice` of a string 2.0 times, `Map.prototype.set` 1.4 and
-`Set.prototype.has` 1.3 times as long; ten other methods are within 11 percent.
+The 1 MB bundle, measured on 42e7ee0bf (Node 25.9): 427 s, 2.5 GB of live heap and 21.4 MB with this change; main
+7ddf802cf under a CPU profiler took 803 s, 5.5 GB and 33.9 MB. Its recorded session is byte for byte node's.
 
-Open before a pull request:
+Sharing from four uses on takes 33.8 s for the web app, sharing always 33.0 s. The limit stays at eight, because a shared
+call costs `slice` of a string 2.0 times, `Map.prototype.set` 1.4 and `Set.prototype.has` 1.3 times as long in a micro
+benchmark; ten other methods are within 11 percent. The speed guard shows no loss: Acorn (WasmGC and linear) and crypto
+1.01 times as long, five Octane programs the same code.
 
-- Main without a profiler, for a fair comparison of the time.
-- The proving programs and test262 rows with `OFTEN = 1`, so that every program shares: a gap in a shared function's
-  body may refuse the whole program where a site refused only its own function, and a constant argument (the radix of
-  `toString`) is not known in the shared body.
-- The review with fresh context.
+With the limit at one, so that every program shares, the 805 proving programs all compile (one with other bytes) and 319
+test262 files that call such methods give main's verdicts.
+
+A review with fresh context found an abort where a proxy becomes an object's prototype after the object was made: such an
+object has the ordinary carrier. The site now asks for the proxy kind first. Constructors a site knows by name no longer
+share, because their access is shorter.

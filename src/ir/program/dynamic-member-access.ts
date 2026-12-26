@@ -446,15 +446,14 @@ function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: Constan
 /** (#9600) The body of the shared function of a named read or write, whose call is `instr`. */
 export function namedAccessFunction(b: MemberAccessBuilders, instr: Call, { access, name }: NamedAccess): IrInstr[] {
   const [recv, value] = instr.args as [IrValueId, IrValueId];
-  const [text, key] = [b.fresh(), b.fresh()];
-  const spelled = [b.text(name, text), carried(text, key)];
+  const { key, instrs: spelled } = namedKey(b, name);
   const constant: ConstantKey = { name, prelude: [], key };
   if (access === "read") {
     const read: MemberGet = { kind: "dyn.member_get", recv, key, result: instr.result, resultType: b.carrier };
     return [...spelled, ...namedRead(b, read, constant, instr.result!)];
   }
-  const sloppy = access === "write_ignore" ? { sloppy: true as const } : {};
-  const write: MemberSet = { kind: "dyn.member_set", recv, key, value, ...sloppy, result: null, resultType: null };
+  const strict: MemberSet = { kind: "dyn.member_set", recv, key, value, result: null, resultType: null };
+  const write: MemberSet = access === "write_ignore" ? { ...strict, sloppy: true } : strict;
   return [...spelled, ...namedWrite(b, write, constant), b.intrinsic(instr, "js.value.undefined", [], instr.result!)];
 }
 
@@ -669,20 +668,23 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   const site = writeSite(b, member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, b.fresh());
-  const { name } = constant;
-  if (!sharesNamed(b, member.recv, name)) return namedWrite(b, member, constant);
-  const access = member.sloppy === true ? "write_ignore" : "write_throw";
-  const { property, instrs } = constantProperty(b, constant);
-  return ordinaryOrShared(b, member, { access, name }, [member.recv, member.value], b.fresh(), (r) => [
-    ...instrs,
-    ...constantWrite(b, member, name, property, ["object"], r),
-  ]);
+  if (!sharesNamed(b, member.recv, constant.name)) return namedWrite(b, member, constant);
+  const access: NamedAccess = { access: member.sloppy ? "write_ignore" : "write_throw", name: constant.name };
+  return ordinaryOrShared(b, member, access, [member.recv, member.value], b.fresh(), (r) =>
+    namedWrite(b, member, constant, r, ["object"]),
+  );
 }
 
-/** The write of a constant key off a receiver of any kind. */
-function namedWrite(b: MemberAccessBuilders, member: MemberSet, constant: ConstantKey): IrInstr[] {
+/** The write of a constant key off a receiver of one of `receiverKinds`. */
+function namedWrite(
+  b: MemberAccessBuilders,
+  member: MemberSet,
+  constant: ConstantKey,
+  result = b.fresh(),
+  receiverKinds = b.kindsOf(member.recv),
+): IrInstr[] {
   const { property, instrs } = constantProperty(b, constant);
-  return [...instrs, ...constantWrite(b, member, constant.name, property)];
+  return [...instrs, ...constantWrite(b, member, constant.name, property, result, receiverKinds)];
 }
 
 /** The well-known symbol the key of `site` is defined as, if any. */
@@ -831,14 +833,14 @@ function settleWrite(
   ];
 }
 
-/** The write of the constant key `name`, which names `property`, off a receiver of one of `kinds`. */
+/** The write of the constant key `name`, which names `property`, off a receiver of one of `kinds`, into `result`. */
 function constantWrite(
   b: MemberAccessBuilders,
   instr: MemberSet,
   name: string,
   property: PropertyName,
-  kinds = b.kindsOf(instr.recv),
-  result = b.fresh(),
+  result: IrValueId,
+  kinds: readonly CarrierKind[],
 ): IrInstr[] {
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   const site = writeSite(b, instr);

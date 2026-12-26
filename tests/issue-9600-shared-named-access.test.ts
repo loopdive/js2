@@ -67,6 +67,14 @@ Number.prototype.foo = "of numbers";
 var out = values.map(function (o) { return tried(read, o); }).join("|") + often_foo(proxy) + log.join();`,
     ],
     [
+      "a read and a write through a proxy that became a prototype later",
+      `${PROXY}${often("foo")}
+function read(o) { return o.foo; }
+function write(o, v) { "use strict"; o.foo = v; return o.foo; }
+var child = Object.setPrototypeOf({}, proxy), grandchild = Object.setPrototypeOf({}, child);
+var out = [read(child), read(grandchild), write(child, 8), read(child), often_foo(child)].join() + log.join();`,
+    ],
+    [
       "a write to a proxy and every other kind of receiver, in sloppy and in strict code",
       `${PROXY}${often("foo")}
 function sloppy(o, v) { o.foo = v; return o.foo; }

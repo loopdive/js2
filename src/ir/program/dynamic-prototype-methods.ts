@@ -849,7 +849,8 @@ export function sharedMethodCall(
 }
 
 /**
- * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module
+ * The legalized dispatcher call, where its callee may be a built-in the realm holds: (#9600) the call of the function
+ * that the program's sites of a name used often share, or the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
  * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */
@@ -863,9 +864,9 @@ export function dynamicPrototypeMethodCall(
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
   const arity = instr.args.length - 2;
-  const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
-  if (name !== undefined && creation === undefined && sharesMethod(b.program, name))
+  if (name !== undefined && sharesMethod(b.program, name))
     return [sharedNamedCall(instr, { access: "call", name, arity }, instr.args, instr.result!)];
+  const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
   return methodCallByName(b, instr, name, definitions, guardSourceEntries, creation);
 }
 
