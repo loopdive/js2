@@ -33,6 +33,7 @@ const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
 function property(call: Call, key: Key, self?: Known): Known {
   const { machine } = call.in;
   const all = key === ANY && machine.audit ? objectsOf(first(call)).filter(({ isBuiltIn }) => isBuiltIn) : [];
+  for (const object of all) machine.audit?.readAll(object, call.at);
   return join(
     machine.read(first(call), key, call.at, self),
     ...all.map((object) => call.in.anyProperty(object.origin.at as string)),

@@ -1588,6 +1588,8 @@ export type { WitGeneratorOptions } from "./wit-generator.js";
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.
 export { validateEmittedBinary } from "./optimize.js";
+export { type PackageReach, packageReach, type UnknownReach } from "./reach/package-reach.js";
+export { type ReachGrowth, reachGrowth } from "./reach/reach-growth.js";
 export type { EmittedBinaryValidation } from "./optimize.js";
 
 // #2527 / #2514 — canonical runtime-type rec-group identity primitive for
