@@ -1,11 +1,10 @@
 {
   "id": "9843",
-  "assignee": "",
+  "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-26T20:21:54Z",
-  "updated_at": "2026-12-26T20:21:54Z",
-  "write_id": "29065-nu5tq3iq",
-  "pr_scan": "ok"
+  "status": "in-progress",
+  "branch": "codex/9843-computed-string-reads",
+  "claimed_at": "2026-12-26T20:24:45Z",
+  "updated_at": "2026-12-26T20:24:45Z",
+  "write_id": "29744-lj9w1ih0"
 }
