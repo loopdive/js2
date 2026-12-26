@@ -33,6 +33,8 @@ export interface EvalRewrite {
   readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The names each function body gets a function for that stores into them (`storeOfBody`). */
+  readonly pastWith: Map<ts.Node, Set<string>>;
   /** The `var`s that a function may have; undefined where the code around the evals has no form for them. */
   readonly optional: OptionalVars | undefined;
   /** The function bodies whose `eval` is a `var` that starts as the global one. */
@@ -61,6 +63,7 @@ export const newRewrite = (
   holders,
   inParameters: [],
   fresh: new Map(),
+  pastWith: new Map(),
   optional,
   ownEval: new Set(),
   late: new Map(),

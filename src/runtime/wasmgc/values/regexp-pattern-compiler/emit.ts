@@ -15,6 +15,8 @@ import {
   BACKREF_CODE_POINTS,
   BACKREF_FOLDS,
   LOOKAROUND_READ_ONLY,
+  LOOKAROUND_STARTS,
+  INSTR_WIDTH,
   ReOp,
   RE_FLAG_I,
   RE_FLAG_M,
@@ -23,6 +25,7 @@ import {
 import {
   ERR_UNSUPPORTED,
   F_CI,
+  F_CTAB,
   F_DOTALL,
   F_MULTI,
   F_NSCR,
@@ -98,8 +101,10 @@ import {
   shrU,
   sub,
   whileLoop,
+  type Locals,
   type X,
 } from "./dsl.js";
+import { alternativeStarts } from "../regexp-alternative-starts.js";
 import { isAsciiLetter } from "./core.js";
 
 const emit = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => call(E.fn.emit, ST, c(op), a, b);
@@ -521,15 +526,30 @@ const readOnlyOps = [
   ReOp.MATCH,
 ].reduce((mask, op) => mask | (1 << op), 0);
 
-function markReadOnly(E: RxEnv, owner: X, pc: number, op: number): X {
+function markReadOnly(E: RxEnv, owner: X, L: Locals): X {
+  const pc = L.add("pc"),
+    op = L.add("opcode"),
+    mask = L.add("starts");
+  const flags = progGet(E, owner, 2);
+  const start = progGet(E, owner, 1);
+  const scan = alternativeStarts(
+    E.arr,
+    sg(E, F_PROG),
+    sg(E, F_CTAB),
+    mul(start, c(INSTR_WIDTH)),
+    { cursor: pc, resume: L.add("resume"), budget: L.add("budget"), mask, ranges: op },
+    "lookahead",
+  );
   return block("unproven", [
-    ...set(pc, progGet(E, owner, 1)),
+    ...set(pc, start),
     ...whileLoop("proof", lt(get(pc), sg(E, F_PC)), [
       ...set(op, progGet(E, get(pc), 0)),
       ...brIf("unproven", or(geU(get(op), c(32)), eqz(and(c(readOnlyOps), shl(c(1), get(op)))))),
       ...inc(pc),
     ]),
-    ...patch(E, owner, 2, or(progGet(E, owner, 2), c(LOOKAROUND_READ_ONLY))),
+    ...set(mask, c(0)),
+    ...if_(eqz(and(flags, c(2))), scan),
+    ...patch(E, owner, 2, or(or(flags, c(LOOKAROUND_READ_ONLY)), and(get(mask), c(LOOKAROUND_STARTS)))),
   ]);
 }
 
@@ -541,7 +561,7 @@ function defineDrain(E: RxEnv, prepared: boolean): void {
     const I = L.add("i");
     const SAVED = L.add("saved");
     const pend = (k: number): X => ag(E, sg(E, F_PEND), add(get(I), c(k)));
-    const proof = prepared ? markReadOnly(E, pend(1), L.add("pc"), L.add("opcode")) : [];
+    const proof = prepared ? markReadOnly(E, pend(1), L) : [];
     return [
       ...whileLoop("queue", lt(get(I), sg(E, F_PENDLEN)), [
         ...patch(E, pend(1), 1, sg(E, F_PC)),

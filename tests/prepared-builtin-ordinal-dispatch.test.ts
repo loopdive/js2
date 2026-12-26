@@ -22,18 +22,21 @@ function observer(
     .exports as unknown as BuiltinFunctionRuntime;
 }
 
-it("authenticates sparse and repeated metadata ids in ordinal order after bucket collisions", () => {
+it("tells a built-in by its singleton alone, behind many entries of the same bucket", () => {
   const r = observer((a, b) => [
-    ...Array.from({ length: 128 }, (_, i) => ({ ...a, metadataId: a.metadataId + 64 * (i + 1) })),
-    { ...a, singleton: b.singleton },
+    ...Array.from({ length: 128 }, (_, i) => ({
+      ...a,
+      metadataId: a.metadataId + 64 * (i + 1),
+      singleton: b.singleton,
+    })),
     b,
     a,
     a,
   ]);
   const fp = r.functionPrototype();
-  expect(r.match(fp)).toBe(131);
-  expect(r.match(r.throwTypeError())).toBe(130);
-  expect(r.match(r.sourceValue())).toBe(133);
+  expect(r.match(fp)).toBe(130);
+  expect(r.match(r.throwTypeError())).toBe(129);
+  expect(r.match(r.sourceValue())).toBe(132);
   expect(r.match(r.clone(fp))).toBe(0);
   expect(r.match(r.bareMetadata())).toBe(0);
   for (const mode of [1, 2, 3]) expect(r.match(r.forge(fp, mode))).toBe(0);

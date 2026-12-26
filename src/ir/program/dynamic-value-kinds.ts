@@ -455,6 +455,12 @@ export const iteratesByProtocol = (
   objects.realmFamilies.has("typedArray") ||
   holdsIteratorFamily(objects.realmFamilies);
 
+/** The names whose accesses share functions: of a member read, and of a method that is called. */
+export interface SharedNames {
+  readonly reads: ReadonlySet<string>;
+  readonly methods: ReadonlySet<string>;
+}
+
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
   /** Program-private call target and the retained lowering products that use it. */
@@ -483,7 +489,7 @@ export interface LegalizationProgram {
    */
   readonly sharedToPrimitive?: boolean;
   /** (#9600) The names whose accesses the sites share functions for (`dynamic-shared-named-access.ts`); none if left out. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
    * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,
@@ -645,9 +651,9 @@ export const madeFunctionKinds = (program: LegalizationProgram): readonly Carrie
  * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7579) an array literal's
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
- * access boxes the externref it holds without one) and (#9209) a new promise, (L0a) the carrier the realm's
- * `js.object.get` or a promise's result answered, (#7354 Fa)
+ * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a module's namespace holds it
+ * as an externref) and (#9209) a new promise, (L0a) the carrier the realm's `js.object.get` or a promise's result answered,
+ * (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
