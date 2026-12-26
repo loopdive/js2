@@ -40,3 +40,7 @@ the error for a missing argument has no Node code.
 
 Not covered: `Blob` and `File`, which are cloned as plain objects, and a Proxy, which is cloned as the object it shows
 itself as (Node refuses it).
+
+The set-up code of the test262 runner (`scripts/test262-fyi-runtime.js`) detached a buffer with `structuredClone` where
+that exists. With this part it always existed, so every test got the library, and 585 negative tests lost their verdict
+in the merge queue. It now always uses the compiler's own entry; the lost tests that the queue repeated pass again.
