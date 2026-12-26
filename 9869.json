@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-26T22:19:56Z",
-  "claimed_at": "2026-12-26T22:19:56Z",
-  "updated_at": "2026-12-26T22:19:56Z",
-  "write_id": "67146-vks7ewfp",
-  "pr_scan": "ok"
+  "branch": "codex/9869-reuse-slice-hashes",
+  "claimed_at": "2026-12-26T22:20:17Z",
+  "updated_at": "2026-12-26T22:20:17Z",
+  "write_id": "67299-6ublz216"
 }
