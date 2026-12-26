@@ -117,9 +117,8 @@ function guessedVersions(versions: Versions, tidy: Tidy, registry: AllocSiteRegi
   const made = new Map<IrUnitId, IrFunction>();
   for (let pending = [...versions.keys()]; pending.length > 0; ) {
     for (const id of pending) if (made.has(id)) retire(made.get(id)!, registry);
-    // Only without its tests does `n + 1` show that it is a number.
-    const bodies = tidy(tidy(pending.map((id) => guessedBody(versions.get(id)!, registry))));
-    const direct = withDirectCalls(bodies, versions, numeric, tidy);
+    const bodies = pending.map((id) => guessedBody(versions.get(id)!, registry));
+    const direct = withDirectCalls(bodies, versions, numeric, tidy, true);
     pending.forEach((id, at) => made.set(id, direct[at]!));
     const areNumbers = mapPreparedValues(direct, returnsNumbers);
     const wrong = new Set(pending.filter((id, at) => numeric.has(id) && !areNumbers[at]));
@@ -143,19 +142,31 @@ function withDirectCalls(
   versions: Versions,
   numeric: ReadonlySet<IrUnitId>,
   tidy: Tidy,
+  freshVersions = false,
 ): readonly IrFunction[] {
   const latest = [...functions];
+  const update = (batch: number[], rewrite: Tidy) => {
+    const next = rewrite(batch.map((at) => latest[at]!));
+    return batch.filter((at, i) => {
+      if (latest[at] === next[i]) return false;
+      latest[at] = next[i]!;
+      return true;
+    });
+  };
+  // Each folded test can expose a new result kind. Stop at stable bodies or leave the remaining tests in place.
+  const simplify = (batch: number[]) => {
+    for (let round = 0; batch.length && round < 8; round++) batch = update(batch, tidy);
+  };
   const isCallable = (unitId: IrUnitId) => directlyCallable(unitId, versions) !== undefined;
-  for (let pending = [...latest.keys()]; pending.length > 0; ) {
+  let pending = [...latest.keys()];
+  if (freshVersions) simplify(pending);
+  while (pending.length) {
     const callers = pending.filter((at) => calls(latest[at]!, isCallable));
-    const next = mapPreparedValues(
-      callers.map((at) => latest[at]!),
-      (values) => directCallsIn(values, versions, numeric),
+    if (!callers.length) break;
+    pending = update(callers, (batch) =>
+      mapPreparedValues(batch, (values) => directCallsIn(values, versions, numeric)),
     );
-    const changed = next.filter((fn, index) => fn !== latest[callers[index]!]);
-    pending = callers.filter((at, index) => next[index] !== latest[at]);
-    const tidied = tidy(changed);
-    pending.forEach((at, index) => (latest[at] = tidied[index]!));
+    simplify(pending);
   }
   return latest;
 }
