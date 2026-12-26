@@ -10,9 +10,10 @@
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { BRAND_NUMBER_BITS, REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, brandNumber } from "./ordinary-object-descriptor-common.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
@@ -96,10 +97,14 @@ export interface SlottedTypes {
   readonly promises: readonly number[];
 }
 
+/** The keyed collections' brands, whose numbers follow each other: `requireBrand` finds them on a value of the proxy kind. */
+const COLLECTIONS = { first: REALM_BRAND.Map, last: REALM_BRAND.WeakSet };
+
 /**
- * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, one of the types
- * `slotted`, or a mark of the realm's own objects. The sites that read a slot take a value of the proxy kind for one
- * without it, so such an object must not become one: `is-proxy` aborts on it.
+ * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, the arguments
+ * object's and the keyed collections', one of the types `slotted`, or a mark of the realm's own objects. The sites that
+ * read a slot take a value of the proxy kind for one without it, so such an object must not become one: `is-proxy`
+ * aborts on it.
  */
 const hasSlots = (
   d: ProxyLinkOperands,
@@ -107,11 +112,24 @@ const hasSlots = (
   object: readonly NeutralInstr[],
 ): NeutralInstr[] => {
   const { nonExtensible, sealed, frozen, nullPrototype, arrayExotic } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  const harmless =
+    nonExtensible | sealed | frozen | nullPrototype | arrayExotic | REALM_BRAND.arguments | BRAND_NUMBER_BITS;
+  const flags: NeutralInstr[] = [...object, { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags }];
   return [
-    ...object,
-    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-    { op: "i32.const", value: ~(nonExtensible | sealed | frozen | nullPrototype | arrayExotic) },
+    ...flags,
+    { op: "i32.const", value: ~harmless },
     { op: "i32.and" },
+    // A numbered brand, and none of the collections'.
+    { op: "i32.const", value: 0 },
+    ...brandNumber(flags),
+    { op: "i32.const", value: COLLECTIONS.first },
+    { op: "i32.sub" },
+    { op: "i32.const", value: COLLECTIONS.last - COLLECTIONS.first },
+    { op: "i32.gt_u" },
+    ...brandNumber(flags),
+    { op: "i32.eqz" },
+    { op: "select" },
+    { op: "i32.or" },
     ...slotted.flatMap((type): NeutralInstr[] => [...object, { op: "object.is", type }, { op: "i32.or" }]),
   ];
 };

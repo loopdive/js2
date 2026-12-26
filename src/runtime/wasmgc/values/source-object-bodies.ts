@@ -20,6 +20,7 @@ import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { answerAtProxy, carrierLink } from "./proxy-link-bodies.js";
+import { abortOnProxy } from "./proxy-realm-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
@@ -205,6 +206,8 @@ export function buildSourceObjectInheritsDefinition(
         op: "loop",
         blockType: { kind: "empty" },
         body: [
+          // A function's prototype may be a proxy, whose own only a trap knows.
+          ...(fromFunction && !endsAtProxy && d.proxyLink ? abortOnProxy(d.proxyLink, cursor) : []),
           ...(endsAtProxy ? carrierLink(d.proxyLink!, cursor, link) : link),
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },

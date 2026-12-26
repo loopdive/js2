@@ -170,7 +170,7 @@ export function scriptVarProperties({
             site.operatorToken.kind === ts.SyntaxKind.EqualsToken
           ) {
             receiverWrites.set(key, (receiverWrites.get(key) ?? new Set()).add(site));
-          } else if (scriptReceiverWrites) otherMemberUses.add(key);
+          } else otherMemberUses.add(key);
         }
       } else if (name) {
         if (holdsLiveFunction(name)) {
@@ -242,10 +242,10 @@ export function scriptVarProperties({
           createdSymbols.add(symbol);
           continue;
         }
-        const isRead = withGlobalObject || observed.has(name.text);
+        const isRead = withGlobalObject || observed.has(name.text) || (globalEscapes && otherMemberUses.has(name.text));
         if (!isRead && !globalEscapes) continue;
-        // Where the object only escapes, a `var` of a block or loop stays a binding, since a loop counter as a
-        // property is slow: reading its key aborts.
+        // Where the object only escapes, a `var` of a block or loop whose key no member access spells stays a binding,
+        // since a loop counter as a property is slow: reading its key aborts.
         if (
           (!isRead && !isTopLevelStatementDeclaration(declaration)) ||
           !canBeProperty(script, name.text, declaration) ||
