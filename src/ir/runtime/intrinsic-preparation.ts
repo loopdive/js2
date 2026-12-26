@@ -11,6 +11,7 @@ import {
 } from "../core/callable-bindings.js";
 import { createIrAsyncPlan } from "../analysis/async-plan.js";
 import { functionContents } from "../analysis/function-contents.js";
+import { isSame, remembered } from "../function-objects/previous-build.js";
 import { createPreparedIrAsyncRuntime } from "./async-attachment.js";
 import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import {
@@ -630,19 +631,34 @@ function attachProvidersToBuffer(
   return mapBuffer(buffer);
 }
 
-function attachProviders(
-  fn: IrFunction,
-  providers: ReadonlyMap<IrInstrIntrinsic["id"], RuntimeProviderPlan>,
-  capabilityRecords: readonly RuntimeHostCapabilityRecord[],
-  projectClocks = false,
-): IrFunction {
+interface ProviderFacts {
+  readonly providers: ReadonlyMap<IrInstrIntrinsic["id"], RuntimeProviderPlan>;
+  readonly capabilityRecords: readonly RuntimeHostCapabilityRecord[];
+  readonly projectClocks: boolean;
+}
+
+const sameProviderFacts = (one: ProviderFacts, other: ProviderFacts): boolean =>
+  one === other ||
+  (one.projectClocks === other.projectClocks &&
+    isSame([...one.providers], [...other.providers]) &&
+    isSame(one.capabilityRecords, other.capabilityRecords));
+
+/** (#9663) The facts of the last build where they are the same, so that they are compared once and not per function. */
+let lastProviderFacts: ProviderFacts | undefined;
+
+function providerFacts(facts: ProviderFacts): ProviderFacts {
+  if (!lastProviderFacts || !sameProviderFacts(lastProviderFacts, facts)) lastProviderFacts = facts;
+  return lastProviderFacts;
+}
+
+const attachProviders = remembered((fn, { providers, capabilityRecords, projectClocks }: ProviderFacts): IrFunction => {
   const blocks = mapArray(fn.blocks, (block) => {
     const attached = attachProvidersToBuffer(block.instrs, providers, capabilityRecords);
     const instrs = projectClocks ? mapArray(attached, projectStandaloneAsyncStateInstr) : attached;
     return instrs === block.instrs ? block : { ...block, instrs };
   });
   return blocks === fn.blocks ? fn : { ...fn, blocks };
-}
+});
 
 /**
  * Collect semantic intrinsic uses, freeze their complete provider graph, and
@@ -1030,6 +1046,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     }
     return { ...fn, asyncPlan: plan, asyncRuntime: runtime };
   };
+  const facts = providerFacts({ providers, capabilityRecords: manifest.hostCapabilityRecords, projectClocks });
   return Object.freeze({
     // (#7704) Not frozen: the attached functions can still change, so a frozen array over them would be trusted as
     // deeply frozen prepared data. The program that receives them freezes them in place, bottom-up
@@ -1037,9 +1054,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     // trust: it is not prepared data.
     functions: input.functions.map((fn) => {
       try {
-        const attached = attachAsyncRuntime(
-          attachProviders(fn, providers, manifest.hostCapabilityRecords, projectClocks),
-        );
+        const attached = attachAsyncRuntime(attachProviders(fn, facts));
         if (input.builtinDemands) assertNativeAsyncRuntimeCallables(attached);
         return attached;
       } catch (error) {

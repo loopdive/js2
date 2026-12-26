@@ -46,8 +46,11 @@ Acceptance: the bytes of a fresh build after every edit; no second copy of a ste
 
 ## Result
 
-- Acorn: 490 of 499 functions are taken over after the edit. The build takes 32.7 s instead of 36.8 s (one run each, two
-  processes at a time on 4 cores), with the bytes of a fresh one. The first build of a process takes 40.2 and 38.9 s.
+- Acorn: 490 of 499 functions are taken over after the edit, and 488 of 497 finished ones are the object of the last
+  build. The build took 32.7 s instead of 36.8 s with the middle end alone (one run each, two processes at a time on 4
+  cores), with the bytes of a fresh one.
+- `attachProviders` is remembered too, and a finished function is frozen once. Acorn after the edit: 29.8 s (one run, not
+  measured side by side with the figure above).
 - The 805 proving programs, each built twice in one process: the bytes of the base, both times.
 - `keptFunctions` carries over that a function is finished (no pass changes it any more). Without that the passes ran on
   47 of 471 questions again.
@@ -55,6 +58,6 @@ Acceptance: the bytes of a fresh build after every edit; no second copy of a ste
 
 ## What is left
 
-Of 33 s after an edit, measured by a CPU profile: 7 the passes over the finished module, 5 the middle end, 4.4 source to
-IR, 2.9 the object flow, 2.6 the acceptance, 2.4 the emission. The passes over the finished module number types and
-functions by position and change the module in place. They need the link step of #9375 first.
+Of 31 s after an edit, measured by a CPU profile: 7.5 the passes over the finished module, 5 the middle end, 3.6 source
+to IR, 3 the object flow, 2.5 the acceptance, 2.2 the emission. The passes over the finished module and the emission
+number types and functions by position. They need the link step of #9375 first.

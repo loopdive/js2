@@ -27,7 +27,8 @@ export function isSame(one: unknown, other: unknown): boolean {
   if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
   if (Array.isArray(one))
     return Array.isArray(other) && one.length === other.length && one.every((each, at) => isSame(each, other[at]));
-  if (Object.getPrototypeOf(one) !== Object.prototype || Object.getPrototypeOf(other) !== Object.prototype)
+  const prototype = Object.getPrototypeOf(one);
+  if ((prototype !== Object.prototype && prototype !== null) || Object.getPrototypeOf(other) !== prototype)
     return false;
   const [fields, others] = [one as Record<string, unknown>, other as Record<string, unknown>];
   const keys = Object.keys(fields);
