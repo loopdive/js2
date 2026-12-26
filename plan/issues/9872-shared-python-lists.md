@@ -91,3 +91,6 @@ wrong answers, repaired here with a test each:
 
 Its points on structure are worked in, except that `isOnly` stays one walk over all parts of the code: a kind of
 statement that it does not know counts as keeping the list.
+
+The demo page is rebuilt with it (`scripts/python-import/build.mts`, 2026-12-26). The µs per warm round on it: 9.0 on both
+backends, 14.4 for TypeScript alone, 5.6 for JavaScript in V8, 119 for CPython 3.14.6 and 254 for Pyodide.
