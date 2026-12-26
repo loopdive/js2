@@ -22,7 +22,6 @@
  */
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import {
-  calleeIsUnshadowedGlobal,
   discardsValue,
   isValidEvalSite,
   type LiteralEvalSite,
@@ -37,12 +36,7 @@ import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
-import {
-  bindsOrEvaluates,
-  hasScriptOnlyEarlyError,
-  parseEvalSource,
-  type ParsedEvalScript,
-} from "../../frontend/eval/script.js";
+import { bindsOrEvaluates, hasScriptOnlyEarlyError, type ParsedEvalScript } from "../../frontend/eval/script.js";
 import { completesWithUndefined } from "./eval-completion.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";

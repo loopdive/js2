@@ -19,8 +19,8 @@ const believed = vi.hoisted(() => ({ proof: {} as WrongProof }));
 
 vi.mock("../src/ir/analysis/operator-ranges.js", async (load) => {
   const actual = await load<typeof import("../src/ir/analysis/operator-ranges.js")>();
-  const binaryRange: typeof actual.binaryRange = (operation, left, right) =>
-    operation.op === believed.proof.operator ? believed.proof.range : actual.binaryRange(operation, left, right);
+  const binaryRange: typeof actual.binaryRange = (operation, ...operands) =>
+    operation.op === believed.proof.operator ? believed.proof.range : actual.binaryRange(operation, ...operands);
   return { ...actual, binaryRange };
 });
 

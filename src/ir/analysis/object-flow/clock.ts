@@ -19,6 +19,23 @@ const LAST = 0.75;
 export class Clock {
   #now = BEFORE_THE_FILE;
   #stores = AFTER_THE_FILE;
+  /** (#9165) The moment at which each file starts. */
+  readonly #starts = new Map<ts.SourceFile, number>();
+  readonly #storing = new Map<number, ts.Statement>();
+
+  /** `sources` run in this order, and count as one file. */
+  constructor(sources: Iterable<ts.SourceFile>) {
+    let start = 0;
+    for (const source of sources) {
+      this.#starts.set(source, start);
+      for (const statement of source.statements) this.#storing.set(start + statement.pos + LAST, statement);
+      start += source.end + 1;
+    }
+  }
+
+  #startOf(statement: ts.Node): number {
+    return this.#starts.get(statement.getSourceFile())! + statement.pos;
+  }
 
   get now(): number {
     return this.#now;
@@ -48,7 +65,13 @@ export class Clock {
 
   /** `statement` at the top of the file runs, or a function that it calls. */
   during<T>(statement: ts.Node, run: () => T): T {
-    return this.at(statement.pos, run, statement.pos + LAST);
+    const start = this.#startOf(statement);
+    return this.at(start, run, start + LAST);
+  }
+
+  /** The statement at the top of a file that stores at `moment`, itself and not a function that it calls. */
+  storingAt(moment: number): ts.Statement | undefined {
+    return this.#storing.get(moment);
   }
 
   /** The statement at the top of the file that runs now calls a function with these steps, as the call of this turn. */
@@ -59,17 +82,14 @@ export class Clock {
     steps.forEach((step, index) => this.at(moment(2 * index + 1), () => run(step), moment(2 * index + 2)));
   }
 
-  /** Whether the code at `read` can run before `declaration`, a `var` of a statement at the top of the file, has stored its value. */
-  isBefore(declaration: ts.VariableDeclaration, read: ts.Node): boolean {
+  /** Whether the code at `read` can run before `declaration`, part of a statement at the top of the file, has stored its value. */
+  isBefore(declaration: ts.Declaration, read: ts.Node): boolean {
     const statement = topStatementOf(declaration);
-    const now = Math.floor(this.#now);
-    if (now !== statement.pos) return now < statement.pos;
+    const [now, start] = [Math.floor(this.#now), this.#startOf(statement)];
+    if (now !== start) return now < start;
     return !(isInside(read, statement) && read.pos >= declaration.end);
   }
 }
-
-/** Whether `statement` at the top of the file stores at `moment`, itself and not a function that it calls. */
-export const isStoredBy = (statement: ts.Node, moment: number): boolean => moment === statement.pos + LAST;
 
 /** The statement at the top of the file that `node` is part of. */
 export const topStatementOf = (node: ts.Node): ts.Node =>

@@ -13,6 +13,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
   isModuleInitVarList,
   isTopLevelStatementDeclaration,

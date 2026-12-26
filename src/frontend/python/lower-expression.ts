@@ -29,7 +29,24 @@ type Lower<K extends Expression["kind"]> = (
   expected?: ValueType,
 ) => PythonValue;
 
+/** What engines let one instruction take off the stack. */
+const MAX_ELEMENTS = 10_000;
+
+const unsupported =
+  (what: string) =>
+  (_: PythonBody, at: Node): never =>
+    refuse(`${what} not supported`, at);
+
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
+  tuple: unsupported("tuples are"),
+  set: unsupported("sets are"),
+  dict: unsupported("dictionaries are"),
+  ellipsis: unsupported("'...' is"),
+  starred: unsupported("'*' in front of a value is"),
+  slice: unsupported("slices are"),
+  comprehension: unsupported("comprehensions are"),
+  lambda: unsupported("lambda is"),
+  formatted: unsupported("a format in an f-string is"),
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
   float: (body, { value }) => ({
@@ -54,6 +71,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       ? { type: "str", id: body.builder.emitStringConst("__main__") }
       : body.read(at.name, at),
   list: (body, at, expected) => {
+    if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
     let element = expected && isList(expected) ? expected.element : undefined;
     const values = at.elements.map((each) => {
       const value = lowerExpression(body, each, element);
@@ -165,6 +183,7 @@ function comparison(
   const { builder } = body;
   if (isNumberComparison(operator) && isNumeric(left.type) && isNumeric(right.type))
     return compared(body, operator, left, right);
+  if (operator === "in" || operator === "not in") refuse(`the operator '${operator}' is not supported`, at);
   const isEquality = operator === "==" || operator === "!=";
   const isNegated = operator === "!=" || operator === "is not";
   if (isEquality && left.type === "str" && right.type === "str")
@@ -225,7 +244,9 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
 /** Undefined: the call returns None. */
 export function lowerCall(body: PythonBody, at: ExpressionOf<"call">): PythonValue | undefined {
   const { callee } = at;
-  const keywords = new Map(at.keywords.map(({ name, value }) => [name, value]));
+  const keywords = new Map(
+    at.keywords.map(({ name, value }) => [name ?? refuse("'**' in a call is not supported", value), value]),
+  );
   const isPrint = callee.kind === "name" && callee.name === "print" && !isOwnName(body, "print");
   if (keywords.size && !isPrint) refuse("keyword arguments are only supported for print", at);
   if (callee.kind === "attribute") return lowerAttributeCall(body, at, callee);
