@@ -39,7 +39,7 @@ export function tailCallsOf(fn: ts.FunctionLikeDeclaration, strict: boolean | un
   return found;
 }
 
-type TailCall = ts.CallExpression | ts.TaggedTemplateExpression;
+export type TailCall = ts.CallExpression | ts.TaggedTemplateExpression;
 
 /** The calls that `value` can end in, whose result is its own. */
 function lastCallsOf(value: ts.Expression): readonly TailCall[] {

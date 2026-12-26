@@ -8,7 +8,8 @@ import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import { type AbstractObject, canNameSlot } from "./objects.js";
+import { type AbstractObject, type OnlyAccessors } from "./objects.js";
+import { canNameSlot } from "./slot-names.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
 
@@ -67,15 +68,37 @@ const isPlainBelow = (object: AbstractObject): boolean =>
 
 const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
 
+/** What the object can have itself: a store does not create a property where it always finds an accessor above. */
+export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
+  object.names()?.filter((name) => object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name));
+
+/** The accessors that every instance finds under `name` on its prototypes, and the prototype that has them. */
+export function accessorsAbove(
+  instance: AbstractObject,
+  name: string,
+): { readonly holder: AbstractObject; readonly accessors: OnlyAccessors } | undefined {
+  const holder = settledPrototypes(instance)?.find((above) => above.offers(name));
+  // What a class defines is there before the instances.
+  const accessors = holder?.isDefinedForCertain(name) ? holder.onlyAccessors(name) : undefined;
+  return accessors && { holder: holder!, accessors };
+}
+
+/** What every instance inherits from, the closest first, where it is the same for all and only the file's code changes it. */
+export function settledPrototypes(instance: AbstractObject): readonly AbstractObject[] | undefined {
+  const chain = [...instance.chain()];
+  const above = chain.filter((object) => object !== instance);
+  return instance.hasOneChain && above.every(({ isHandedOut, listed }) => !isHandedOut && !listed) ? above : undefined;
+}
+
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
   if (object.isHandedOut) return "code outside the file gets it";
   if (object.listed) return object.listed.reason;
-  const names = object.names();
+  const names = fieldNames(object);
   if (!names) return "properties that the file does not name";
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
-  const fixed = names.find((name) => object.isFixed(name));
+  const fixed = names.find((name) => object.isFixed(name) && !object.isDefinedOnce(name));
   if (fixed) return `\`${fixed}\` is not a plain field`;
   const changed = names.find((name) => inheritedFrom(object, name).some((above) => canChange(above, name, object)));
   return changed && `\`${changed}\` can change in the prototype`;
@@ -134,7 +157,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     const fields: Field[] = [];
     layouts.set(object, { declaration, name, fields });
     pending.push(() => {
-      for (const field of object.names()!) {
+      for (const field of fieldNames(object)!) {
         const isInherited = !object.isAlways(field) && inheritedFrom(object, field).length > 0;
         const value = isInherited ? flow.read({ types: new Set([object]) }, field, declaration) : object.own(field);
         fields.push({ name: field, type: typeOf(value), isInherited });

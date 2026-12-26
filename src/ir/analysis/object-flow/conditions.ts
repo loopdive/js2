@@ -29,6 +29,21 @@ function common(known: Known, test: (type: Type) => boolean | undefined): boolea
 const truthOf = (type: Type): boolean | undefined =>
   typeof type !== "string" ? true : isNullish(type) ? false : undefined;
 
+/**
+ * (#9664) Whether the condition can hold, going by the values found so far: `typeof X !== "undefined"` cannot while X
+ * has no other value, as a name that only another environment declares never has. A value found later only makes more
+ * conditions possible, so an unfinished analysis can leave out what runs behind the others.
+ */
+export function mayHold(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean {
+  const node = skipOuterExpressions(condition);
+  if (api.isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken)
+    return mayHold(node.left, valueAt) && mayHold(node.right, valueAt);
+  const test = typeofComparison(node);
+  if (!test?.isNegated || test.tag !== "undefined") return true;
+  const { types, open } = valueAt(test.operand);
+  return open !== undefined || [...types].some((type) => type !== "undefined");
+}
+
 /** Whether the condition holds each time that it is asked, or never does, going by what `valueAt` gives so far. */
 export function decided(condition: ts.Expression, valueAt: (node: ts.Expression) => Known): boolean | undefined {
   const node = skipOuterExpressions(condition);

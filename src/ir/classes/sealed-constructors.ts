@@ -5,14 +5,26 @@
  * object literal stands beside them as the maker of its object.
  */
 import type { ts } from "../../ts-api.js";
-import { classHeritage, runsInitializer } from "../../shared/class-syntax.js";
+import {
+  classHeritage,
+  placementOf,
+  type PrivateElementDeclaration,
+  privateElements,
+} from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, join, type Known, only, UNDEFINED } from "../analysis/object-flow/known.js";
-import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { codeOf, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
+import type { AbstractObject, OnlyAccessors } from "../analysis/object-flow/objects.js";
+import {
+  accessorsAbove,
+  fieldNames,
+  type SealedLayout,
+  type SealedLayouts,
+  settledPrototypes,
+} from "../analysis/object-flow/sealed-layouts.js";
+import { elementOf } from "./sealed-private-names.js";
+import { type CodeFacts, codeOf, hasNoCode, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
 /** A constructor function or a class whose instances are structs, or (#9433) an object literal whose objects are. */
 export interface SealedConstructor {
@@ -29,6 +41,10 @@ export interface SealedConstructor {
    * with nothing, and with the same function or other object from some moment on: the value then is that or undefined.
    */
   readonly kept: ReadonlyMap<string, Known>;
+  /** (#9512) What reading and storing a key run, for each key under which the instances find accessors: functions with bodies. */
+  readonly accessors: ReadonlyMap<string, OnlyAccessors>;
+  /** (#9530) The private elements that every instance has, from its class and the parents of that. */
+  readonly privateElements: ReadonlySet<ts.ClassElement>;
 }
 
 /** The constructors by what stands for their instances in the analysis. */
@@ -38,7 +54,7 @@ export class SealedConstructors {
   constructor(
     private readonly known: KnownTypes,
     layouts: Pick<SealedLayouts, "ofInstance">,
-    receivesObject: (fn: ts.Node) => boolean,
+    code: CodeFacts,
     canBeStruct: (instance: AbstractObject) => boolean,
   ) {
     const { flow } = known;
@@ -46,13 +62,24 @@ export class SealedConstructors {
     for (const [instance, layout] of layouts.ofInstance) {
       if (!("fields" in layout) || !canBeStruct(instance)) continue;
       const isLiteral = api.isObjectLiteralExpression(layout.declaration);
-      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known, receivesObject)) continue;
+      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known, code)) continue;
+      const accessors = isLiteral ? NO_ACCESSORS : accessorsOf(instance, known, code);
+      if (!accessors) continue;
       const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
       const ordinal = ordinals.get(text) ?? 0;
       ordinals.set(text, ordinal + 1);
-      const { context } = (flow.madeWith(instance, "function") ?? instance).origin;
-      const hasOne = hasOnePrototype(instance, known);
-      const maker = { isLiteral, layout, context, ordinal, hasOnePrototype: hasOne, kept: new Map<string, Known>() };
+      const fn = flow.madeWith(instance, "function");
+      const classes = fn && !hasGenericCall(instance) ? classesOf(fn)! : [];
+      const maker = {
+        isLiteral,
+        layout,
+        context: (fn ?? instance).origin.context,
+        ordinal,
+        hasOnePrototype: hasOnePrototype(instance, known),
+        kept: new Map<string, Known>(),
+        accessors,
+        privateElements: new Set(classes.flatMap(privateElementsOf)),
+      };
       this.#byInstance.set(instance, maker);
     }
   }
@@ -81,47 +108,84 @@ export const valueWhenBorn = (instance: AbstractObject, key: string, { flow }: K
 export const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
   !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
-/** A function or a class that only `new` runs as a constructor, and whose prototypes hold data. */
-function isPlainConstructor(
-  instance: AbstractObject,
-  known: KnownTypes,
-  receivesObject: (fn: ts.Node) => boolean,
-): boolean {
+/** A function or a class that only `new` runs as a constructor. */
+function isPlainConstructor(instance: AbstractObject, known: KnownTypes, code: CodeFacts): boolean {
   const { flow } = known;
   const { at } = instance.origin;
   const maker = flow.madeWith(instance, "function");
   if (typeof at === "string" || !maker) return false;
-  if (hasGenericCall(instance) ? !isFunction(at) : !isPlainClass(maker, known, receivesObject)) return false;
+  if (hasGenericCall(instance) ? !isFunction(at) : !isPlainClass(maker, instance, known, code)) return false;
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
-  const isObject = !given.open && [...given.types].every((type) => typeof type !== "string");
-  return isObject && !inheritsCode(instance);
+  return !given.open && [...given.types].every((type) => typeof type !== "string");
 }
 
+/**
+ * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes is not of a class,
+ * does not stay or has no body for direct calls.
+ */
+function accessorsOf(
+  instance: AbstractObject,
+  known: KnownTypes,
+  code: CodeFacts,
+): ReadonlyMap<string, OnlyAccessors> | undefined {
+  const names = new Set([...instance.chain()].flatMap((above) => [...above.accessorNames()]));
+  const accessors = new Map<string, OnlyAccessors>();
+  for (const name of names) {
+    if (fieldNames(instance)!.includes(name)) return undefined;
+    const above = accessorsAbove(instance, name);
+    if (!above) return undefined;
+    const runsDirectly = (fn: AbstractObject | undefined): boolean =>
+      !fn || (isMemberOf(above.holder, fn, known) && hasPlainBody(fn, known, code));
+    if (!runsDirectly(above.accessors.get) || !runsDirectly(above.accessors.set)) return undefined;
+    accessors.set(name, above.accessors);
+  }
+  return accessors;
+}
+
+/** Whether the prototype has had the accessor from the definition of its class on. */
+function isMemberOf(prototype: AbstractObject, { origin: { at } }: AbstractObject, { flow }: KnownTypes): boolean {
+  return typeof at !== "string" && api.isAccessor(at) && flow.madeAt(at.parent, "prototype") === prototype;
+}
 /** Whether the object or one of its prototypes has an accessor. */
 const inheritsCode = (instance: AbstractObject): boolean =>
-  [...instance.chain()].some((above) =>
-    (["get", "set"] as const).some((accessor) => {
-      const { types, open } = above.accessors(accessor);
-      return types.size > 0 || open !== undefined;
-    }),
-  );
+  [...instance.chain()].some((above) => above.accessorNames().size > 0);
+
+const NO_ACCESSORS: ReadonlyMap<string, OnlyAccessors> = new Map();
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
 
 /** (#9150) Whether `new` can run the constructor as a call. That of a class throws, so it needs a body for direct ones. */
 export const hasGenericCall = ({ origin }: AbstractObject): boolean => !api.isClassLike(origin.at as ts.Node);
 
-/** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
-function isPlainClass(maker: AbstractObject, known: KnownTypes, receivesObject: (fn: ts.Node) => boolean): boolean {
-  const node = maker.origin.at as ts.ClassLikeDeclaration;
-  if (runsInitializer(node, "instance") || !hasPlainBody(maker, known, receivesObject)) return false;
-  if (!isNothing(known.declared(codeOf(node) as ts.ConstructorDeclaration))) return false;
-  if (classHeritage(node) === undefined) return true;
+/** The class and its parents, or undefined where the file does not show all of them. */
+function classesOf(maker: AbstractObject): readonly AbstractObject[] | undefined {
+  if (classHeritage(maker.origin.at as ts.ClassLikeDeclaration) === undefined) return [maker];
   const parent = parentOf(maker);
-  return parent !== undefined && isPlainClass(parent, known, receivesObject);
+  const above = parent && classesOf(parent);
+  return above && [maker, ...above];
 }
+
+/** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
+function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: KnownTypes, code: CodeFacts): boolean {
+  const classes = classesOf(maker) ?? [];
+  const isPlain = (each: AbstractObject): boolean => {
+    const fn = codeOf(each.origin.at as ts.ClassLikeDeclaration);
+    const givesNothing = api.isClassLike(fn) || isNothing(known.declared(fn as ts.ConstructorDeclaration));
+    return givesNothing && hasPlainBody(each, known, code);
+  };
+  const hasPlainCode = (each: AbstractObject): boolean => (each !== maker && hasNoCode(each)) || isPlain(each);
+  const elements = classes.flatMap(privateElementsOf);
+  // The analysis does not tell two private names with one text apart.
+  const areApart =
+    new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
+  const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
+  return classes.length > 0 && classes.every(hasPlainCode) && areApart && areFixed;
+}
+
+const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementDeclaration[] =>
+  privateElements(origin.at as ts.ClassLikeDeclaration).filter((element) => placementOf(element) === "instance");
 
 /** Whether every object of the constructor inherits from the same one. */
 function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {
@@ -137,11 +201,9 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 
 /** The prototypes on which every instance looks for `key`, always the same ones, where none has its own and nothing deletes it. */
 function prototypesWith(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
-  if (instance.names()!.includes(key)) return undefined;
-  const [, ...above] = instance.chain();
-  return instance.hasOneChain && above.every((each) => !each.isHandedOut && !each.listed && !each.isRemoved(key))
-    ? above
-    : undefined;
+  if (instance.names()!.includes(key) || instance.runsCode(key)) return undefined;
+  const above = settledPrototypes(instance);
+  return above?.every((each) => !each.isRemoved(key)) ? above : undefined;
 }
 
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */

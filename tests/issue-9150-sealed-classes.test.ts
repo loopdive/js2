@@ -111,7 +111,7 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
        class L1 extends Array { constructor(a) { super(); this.b = a; } } class L2 extends L1 { constructor(a) { super(a); this.c = a; } }
        class G1 extends G { constructor(a) { super(); this.b = a; } } class G2 extends G1 { constructor(a) { super(a); this.c = a; } }`,
       "[new F2(1).a, new F2(2).b, new F2(3).c, new L2(4).b, new L2(5).c, new L2(6).length, new G2(7).b, new G2(8).c, s.x]",
-      ["S"],
+      ["G2", "S"],
     ],
     [
       "`super` after another statement",
@@ -125,7 +125,12 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       "[new B().x, o.y]",
       undefined,
     ],
-    ["fields with initializers", `class A { x = 1; constructor(y) { this.y = y; } }`, "[new A(2).x, new A(2).y]", []],
+    [
+      "fields with initializers",
+      `class A { x = 1; constructor(y) { this.y = y; } }`,
+      "[new A(2).x, new A(2).y]",
+      undefined,
+    ],
     [
       "a spread argument",
       `class A { constructor(a, b) { this.a = a; this.b = b; } }`,
@@ -142,7 +147,7 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       "private names",
       `class A { #p; constructor(a) { this.#p = a; this.b = 1; } m() { return this.#p; } }`,
       "[new A(3).m(), new A(3).b]",
-      [],
+      undefined,
     ],
     ["`new.target`", `class A { constructor() { this.t = new.target === A; } }`, "[new A().t]", []],
     [
@@ -152,11 +157,12 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       [],
     ],
     [
-      "an accessor",
-      `class A { constructor(a) { this.a = a; } get two() { return this.a * 2; } }`,
-      "[new A(3).two]",
-      [],
+      "getters",
+      `class A { constructor(a) { this.a = a; } get two() { return this.a * 2; } get own() { return this; } } class B extends A { constructor() { super(1); this.b = 2; } get two() { return "b" + this.b; } }`,
+      "[new A(3).two, new B().two, new B().own.a]",
+      ["A", "B"],
     ],
+    ["a setter", `class A { constructor(a) { this.a = a; } set two(b) { this.a = b / 2; } }`, "[new A(3).two]", ["A"]],
   ] as const)("%s", async (_name, code, answer, sealed) => {
     const found = await agrees(
       `function caught(f) { try { return String(f()); } catch (e) { return e instanceof Error ? e.name : "caught " + e; } }

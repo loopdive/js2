@@ -35,7 +35,7 @@ import {
   UNDEFINED,
 } from "./known.js";
 import { type AbstractObject, ANY, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
-import { decided } from "./conditions.js";
+import { decided, mayHold } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
@@ -93,6 +93,8 @@ export class Evaluation {
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
     private readonly isScript: boolean,
+    /** A key counts as known only where the source spells it. */
+    readonly guardsKeys: boolean,
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
@@ -277,8 +279,9 @@ export class Evaluation {
     }
   }
 
-  /** Whether a condition that was walked always holds, or never does. */
+  /** Whether a condition that was walked always holds, or never does. Without an audit, also: has not so far. */
   decided(condition: ts.Expression): boolean | undefined {
+    if (!mayHold(condition, this.valueOf)) return false;
     return this.flow.audit && decided(condition, this.valueOf);
   }
 

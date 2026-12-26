@@ -12,6 +12,7 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
@@ -25,6 +26,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
+import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
@@ -55,6 +57,10 @@ export interface SealedProgram {
 export interface SealedBodyApart extends SealedBody {
   readonly identity: IrLiftedFunctionArtifactIdentity;
   readonly sites: SealedSites;
+  /** (#9530) `SealedCallable.before`. */
+  readonly before: SealedBody | undefined;
+  /** (#9530) The fields that the body gives their first values, where it is the code of a class's fields. */
+  readonly fields: readonly ts.PropertyDeclaration[];
 }
 
 export interface SealedTextBodies {
@@ -92,9 +98,8 @@ const makesInstances = (source: ts.SourceFile, checker: ts.TypeChecker): boolean
  * What is known of the program's sealed constructors, its arrays and the values of its names; undefined where general
  * objects make up too much of the program for structs to pay. `sources` stand in the order in which they run. (#9165)
  * Several are analysed together, where the imports between them say all that each gets of the others. A library and a
- * program on one (#8635) have none: the analysis would take the one for all of the program. Nor has a build that guards
- * keys (#9190): the analysis does not know that such a key misses a built-in. A build without optimizers (#9354) spends
- * the time, about that of checking types, only on a program with constructors of its own.
+ * program on one (#8635) have none: the analysis would take the one for all of the program. A build without optimizers
+ * (#9354) spends the time, about that of checking types, only on a program with constructors of its own.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
@@ -112,12 +117,12 @@ export function sealedProgramFacts(
   exports: ModuleExports,
 ): SealedFacts | undefined {
   const entry = entrySource ?? sources[0];
-  if (libraryRole || guardsKeys || !entry) return undefined;
+  if (libraryRole || !entry) return undefined;
   if (!buildLimits(prefer).optimizes && !sources.some((source) => makesInstances(source, checker))) return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
-  const assumptions = { isCompiled: true, isScript, modules };
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
   return facts?.areWorthStructs ? facts : undefined;
@@ -128,19 +133,24 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness, numberVectors: { isVector } }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors">,
+  {
+    codeStrictness,
+    numberVectors: { isVector },
+    resolver,
+  }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors" | "resolver">,
 ): SealedProgram | undefined {
   const [owner] = identity.inventory.terminalUnits;
   // A program without code: nothing runs that could have a struct.
   if (!owner) return undefined;
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
+  const isOperator = (call: ts.CallExpression): boolean =>
+    realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
   /** The unit of the constructor, or the one around the literal. */
   const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit
-      ? identity.unitIdByDeclaration.get(unit)!
+    if (!isLiteral) return unitOfCode(codeOf(declaration), identity);
+    const around = api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node));
+    return around
+      ? identity.unitIdByDeclaration.get(around)!
       : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
   };
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
@@ -163,15 +173,20 @@ export function prepareSealedProgram(
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
   const shapes = sealedShapes(facts, unitOf, owner.id);
-  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, isVector);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {
     const { shared, apart } = byText.get(callable.fn) ?? { shared: undefined, apart: [] };
-    const { isApart } = callable;
-    const own = isApart ? [{ ...body, sites: sitesOf(facts.bodies.get(callable)!) } as SealedBodyApart] : [];
-    byText.set(callable.fn, { shared: isApart ? shared : body, apart: [...apart, ...own] });
+    const { fn, isApart, before } = callable;
+    const bodyApart = (): SealedBodyApart => ({
+      ...(body as SealedBodyApart),
+      sites: sitesOf(facts.bodies.get(callable)!),
+      before: before && bodies.get(before),
+      fields: api.isClassLike(fn) ? classFields(fn, "instance") : [],
+    });
+    byText.set(fn, isApart ? { shared, apart: [...apart, bodyApart()] } : { shared: body, apart });
   }
   const allApart = [...byText.values()].flatMap(({ apart }) => apart);
   const derived = [...bodies.values()].filter(isDerived);
@@ -201,6 +216,13 @@ export function prepareSealedProgram(
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
 
+/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
+const unitOfCode = (
+  code: ts.Node,
+  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
+): IrUnitId =>
+  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
+
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
  * (#9410) The unit of a declaration, and (#9425) of a class member, is the code of its function object, so its body is a
@@ -208,15 +230,15 @@ const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: 
  */
 function bodyIdentities(
   { bodies }: SealedFacts,
-  { unitIdByDeclaration, unitByUnitId }: IrPlanningIdentityContext,
+  identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
   const others = new Map<ts.Node, SealedCallable[]>();
   const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !api.isFunctionExpression(fn);
   for (const callable of bodies.keys())
     if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {
-    const parentId = unitIdByDeclaration.get(callable.fn)!;
-    const { displayName } = unitByUnitId.get(parentId)!;
+    const parentId = unitOfCode(callable.fn, identity);
+    const { displayName } = identity.unitByUnitId.get(parentId)!;
     if (!isOther(callable)) return { unitId: parentId, name: displayName };
     const provenance = { parentId, role: "sealed-body", ordinal: others.get(callable.fn)!.indexOf(callable) } as const;
     return {

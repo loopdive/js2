@@ -3,9 +3,11 @@
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { privateMethods } from "../../../shared/class-syntax.js";
 import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
+import { ownDefinitions } from "./own-definitions.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
 import {
   From,
@@ -217,6 +219,7 @@ export class Functions {
         (member): member is ts.PropertyDeclaration =>
           api.isPropertyDeclaration(member) && !hasModifier(member, api.ModifierFlags.Static),
       ),
+      privateMethods: privateMethods(node, "instance").map(({ name }) => name.text),
       parameters: ctor?.parameters,
       body: ctor?.body,
       parents: parent && (() => startsOf(object.prototypes)),
@@ -317,6 +320,7 @@ export class Functions {
             : this.flow.valueAt(callee),
         ),
       isCallOrApply: (callee) => this.#isCallOrApply(callee),
+      definitions: (call) => ownDefinitions(call, this.flow)?.each,
       hasAccessor: (name) => instance.runsCode(name),
     };
     instance.startWith(fieldsFromTheStart(start, callable));

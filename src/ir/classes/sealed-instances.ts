@@ -9,17 +9,27 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { besideVectors, lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
-import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
+import {
+  passedStorage,
+  runBody,
+  type SealedBodies,
+  type SealedCallLowering,
+  sealedCallLowering,
+} from "./sealed-calls.js";
+import { lowerDefinitions } from "./sealed-definitions.js";
 import type { SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
-import { kept, type MemberSite, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
+import { kept, type MemberSite, MissingMember, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 import { slotOf, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
@@ -105,6 +115,25 @@ function firstInstance(
   );
 }
 
+/** (#9530) Gives the fields of a class their first values on the object `readThis` gives. */
+export function storeFields(
+  builder: IrFunctionBuilder,
+  fields: readonly ts.PropertyDeclaration[],
+  sites: Pick<SealedSites, "member">,
+  readThis: () => IrValueId,
+  source: {
+    lower(initializer: ts.Expression): IrValueId;
+    box(value: IrValueId, initializer: ts.Expression): IrValueId;
+  },
+): void {
+  for (const field of fields) {
+    const { initializer } = field;
+    const value = initializer ? source.lower(initializer) : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    const operand = sealedStoreOperand(builder, value, () => (initializer ? source.box(value, initializer) : value));
+    sites.member(field)!.write(builder, readThis(), operand, false);
+  }
+}
+
 /** What the lowering of one source asks about its sites. */
 export interface SealedSites {
   readonly call: SealedCallLowering;
@@ -133,6 +162,8 @@ export interface SealedSites {
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
+  /** What a parameter of a body for direct calls holds, once its default is taken. */
+  storageAfterDefault(parameter: ts.ParameterDeclaration): SlotStorage;
   /** (#9115) The same of a parameter, and of a `var` that the entry of the function binds. */
   parameterStorage(parameter: ts.ParameterDeclaration): SlotStorage | undefined;
   hoistedVarStorage(
@@ -163,19 +194,23 @@ export function sealedSites(
   const { accesses, constructions } = facts;
   const arrays = besideVectors(facts.arrays, isVector);
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
-    new SealedMember(accesses.get(access)!, shapes, homes).present().read(builder, receiver),
+    new SealedMember(accesses.get(access)!, shapes, homes, bodies).present().read(builder, receiver),
   );
+  const member = (node: ts.Node): MemberSite | undefined => {
+    const access = accesses.get(node);
+    if (access) return new SealedMember(access, shapes, homes, bodies);
+    if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
+    const array = arrays.accesses.get(node);
+    return array && new ProvenArrayMember(node, array, shapes);
+  };
   return {
     call: (call, builder, source) =>
-      lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
+      lowerDefinitions(facts.definitions.get(call), builder, shapes, member, source) ??
+      lowerCall(call, builder, source) ??
+      lowerArrayCall(call, builder, arrays, shapes, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
-    member(node) {
-      const access = accesses.get(node);
-      if (access) return new SealedMember(access, shapes, homes);
-      const array = arrays.accesses.get(node);
-      return array && new ProvenArrayMember(node, array, shapes);
-    },
+    member,
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
       return array && makeProvenArray(builder, expr, array, shapes, source);
@@ -215,6 +250,7 @@ export function sealedSites(
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
+    storageAfterDefault: (parameter) => passedStorage(facts.typeOfLocal(parameter), shapes),
     parameterStorage: (parameter) => parameterStorage(parameter, facts, shapes),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,

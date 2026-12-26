@@ -30,10 +30,10 @@ import {
   type Cell,
   INDEX,
   isIndex,
-  isIndexName,
   type Key,
   SYMBOL,
 } from "./objects.js";
+import { isIndexName } from "./slot-names.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -139,6 +139,11 @@ export class Outside {
   changed(values: Known, key?: Key): AbstractObject[] {
     this.flow.audit?.change(values, key, this.flow.at);
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
+  }
+
+  /** Whether the file stores something under `key` in an object that it does not know, which can be any that others have. */
+  mayHaveStored(key: string): boolean {
+    return this.#anyHandedOut.offers(key);
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */

@@ -3,12 +3,12 @@
 import { describe, it } from "vitest";
 import { check } from "./helpers/sealed-programs.js";
 
-/** The accessor keeps the instances of `Reader` general objects. */
+/** A getter without a body for direct calls keeps the instances of `Reader` general objects. */
 const program = (...reads: readonly string[]): string => `
 class Token { constructor(start, end) { this.start = start; this.end = end; } }
 class Reader {
   constructor(text) { this.text = text; this.at = 0; this.end = text.length; }
-  get rest() { return this.end - this.at; }
+  get rest() { return this.end - this.at + arguments.length; }
   next() { return new Token(this.at, ++this.at); }
 }
 function test() { var reader = new Reader("abc"), token = reader.next(); return [${reads.join()}].join(); }`;

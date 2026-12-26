@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9115) Runs a program and compares its arrays with what `proven-arrays.ts` states: an expression that is said to
-// give such an array gives one, no other expression does, and an array of numbers holds nothing else. (#9480) One that is
-// said to be fixed has at the end what it had at first, and one of int32 has that and no hole.
+// give such an array gives one, no other expression does, an array of numbers holds nothing else, and none is shorter
+// than stated. (#9480) One that is said to be fixed has at the end what it had at first, and one of int32 has that and
+// no hole.
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
@@ -55,15 +56,20 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   const fixed: string[] = [];
   const ofInt32: string[] = [];
   const accesses: [number, number] = [0, 0];
-  const nodes: { readonly node: ts.Expression; readonly kind: ArrayKind | undefined; readonly kinds: ArrayKind[] }[] =
-    [];
+  const nodes: {
+    readonly node: ts.Expression;
+    readonly kind: ArrayKind | undefined;
+    readonly kinds: ArrayKind[];
+    readonly leastLength: number;
+  }[] = [];
   const marks: Mark[] = [];
   const mark = (node: ts.Expression, method: string): void => {
     marks.push({ from: node.getStart(), to: node.end, open: `__check.${method}(${nodes.length},(`, close: "))" });
     const value = known.expression(node);
+    const kind = arrays.kindOf(value);
     // Only a place that no access asks can hold arrays of several kinds.
     const kinds = [...value.types].flatMap((type) => arrays.kindOf({ types: new Set([type]) }) ?? []);
-    nodes.push({ node, kind: arrays.kindOf(value), kinds });
+    nodes.push({ node, kind, kinds, leastLength: kind ? arrays.leastLength(value) : 0 });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isElementAccessExpression(node)) {
@@ -97,13 +103,14 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
       return value;
     },
     used(index: number, value: unknown): unknown {
-      const { node, kind, kinds } = nodes[index]!;
+      const { node, kind, kinds, leastLength } = nodes[index]!;
       if (made.has(value)) met++;
+      if (value === null || value === undefined) return value;
       const own = made.get(value);
       const isReceiver = ts.isAccessExpression(node.parent);
       const said = kind || isReceiver ? [kind] : kinds;
       const isAsSaid = own ? said.some((each) => each && isSameArrayKind(each, own)) : !kind;
-      if (!isAsSaid && !(value === null || value === undefined)) wrong.add(place(node));
+      if (!isAsSaid || (kind && (value as []).length < leastLength)) wrong.add(place(node));
       return value;
     },
   };

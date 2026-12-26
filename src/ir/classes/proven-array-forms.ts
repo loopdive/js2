@@ -57,6 +57,11 @@ class ProvenArray {
     return this.builder.emitIfElseValue(isBelow, own, () => this.readAbsent(key), content, "else");
   }
 
+  /** The element at `index`, which the vector has at any time. */
+  readPresent(index: number): IrValueId {
+    return this.get(word(this.builder, index));
+  }
+
   /** What is under a key that is no index of the vector. */
   protected readAbsent(_key: ElementKey): IrValueId {
     return this.elements.hole();
@@ -120,6 +125,11 @@ class GrowingArray extends ProvenArray {
 
   #set(index: IrValueId, content: IrValueId): void {
     this.builder.emitVecSet(this.vector, index, this.elements.stored(content), IN_BOUNDS);
+  }
+
+  /** Stores at `index`, which the vector has at any time. */
+  writePresent(index: number, content: IrValueId): void {
+    this.#set(word(this.builder, index), content);
   }
 
   write({ number: key, generic }: ElementKey, content: IrValueId): void {

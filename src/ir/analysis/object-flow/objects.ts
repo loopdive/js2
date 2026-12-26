@@ -6,6 +6,7 @@ import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
+import { isIndexName } from "./slot-names.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
@@ -52,11 +53,6 @@ export const UNSPELLED = {
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
-/** Of all names, few start like a number, `NaN` and `Infinity` among them. */
-const STARTS_AS_NUMBER = /^[-0-9IN]/;
-/** The name of a property that a number spells. */
-export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
-
 /** The object that the value always is, where the analysis stands for no other one by it. */
 export function oneObject({ types, open }: Known): AbstractObject | undefined {
   const [object, ...others] = types;
@@ -64,14 +60,15 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
-/** Whether a struct can keep a property of that name in a slot. */
-export const canNameSlot = (name: string): boolean => name !== "__proto__" && !isIndexName(name);
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>
   key === ANY ? !name.startsWith("@@") : key === INDEX ? isIndexName(name) : key === name;
 
 export type Accessor = "get" | "set";
+
+/** The function that a read runs and the one that a store runs, where there is one. */
+export type OnlyAccessors = { readonly [accessor in Accessor]?: AbstractObject };
 
 /** How a property is read or written: `run` calls the accessors found on the way. */
 type Run = (accessor: Known) => Known;
@@ -147,6 +144,10 @@ export class AbstractObject {
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
+  /** Whether every definition of the property is certain, where there is one. */
+  readonly #defined = new Map<string, boolean>();
+  /** (#9664) The one define that gives each such object the property, or "several" where other code stores it too. */
+  readonly #definitions = new Map<string, ts.Node | "several">();
   #start?: Fields;
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
@@ -232,7 +233,37 @@ export class AbstractObject {
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
   }
 
-  /** The property is there from the start, so a read does not give undefined. */
+  /**
+   * Code creates the property in the object itself, also where a prototype has an accessor that a store would run.
+   * `isCertain`: the code can create no other one instead.
+   */
+  definesItself(name: string, isCertain: boolean): void {
+    this.#defined.set(name, isCertain && this.#defined.get(name) !== false);
+  }
+
+  isDefined(name: string): boolean {
+    return this.#defined.has(name);
+  }
+
+  isDefinedForCertain(name: string): boolean {
+    return this.#defined.get(name) === true;
+  }
+
+  /** `at` gives the property to each such object, and only once. */
+  defineOnce(name: string, at: ts.Node | "several"): void {
+    const before = this.#definitions.get(name);
+    if (before === at || before === "several") return;
+    this.#definitions.set(name, before ? "several" : at);
+    this.progress.growth.count++;
+  }
+
+  /** Whether one define gives the property, so that it is a plain field although a store would fail. */
+  isDefinedOnce(name: string): boolean {
+    const definition = this.#definitions.get(name);
+    return definition !== undefined && definition !== "several" && !this.#hasAccessor(name);
+  }
+
+  /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
   always(name: string): void {
     this.#always.add(name);
   }
@@ -403,7 +434,7 @@ export class AbstractObject {
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      return;
+      if (!this.isRemoved(key as string)) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
@@ -426,6 +457,25 @@ export class AbstractObject {
     this.#anyHandedOut?.chain(found);
     for (const prototype of objectsOf(this.prototypes)) prototype.chain(found);
     return found;
+  }
+
+  /** The getter and the setter, or the one of them, that are all the object ever has under `name`. */
+  onlyAccessors(name: string): OnlyAccessors | undefined {
+    const stored = join(this.#properties.get(name) ?? NONE, this.#others);
+    if (stored.types.size > 0 || stored.open !== undefined) return undefined;
+    const found: { [accessor in Accessor]?: AbstractObject } = {};
+    for (const accessor of ["get", "set"] as const) {
+      const { types, open } = join(...this.#found(this.#accessors[accessor], name));
+      const [fn, ...others] = types;
+      if (open || others.length > 0 || typeof fn === "string") return undefined;
+      if (fn) found[accessor] = fn;
+    }
+    return found.get || found.set ? found : undefined;
+  }
+
+  /** The names it has accessors under, with "" for one that the file does not spell. */
+  accessorNames(): ReadonlySet<string> {
+    return new Set([...this.#accessors.get.keys(), ...this.#accessors.set.keys()]);
   }
 
   /** Whether each object of the chain has one known prototype for good, or none. */

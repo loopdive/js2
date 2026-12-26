@@ -4,6 +4,7 @@ import ts from "typescript";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { i32LiteralValue } from "../analysis/i32-slots.js";
 import { throwIfNullish } from "./present-values.js";
 import { arrayElements } from "./proven-array-elements.js";
 import { growingArray, provenArray } from "./proven-array-forms.js";
@@ -18,6 +19,8 @@ import { boxed, nullishTest, numberOf } from "./sealed-values.js";
 /** An access where every value besides null and undefined is such an array: `a[key]`, or `a.length`. */
 export class ProvenArrayMember implements MemberSite {
   readonly #isLength: boolean;
+  /** The index that the access spells, where the array has it at any time. */
+  readonly #presentIndex: number | undefined;
 
   constructor(
     access: ts.Node,
@@ -25,6 +28,8 @@ export class ProvenArrayMember implements MemberSite {
     private readonly shapes: SealedShapes,
   ) {
     this.#isLength = ts.isPropertyAccessExpression(access);
+    const index = ts.isElementAccessExpression(access) ? (i32LiteralValue(access.argumentExpression) ?? -1) : -1;
+    this.#presentIndex = index >= 0 && index < array.leastLength ? index : undefined;
   }
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
@@ -46,6 +51,7 @@ export class ProvenArrayMember implements MemberSite {
     const array = provenArray(builder, present, this.array, this.shapes);
     if (this.#isLength) return array.length();
     const { elements } = array;
+    if (this.#presentIndex !== undefined) return elements.from(array.readPresent(this.#presentIndex));
     const own = () => array.read(elementKey(builder, key!));
     if (isNumberAlone(builder, key!) || builder.numberContent(key!) !== undefined) return elements.from(own());
     // Nothing is stored under null.
@@ -62,8 +68,13 @@ export class ProvenArrayMember implements MemberSite {
       builder.emitDynMemberSet(receiver, this.#genericKey(builder, key), boxed(builder, value), sloppy),
     );
     const array = growingArray(builder, present, this.array, this.shapes);
-    if (this.#isLength) array.setLength(numberOf(builder, value, false));
-    else array.write(elementKey(builder, key!), array.elements.into(value));
+    if (this.#isLength) {
+      array.setLength(numberOf(builder, value, false));
+      return;
+    }
+    const content = array.elements.into(value);
+    if (this.#presentIndex !== undefined) array.writePresent(this.#presentIndex, content);
+    else array.write(elementKey(builder, key!), content);
   }
 }
 

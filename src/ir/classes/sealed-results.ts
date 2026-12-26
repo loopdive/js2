@@ -5,7 +5,7 @@
  * them in one form.
  */
 import { ts } from "../../ts-api.js";
-import { tailCallsOf } from "../functions/function-returns.js";
+import type { TailCall } from "../functions/function-returns.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { DYNAMIC, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
@@ -34,11 +34,12 @@ interface Chain {
 /**
  * The form of the results of the functions that return calls or that such calls run. Code that is no body for direct
  * calls may return one too: it keeps its own frame for that call, and no such call comes back to it without a frame.
+ * `tailCallsIn`: the calls whose results the body returns as they are.
  */
 export function chainedResults(
   facts: SealedFacts,
   resultOf: (callable: SealedCallable) => SlotStorage | undefined,
-  isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+  tailCallsIn: (callable: SealedCallable) => readonly TailCall[],
 ): ReadonlyMap<SealedCallable, SlotStorage> {
   const chains = new Map<SealedCallable, Chain>();
   const chainOf = (callable: SealedCallable): Chain => {
@@ -56,7 +57,7 @@ export function chainedResults(
     }
   };
   for (const [callable, { calls }] of facts.bodies) {
-    for (const call of tailCallsOf(callable.fn, isStrict(callable.fn))) {
+    for (const call of tailCallsIn(callable)) {
       const known = ts.isCallExpression(call) ? calls.get(call) : undefined;
       if (!known) chainOf(callable).isOpen = true;
       for (const { callable: callee } of known?.targets ?? []) link(callable, callee);

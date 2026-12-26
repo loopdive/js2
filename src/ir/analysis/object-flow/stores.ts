@@ -7,10 +7,14 @@ import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
 import { isNullish, join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
-import { Cell } from "./objects.js";
+import { Cell, type Key } from "./objects.js";
 import type { Certainty } from "./property-values.js";
 import { isAlwaysRunBy, statementOf } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
+
+type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+const isThroughSuper = ({ expression }: Access): boolean => expression.kind === api.SyntaxKind.SuperKeyword;
 
 export class Stores {
   /** The objects of every `with`. */
@@ -31,8 +35,8 @@ export class Stores {
     if (api.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);
     else if (api.isPropertyAccessExpression(node)) this.#storeField(node, value);
     else if (api.isElementAccessExpression(node)) {
-      const object = this.#storedIn(node);
-      for (const key of this.evaluation.keysOf(node.argumentExpression)) this.evaluation.flow.store(object, key, value);
+      const into = this.#storedIn(node);
+      for (const key of this.evaluation.keysOf(node.argumentExpression)) this.#storeUnder(key, node, into, value);
     } else if (api.isObjectLiteralExpression(node)) this.#assignObject(node, value);
     else if (api.isArrayLiteralExpression(node)) this.#assignArray(node, value);
     else if (api.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
@@ -40,7 +44,7 @@ export class Stores {
 
   #storeField(node: ts.PropertyAccessExpression, value: Known): void {
     const into = this.#storedIn(node);
-    this.evaluation.flow.store(into, node.name.text, value);
+    this.#storeUnder(node.name.text, node, into, value);
     const certainty = this.#certaintyOf(node);
     if (certainty === undefined || node.name.text === "__proto__") return;
     // A store in undefined or null throws, and nothing runs after it.
@@ -61,11 +65,17 @@ export class Stores {
     return isRun && "stored";
   }
 
+  #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
+    this.evaluation.flow.store(into, key, value);
+    // It passes over the accessors that `this` finds before those of the parent.
+    if (isThroughSuper(target) && typeof key === "string")
+      for (const object of objectsOf(into)) object.definesItself(key, false);
+  }
+
   /** A store through `super` goes into `this`. */
-  #storedIn({ expression }: ts.PropertyAccessExpression | ts.ElementAccessExpression): Known {
-    return expression.kind === api.SyntaxKind.SuperKeyword
-      ? this.evaluation.self(expression)
-      : this.evaluation.expression(expression);
+  #storedIn(target: Access): Known {
+    const { expression } = target;
+    return isThroughSuper(target) ? this.evaluation.self(expression) : this.evaluation.expression(expression);
   }
 
   bind(symbol: ts.Symbol | undefined, { text }: ts.Identifier, value: Known): void {

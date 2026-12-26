@@ -19,7 +19,8 @@ import {
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.js";
 import { sharedIn } from "../provenance.js";
-import { asObject, type Call, first, type Row } from "./calls.js";
+import { definedName, ownDefinitions } from "../own-definitions.js";
+import { asObject, type Call, first, itself, type Row } from "./calls.js";
 
 /** Runs `row` for each key that the second argument can spell. */
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
@@ -39,6 +40,7 @@ function property(call: Call, key: Key, self?: Known): Known {
 }
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
+  machine.list(join(target, descriptor), "use by a define", at);
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.store(target, key, machine.stored(descriptor, "value", at));
@@ -59,9 +61,31 @@ function defineAll(call: Call, target: Known, descriptors: Known): void {
   if (descriptors.open) defineProperty(call, target, ANY, openPart(descriptors));
 }
 
+/** (#9664) What the statement of a constructor gives its object. */
+function defineOwn(call: Call): Known | undefined {
+  const { machine } = call.in;
+  const own = ownDefinitions(call.at, machine);
+  if (!own) return undefined;
+  // Where the object is no struct, the function of the language takes the descriptors apart.
+  machine.list(argument(call.args, call.args.listed.length - 1), "use by a define", call.at);
+  for (const definition of own.each) {
+    machine.list(machine.valueAt(definition.parent), "use by a define", call.at);
+    const name = definedName(definition);
+    machine.define(first(call), name, machine.valueAt(definition.initializer));
+    for (const object of machine.outside.changed(first(call), name)) {
+      object.definesItself(name, true);
+      object.defineOnce(name, definition);
+      object.fix(name);
+    }
+  }
+  return first(call);
+}
+
 const defineOne =
   (path: string, result: (call: Call) => Known): Row =>
   (call) => {
+    const own = defineOwn(call);
+    if (own) return own;
     forKeys(path, call, (key) => defineProperty(call, first(call), key, argument(call.args, 2)));
     return result(call);
   };
@@ -136,6 +160,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       construct: (_, later, from) => run("new bound", later, (args) => machine.construct(target, args, from)),
     });
   },
+  // An object comes back as it is.
+  Object: (call) => asObject(first(call), call.at),
+  "Object.prototype.valueOf": itself,
   "Object.assign": (call) => {
     call.in.copy(argumentsFrom(call.args, 1), first(call), call.at);
     return asObject(first(call), call.at);
@@ -148,7 +175,11 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.defineProperty": defineOne("Object.defineProperty", first),
   "Object.defineProperties": (call) => {
-    defineAll(call, first(call), argument(call.args, 1));
+    const own = defineOwn(call);
+    if (own) return own;
+    const descriptors = argument(call.args, 1);
+    call.in.machine.list(descriptors, "use by a define", call.at);
+    defineAll(call, first(call), descriptors);
     return first(call);
   },
   "Object.prototype.__defineGetter__": defineAccessor("Object.prototype.__defineGetter__", "get"),
