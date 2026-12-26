@@ -15,7 +15,7 @@ import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.
 import { methodCandidates } from "../../../shared/contracts/method-candidates.js";
 import { freeName } from "./function-names.js";
 import { predicateFlow } from "./predicate-flow.js";
-import type { CallTargetPlan } from "./call-target-profile.js";
+import { guardedHitCounters, type CallTargetPlan } from "./call-target-profile.js";
 import { polymorphicMethod, type TagCarrier } from "./polymorphic-methods.js";
 import { movePredicate, predicateShape, predicateUndefinedSource, type PredicateShape } from "./predicate-entries.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
@@ -47,6 +47,7 @@ interface GuardedCall {
   abi: FuncTypeDef;
   plan: MethodPlan;
   variants: Map<number, number>;
+  counter?: number;
 }
 
 type TypedEntry = PredicateShape & { entry: number; consume: boolean; input: boolean };
@@ -67,7 +68,7 @@ function methodEntries(
 ) {
   const signatures = new Map<number, number>();
   const pending = new Map<number, () => WasmFunction<NeutralInstr>>();
-  const polymorphic = new Map<string, number>();
+  const polymorphic = new Map<string | readonly GuardedCall[], number>();
   function resolve(call: GuardedCall, before?: NeutralInstr, next?: NeutralInstr, shapedInput?: boolean) {
     const { plan, index, variants, arity, abi } = call;
     const { shape } = plan;
@@ -114,7 +115,7 @@ function methodEntries(
   function resolveSeveral(calls: readonly GuardedCall[]) {
     const { arity, typeIdx, dispatcher, carrier } = calls[0]!;
     const targets = calls.map((call) => call.index).join("_");
-    const key = targets + "/" + dispatcher;
+    const key = calls.some((c) => c.counter !== undefined) ? calls : targets + "/" + dispatcher;
     const old = polymorphic.get(key);
     if (old !== undefined) return old;
     const funcIdx = functions.length;
@@ -157,7 +158,7 @@ export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan
   const profiledAllocations = new Set<Allocation>();
   const profiledTargets = new Set<string>();
   function inspect(op: NeutralInstr) {
-    if (profile) {
+    if (profile?.size) {
       if (op.op === "record.new" && op.sourceClosure) profiledAllocations.add(op);
       if (op.op === "call" && op.callTargetProfile) {
         const { unitId, value } = op.callTargetProfile;
@@ -175,7 +176,16 @@ export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan
       for (const id of methodCandidates(op.prototypeMethod)) uses.set(id, (uses.get(id) ?? new Set()).add(op));
     }
   }
-  return { resources, allocations, uses, scopeTargets, profiledAllocations, profiledTargets, inspect };
+  return {
+    resources,
+    allocations,
+    uses,
+    scopeTargets,
+    profiledAllocations,
+    profiledTargets,
+    training: profile?.training,
+    inspect,
+  };
 }
 
 /** Only the closed GC projection reaches here, after the three ambient invocation slots have become explicit.
@@ -191,6 +201,7 @@ export function guardSourceEntries<
     scopeTargets,
     profiledAllocations,
     profiledTargets,
+    training,
   }: ReturnType<typeof guardedEntrySites>,
   masks: readonly number[],
   helpers?: InvocationContextSlots["booleanDemand"],
@@ -201,6 +212,7 @@ export function guardSourceEntries<
   const entries = indexPhysicalTypes(mod.types).entries;
   const types = [...mod.types],
     functions = [...mod.functions];
+  const counters = training && guardedHitCounters(mod, training);
   const tagged = new Map<number, TagCarrier>();
   const replacements = new Map<NeutralInstr, NeutralInstr[]>();
   const plans = new Map<number, MethodPlan>();
@@ -288,6 +300,7 @@ export function guardSourceEntries<
         continue;
       const carrier = (selected ??= reserveCarrier(target.allocation, base));
       const candidates = calls.get(site) ?? [];
+      const counter = counters?.reserve(site.callTargetProfile, target.unitId);
       candidates.push({
         target,
         index,
@@ -298,7 +311,9 @@ export function guardSourceEntries<
         typeIdx,
         abi,
         plan,
-        variants,
+        // A shared wrapper would attribute every call to its first site.
+        variants: counter === undefined ? variants : new Map(),
+        counter,
       });
       calls.set(site, candidates);
     }
@@ -367,10 +382,11 @@ export function guardSourceEntries<
     for (let j = 0; j < ops.length; j++) {
       const op = ops[j]!;
       const replacement = replacements.get(op);
-      const [call, ...others] = calls.get(op) ?? [];
+      const candidates = calls.get(op);
+      const call = candidates?.[0];
       if (replacement) out.push(...replacement);
-      else if (call && op.op === "call" && others.length)
-        out.push({ ...op, funcIdx: methods.resolveSeveral([call, ...others]) });
+      else if (candidates && candidates.length > 1 && op.op === "call")
+        out.push({ ...op, funcIdx: methods.resolveSeveral(candidates) });
       else if (call && op.op === "call") {
         const { funcIdx, consume, input } = methods.resolve(call, ops[j - 1], ops[j + 1]);
         if (input) {
@@ -429,7 +445,7 @@ export function guardSourceEntries<
   const context = mod.invocationContext!;
   // (#8731) A guard ends in its target's call or in its dispatcher's: a tail call enters it as it enters that one.
   const invocationContext = { ...context, adapters: [...context.adapters, ...methods.finish(names)] };
-  return { ...mod, types, functions, invocationContext };
+  return { ...mod, ...counters?.storage, types, functions, invocationContext };
 }
 
 const get = (l: number): PlainInstr => ({ op: "local.get", index: l });
@@ -437,7 +453,7 @@ const get = (l: number): PlainInstr => ({ op: "local.get", index: l });
 /** Call the target from a wrapper and return: with the same closure environment, this, actual argument count and omitted
  * values as the value-only arm of the native dispatcher. Extra or converted operands stay generic. */
 function enterMethod(
-  { target, mask, arity }: GuardedCall,
+  { target, mask, arity, counter }: GuardedCall,
   undefinedGlobal: number,
   typed: TypedEntry | undefined,
 ): NeutralInstr[] {
@@ -452,6 +468,13 @@ function enterMethod(
   if (mask & 1) fast.push(get(0));
   if (mask & 2) fast.push({ op: "i32.const", value: arity });
   if (mask & 4) fast.push({ op: "object.null", type: COMPARABLE_OBJECT });
+  if (counter !== undefined)
+    fast.push(
+      { op: "global.get", index: counter },
+      { op: "i64.const", value: 1n },
+      { op: "i64.add" },
+      { op: "global.set", index: counter },
+    );
   fast.push({ op: "call", funcIdx: typed?.entry ?? target.handle });
   if (typed?.result && !typed.consume) fast.push({ op: "call", funcIdx: typed.box });
   fast.push({ op: "return" });
