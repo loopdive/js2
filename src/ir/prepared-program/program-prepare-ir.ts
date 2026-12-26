@@ -102,6 +102,7 @@ export function prepareTypedIrProgram(
       derivedUnits: transformed.derivedUnits,
       abi: preparedIrDraftAbiLookup(prepareIrProgramAbiEntries(transformed, transformedRuntime.declarations)),
       policy: resolved.policy,
+      wholeRuntime: resolved.wholeRuntime,
     },
     allocations,
     resolved.controls,

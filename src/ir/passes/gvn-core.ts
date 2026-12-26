@@ -25,7 +25,7 @@
 //      Entries from ENCLOSING scopes remain visible inside, which is sound:
 //      an SSA value defined outside a loop is computed once, before it.
 //
-// ## Fail-safe by construction — the pass only RENAMES, never deletes
+// ## Fail-safe by construction — the pass renames, and deletes only what may throw
 //
 // When `(kind, operands, immediates)` matches a table entry, later USES are
 // renamed to the earlier result id. The duplicate instruction itself is left
@@ -38,6 +38,10 @@
 //     alloc-registry preserve/alias/retire rules are not engaged (and
 //     alloc-carrying instrs are excluded from merging anyway — reusing an
 //     allocation would change object identity).
+//   - What may throw is the exception (#9857): the first one has run without
+//     throwing, but `deadCode` would keep the duplicate, so it goes here. All
+//     its uses stand behind it and are renamed, except in the frame of a
+//     function that suspends, where such an instruction is not numbered.
 //   - `rename` is chain-free: a value becomes a merge SOURCE only if its key
 //     was already present, and it becomes a merge TARGET only if it was the
 //     first of its key or was stored by a write whose own operands are
@@ -50,7 +54,7 @@
 //   - `effectsOf` says that it does nothing but answer a value: it writes no
 //     memory, touches no slot, is no control and creates no object (merging
 //     two allocations would merge two identities; so would merging two `alloc`
-//     sites). A NEW instruction kind is a full barrier there until classified,
+//     sites). It may throw (#9857): then its duplicate goes at once. A NEW instruction kind is a full barrier there until classified,
 //     so it is inert here by default,
 //   - it has no nested buffers, or is an `if` with a value (`keyOfChoice`)
 //     that no later pass takes apart (`branches-taken-apart.ts`),
@@ -148,7 +152,7 @@ const staysAtItsUse = (instr: IrInstr): boolean => instr.kind === "coerce.to_ext
 function numberable(instr: IrInstr, fx: IrEffects): boolean {
   if (staysAtItsUse(instr)) return false;
   const touchesSlots = fx.allSlots || fx.readSlots.size > 0 || fx.writeSlots.size > 0;
-  return instr.alloc === undefined && !fx.creates && !fx.control && !fx.throws && !touchesSlots && !writesMemory(fx);
+  return instr.alloc === undefined && !fx.creates && !fx.control && !touchesSlots && !writesMemory(fx);
 }
 
 /** The key of an `if` with a value. What its arms compute has other ids in each copy, so it goes by its place. */
@@ -278,7 +282,8 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
         recordWrite(instr);
       }
 
-      if (instr.result !== null && numberable(instr, effectsOf(instr, fxCache))) {
+      const effects = effectsOf(instr, fxCache);
+      if (instr.result !== null && numberable(instr, effects) && (reusesReads || !effects.throws)) {
         const key = numberOf(instr);
         if (key !== null) {
           const canonical = lookup(key);
@@ -298,6 +303,11 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
             }
             counters.merged++;
             rename.set(instr.result, canonical);
+            // The first one did not throw, so this one would not either. `deadCode` cannot know that, and would keep it.
+            if (effects.throws) {
+              bufferChanged = true;
+              continue;
+            }
             // The duplicate stays in place; its uses are renamed away and
             // deadCode sweeps it. Do NOT record it as canonical for its key.
             // It is no change of its own: a duplicate that deadCode keeps

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { IrMemory, IrMemoryKind } from "../analysis/memory-kinds.js";
+import type { IrMemory } from "../analysis/memory-kinds.js";
+import type { IrMemoryKind } from "../core/call-effects.js";
 
 /**
  * Which contents each kind of memory has at the point a walk in program order has come to. Two reads of one location see
