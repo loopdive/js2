@@ -23,7 +23,7 @@ import {
   type DisposableStackName,
 } from "../../shared/contracts/disposable-stacks.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
-import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { CONSOLE_OBJECT as CONSOLE } from "../../shared/contracts/console-output.js";
 import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS, MATH_METHODS_CALLED_AS_VALUES } from "../../shared/contracts/math-methods.js";
@@ -676,15 +676,6 @@ const MATH: PlainObject = {
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
 };
-/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
-const CONSOLE: PlainObject = {
-  name: "console",
-  methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-  // A host's console has more members (`table`, …): a read of one is the run-time abort, never a wrong `undefined`.
-  identityOnly: CONSOLE_METHODS,
-  enumerable: true,
-  tagged: true,
-};
 /**
  * (#7771) §25.5: the JSON object with every method as a function value. The realm answers `parse`
  * (`REALM_OBJECT_ALGORITHMS`); a call of another is the run-time abort.
@@ -1146,7 +1137,8 @@ const originalValueIntrinsics: readonly string[] = [
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
   REGEXP_EXEC_ID,
-  ...plainObjectIds(CONSOLE),
+  intrinsicId(CONSOLE.name),
+  ...CONSOLE.nativeMethods.map((method) => realmMethodId(CONSOLE.name, method)),
   ...REGEXP_GETTER_IDS,
   ...KEYED_COLLECTIONS.flatMap((collection) =>
     collectionRows(collection).flatMap(({ id }) => (id === MAP_GROUP_BY_ID ? [] : [id])),
@@ -2242,6 +2234,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.
   ITERATOR_DISPOSE_ID,
   ASYNC_ITERATOR_DISPOSE_ID,
+  realmMethodId(CONSOLE.name, "createTask"),
 ]);
 export const REGEXP_WITHOUT_STATICS_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(REGEXP_ID);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
