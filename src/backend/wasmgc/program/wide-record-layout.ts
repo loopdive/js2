@@ -46,7 +46,7 @@ export interface WideLayout extends NativeReceiverSlots {
 }
 
 /** The two slots where the key was found last, and the shape that an object got with the key last. */
-export const PLACE = { last: 0, before: 1, next: 2 } as const;
+export const PLACE = { last: 0, before: 1, next: 2, array: 3 } as const;
 
 /** A shape is its parent and one key more. */
 export const SHAPE = {
@@ -127,7 +127,12 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       name: "$WidePlace",
       final: true,
       superTypeIdx: -1,
-      fields: [field("last", i32, true), field("before", i32, true), field("next", shape, true)],
+      fields: [
+        field("last", i32, true),
+        field("before", i32, true),
+        field("next", shape, true),
+        field("array", shape, true),
+      ],
     },
   ];
 }

@@ -4,8 +4,10 @@
 // (`wide-record-places.ts`).
 import {
   i32Const as n,
+  ifEmpty,
   localGet as get,
   localTee as tee,
+  objectAs,
   recordGet,
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -31,6 +33,7 @@ export function wideKeyWriter(
   typeIdx: number,
   calls: WideCalls,
   general: GeneralAccess,
+  array: number | undefined,
 ): WasmFunction<NeutralInstr> {
   const { at, locals, body, trySlots, remember } = placeAccess(d, KEY_PLACE);
   const next = (field: keyof typeof SHAPE): NeutralInstr[] => [get(at.next), recordGet(d.shape, SHAPE[field])];
@@ -81,7 +84,20 @@ export function wideKeyWriter(
         ]),
       ],
       ask(general.index),
-      ask(general.ordinary),
+      [
+        ...(array === undefined
+          ? []
+          : [
+              get(OBJECT),
+              get(KEY),
+              objectAs(d.hashedString),
+              get(VALUE),
+              get(KEY_PLACE),
+              { op: "call", funcIdx: array } as const,
+              ifEmpty(done),
+            ]),
+        ...ask(general.ordinary),
+      ],
     ),
   };
 }
@@ -90,4 +106,6 @@ export const placedWrite = ({ index }: GeneralAccess, withPlace: number): Placed
   index,
   withPlace,
   keyOf: (ops, i, setKey) => setKey(ops, i),
+  // An array keeps its elements and its length outside of ordinary entries (`wide-record-array-keys.ts`).
+  takes: (name) => name !== undefined && name !== "length" && !/^\d/.test(name),
 });

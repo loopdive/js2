@@ -7,6 +7,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 import { sameLocal } from "./operand-start.js";
 import { block, hashedKey, readBody } from "./wide-record-access.js";
+import { tableKeyRead } from "./wide-record-array-keys.js";
 import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
 
@@ -31,11 +32,12 @@ export function wideKeyReader(
     general.kind === "fused" ? n(0) : get(OBJECT),
     { op: "call", funcIdx },
   ];
+  const table = tableKeyRead(d, 3 + locals.length);
   return {
     name: "__read_wide_key",
     typeIdx,
     exported: false,
-    locals,
+    locals: [...locals, ...table.locals],
     body: body(
       [
         ...trySlots([...loadWideValue(d, at.owner, at.slot), { op: "return" }]),
@@ -46,7 +48,7 @@ export function wideKeyReader(
         ]),
       ],
       ask(general.index),
-      ask(general.ordinary),
+      [table.body, ...ask(general.ordinary)],
     ),
   };
 }
@@ -54,6 +56,7 @@ export function wideKeyReader(
 export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
   index,
   withPlace,
+  takes: () => true,
   keyOf(ops, i) {
     const [object, key, last] = [ops[i - 3], ops[i - 2], ops[i - 1]];
     return (kind === "fused" ? last?.op === "i32.const" : sameLocal(object, last)) ? key : undefined;

@@ -24,6 +24,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
+import { literalName } from "./literal-property-key.js";
 import { type SetSites, setKeys } from "./operand-start.js";
 import { literalKeyOperands } from "./receiver-helper-sites.js";
 import { accessLocals, block } from "./wide-record-access.js";
@@ -110,6 +111,8 @@ export interface PlacedAccess {
   readonly withPlace: number;
   /** The key of the call at `i`, if its other operands are those that `withPlace` stands for. */
   keyOf(ops: readonly NeutralInstr[], i: number, sites: SetSites): NeutralInstr | undefined;
+  /** Whether `withPlace` takes a key with this text. */
+  takes(name: string | undefined): boolean;
 }
 
 /** Every access of a literal key asks the slots of its last accesses first. */
@@ -126,7 +129,13 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const placeOf = (key: number): number => {
     const known = places.get(key);
     if (known !== undefined) return known;
-    const init: NeutralInstr[] = [n(0), n(0), objectNull(d.shape), { op: "record.new", type: d.place }];
+    const init: NeutralInstr[] = [
+      n(0),
+      n(0),
+      objectNull(d.shape),
+      objectNull(d.shape),
+      { op: "record.new", type: d.place },
+    ];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
     places.set(key, place);
     return place;
@@ -140,7 +149,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
       for (const [i, op] of ops.entries()) {
         const access = accesses.find((candidate) => isCall(op, candidate.index));
         const key = access && literalKey(access.keyOf(ops, i, setSites));
-        if (access && key !== undefined && !forcesMiss())
+        if (access && key !== undefined && access.takes(literalName(mod.globals[key], d)) && !forcesMiss())
           out.splice(
             -1,
             1,

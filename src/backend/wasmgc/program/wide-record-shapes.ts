@@ -260,19 +260,22 @@ export function wideRoot(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
   };
 }
 
-/**
- * Leaves unless {@link wideAppends} saw both prototypes of the record in `owner` without the last key of the shape in
- * `next`, and neither has got a key since.
- */
-export function provenAbsent(d: WideLayout, owner: number, next: number): NeutralInstr[] {
-  const proto: NeutralInstr[] = shapeField(d, next, "proto");
-  const top: NeutralInstr[] = shapeField(d, next, "top");
+/** What {@link wideAppends} saw: a prototype and the one above it without a key, and how many keys each had got. */
+export type Absence = "proto" | "top" | "protoSeq" | "topSeq";
+
+/** Leaves unless the record in `owner` has the two prototypes that `seen` loads, and neither has got a key since. */
+export function unchangedPrototypes(
+  d: WideLayout,
+  owner: number,
+  seen: (field: Absence) => NeutralInstr[],
+): NeutralInstr[] {
+  const [proto, top] = [seen("proto"), seen("top")];
   const parent = recordGet(d.object, O.proto);
   const unless: NeutralInstr[] = [{ op: "i32.eqz" }, brIf(0)];
   const unchanged = (object: NeutralInstr[], since: "protoSeq" | "topSeq"): NeutralInstr[] => [
     ...object,
     recordGet(d.object, O.nextSeq),
-    ...shapeField(d, next, since),
+    ...seen(since),
     { op: "i32.eq" },
     ...unless,
   ];
@@ -287,6 +290,10 @@ export function provenAbsent(d: WideLayout, owner: number, next: number): Neutra
     ...unchanged(top, "topSeq"),
   ];
 }
+
+/** Leaves unless both prototypes of the record in `owner` lack the last key of the shape in `next`. */
+export const provenAbsent = (d: WideLayout, owner: number, next: number): NeutralInstr[] =>
+  unchangedPrototypes(d, owner, (field) => shapeField(d, next, field));
 
 /**
  * (record, next shape, key, hash): whether an assignment of a key the record lacks makes an own property (§10.1.9.2).

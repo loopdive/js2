@@ -2,6 +2,7 @@
 //
 // (#9448) Objects of constructors as wide records, in programs whose constructors the compact records do not know
 // (`compact-records.ts`). TypeScript's own compiler is one: its nodes come from functions that are chosen at run time.
+import { arrayKeyWriter } from "./wide-record-array-keys.js";
 import { localGet as get, localTee as tee, nullableRef, objectAs } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -114,6 +115,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     return { index, ordinary };
   };
   const place = nullableRef(d.place);
+  const arrays = d.arrays?.prototype === undefined ? undefined : { type: d.arrays.type, prototype: d.arrays.prototype };
   const placed = (
     [
       ["fused", reads.fused],
@@ -125,12 +127,9 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     return placedRead(read, add(reader, [any, any, place], any));
   });
   const set = general(source.set);
-  placed.push(
-    placedWrite(
-      set,
-      add((type) => wideKeyWriter(d, type, calls, set), [any, any, any, place], i32),
-    ),
-  );
+  const arrayWrite = arrays && add((type) => arrayKeyWriter(d, arrays, type), [any, key, any, place], i32);
+  const write = add((type) => wideKeyWriter(d, type, calls, set, arrayWrite), [any, any, any, place], i32);
+  placed.push(placedWrite(set, write));
 
   const signatures = indexPhysicalTypes(types).entries;
   const rewrite = (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn) => {
