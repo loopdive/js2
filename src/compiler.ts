@@ -860,6 +860,7 @@ function buildCodegenOptions(
   rejectRemovedOptions(options);
   if (options.hideTime && !options.hostServices)
     throw new Error("Compile option hideTime needs the IR path: leave out ir: false.");
+  if (options.besideLinear) throw new Error("Compile option besideLinear needs the IR path: leave out ir: false.");
   const targetProfile = resolveCompileTargetProfile(options);
   if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone")
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
