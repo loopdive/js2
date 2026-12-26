@@ -687,7 +687,6 @@ import {
 } from "./objects/super-references.js";
 import { evaluateDecorator } from "./classes/class-decorators.js";
 import { emitClassValue, isMemberClosure, lowerClassDeclaration, type ClassValueHost } from "./classes/class-values.js";
-import type { ClassInitializer } from "./classes/class-initializer-units.js";
 import { emitClassInitializer, emitInitializerClosure, type InitializerCode } from "./classes/class-initializers.js";
 import {
   generatorHome,
@@ -1329,7 +1328,7 @@ export function lowerFunctionAstToIr(
     else lowerStatementList(stmts, cx);
   }
   // (#9150) A class has bodies apart too: its own unit serves the function object.
-  liftBodiesApart(fn, cx, options, options.classInitializer);
+  liftBodiesApart(fn, cx, options);
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
@@ -3285,10 +3284,7 @@ function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerC
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
-  if (isPatternDeclaration(d)) {
-    lowerDeclarationPattern(d, isConst, cx);
-    return;
-  }
+  if (isPatternDeclaration(d)) return void lowerDeclarationPattern(d, isConst, cx);
   if (!ts.isIdentifier(d.name)) {
     demoteToLegacy(
       "body-shape-rejected",
@@ -3302,6 +3298,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     const resource = lowerDynamicStoreOperand(d.initializer!, cx);
     disposal.resourceScopeOf(list, cx).add(list, resource);
     if (initializeEntryLexical(d, () => resource, cx)) return;
+    const home = cx.moduleBindings?.get(name);
+    if (home) return void storeModuleBinding(name, home, resource, cx);
     refuseRedeclaration(d, name, cx);
     return void bindLocalName(d, name, resource, true, cx);
   }
@@ -15378,9 +15376,9 @@ function lowerSealedDeclaration(
 function liftBodiesApart(
   fn: ts.Node,
   cx: LowerCtx,
-  exact?: ExactClosureLoweringOptions,
-  initializer?: ClassInitializer,
+  exact?: ExactClosureLoweringOptions & Pick<AstToIrOptions, "classInitializer">,
 ): void {
+  const initializer = exact?.classInitializer;
   if (initializer?.placement === "static") return;
   for (const body of cx.resolver?.sealedBodiesOf?.(initializer?.node ?? fn)?.apart ?? []) {
     const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites } };

@@ -5,7 +5,8 @@ A second source language on the IR of the Prepared path, as a proof of concept
 `TypedIrProgramInput` (`src/ir/program/input-contracts.ts`), the point where the
 compiler stops knowing the source language, and does not load TypeScript.
 
-Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory).
+Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory,
+`-- --evaluate` for a program without types, see [below](#programs-without-types)).
 
 ## What is shared, and what is not
 
@@ -120,6 +121,35 @@ TypeScript's checker, so parameters and results need a written type. The table a
 
 Not supported: constants, type aliases, `T | null` for anything but a class, lists of `boolean`, default exports, re-exports, generic functions and overloads, `import helpers`, and importing
 one Python file from another.
+
+## Programs without types
+
+`staged/` ([#9550](../../../plan/issues/9550-nanogpt-evaluated-python.md)) runs a Python program at compile
+time: classes, dictionaries, strings, closures and every number that is known then. What depends on a value that
+only the run knows, such as a random number or an element of a tensor, becomes a *residual program*: a small typed
+Python program without classes, which goes through the frontend above. Example: Karpathy's nanoGPT with its
+unchanged `model.py` ends as one loop over the letters that calls kernels.
+
+| Part | Where |
+| --- | --- |
+| Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
+| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
+| `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
+| Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+
+The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
+
+- `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
+- Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
+- Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
+- An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
+  the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
+- The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- Autograd does not exist: a loss is computed, a backward pass is refused.
+- WasmGC backend only.
+
+`--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
+that only the run knows.
 
 ## Modules
 
