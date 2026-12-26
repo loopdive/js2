@@ -77,8 +77,15 @@ class ProofChecks {
   private checkRange(instr: IrInstr, value: IrValueId, out: IrInstr[]): void {
     const range = this.ranges.rangeOf(value);
     if (!range) return;
-    if (asVal(instr.resultType!)?.kind === "i32") this.checkWord(instr, value, range, out);
-    else this.checkNumber(instr, value, range, out);
+    const type = asVal(instr.resultType!)?.kind;
+    if (type === "i32") {
+      this.checkWord(instr, value, range, out);
+      return;
+    }
+    // A signed remainder is computed as an i64.
+    const number =
+      type === "i64" ? this.added.number({ kind: "unary", op: "f64.convert_i64_s", rand: value }, instr, out) : value;
+    this.checkNumber(instr, number, range, out);
   }
 
   private checkWord(instr: IrInstr, value: IrValueId, { min, max }: IntegerRange, out: IrInstr[]): void {
@@ -86,7 +93,7 @@ class ProofChecks {
     this.trapUnless("i32.le_s", value, this.added.constantWord(max, instr, out), instr, out);
   }
 
-  /** A range holds integers without negative zero, whose inverse is -Infinity. */
+  /** A range holds integers without negative zero, whose inverse is -Infinity, but where nothing tells it from 0. */
   private checkNumber(instr: IrInstr, value: IrValueId, { min, max }: IntegerRange, out: IrInstr[]): void {
     const { added } = this;
     const constant = (number: number): IrValueId => added.constantNumber(number, instr, out);
@@ -94,6 +101,7 @@ class ProofChecks {
     this.trapUnless("f64.le", value, constant(max), instr, out);
     const whole = added.number({ kind: "unary", op: "f64.trunc", rand: value }, instr, out);
     this.trapUnless("f64.eq", value, whole, instr, out);
+    if (this.ranges.areZerosAlike(instr.result!)) return;
     const inverse = added.number({ kind: "binary", op: "f64.div", lhs: constant(1), rhs: value }, instr, out);
     this.trapUnless("f64.gt", inverse, constant(-Infinity), instr, out);
   }

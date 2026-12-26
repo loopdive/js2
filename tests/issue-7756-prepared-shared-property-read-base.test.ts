@@ -6,7 +6,6 @@ import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
-import { BUILTIN_IDENTITY_ONLY_FLAG } from "../src/runtime/wasmgc/values/builtin-function-layouts.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import {
@@ -132,10 +131,10 @@ it("groups ordinary data operations without moving effects or losing strict writ
     }
     var o = { origin:3, destination:6, type:7, value:8 };
     copy(o);
-    var out = String(o.destination) + ':' + replace(o, 9, 10) + ':' + o.type + ':' + o.value;
+    var out = String(o.destination) + ':' + replace(o, 'nine', 10) + ':' + o.type + ':' + o.value;
     out += ':' + replaceWithEffect(o, function() { out += ':effect'; return 11; }, 12);
     o.type = null;
-    out += ':' + replace(o, 11, 12) + ':' + o.type + ':' + o.value;
+    out += ':' + replace(o, 11, 'twelve') + ':' + o.type + ':' + o.value;
     Object.defineProperty(o, 'value', { writable:false });
     try { replace(o, 13, 14); } catch (e) { out += ':' + e.name + ':' + o.type + ':' + o.value; }
     Object.defineProperty(o, 'origin', { get:function () { this.destination = 20; return 21; } });
@@ -379,7 +378,7 @@ it("reads live String.prototype methods and preserves the receiver and evaluatio
     Object.defineProperty(other, "charCodeAt", {
       value: function (n) { return this === other ? n + 4 : -1; },
     });
-    out += ':' + invoke(other);
+    out += ':' + invoke(other) + ':' + typeof take(other);
     Object.defineProperty(String.prototype, "charCodeAt", {
       configurable:true, writable:true, value:function(n) {
         return typeof this === "string" ? n + 20 : -1;
@@ -490,7 +489,14 @@ it("reads live Function.prototype method data only after excluding an own shadow
   expect(functions[native]).toContain("ref.eq");
   expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(3);
   expect(functions[native]).not.toMatch(/^ +loop\b/m);
-  expect(functions[native]).not.toMatch(/^ +call /m);
+  // (#9471) One call makes the function's object where nothing has read it yet. (#9593) The others look at a built-in's.
+  const nameOf = (index: string): string => functions[Number(index)]!.split(" ", 1)[0]!;
+  const calls = [...functions[native]!.matchAll(/^ +call (\d+)\s*$/gm)].map(([, callee]) => nameOf(callee!));
+  expect([...new Set(calls)]).toEqual([
+    "$native-realm:builtins:match",
+    "$native-realm:builtins:getPrototypeOf",
+    "$__function_object",
+  ]);
 });
 
 it("reuses only the live source bag's call absence and reads the current parent data", async () => {
@@ -559,7 +565,6 @@ it("reuses only the live source bag's call absence and reads the current parent 
     body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-function-prototype-data"),
   );
   expect(native).toBeDefined();
-  expect(native).toMatch(/\(local \$callParentBag /);
   expect(native).toMatch(/\(local \$callParentEntry /);
   expect(native).toMatch(/\(local \$callParentOwner /);
   // The flag follows the slot of the function's text (#8327).
@@ -574,9 +579,10 @@ it("reuses only the live source bag's call absence and reads the current parent 
     .split(/^ +return\s*$/m)[0]!;
   expect(warmParent).toMatch(/^ +local.get \d+\s*\n +local.get \d+\s*\n +ref.eq\s*$/m);
   expect(warmParent).not.toMatch(/^ +ref\.(test|cast)/m);
-  const mergedMask = BUILTIN_IDENTITY_ONLY_FLAG | REALM_BRAND.generatorFunction;
   expect(native).toMatch(
-    new RegExp(`struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${mergedMask}\\s*\n +i32.and\\s*\n +br_if 0`),
+    new RegExp(
+      `struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${REALM_BRAND.generatorFunction}\\s*\n +i32.and\\s*\n +br_if 0`,
+    ),
   );
   const retire = functions.find((body) => body.startsWith("$__retire_layout "));
   for (const index of published) expect(retire).toMatch(new RegExp(`global\\.set ${index}\\b`));

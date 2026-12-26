@@ -27,6 +27,7 @@ import {
   cpClassArm,
   foldCh,
   lookaroundArm,
+  readProg,
   progressArm,
   restoreCaps,
   runLocals,
@@ -275,18 +276,6 @@ function stackCheckout(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
     { op: "local.tee", index: STACK },
     { op: "sequence.length" },
     { op: "local.set", index: CAP_USED },
-  ];
-}
-
-/** `prog[pc*3 + k]`: slot `k` of the instruction at `PC`. */
-function readProg(i32Arr: TypeHandle, k: number): NeutralInstr[] {
-  return [
-    { op: "local.get", index: PROG },
-    { op: "local.get", index: PC },
-    { op: "i32.const", value: 3 },
-    { op: "i32.mul" },
-    ...((k === 0 ? [] : [{ op: "i32.const", value: k }, { op: "i32.add" }]) satisfies NeutralInstr[]),
-    { op: "sequence.get", type: i32Arr },
   ];
 }
 

@@ -177,14 +177,10 @@ export function ensureRegexRun(ctx: CodegenContext): number {
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeRegexHelpers.set("__regex_run", funcIdx);
 
-  // (#3673 round 22) Backtrack-stack POOL: `__regex_search` invokes the VM
-  // once per scan position, and every invocation allocated (and zeroed) a
-  // fresh 64-slot frame array. A single module-global pool slot makes the
-  // top-level run REUSE the previous run's (possibly grown) stack: checkout
-  // nulls the slot (a NESTED lookaround run then simply allocates fresh —
-  // reentrancy-safe), and both VM exits check the stack back in. Frames above
-  // `top` may retain stale snapshot refs until overwritten — bounded by the
-  // deepest stack seen, the standard engine trade.
+  // (#3673 round 22) Reuse one backtrack stack across search positions.
+  // Checkout clears the slot, so a recursive lookaround cannot reuse its
+  // parent's live frames. Both exits return the stack. Inactive slots may
+  // retain snapshots up to the deepest stack seen.
   const stackPoolGlobalIdx = ctx.numImportGlobals + ctx.mod.globals.length;
   ctx.mod.globals.push({
     name: "__re_stack_pool",
@@ -221,6 +217,7 @@ export function ensureRegexRun(ctx: CodegenContext): number {
     capsDummyGlobalIdx,
     reuseFrames: regexFrameReuseEnabled(),
     typedLocalJoins: false,
+    inlineLiteralAssertions: false,
     // (#2723) Host-free targets: a linear-safe program hands the search to the linear PikeVM.
     linearSafeFuncIdx: ensureRegexLinearSafe(ctx, { ensureFrameTypes, regexI32ArrayType, emitClassMatch }),
     stepCapThrow: gcFragment(capThrow),

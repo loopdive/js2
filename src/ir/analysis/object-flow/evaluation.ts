@@ -513,7 +513,10 @@ export class Evaluation {
     else if (api.isElementAccessExpression(node)) {
       const object = this.expression(node.expression);
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
-    } else this.expression(node);
+    } else {
+      this.expression(node);
+      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+    }
     return BOOLEAN;
   }
 }

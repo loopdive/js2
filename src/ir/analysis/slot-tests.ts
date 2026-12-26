@@ -6,6 +6,8 @@ import { mirroredRelation, negatedRelation } from "./counter-bounds.js";
 
 /** `slot ** power <relation> bound` holds, where neither is NaN. Where one is, only `ne` can hold. */
 export interface SlotTest {
+  /** The answer of the operator that compared them. */
+  readonly comparison: IrValueId;
   /** A comparison held that no NaN passes. Otherwise the opposite one did not hold, or the two are not equal. */
   readonly excludesNaN: boolean;
   readonly slot: number;
@@ -84,19 +86,21 @@ export function testedRelationOf(op: string): NumberRelation | undefined {
 }
 
 function testsOfComparison(
-  { op, lhs, rhs }: IrInstrBinary,
+  instr: IrInstrBinary,
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
-  if (op === "i32.lt_u" && holds) return testsBelowLength(lhs, rhs, defs);
+  const { op, lhs, rhs, result } = instr;
+  if (op === "i32.lt_u" && holds) return testsBelowLength(instr, defs);
   const asked = testedRelationOf(op);
   if (!asked) return [];
   const relation = holds ? asked : negatedRelation(asked);
+  const comparison = result!;
   // `!(a < b)` holds for NaN and so does `a != b`, but not `!(a != b)`.
   const excludesNaN = relation === "eq" || (holds && relation !== "ne");
   return [
-    { ...slotPowerOf(lhs, defs), relation, bound: rhs, excludesNaN },
-    { ...slotPowerOf(rhs, defs), relation: mirroredRelation(relation), bound: lhs, excludesNaN },
+    { ...slotPowerOf(lhs, defs), comparison, relation, bound: rhs, excludesNaN },
+    { ...slotPowerOf(rhs, defs), comparison, relation: mirroredRelation(relation), bound: lhs, excludesNaN },
   ].filter((test): test is SlotTest => "slot" in test);
 }
 
@@ -105,15 +109,15 @@ function testsOfComparison(
  * NaN is 0, which can be below it as well.
  */
 function testsBelowLength(
-  index: IrValueId,
-  length: IrValueId,
+  { lhs: index, rhs: length, result }: IrInstrBinary,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
   const conversion = defs.get(index);
   if (conversion?.kind !== "unary" || conversion.op !== "i32.trunc_sat_f64_s") return [];
   const read = defs.get(conversion.rand);
   if (read?.kind !== "slot.read" || defs.get(length)?.kind !== "vec.len") return [];
-  return [{ slot: read.slotIndex, reads: [read.result!], power: 1, relation: "lt", bound: length, excludesNaN: false }];
+  const tested = { slot: read.slotIndex, reads: [read.result!], power: 1 } as const;
+  return [{ ...tested, comparison: result!, relation: "lt", bound: length, excludesNaN: false }];
 }
 
 /** The slot whose number or whose square `value` is. */

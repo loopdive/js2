@@ -163,6 +163,15 @@ const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY
   ? compiledSupplies(await wholeRealmLibraries(compilerBundle.wholeIntlLibraryText()), compilerBundle.decodeLibrary)
   : TEST262_REALM_LIBRARIES;
 
+/** (#9668) The program of job `id` for linear memory, which the job behind it runs. */
+let compiledBeside;
+/** Undefined where that job has to compile its program itself. */
+function takeCompiledBeside({ compiledWith }) {
+  const beside = compiledBeside;
+  compiledBeside = undefined;
+  return compiledWith !== undefined && beside?.id === compiledWith ? beside.result : undefined;
+}
+
 let incrementalCompiler = null;
 function createFreshCompiler() {
   try {
@@ -1015,6 +1024,7 @@ process.on("message", async (msg) => {
     if (preparedRequest) {
       for (const capability of [
         "instantiatePreparedArtifact",
+        "linearResult",
         "preparedRuntimeExecutionJobObservation",
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
@@ -1132,7 +1142,7 @@ process.on("message", async (msg) => {
   let result;
   try {
     preparedCompilationAttempted = true;
-    result = await doCompile(
+    result = takeCompiledBeside(msg) ?? await doCompile(
       source,
       msg.sourceMapUrl,
       target,
@@ -1149,9 +1159,12 @@ process.on("message", async (msg) => {
       preparedRequest && {
         ...preparedRequest,
         ...preparedJobOptions(msg, fixtureGraph),
-        realmLibraries: REALM_LIBRARIES,
+        // What the prewarm compiles is for WasmGC.
+        realmLibraries: target === "linear" ? TEST262_REALM_LIBRARIES : REALM_LIBRARIES,
+        besideLinear: msg.besideLinear === true,
       },
     );
+    if (msg.besideLinear === true) compiledBeside = { id, result: compilerBundle.linearResult(result) };
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);
     if (linkedHarness?.fellBack) noteLinkedFallback(linkedHarness.fallbackReason);
