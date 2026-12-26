@@ -17,7 +17,7 @@ import { ts } from "../../ts-api.js";
 import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
-import { SYSTEM_FUNCTIONS } from "../../shared/contracts/system-calls.js";
+import { systemFunctions } from "../../shared/contracts/system-calls.js";
 import {
   ADDRESS_CALL,
   MAILBOX_CALLS,
@@ -112,12 +112,7 @@ const jobsCall = (helper: string): CompilerCall => ({
 });
 
 /** What the program's host answers: numbers for numbers. */
-const HOST_CALLS = {
-  [EXCHANGE_CALL]: PAGE_EXCHANGE,
-  [RANDOM_CALL]: HOST_RANDOM,
-  ...ENDING_FUNCTIONS,
-  ...SYSTEM_FUNCTIONS,
-};
+const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, [RANDOM_CALL]: HOST_RANDOM, ...ENDING_FUNCTIONS };
 
 /** `ir-option/compile.ts` may add these to a source of the program. */
 const JOB_CALLS: ReadonlyMap<string, CompilerCall> = new Map([
@@ -129,6 +124,9 @@ const ARRAY = irDynamic(JS_TAG_IDS.Object);
 
 const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, CompilerCall>([
   ...Object.entries(HOST_CALLS).map(([name, contract]) => [name, directCall(contract, undefined, F64)] as const),
+  ...systemFunctions({ number: F64, bytes: irDynamic() }).map(
+    ([name, { contract, params }]) => [name, directCall(contract, params, F64)] as const,
+  ),
   [TEXT_CALLS.create, directCall("js.object.string-buffer", [F64], TEXT)],
   [TEXT_CALLS.put, directCall("js.object.string-buffer-put", [TEXT, F64, F64], null)],
   [

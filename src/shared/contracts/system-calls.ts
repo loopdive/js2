@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9287) What `process` and `node:fs` of a WASI command ask the system: the calls of `wasi_snapshot_preview1` and the
- * memory it shares with its host. The library of `src/stdlib/system` calls each as a function of numbers.
+ * memory it shares with its host. The library of `src/stdlib/system` calls each as a function.
  */
 import { VALUE_BRIDGE_PREFIX } from "./value-bridge-abi.js";
 
@@ -19,35 +19,71 @@ export const HOST_CALL_PARAMETERS = {
   path_filestat_get: ["i32", "i32", "i32", "i32", "i32"],
   path_open: ["i32", "i32", "i32", "i32", "i32", "i64", "i64", "i32", "i32"],
   poll_oneoff: ["i32", "i32", "i32", "i32"],
+  webgpu: ["i32", "i32", "i32"],
 } as const;
 export type SystemHostCall = keyof typeof HOST_CALL_PARAMETERS;
 
-/** How many numbers each function takes. Each answers one: `load` a byte of the shared memory, `store` nothing of use. */
-const ARITIES = {
+/** (#9529) The module a host's call is imported from: WASI has none to a graphics processor, only native programs do. */
+export const hostModule = (call: string): string => (call === "webgpu" ? "js2" : "wasi_snapshot_preview1");
+
+export type SystemParameter = "number" | "bytes";
+
+/**
+ * What each function takes; each answers one number. `load` reads a byte of the shared memory, `load_word`
+ * four, and `store` and `store_word` answer nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
+ * `store_bytes` with the same parameters copies it there. Both stop at the end of the array and answer how many they copied.
+ */
+const PARAMETERS = {
   ...(Object.fromEntries(
-    Object.entries(HOST_CALL_PARAMETERS).map(([name, parameters]) => [name, parameters.length]),
-  ) as Record<SystemHostCall, number>),
-  load: 1,
-  store: 2,
-} as const;
-type SystemFunction = keyof typeof ARITIES;
+    Object.entries(HOST_CALL_PARAMETERS).map(([name, parameters]) => [name, parameters.map(() => "number")]),
+  ) as Record<SystemHostCall, SystemParameter[]>),
+  load: ["number"],
+  load_word: ["number"],
+  store: ["number", "number"],
+  store_word: ["number", "number"],
+  load_bytes: ["bytes", "number", "number", "number"],
+  store_bytes: ["bytes", "number", "number", "number"],
+} as const satisfies Record<string, readonly SystemParameter[]>;
+type SystemFunction = keyof typeof PARAMETERS;
 export type SystemContract = `js.object.system-${SystemFunction}`;
 
 export const systemContract = <Name extends SystemFunction>(name: Name) => `js.object.system-${name}` as const;
 
-const NAMES = Object.keys(ARITIES) as SystemFunction[];
+/** The parts of the two that touch the shared memory: `(data, from, address, count) -> ()`, with an array's own data. */
+export const SHARED_MEMORY_COPIES = {
+  load_bytes: "shared-memory-to-data",
+  store_bytes: "data-to-shared-memory",
+} as const;
+export type SharedMemoryCopy = keyof typeof SHARED_MEMORY_COPIES;
+
+const NAMES = Object.keys(PARAMETERS) as SystemFunction[];
 
 export const SYSTEM_CONTRACTS: readonly SystemContract[] = NAMES.map(systemContract);
 
-/** `row` of each contract by its number of arguments. */
-export const perSystemContract = <Row>(
-  row: (contract: SystemContract, arity: number) => Row,
+/** `row` of each function by its name and the types of its parameters, of which `types` has one for each kind. */
+const perFunction = <Type, Row>(
+  types: Readonly<Record<SystemParameter, Type>>,
+  row: (name: SystemFunction, parameters: Type[]) => Row,
+): Row[] =>
+  NAMES.map((name) =>
+    row(
+      name,
+      PARAMETERS[name].map((kind) => types[kind]),
+    ),
+  );
+
+/** `row` of each contract. */
+export const perSystemContract = <Type, Row>(
+  types: Readonly<Record<SystemParameter, Type>>,
+  row: (name: SystemFunction, parameters: Type[]) => Row,
 ): Readonly<Record<SystemContract, Row>> =>
   Object.fromEntries(
-    NAMES.map((name) => [systemContract(name), row(systemContract(name), ARITIES[name])]),
+    perFunction(types, (name, parameters) => [systemContract(name), row(name, parameters)]),
   ) as unknown as Record<SystemContract, Row>;
 
-/** The contract that the IR path calls in place of a function of this name. */
-export const SYSTEM_FUNCTIONS: Readonly<Record<string, string>> = Object.fromEntries(
-  NAMES.map((name) => [`${VALUE_BRIDGE_PREFIX}${name}`, systemContract(name)]),
-);
+/** The contract and the parameters of each function by the name that the IR path lowers as it. */
+export const systemFunctions = <Type>(types: Readonly<Record<SystemParameter, Type>>) =>
+  perFunction(
+    types,
+    (name, params) => [VALUE_BRIDGE_PREFIX + name, { contract: systemContract(name), params }] as const,
+  );

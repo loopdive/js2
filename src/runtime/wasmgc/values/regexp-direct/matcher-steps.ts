@@ -17,6 +17,7 @@ import {
   if_,
   inc,
   loop,
+  lt,
   ne,
   ret,
   sel,
@@ -38,7 +39,21 @@ export function stepCode(
   /** (#9152) The loop the pattern begins with (`leadingLoop`), and the local for where it ended. */
   leading: { readonly split: number; readonly end: number } | undefined,
   words: TypeHandle,
-  { at, end, unit, state, work, slotLocals, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, keep }: MatcherFrame,
+  {
+    at,
+    end,
+    unit,
+    state,
+    work,
+    slotLocals,
+    unitAt,
+    loadUnit,
+    unitIs,
+    nextIsIn,
+    behindStart,
+    beforeEnd,
+    keep,
+  }: MatcherFrame,
 ): (here: number) => X {
   /** The state that gives a slot its old value follows those that enter a step. */
   const restores = (slot: number) => entered.length + slot;
@@ -110,6 +125,23 @@ export function stepCode(
     return isLast || isFirst ? write : [...keep(get(slotLocals[slot]!), restores(slot)), ...write];
   }
 
+  // No folding or code-point mode here. An empty, open or unmatched group
+  // consumes nothing. On failure the usual backtrack restores the position.
+  function backreference(group: number): X {
+    const start = get(slotLocals[2 * group]!);
+    const stop = get(slotLocals[2 * group + 1]!);
+    return if_(lt(start, stop), [
+      ...brIf("fail", gt(sub(stop, start), sub(get(end), get(at)))),
+      ...set(unit, start),
+      ...loop("compare", [
+        ...brIf("fail", ne(unitAt(get(unit)), loadUnit())),
+        ...inc(at),
+        ...inc(unit),
+        ...brIf("compare", lt(get(unit), stop)),
+      ]),
+    ]);
+  }
+
   function step(index: number, here: number): X {
     const { op, a, b } = steps[index]!;
     switch (op) {
@@ -119,6 +151,8 @@ export function stepCode(
         return enter(a, here);
       case ReOp.SAVE:
         return save(a, index);
+      case ReOp.BACKREF:
+        return backreference(a);
       case ReOp.BOL:
         return brIf("fail", a === 0 ? behindStart : unitIs(behindStart, -1, (local) => eqz(isLineTerminator(local))));
       case ReOp.EOL:
