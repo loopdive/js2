@@ -85,7 +85,8 @@ export function callEffectsIn(functions: readonly IrFunction[], program: Program
   const closures = new Set<Runnable>();
   let closuresOwn = program.hasAllClosures ? NOTHING : ANYTHING;
   for (const fn of functions) {
-    const part = { own: suspendsFunction(fn) || loopsByJumps(fn) ? ANYTHING : NOTHING, runs: new Set<Runnable>() };
+    const own = suspendsFunction(fn) || loopsByJumps(fn) ? ANYTHING : { ...NOTHING, throws: stops(fn) };
+    const part = { own, runs: new Set<Runnable>() };
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "closure.new") {
         const { binding } = instr.liftedFunc;
@@ -148,6 +149,9 @@ function ownSum(instr: IrInstr): Sum {
 /** Whether a block leads back to itself or to one before it. */
 const loopsByJumps = ({ blocks }: IrFunction): boolean =>
   blocks.some(({ id, terminator }) => successorsOf(terminator).some(({ target }) => target <= id));
+
+/** Whether a block ends the program, as the body does that stands for code that js2 cannot compile. */
+const stops = ({ blocks }: IrFunction): boolean => blocks.some(({ terminator }) => terminator.kind === "unreachable");
 
 function stringsIn(fn: IrFunction): ReadonlyMap<IrValueId, string> {
   const strings = new Map<IrValueId, string>();

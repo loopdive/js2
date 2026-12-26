@@ -67,6 +67,13 @@ describe("#9857 — the sum of a function", () => {
     expect(told([named("a", [instr("throw", { value: asValueId(1) })])], callOf("a"))).toEqual(does({ throws: true }));
   });
 
+  it("says that a body that ends the program keeps what follows from running", () => {
+    const stops = named("a", []);
+    const [block] = stops.blocks;
+    const aborted = { ...stops, blocks: [{ ...block!, terminator: { kind: "unreachable" as const } }] };
+    expect(told([aborted], callOf("a"))).toEqual(does({ throws: true }));
+  });
+
   it("knows nothing of a function that suspends, is not there, or runs what has no description", () => {
     expect(told([named("a", [], { funcKind: "generator" })], callOf("a"))).toBeUndefined();
     expect(told([], callOf("gone"))).toBeUndefined();

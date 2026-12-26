@@ -1,10 +1,11 @@
 ---
 id: 9857
 title: "Calls say what they do: the effects of each function reach its callers"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-26
 updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: l
 feasibility: medium
@@ -68,3 +69,10 @@ callbacks, `valueOf`, `arguments` and calls three deep run against JavaScript on
   +0.2 %.
 - **What blocks Acorn:** none of its 4,696 property reads goes away. It defines a few getters, so every read may run one,
   and a getter counts as any function that is a value. The next step is which properties can have a getter at all.
+
+## Checks
+
+- A review with fresh context ran about 75 programs. It found one wrong program (a value used after the repeated call that
+  made it was removed, in an arm or a loop condition) and five smaller points; all are fixed, with tests.
+- The 76 test files of #7354 against main: one difference, a function that js2 replaces by an abort counted as harmless, so
+  an unused call of it was dropped. A body that ends the program now keeps its calls.
