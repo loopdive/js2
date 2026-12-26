@@ -50,6 +50,8 @@ describe("#9563 the trial run finds the texts", () => {
     ],
     ["none that input makes", `eval(String(Date.now()));`, [[]]],
     ["after a loop without an end", `while (true) {} eval("1" + 1);`, [["11"]]],
+    ["after a built-in that a Symbol is given to", `"".repeat(Symbol("")); eval("1" + 1);`, [["11"]]],
+    ["after a loop that declares nothing", `for (let in { a: 1 }) {} eval("1" + 1);`, [["11"]]],
   ])("%s", (_title, source, texts) => {
     expect(found(source)).toEqual(texts);
   });

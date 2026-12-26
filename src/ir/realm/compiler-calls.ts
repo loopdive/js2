@@ -7,12 +7,14 @@
  *   what a call queued.
  * - (#9257) `RESUME_REALM()` runs what is due: the host of a program with timers calls it.
  * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
+ * - (#9387) `RANDOM_CALL()` answers random bits of the host.
  * - (#9287) `host-io.ts` and `system-calls.ts` name those that ask the host of a command.
  * - (#9300) `TEXT_CALLS` fill and read a string one code unit at a time, without a string per unit.
  * - (#9314) `MAILBOX_CALLS` and `ADDRESS_CALL` let a whole string cross at once.
  * - (#9315) The rest is what the library behind `lockdown` and `harden` cannot say in JavaScript.
  */
 import { ts } from "../../ts-api.js";
+import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
 import { SYSTEM_FUNCTIONS } from "../../shared/contracts/system-calls.js";
@@ -36,6 +38,7 @@ import {
   UNMARK_HARDENED,
 } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { type LaneResolver, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -46,7 +49,7 @@ import { isLibrarySource } from "../realm-library/program-parts.js";
 
 interface CompilerCallHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: { realmJobs?(): boolean };
+  readonly resolver?: LaneResolver & { realmJobs?(): boolean };
 }
 
 /** Lowers a call whose arguments are `args`, of the types `params`; it answers a value, or nothing. */
@@ -109,7 +112,12 @@ const jobsCall = (helper: string): CompilerCall => ({
 });
 
 /** What the program's host answers: numbers for numbers. */
-const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, ...ENDING_FUNCTIONS, ...SYSTEM_FUNCTIONS };
+const HOST_CALLS = {
+  [EXCHANGE_CALL]: PAGE_EXCHANGE,
+  [RANDOM_CALL]: HOST_RANDOM,
+  ...ENDING_FUNCTIONS,
+  ...SYSTEM_FUNCTIONS,
+};
 
 /** `ir-option/compile.ts` may add these to a source of the program. */
 const JOB_CALLS: ReadonlyMap<string, CompilerCall> = new Map([
@@ -154,11 +162,11 @@ export function lowerCompilerCall<Host extends CompilerCallHost>(
   lower: (argument: ts.Expression, host: Host, type: IrType) => IrValueId,
 ): IrValueId | null | undefined {
   const { expression, arguments: args } = call;
-  if (!ts.isIdentifier(expression)) return undefined;
+  const { builder, resolver } = host;
+  if (!ts.isIdentifier(expression) || !onPreparedDynamicLane(resolver)) return undefined;
   const jobs = JOB_CALLS.get(expression.text);
   const operation = jobs ?? (isCompilerSource(call.getSourceFile()) ? COMPILER_CALLS.get(expression.text) : undefined);
   if (!operation) return undefined;
-  const { builder } = host;
   const numberOf = (argument: ts.Expression): IrValueId => {
     const value = lower(argument, host, F64);
     // The compiler's own libraries pass numbers only, which untyped code may hold as a dynamic value.

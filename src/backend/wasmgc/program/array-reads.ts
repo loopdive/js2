@@ -1,14 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import {
+  globalGet,
   i32Const as n,
+  ifEmpty,
   localGet as get,
   localSet as set,
   localTee as tee,
   localSlotTable,
+  objectAs,
+  objectIs,
+  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
@@ -18,77 +23,124 @@ import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutra
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { projectionRewriter } from "./closed-projection.js";
 import { checkedMap, liveField } from "./literal-field-tests.js";
+import { literalName } from "./literal-property-key.js";
+import { sameLocal } from "./operand-start.js";
+import { literalKeyOperands } from "./receiver-helper-sites.js";
+import type { ArrayReadSlots } from "../resources/native-realm-arrays.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import { literalCodeUnits } from "./receiver-written-values.js";
+
+/** The general Gets a read of a literal key can be: `fused` takes a mark where `get` takes the receiver again. */
+interface GeneralReads {
+  readonly get: number;
+  readonly fused: number;
+}
 
 /**
- * Answers `array.push` and `array.pop` from Array.prototype, where the array has no property of that name. The names
- * choose profitable sites only: no builtin identity or method value is assumed, and the call stays at the original Get,
- * before the arguments.
+ * Answers `array.push` and `array.pop` from Array.prototype, where the array has no property of that name, and (#9593)
+ * `array.length` from the array. The names choose profitable sites only: no builtin identity or method value is assumed,
+ * and the call stays at the original Get, before the arguments.
  */
-export function specializeArrayMethodReads<M extends PhysicalModuleStorage<NeutralInstr>>(
+export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   s: NativeReceiverSlots | undefined,
-  fused: number,
+  general: GeneralReads,
 ): M {
-  const parent = s?.arrayPrototype;
-  if (!s || parent === undefined) return mod;
-  const keys = new Map<number, boolean>();
-  const selected = (key: number) => {
-    let named = keys.get(key);
-    if (named === undefined) {
-      const chars = literalCodeUnits(mod, key, s.hashedString);
-      const name = chars && chars.length <= 4 && String.fromCharCode(...chars);
-      named = name === "push" || name === "pop";
-      keys.set(key, named);
-    }
-    return named;
-  };
+  if (!s?.arrays) return mod;
+  const { arrays } = s;
   const isRead = directCallMatcher(mod);
-  const helper = mod.functions.length;
-  let changed = false;
-  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
-    const cached = memo.get(ops);
-    if (cached) return cached;
-    const out: NeutralInstr[] = [];
-    memo.set(ops, out);
-    for (const [i, op] of ops.entries()) {
-      const key = ops[i - 2];
-      // The third argument of a fused read is a constant.
-      if (
-        key?.op === "global.get" &&
-        ops[i - 1]?.op === "i32.const" &&
-        isRead(op, fused) &&
-        selected(key.index) &&
-        !forcesMiss()
-      ) {
-        changed = true;
-        out.push({ ...op, funcIdx: helper });
-      } else out.push(rewriteChildren(op, rewrite));
+  const literalKeys = literalKeyOperands(mod, s.hashedString);
+  const readers: WasmFunction<NeutralInstr>[] = [];
+  const known = new Map<string, number>();
+  /** The reader of the literal key `key` in place of the general read `original`. */
+  const readerOf = (original: number, key: number): number | undefined => {
+    const name = literalName(mod.globals[key], s);
+    const isMethod = (name === "push" || name === "pop") && arrays.prototype !== undefined;
+    if (!isMethod && name !== "length") return;
+    const kind = `${original}:${isMethod}`;
+    let index = known.get(kind);
+    if (index === undefined) {
+      const miss = generalCall(original, isMethod ? get(1) : globalGet(key));
+      const { typeIdx } = mod.functions[original]!;
+      const reader = isMethod
+        ? methodReader(s, arrays.prototype, typeIdx, miss)
+        : lengthReader(s, arrays, typeIdx, miss);
+      index = mod.functions.length + readers.length;
+      readers.push(reader);
+      known.set(kind, index);
     }
-    return out;
-  }
-  const functions = mod.functions.map((fn) => {
+    return index;
+  };
+  /** The key is a literal at the call where that is known, for the passes that look for one. */
+  const generalCall = (original: number, key: NeutralInstr): NeutralInstr[] => [
+    get(0),
+    key,
+    original === general.fused ? n(0) : get(0),
+    { op: "call", funcIdx: original },
+  ];
+  /** The general read of the call at `i`, where only its key decides the answer beside the object. */
+  const generalRead = (ops: readonly NeutralInstr[], i: number): number | undefined => {
+    if (ops[i - 1]?.op === "i32.const" && isRead(ops[i]!, general.fused)) return general.fused;
+    if (sameLocal(ops[i - 3], ops[i - 1]) && isRead(ops[i]!, general.get)) return general.get;
+    return;
+  };
+  const functions = mod.functions.map((fn, index) => {
+    if (index === general.get || index === general.fused) return fn;
     let reads = false;
     walkInstructionDag(fn.body, (op) => {
-      if (isRead(op, fused)) reads = true;
+      reads ||= isRead(op, general.fused) || isRead(op, general.get);
     });
-    return reads ? { ...fn, body: rewrite(fn.body) } : fn;
+    if (!reads) return fn;
+    const literalKey = literalKeys(fn);
+    const rewrite = projectionRewriter((ops, child) =>
+      ops.map((op, i) => {
+        if (op.op !== "call") return rewriteChildren(op, child);
+        const [read, key] = [generalRead(ops, i), literalKey(ops[i - 2])];
+        const reader = read === undefined || key === undefined || forcesMiss() ? undefined : readerOf(read, key);
+        return reader === undefined ? op : { ...op, funcIdx: reader };
+      }),
+    );
+    return { ...fn, body: rewrite(fn.body) };
   });
-  if (!changed) return mod;
-  return { ...mod, functions: [...functions, methodReader(s, parent, fused, mod.functions[fused]!.typeIdx)] };
+  return readers.length ? { ...mod, functions: [...functions, ...readers] } : mod;
 }
 
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const eqz: NeutralInstr = { op: "i32.eqz" };
 
+/** The length of an array is a data property for good, and the array itself holds its entry. */
+function lengthReader(
+  { propEntry }: NativeReceiverSlots,
+  { type, lengthEntry }: ArrayReadSlots,
+  typeIdx: number,
+  original: NeutralInstr[],
+): WasmFunction<NeutralInstr> {
+  return {
+    name: "__read_array_length",
+    typeIdx,
+    exported: false,
+    locals: [],
+    body: [
+      get(0),
+      objectIs(type),
+      ifEmpty([
+        get(0),
+        objectAs(type),
+        recordGet(type, lengthEntry),
+        recordGet(propEntry, PROP_ENTRY_FIELD.value),
+        { op: "return" },
+      ]),
+      ...original,
+    ],
+  };
+}
+
 function methodReader(
   s: NativeReceiverSlots,
   parent: number,
-  original: number,
   typeIdx: number,
+  original: NeutralInstr[],
 ): WasmFunction<NeutralInstr> {
   const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
   const i32 = { kind: "i32" } as const;
@@ -161,10 +213,7 @@ function methodReader(
         ],
       },
       // A miss must retain the actual receiver for inherited getters.
-      get(0),
-      get(1),
-      get(2),
-      { op: "call", funcIdx: original },
+      ...original,
     ],
   };
 }

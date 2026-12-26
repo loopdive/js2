@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
-const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
+const ROOT_OWN = "an operation that lists the keys of Object.prototype, of which the realm's root may lack some";
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
 /** `get` and `define` called through a value, and `key`, which no constant names. */
 const PRELUDE = `var get = [Object.getOwnPropertyDescriptor, Object.keys][0], define = [Object.defineProperty, Object.keys][0];

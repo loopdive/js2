@@ -268,7 +268,9 @@ class TrialRun implements Run {
       const inner = new Scope(scope);
       const { initializer } = node;
       if (ts.isVariableDeclarationList(initializer))
-        this.bind(initializer.declarations[0]!.name, element, inner, !(initializer.flags & ts.NodeFlags.BlockScoped));
+        // `for (let in o)` declares nothing; it is an early error in strict code.
+        for (const { name } of initializer.declarations)
+          this.bind(name, element, inner, !(initializer.flags & ts.NodeFlags.BlockScoped));
       else this.expressions.store(initializer, element, inner);
       const ending = this.statement(node.statement, inner);
       if (leavesLoop(ending, labels)) return ending.kind === "break" && !ending.label ? undefined : ending;

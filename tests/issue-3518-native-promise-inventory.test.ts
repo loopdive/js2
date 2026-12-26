@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { censusRows } from "./helpers/census-occurrences.js";
 import { readFileSync } from "node:fs";
 import { setImmediate as yieldToReporter } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
@@ -200,7 +201,7 @@ describe("bounded source inventory, unchanged full async family", () => {
           expect(census.supportBuffers).toHaveLength(75);
           expect(census.supportOccurrences).toHaveLength(402);
           expect(census.demands.buffers).toHaveLength(80);
-          expect(census.demands.occurrences).toHaveLength(216);
+          expect(censusRows(census.demands)).toHaveLength(216);
           const promise = planNativePromiseResources(program, options, projection, {
             hooks: "disabled",
             unhandledRejections: "disabled",
@@ -334,14 +335,14 @@ describe("bounded source inventory, unchanged full async family", () => {
         demands: { ...input.demands, buffers },
       }),
     ).toThrow(/detached/);
-    const occurrences = [...input.demands.occurrences];
-    occurrences[0] = { ...occurrences[0]!, instruction: { ...occurrences[0]!.instruction } };
+    const { bufferIndices, instructionIndices } = input.demands.occurrences;
+    const occurrences = { bufferIndices, instructionIndices: instructionIndices.with(0, 1) };
     expect(() =>
       observeNativeStringValueProducer(collectNativePromiseSourceCensus(program, projection, options), {
         ...input,
         demands: { ...input.demands, occurrences },
       }),
-    ).toThrow(/detached/);
+    ).toThrow(/stale/);
     expect(() =>
       observeNativeStringValueProducer(
         collectNativePromiseSourceCensus(program, projection, { ...options, utf8Storage: true }),

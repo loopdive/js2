@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
@@ -73,7 +74,7 @@ function expectCompleteAllocations(program: PreparedIrProgram, plan: ReturnType<
     }
   expect(expected.length).toBeGreaterThan(0);
   const actual = plan.allocations.map((row) => {
-    const occurrence = plan.demands.occurrences[row.occurrence]!;
+    const occurrence = occurrenceAt(plan.demands, row.occurrence)!;
     const buffer = plan.demands.buffers[occurrence.bufferIndex]!;
     expect(buffer.root.kind).toBe("block");
     expect(row.ownerUnitId).toBe(buffer.ownerUnitId);
