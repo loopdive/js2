@@ -5,7 +5,7 @@
  */
 import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { IrFunction, IrUnop } from "../core/nodes.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 const OPERATORS: ReadonlyMap<string, IrUnop> = new Map(
   Object.values(NUMERIC_MATH_METHODS).flatMap((method) => ("op" in method ? [[method.intrinsic, method.op]] : [])),

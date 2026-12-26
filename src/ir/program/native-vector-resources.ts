@@ -2,7 +2,7 @@
 
 import type { IrBindingId } from "../../shared/contracts/ir-identity.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction } from "../core/nodes.js";
+import type { IrFunction } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   VECTOR_CALLABLES,
@@ -23,6 +23,7 @@ import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 export interface NativeVectorHelperPlan {
   readonly callable: VectorCallable;
@@ -109,14 +110,9 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
     fn.resultTypes.forEach(note);
     fn.asyncPlan?.values.forEach((value) => note(value.type));
     for (const block of fn.blocks) block.blockArgTypes.forEach(note);
-    for (const buffer of [
-      ...fn.blocks.map((block) => block.instrs),
-      ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-    ])
-      for (const instr of buffer)
-        forEachInstrDeep(instr, (item) => {
-          if (item.resultType) note(item.resultType);
-        });
+    forEachBodyInstruction(fn, (item) => {
+      if (item.resultType) note(item.resultType);
+    });
   }
   for (const abi of input.abiEntries) {
     if (abi.contract.kind === "callable") {

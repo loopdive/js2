@@ -61,7 +61,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { knownKinds, valueDefinitions, type KnownKinds } from "./prepared-value-flow.js";
+export { knownKinds, type KnownKinds } from "./prepared-value-flow.js";
 export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>

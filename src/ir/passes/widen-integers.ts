@@ -20,7 +20,7 @@ import {
 import { mapDirectUses } from "../core/instruction-fields.js";
 import { renameTerminatorOperands } from "./inline-small.js";
 import { type Computation, I64, NewValues } from "./new-values.js";
-import { rewriteBlocks, withArmValues } from "./rewriting.js";
+import { rewriteBlocks, withArmValues } from "../core/rewriting.js";
 
 /** What stands for NaN, and the least i64 that stands for a number. */
 const NAN = -(1n << 62n);

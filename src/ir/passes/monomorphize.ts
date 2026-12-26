@@ -57,7 +57,6 @@
 import {
   asBlockId,
   collectUses,
-  forEachInstrDeep,
   mapNestedBuffers,
   type IrBlock,
   type IrFuncRef,
@@ -77,6 +76,7 @@ import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { forkAllocInInstr } from "./alloc-discipline.js";
 import { irFnctorShapeKey } from "../type-key.js";
+import { irValueTypes } from "../analysis/value-types.js";
 
 /** Maximum number of distinct type tuples we'll clone a single callee for. */
 const MAX_VARIANTS_PER_CALLEE = 4;
@@ -139,7 +139,7 @@ export function monomorphize(mod: IrModule, registry?: AllocSiteRegistry): Monom
   }
   const callSites: CallSite[] = [];
   for (const fn of mod.functions) {
-    const typeOf = buildLocalTypeOf(fn);
+    const types = irValueTypes(fn);
     fn.blocks.forEach((block, blockIdx) => {
       block.instrs.forEach((instr, instrIdx) => {
         if (instr.kind !== "call") return;
@@ -147,7 +147,7 @@ export function monomorphize(mod: IrModule, registry?: AllocSiteRegistry): Monom
         if (!byUnitId.has(instr.target.binding.unitId)) return;
         const argTypes: IrType[] = [];
         for (const a of instr.args) {
-          const t = typeOf(a);
+          const t = types.get(a);
           if (!t) return; // operand missing a resolvable type — skip the whole site
           argTypes.push(t);
         }
@@ -413,34 +413,6 @@ function reachesSelf(start: IrUnitId, edges: ReadonlyMap<IrUnitId, ReadonlySet<I
     if (next) for (const n of next) stack.push(n);
   }
   return false;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers — local type resolution
-// ---------------------------------------------------------------------------
-
-/**
- * Build a function `(valueId) → IrType | null` for a single IrFunction. Looks
- * up params first, then any instruction's `resultType`. Returns null for
- * values we can't resolve locally (shouldn't happen in verified IR; we treat
- * defensively).
- */
-function buildLocalTypeOf(fn: IrFunction): (v: IrValueId) => IrType | null {
-  const map = new Map<IrValueId, IrType>();
-  for (const p of fn.params) map.set(p.value, p.type);
-  for (const block of fn.blocks) {
-    for (const instr of block.instrs) {
-      if (instr.result !== null && instr.resultType) {
-        map.set(instr.result, instr.resultType);
-      }
-    }
-    for (let i = 0; i < block.blockArgs.length; i++) {
-      const id = block.blockArgs[i]!;
-      const ty = block.blockArgTypes[i];
-      if (ty) map.set(id, ty);
-    }
-  }
-  return (v) => map.get(v) ?? null;
 }
 
 // ---------------------------------------------------------------------------

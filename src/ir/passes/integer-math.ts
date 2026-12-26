@@ -12,7 +12,7 @@ import { WordOperations } from "../analysis/word-operations.js";
 import type { IrFunction, IrInstr, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { type Computation, NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
 

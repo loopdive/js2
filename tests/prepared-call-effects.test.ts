@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import { preparedParameterEscapes, preparedReturnedArguments } from "../src/ir/analysis/prepared-call-effects.js";
+import { preparedParameterEscapes } from "../src/ir/analysis/prepared-call-effects.js";
+import { preparedReturnedArguments } from "../src/ir/analysis/prepared-return-facts.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irDynamic, irVal } from "../src/ir/nodes.js";

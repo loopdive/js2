@@ -33,10 +33,15 @@ export function suspendsFunction(fn: IrFunction): boolean {
   return fn.asyncPlan !== undefined || fn.generatorBufferSlot !== undefined || (fn.funcKind ?? "regular") !== "regular";
 }
 
+/** The instructions that a function starts with in each of its blocks and of its semantic async states. */
+export const buffersOf = ({ blocks, asyncPlan }: IrFunction): readonly (readonly IrInstr[])[] => [
+  ...blocks.map(({ instrs }) => instrs),
+  ...(asyncPlan?.states.map(({ body }) => body) ?? []),
+];
+
 /** Every instruction of a function: nested ones and those of its semantic async states included. */
 export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
-  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
-  for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
+  for (const buffer of buffersOf(fn)) for (const root of buffer) forEachInstrDeep(root, visit);
 }
 
 /** Where a block goes on. */

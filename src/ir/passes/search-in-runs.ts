@@ -9,7 +9,7 @@
  */
 import { MATCHED_ELEMENTS } from "../../wasm/model/neutral-instructions.js";
 import { searchLoopOf, type SearchBound, type SearchLoop } from "../analysis/search-loops.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import type {
   IrBinop,
@@ -22,7 +22,7 @@ import type {
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { type Computation, NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 type Loop = IrInstrForLoop | IrInstrWhileLoop;
 type NumberKind = "i32" | "i64" | "f64";

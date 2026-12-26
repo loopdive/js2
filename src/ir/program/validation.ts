@@ -61,6 +61,7 @@ import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-dependencies.js";
 import { irRuntimeCallableHasNoSlot } from "../runtime/native-async-callables.js";
 import { assertPreparedIrRuntimeProjection, assertPreparedIrSemanticRuntimeSeparation } from "./runtime-validation.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 /** (#8718) The keys a source declares on the global object: distinct, of a realm's own Script, its stored ones `stored`. */
 function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>): boolean {

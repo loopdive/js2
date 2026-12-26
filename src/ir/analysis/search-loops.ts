@@ -23,7 +23,7 @@ import { I32_MAX, I32_MIN, mirroredRelation, orderOf, type NumberOrder } from ".
 import { effectsOf, effectsOnlyRead } from "./effects.js";
 import { testedLength } from "./index-conversions.js";
 import { decidedConditions } from "./slot-tests.js";
-import type { IrDefinitions } from "./value-ranges.js";
+import type { IrDefinitions } from "./value-definitions.js";
 
 /** The loop goes on while `less` is below `greater`, or no more than it, and each pass brings them one closer. */
 export interface SearchBound {

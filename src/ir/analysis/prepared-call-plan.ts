@@ -3,18 +3,14 @@
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrCall, type IrValueId } from "../core/nodes.js";
 import { closureSignatureEquals, irTypeEquals } from "../core/types.js";
-import {
-  preparedParameterEscapes,
-  preparedReturnedArguments,
-  type PreparedParameterEscapes,
-} from "./prepared-call-effects.js";
-import { preparedReturnFacts, type PreparedResult } from "./prepared-return-facts.js";
+import { preparedParameterEscapes, type PreparedParameterEscapes } from "./prepared-call-effects.js";
+import { preparedResults, type PreparedResult } from "./prepared-return-facts.js";
 import { preparedGuardedExits, type PreparedGuardedExit } from "./prepared-guarded-exits.js";
 import { preparedFieldRegions, preparedFieldCarry, type PreparedFieldCarry } from "./prepared-field-regions.js";
-import { irValueTypes } from "./value-types.js";
 import { preparedCallFrequencies, type PreparedCallFrequency } from "./prepared-call-frequency.js";
 import { preparedTrialCost, type PreparedTrialCost } from "./prepared-trial-cost.js";
-import type { PreparedIntegerContext } from "./prepared-integer-contexts.js";
+import { type PreparedIntegerContext, preparedIntegerContexts } from "./prepared-integer-contexts.js";
+import { ValueSources } from "./value-sources.js";
 
 export interface PreparedFunctionFacts extends PreparedParameterEscapes {
   readonly size: number;
@@ -190,16 +186,20 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
     }
   }
   const ids = components(graph);
-  const types = new Map(functions.map((fn) => [fn, irValueTypes(fn)]));
-  const returnedArguments = preparedReturnedArguments(functions, (fn) => types.get(fn)!);
+  const sources = new Map(functions.map((fn) => [fn, new ValueSources(fn)]));
+  const typesOf = (fn: IrFunction) => sources.get(fn)!.types;
   const escapes = preparedParameterEscapes(functions);
-  const returns = preparedReturnFacts(functions, types, targets, returnedArguments);
+  const resultOf = preparedResults(
+    (fn) => sources.get(fn)!,
+    // Even a monomorphic observed method may be replaced before execution.
+    (call) => (targets.get(call)?.kind === "unit" ? targets.get(call)!.target : undefined),
+  );
+  const { integerAt, inlinePredicates } = preparedIntegerContexts((fn) => sources.get(fn), targets);
   const summaries = new Map<IrFunction, PreparedFunctionFacts>();
-  for (const fn of functions)
-    summaries.set(fn, { ...escapes.get(fn)!, result: returns.results.get(fn)!, size: sizes.get(fn)! });
-  const fields = new Map(functions.map((fn) => [fn, preparedFieldRegions(fn, types.get(fn)!)]));
+  for (const fn of functions) summaries.set(fn, { ...escapes.get(fn)!, result: resultOf(fn), size: sizes.get(fn)! });
+  const fields = new Map(functions.map((fn) => [fn, preparedFieldRegions(fn, typesOf(fn))]));
   const guardedExits = new Map(
-    functions.map((fn) => [fn, preparedGuardedExits(fn, fields.get(fn)!.regions, types.get(fn)!)]),
+    functions.map((fn) => [fn, preparedGuardedExits(fn, fields.get(fn)!.regions, typesOf(fn))]),
   );
   const resolved = [...targets].flatMap(([call, site]) =>
     ambiguous.has(call) ? [] : [{ ...site, call, caller: owners.get(call)! }],
@@ -219,7 +219,7 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
     const cost = summary.size + site.target.params.length + (site.kind === "guarded" ? 4 : 0);
     const measured = Number.isFinite(count) && count > 0 ? count : undefined;
     const frequency = { ...frequencies.call(site), ...(measured !== undefined && { measured }) };
-    const integerContext = returns.integerAt(call);
+    const integerContext = integerAt(caller, call);
     const carry =
       site.kind === "guarded"
         ? preparedFieldCarry(fields.get(caller)!.transfers.get(call), fields.get(site.target)!.prefix)
@@ -258,5 +258,5 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
         b.trialCost.priority - a.trialCost.priority ||
         a.cost - b.cost,
     );
-  return { edges, candidates, summaries, guardedExits, inlinePredicates: returns.inlinePredicates };
+  return { edges, candidates, summaries, guardedExits, inlinePredicates };
 }

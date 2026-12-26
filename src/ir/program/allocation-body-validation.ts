@@ -2,9 +2,10 @@
 
 import { assertFinalAllocProvenance } from "../analysis/alloc-verification.js";
 import type { AllocProvenanceLookup } from "../analysis/contracts/allocations.js";
-import { forEachInstrDeep, type IrFunction } from "../core/nodes.js";
+import type { IrFunction } from "../core/nodes.js";
 import { preparedIrTypeKey } from "./abi-signatures.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 /** Preserve the final async-state and resolved-result checks after allocation analysis. */
 export function assertPreparedIrFunctionAllocationTypesAndStates(fn: IrFunction, lookup: AllocProvenanceLookup): void {
@@ -18,16 +19,11 @@ export function assertPreparedIrFunctionAllocationTypesAndStates(fn: IrFunction,
     if (!block) invalid(`async owner ${fn.unitId} lacks a typed entry block`);
     assertFinalAllocProvenance({ ...fn, blocks: [{ ...block, instrs: state.body }] }, lookup);
   }
-  for (const buffer of [
-    ...fn.blocks.map((block) => block.instrs),
-    ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-  ])
-    for (const root of buffer)
-      forEachInstrDeep(root, (instruction) => {
-        if (instruction.alloc === undefined) return;
-        const site = lookup.resolve(instruction.alloc);
-        if (!site) return invalid(`body ${fn.unitId} references stale site ${instruction.alloc}`);
-        if (instruction.resultType && preparedIrTypeKey(site.type) !== preparedIrTypeKey(instruction.resultType))
-          invalid(`site ${site.id} contradicts body ${fn.unitId}'s result type`);
-      });
+  forEachBodyInstruction(fn, (instruction) => {
+    if (instruction.alloc === undefined) return;
+    const site = lookup.resolve(instruction.alloc);
+    if (!site) return invalid(`body ${fn.unitId} references stale site ${instruction.alloc}`);
+    if (instruction.resultType && preparedIrTypeKey(site.type) !== preparedIrTypeKey(instruction.resultType))
+      invalid(`site ${site.id} contradicts body ${fn.unitId}'s result type`);
+  });
 }

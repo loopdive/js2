@@ -11,6 +11,7 @@ import { prepareWholeProgramRuntimeManifest } from "./runtime-manifest.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import { type PreparedIrProgram, type PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 /** The shared IR owns meaning; provider and runtime attachments belong only to projections. */
 export function assertPreparedIrSemanticRuntimeSeparation(program: Pick<PreparedIrProgram, "ir">): void {

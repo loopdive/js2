@@ -9,7 +9,7 @@
  */
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import { decidedComparisons, testedRelationOf } from "../analysis/slot-tests.js";
-import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
+import { definitionsOf, type IrDefinitions } from "../analysis/value-definitions.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { forEachBodyInstruction, isBranch, suspendsFunction } from "../core/node-questions.js";
 import {

@@ -6,7 +6,7 @@ import { classifyLiteral } from "../analysis/encoding.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import {
   forEachInstrDeep,
-  mapNestedBuffers,
+  mapArray,
   type IrFunction,
   type IrInstr,
   type IrInstrStringConcat,
@@ -14,12 +14,21 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { irStringConcatManySymbol } from "../string-runtime.js";
+import { definitionsIn } from "../analysis/value-definitions.js";
+import { buffersOf, forEachBodyInstruction } from "../core/node-questions.js";
+import { rewriteBlocks, rewriteBuffer } from "../core/rewriting.js";
 
 function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
   return (
     instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
   );
 }
+
+/** What a tree of concatenations becomes. */
+type RootRewrite =
+  | { readonly kind: "const"; readonly value: string }
+  | { readonly kind: "concat"; readonly args: readonly [IrValueId, IrValueId] }
+  | { readonly kind: "many"; readonly args: readonly IrValueId[] };
 
 /**
  * Fuse maximal, single-use immutable concat trees into one semantic N-ary
@@ -35,25 +44,15 @@ export function batchStringConcat(
   registry?: AllocSiteRegistry,
   maxArity = Number.POSITIVE_INFINITY,
 ): IrFunction {
-  const defs = new Map<IrValueId, IrInstr>();
+  const defs = definitionsIn(buffersOf(fn));
   const uses = useCountsOf(fn);
   const consumedByConcat = new Set<IrValueId>();
 
-  const instructionBuffers = [
-    ...fn.blocks.map((block) => block.instrs),
-    ...(fn.asyncPlan?.states.map((state) => state.body) ?? []),
-  ];
-  for (const buffer of instructionBuffers) {
-    for (const root of buffer) {
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null) defs.set(instr.result, instr);
-        if (instr.kind === "string.concat") {
-          consumedByConcat.add(instr.lhs);
-          consumedByConcat.add(instr.rhs);
-        }
-      });
-    }
-  }
+  forEachBodyInstruction(fn, (instr) => {
+    if (instr.kind !== "string.concat") return;
+    consumedByConcat.add(instr.lhs);
+    consumedByConcat.add(instr.rhs);
+  });
 
   const flatten = (value: IrValueId, out: IrValueId[]): void => {
     const producer = defs.get(value);
@@ -80,10 +79,6 @@ export function batchStringConcat(
     return producer;
   };
 
-  type RootRewrite =
-    | { readonly kind: "const"; readonly value: string }
-    | { readonly kind: "concat"; readonly args: readonly [IrValueId, IrValueId] }
-    | { readonly kind: "many"; readonly args: readonly IrValueId[] };
   const rootRewrites = new Map<IrValueId, RootRewrite>();
   const literalValues = new Map<IrValueId, string>();
   const strippedLiteralAllocs = new Set<IrValueId>();
@@ -106,7 +101,7 @@ export function batchStringConcat(
   // Plan every maximal root before rewriting any instruction. Literal defs
   // precede their concat root in a buffer, so discovering a fusion while
   // mapping would otherwise be too late to rewrite the surviving literal.
-  for (const buffer of instructionBuffers) {
+  for (const buffer of buffersOf(fn)) {
     for (const root of buffer) {
       forEachInstrDeep(root, (instr) => {
         if (!immutableConcat(instr) || instr.result === null || consumedByConcat.has(instr.result)) return;
@@ -175,75 +170,33 @@ export function batchStringConcat(
 
   if (rootRewrites.size === 0) return fn;
 
-  const rewriteBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    let bufferChanged = false;
-    const rewritten = buffer.map((original) => {
-      let instr = mapNestedBuffers(original, rewriteBuffer);
-      if (instr !== original) bufferChanged = true;
-
-      if (instr.kind === "string.const" && instr.result !== null) {
-        const value = literalValues.get(instr.result);
-        const stripAlloc = strippedLiteralAllocs.has(instr.result) && instr.alloc !== undefined;
-        if (value !== undefined || stripAlloc) {
-          const { alloc: _alloc, ...withoutAlloc } = instr;
-          instr = {
-            ...(stripAlloc ? withoutAlloc : instr),
-            ...(value === undefined ? {} : { value }),
-          };
-          bufferChanged = true;
-        }
-      }
-
-      if (!immutableConcat(instr) || instr.result === null) return instr;
-      const plan = rootRewrites.get(instr.result);
-      if (!plan) return instr;
-      bufferChanged = true;
-      if (plan.kind === "const") {
-        return {
-          kind: "string.const",
-          value: plan.value,
-          result: instr.result,
-          resultType: instr.resultType,
-          ...(instr.site === undefined ? {} : { site: instr.site }),
-          ...(instr.alloc === undefined ? {} : { alloc: instr.alloc }),
-        } satisfies IrInstr;
-      }
-      if (plan.kind === "concat") {
-        return { ...instr, lhs: plan.args[0], rhs: plan.args[1] };
-      }
-      return {
-        kind: "call",
-        target: irIntrinsicFuncRef(irStringConcatManySymbol(plan.args.length)),
-        args: plan.args,
-        result: instr.result,
-        resultType: instr.resultType,
-        ...(instr.site === undefined ? {} : { site: instr.site }),
-        ...(instr.alloc === undefined ? {} : { alloc: instr.alloc }),
-      } satisfies IrInstr;
-    });
-    return bufferChanged ? rewritten : buffer;
+  const rewrite = (original: IrInstr, out: IrInstr[]): void => {
+    let instr = original;
+    if (instr.kind === "string.const" && instr.result !== null) {
+      const value = literalValues.get(instr.result);
+      const { alloc, ...withoutAlloc } = instr;
+      if (alloc !== undefined && strippedLiteralAllocs.has(instr.result)) instr = withoutAlloc;
+      if (value !== undefined) instr = { ...instr, value };
+    }
+    const plan = immutableConcat(instr) && instr.result !== null ? rootRewrites.get(instr.result) : undefined;
+    out.push(plan ? fused(instr as IrInstrStringConcat, plan) : instr);
   };
-
-  const rewrittenBlocks = fn.blocks.map((block) => {
-    const instrs = rewriteBuffer(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
+  const blocks = rewriteBlocks(fn, rewrite);
+  if (!fn.asyncPlan) return blocks === fn.blocks ? fn : { ...fn, blocks };
+  const states = mapArray(fn.asyncPlan.states, (state) => {
+    const body = rewriteBuffer(state.body, rewrite);
+    return body === state.body ? state : { ...state, body };
   });
-  const asyncPlan = fn.asyncPlan
-    ? (() => {
-        const states = fn.asyncPlan.states.map((state) => {
-          const body = rewriteBuffer(state.body);
-          return body === state.body ? state : { ...state, body };
-        });
-        return states.every((state, index) => state === fn.asyncPlan!.states[index])
-          ? fn.asyncPlan
-          : { ...fn.asyncPlan, states };
-      })()
-    : undefined;
-  const blocksChanged = rewrittenBlocks.some((block, index) => block !== fn.blocks[index]);
-  if (!blocksChanged && asyncPlan === fn.asyncPlan) return fn;
-  return {
-    ...fn,
-    blocks: blocksChanged ? rewrittenBlocks : fn.blocks,
-    ...(asyncPlan ? { asyncPlan } : {}),
-  };
+  if (blocks === fn.blocks && states === fn.asyncPlan.states) return fn;
+  return { ...fn, blocks, asyncPlan: states === fn.asyncPlan.states ? fn.asyncPlan : { ...fn.asyncPlan, states } };
+}
+
+/** What takes the place of the last concatenation of a tree. */
+function fused(root: IrInstrStringConcat, plan: RootRewrite): IrInstr {
+  if (plan.kind === "concat") return { ...root, lhs: plan.args[0], rhs: plan.args[1] };
+  const { result, resultType, site, alloc } = root;
+  const same = { result, resultType, ...(site !== undefined && { site }), ...(alloc !== undefined && { alloc }) };
+  if (plan.kind === "const") return { kind: "string.const", value: plan.value, ...same };
+  const target = irIntrinsicFuncRef(irStringConcatManySymbol(plan.args.length));
+  return { kind: "call", target, args: plan.args, ...same };
 }

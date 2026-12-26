@@ -21,7 +21,7 @@ import {
 import { labelRangeOf } from "../core/labels.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { irVal } from "../core/types.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 
@@ -69,12 +69,14 @@ class OperandBranches {
   }
 
   apply(): IrFunction {
-    const blocks = rewriteBlocks(this.fn, (instr, out) => {
-      if (instr.kind === "if.stmt") this.branch(instr, out);
-      else out.push(instr.kind === "while.loop" || instr.kind === "for.loop" ? this.withTestInBody(instr) : instr);
-    });
+    const blocks = rewriteBlocks(this.fn, this.rewrite);
     return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
   }
+
+  private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
+    if (instr.kind === "if.stmt") this.branch(instr, out);
+    else out.push(instr.kind === "while.loop" || instr.kind === "for.loop" ? this.withTestInBody(instr) : instr);
+  };
 
   /** The condition of a loop becomes tests in front of its body that leave the loop. */
   private withTestInBody(loop: Loop): Loop {

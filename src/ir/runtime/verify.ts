@@ -74,6 +74,8 @@ import { parseIrCountedStringAppendSiteId } from "../../shared/contracts/ir-coun
 // #4418 — shared, cached dominance analysis (formerly a private set-based
 // computation in this file, #1850).
 import { crossCheckDominance, dominanceOf, type DominanceInfo } from "../analysis/dominance.js";
+import { definitionsIn } from "../analysis/value-definitions.js";
+import { buffersOf } from "../core/node-questions.js";
 
 /**
  * #1850 — map every SSA value (instruction result or block arg) to the id of
@@ -2517,19 +2519,6 @@ function checkStringRepeatTypeRule(
   }
 }
 
-function collectIrDefinitions(func: IrFunction): ReadonlyMap<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  const collect = (instr: IrInstr): void => {
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.result !== null) definitions.set(nested.result, nested);
-    });
-  };
-  for (const block of func.blocks) for (const instr of block.instrs) collect(instr);
-  for (const state of func.asyncPlan?.states ?? []) for (const instr of state.body) collect(instr);
-  for (const state of func.asyncRuntime?.states ?? []) for (const instr of state.body) collect(instr);
-  return definitions;
-}
-
 function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx): void {
   const supportOperand = directUses(instr).some((value) => ctx.typeOf.get(value)?.kind === "support-ref");
   const supportResult = instr.resultType?.kind === "support-ref";
@@ -2578,7 +2567,7 @@ function verifyInstrTypeRules(
   const roadmap: RoadmapRuleCtx = {
     func,
     typeOf,
-    definitions: collectIrDefinitions(func),
+    definitions: definitionsIn([...buffersOf(func), ...(func.asyncRuntime?.states ?? []).map(({ body }) => body)]),
     errors,
     numSlots,
     callSignatures: new Map(),

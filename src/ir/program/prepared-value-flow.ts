@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dominanceOf } from "../analysis/dominance.js";
-import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
+import { preparedReturnedArguments } from "../analysis/prepared-return-facts.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -20,6 +20,7 @@ import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import { carrierKindOf, KIND_ORDER, typeofCanAnswer, type CarrierKind } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { typeofComparisons } from "./typeof-comparisons.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 
 type Kinds = readonly CarrierKind[];
 type KindFilter = (kind: CarrierKind) => boolean;
@@ -337,16 +338,6 @@ export function knownKinds(
   const graph = kindGraph(admitted);
   addKindFlow(graph, { fn, types, definitions, comparisons, offset: 0 });
   return graph.solve()(0);
-}
-
-export function valueDefinitions(fn: IrFunction): Map<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        if (i.result !== null && i.result !== undefined) definitions.set(i.result, i);
-      });
-  return definitions;
 }
 
 export const preparedCarrier = (type: IrType | null | undefined) =>
@@ -695,12 +686,12 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
   };
   for (const { fn, offset, returned, aliases } of bodies) {
     const prepared = { directReturn, aliases, fresh: () => next++ };
-    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: valueDefinitions(fn), offset, returned, prepared });
+    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: definitionsOf(fn), offset, returned, prepared });
   }
   const lookup = graph.solve();
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
     const types = irValueTypes(fn);
-    return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, valueDefinitions(fn), aliases) });
+    return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, definitionsOf(fn), aliases) });
   });
 }

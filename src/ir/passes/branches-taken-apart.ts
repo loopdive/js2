@@ -5,7 +5,7 @@
  * the index is outside, moves into the arms, where the element stays an integer (`fold-into-arms.ts`).
  */
 import { usesOf, type FunctionUses } from "../analysis/function-uses.js";
-import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
+import { definitionsOf, type IrDefinitions } from "../analysis/value-definitions.js";
 import { isComparison } from "../core/node-questions.js";
 import type { IrFunction, IrInstrIf } from "../core/nodes.js";
 import { irTypeIsBoolean } from "../core/types.js";

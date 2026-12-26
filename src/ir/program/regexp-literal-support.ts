@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import type { IrFuncRef, IrFunction, IrInstr, IrInstrRegExpLiteral, IrValueId } from "../core/nodes.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import type { IrFuncRef, IrFunction, IrInstr, IrInstrRegExpLiteral } from "../core/nodes.js";
+import { buffersOf, forEachBodyInstruction } from "../core/node-questions.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
+import { definitionsIn } from "../analysis/value-definitions.js";
 
 const [CREATE, SHARED] = ["js.object.create-regexp", "js.object.shared-regexp"] as const;
 /** What a RegExp literal calls with its row of the table, by its symbol. */
@@ -31,10 +32,7 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
       if (maker) calls.push({ call, maker });
     }
     if (!calls.length) continue;
-    const definitions = new Map<IrValueId, IrInstr>();
-    forEachBodyInstruction(fn, (instruction) => {
-      if (instruction.result !== null) definitions.set(instruction.result, instruction);
-    });
+    const definitions = definitionsIn(buffersOf(fn));
     for (const { call, maker } of calls) {
       const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;
       if (

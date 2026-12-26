@@ -9,7 +9,7 @@ import { convertedBy, roundedQuotientOf, signedRemainderOf } from "../analysis/i
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import type { IrFunction, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { type Computation, NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 export function divideIntegers(fn: IrFunction, ranges: IntegerRanges): IrFunction {
   if (fn.asyncPlan) return fn;

@@ -55,7 +55,6 @@ import {
   type IrInstr,
   type IrInstrIntrinsic,
   type IrIntrinsicProvider,
-  type IrValueId,
 } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -81,6 +80,7 @@ import {
   type RuntimeProviderPlan,
   type StringConstRuntimeFeature,
 } from "./manifest.js";
+import { irValueTypes } from "../analysis/value-types.js";
 
 /** Project the semantic standalone clock intent without adding a helper call. */
 function projectStandaloneAsyncStateInstr(instr: IrInstr): IrInstr {
@@ -110,24 +110,6 @@ function projectStandaloneAsyncStateInstr(instr: IrInstr): IrInstr {
     resultType: nested.resultType,
     ...(Object.hasOwn(nested, "site") ? { site: nested.site } : {}),
   };
-}
-
-function valueTypesOf(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
-  const result = new Map<IrValueId, IrType>();
-  for (const param of fn.params) result.set(param.value, param.type);
-  for (const value of fn.asyncPlan?.values ?? []) result.set(value.value, value.type);
-  for (const block of fn.blocks) {
-    for (let index = 0; index < block.blockArgs.length; index++) {
-      const type = block.blockArgTypes[index];
-      if (type) result.set(block.blockArgs[index]!, type);
-    }
-    for (const root of block.instrs) {
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null && instr.resultType) result.set(instr.result, instr.resultType);
-      });
-    }
-  }
-  return result;
 }
 
 function providerAttachment(
@@ -847,7 +829,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
           runtimeCallFeatures.add(declaration.feature);
       }
       const intrinsics = contents.ofKind("intrinsic");
-      const valueTypes = intrinsics.length > 0 ? valueTypesOf(fn) : undefined;
+      const valueTypes = intrinsics.length > 0 ? irValueTypes(fn) : undefined;
       for (const instr of intrinsics) {
         const argumentTypes = instr.args.map((arg) => {
           const type = valueTypes!.get(arg);

@@ -1,9 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
+import {
+  directUses,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrCall,
+  type IrInstrIntrinsic,
+  type IrValueId,
+} from "../core/nodes.js";
 import { irTypeEquals, irTypeIsBoolean, type IrType } from "../core/types.js";
 import { effectsArePure, effectsOf } from "./effects.js";
 import { verifyIrIntrinsicSignature } from "./intrinsics.js";
+import { type Answers, leastAnswers } from "./least-fixpoint.js";
+import type { ValueSources } from "./value-sources.js";
 
 /** Signed bits for i32, exact integers excluding negative zero for Number. */
 export interface IntegerSpan {
@@ -22,13 +31,6 @@ export interface IntegerTarget {
   readonly kind: "unit" | "guarded";
   readonly target: IrFunction;
   readonly args: readonly IrValueId[];
-}
-interface Body {
-  readonly out: IrValueId;
-  readonly users: ReadonlyMap<IrValueId, ReadonlySet<IrValueId>>;
-  readonly operations: readonly IrInstr[];
-  readonly incomplete: ReadonlySet<IrValueId>;
-  readonly opaque: boolean;
 }
 type Types = ReadonlyMap<IrValueId, IrType>;
 const signed = { min: -2147483648, max: 2147483647 };
@@ -128,10 +130,30 @@ function truth(always: boolean, never: boolean) {
   return { min: +always, max: +!never };
 }
 
+/** What is found for a value: its range, and how often it has grown. Undefined as long as no code that runs gives it. */
+type Found = { readonly range: Range; readonly growths: number } | undefined;
+
+/** A loop may increase one unit per iteration, so a range that grew this often has no bounds. */
+const MAX_GROWTHS = 4;
+
+const FOUND: Answers<Found> = {
+  none: undefined,
+  join(held, added) {
+    if (!held || !added) return held ?? added;
+    const [old, next] = [held.range, added.range];
+    if (!old || (next && old.min <= next.min && old.max >= next.max)) return held;
+    const growths = held.growths + 1;
+    return { range: growths < MAX_GROWTHS ? eitherOf(old, next) : undefined, growths };
+  },
+};
+
+const eitherOf = (a: Range, b: Range): Range => a && b && { min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) };
+
 interface State {
-  values: Map<IrValueId, Range>;
-  constants: Set<IrValueId>;
-  result: Range;
+  readonly rangeOf: ReadonlyMap<IrValueId, Range>;
+  /** The operations that give the same number for these arguments every time. */
+  readonly constants: ReadonlySet<IrValueId>;
+  readonly result: Range;
 }
 function accepts(target: IrFunction, actual: readonly IrValueId[], types: Types) {
   return (
@@ -155,136 +177,96 @@ export type InlinePredicateFold = (i: IrInstr) => IrInstr;
 
 type Invoke = (fn: IrFunction, args: readonly Range[]) => State | undefined;
 
-// Reuse the return graph's CFG/slot-SSA joins, structured returns and
-// identity edges. An absent key is bottom; a present undefined is top.
+/** The range that `op` gives numbers of these ranges; undefined where nothing is known of it. */
+function operationRange(op: IrInstr, [a, b]: readonly Range[], types: Types): Range {
+  switch (op.kind) {
+    case "const": {
+      const c = op.value;
+      if (c.kind === "i32" && isI32(op.resultType)) return exact(c.value | 0);
+      if (c.kind === "bool" && isI32(op.resultType)) return exact(+c.value);
+      return c.kind === "f64" && storage(op.resultType) === "f64" ? exact(c.value) : undefined;
+    }
+    case "binary":
+      // js.bit* accepts mixed i32/f64 and has no fixed result kind in
+      // the verifier. A generic carrier might instead denote a BigInt.
+      return [op.resultType, types.get(op.lhs), types.get(op.rhs)].every(scalar) ? binary(op, a, b) : undefined;
+    case "unary":
+      if (!scalar(op.resultType)) return undefined;
+      if (op.op === "f64.convert_i32_s" && isI32(types.get(op.rand))) return a;
+      if (op.op === "ref.is_null" && a) return exact(0);
+      if (op.op === "i32.eqz") return truth(a?.min === 0 && a.max === 0, !!a && (a.max < 0 || a.min > 0));
+      return op.op === "i32.trunc_sat_f64_s" && a && a.min >= signed.min && a.max <= signed.max ? a : undefined;
+    case "intrinsic":
+      if (op.provider || op.args.length !== 1 || verifyIrIntrinsicSignature(op, types).length) return undefined;
+      return isNumberCarry(op) ? a : numberPredicate(op.id, a);
+  }
+}
+
+const isNumberCarry = ({ id }: IrInstrIntrinsic): boolean => id === "js.number.box" || id === "js.number.unbox";
+
+/** An operation that a constant can stand for: it does nothing but answer. */
+const isReplaceable = (op: IrInstr): boolean =>
+  (op.kind === "binary" || op.kind === "unary" || (op.kind === "intrinsic" && !isNumberCarry(op))) &&
+  !op.alloc &&
+  effectsArePure(effectsOf(op));
+
+/** The ranges in a function that is called with `args`. */
 function solve(
   fn: IrFunction,
-  body: Body,
-  types: Types,
+  sources: ValueSources,
   targets: ReadonlyMap<IrInstrCall, IntegerTarget>,
   args: readonly Range[],
   invoke: Invoke,
 ): State {
-  const values = new Map<IrValueId, Range>(),
-    constants = new Set<IrValueId>();
-  const pending = new Set<IrValueId>(),
-    changes = new Map<IrValueId, number>();
-  const listeners = new Map<IrValueId, Set<() => void>>();
-  const pure: IrValueId[] = [];
-  const typeAt = (id: IrValueId) => (id === body.out ? fn.resultTypes[0] : types.get(id));
-  function offer(id: IrValueId, next: Range) {
+  const { types, returned } = sources;
+  const typeAt = (id: IrValueId) => (id === returned ? fn.resultTypes[0] : types.get(id));
+  /** `range` where a value of the type can have it; an i32 without one has all of its own. */
+  const fitted = (range: Range, type: IrType | undefined): Range => {
+    if (!isI32(type)) return scalar(type) || storage(type) === "externref" ? range : undefined;
+    return range && range.min >= signed.min && range.max <= signed.max ? range : signed;
+  };
+  const rangeAt = (id: IrValueId): Range => fitted(foundAt(id)?.range, typeAt(id));
+  const callRange = (call: IrInstrCall): Range => {
+    const site = targets.get(call);
+    // A replaceable JS method may have an arbitrary miss result.
+    if (site?.kind !== "unit" || site.target.resultTypes.length !== 1 || !call.resultType) return undefined;
+    if (!irTypeEquals(call.resultType, site.target.resultTypes[0]!) || !accepts(site.target, call.args, types))
+      return undefined;
+    return invoke(site.target, call.args.map(rangeAt))?.result;
+  };
+  const foundAt = leastAnswers(FOUND, (id: IrValueId): Found => {
     const type = typeAt(id);
-    if (!scalar(type) && storage(type) !== "externref") next = undefined;
-    const wide = isI32(type) ? signed : undefined;
-    if (!next || (wide && (next.min < signed.min || next.max > signed.max))) next = wide;
-    if (values.has(id)) {
-      const old = values.get(id);
-      if (!old || (next && old.min <= next.min && old.max >= next.max)) return;
-      const count = (changes.get(id) ?? 0) + 1;
-      changes.set(id, count);
-      // A loop may increase one unit per iteration. Widen permanently,
-      // then propagate that loss of precision through every dependent.
-      if (count >= 4) next = wide;
-      else if (next) next = { min: Math.min(old.min, next.min), max: Math.max(old.max, next.max) };
-    }
-    values.set(id, next);
-    pending.add(id);
-  }
-  function bind(id: IrValueId, sources: readonly IrValueId[], compute: (args: Range[]) => Range) {
-    const update = () => {
-      if (sources.every((v) => values.has(v))) offer(id, compute(sources.map((v) => values.get(v))));
-    };
-    if (!sources.length) update();
-    for (const source of sources) {
-      const uses = listeners.get(source) ?? new Set();
-      uses.add(update);
-      listeners.set(source, uses);
-    }
-  }
-  fn.params.forEach((p, k) => offer(p.value, args[k]));
-  for (const id of body.incomplete) offer(id, undefined);
-  for (const op of body.operations) {
-    const id = op.result;
-    if (id === null) continue;
-    if (op.kind === "const") {
-      const c = op.value;
-      offer(
-        id,
-        c.kind === "i32" && isI32(op.resultType)
-          ? exact(c.value | 0)
-          : c.kind === "bool" && isI32(op.resultType)
-            ? exact(+c.value)
-            : c.kind === "f64" && storage(op.resultType) === "f64"
-              ? exact(c.value)
-              : undefined,
-      );
-    } else if (op.kind === "binary") {
-      // js.bit* accepts mixed i32/f64 and has no fixed result kind in
-      // the verifier. A generic carrier might instead denote a BigInt.
-      if (!scalar(op.resultType) || !scalar(types.get(op.lhs)) || !scalar(types.get(op.rhs))) {
-        offer(id, undefined);
-        continue;
-      }
-      bind(id, [op.lhs, op.rhs], ([a, b]) => binary(op, a, b));
-      if (!op.alloc && effectsArePure(effectsOf(op))) pure.push(id);
-    } else if (op.kind === "unary") {
-      bind(id, [op.rand], ([r]) => {
-        if (!scalar(op.resultType)) return;
-        if (op.op === "f64.convert_i32_s" && isI32(types.get(op.rand))) return r ?? signed;
-        if (op.op === "ref.is_null" && r) return exact(0);
-        if (op.op === "i32.eqz") return truth(r?.min === 0 && r.max === 0, !!r && (r.max < 0 || r.min > 0));
-        if (op.op === "i32.trunc_sat_f64_s" && r && r.min >= signed.min && r.max <= signed.max) return r;
-        return undefined;
-      });
-      if (!op.alloc && effectsArePure(effectsOf(op))) pure.push(id);
-    } else if (
-      op.kind === "intrinsic" &&
-      !op.provider &&
-      op.args.length === 1 &&
-      !verifyIrIntrinsicSignature(op, types).length
-    ) {
-      if (op.id === "js.number.box" || op.id === "js.number.unbox") bind(id, op.args, ([a]) => a);
-      else {
-        bind(id, op.args, ([r]) => numberPredicate(op.id, r));
-        if (!op.alloc && effectsArePure(effectsOf(op))) pure.push(id);
-      }
-    } else if (op.kind === "call") {
-      const target = targets.get(op);
-      // A replaceable JS method may have an arbitrary miss result.
-      if (
-        target?.kind === "unit" &&
-        target.target.resultTypes.length === 1 &&
-        op.resultType &&
-        irTypeEquals(op.resultType, target.target.resultTypes[0]!) &&
-        accepts(target.target, op.args, types)
-      )
-        bind(id, op.args, (actual) => invoke(target.target, actual)?.result);
-      else offer(id, undefined);
-    } else offer(id, undefined);
-  }
-  function drain() {
-    for (const id of pending) {
-      pending.delete(id);
+    const found = (range: Range): Found => ({ range: fitted(range, type), growths: 0 });
+    const source = sources.of(id);
+    if (source.kind === "open") return found(undefined);
+    if (source.kind === "parameter") return found(args[source.index]);
+    if (source.kind === "either") {
       // A join or identity alias may transport a boxed Number proof only
       // along another externref edge. Never reinterpret raw bits as a box.
-      for (const to of body.users.get(id) ?? [])
-        offer(to, storage(typeAt(id)) === storage(typeAt(to)) ? values.get(id) : undefined);
-      for (const update of listeners.get(id) ?? []) update();
+      const isSame = (from: IrValueId): boolean => storage(typeAt(from)) === storage(type);
+      const reached = source.values.filter((from) => foundAt(from));
+      return reached.length === 0
+        ? undefined
+        : found(reached.map((from) => (isSame(from) ? rangeAt(from) : undefined)).reduce(eitherOf));
     }
-  }
-  drain();
-  // Never publish a partial join if one predecessor lacked a source.
-  for (const ids of [body.users.keys(), listeners.keys()])
-    for (const id of ids) if (!values.has(id)) offer(id, undefined);
-  drain();
-  for (const id of pure) if (singleton(values.get(id))) constants.add(id);
-  return { values, constants, result: fn.resultTypes.length === 1 ? values.get(body.out) : undefined };
+    const { instr } = source;
+    const operands = directUses(instr);
+    if (!operands.every((operand) => foundAt(operand))) return undefined;
+    return found(instr.kind === "call" ? callRange(instr) : operationRange(instr, operands.map(rangeAt), types));
+  });
+  const constants = new Set<IrValueId>();
+  for (const op of sources.instructions)
+    if (singleton(rangeAt(op.result!)) && isReplaceable(op)) constants.add(op.result!);
+  return {
+    rangeOf: new Map([...types.keys()].map((id) => [id, rangeAt(id)])),
+    constants,
+    result: fn.resultTypes.length === 1 ? rangeAt(returned) : undefined,
+  };
 }
 
 export function preparedIntegerContexts(
-  flow: (fn: IrFunction) => { body: Body; types: Types } | undefined,
+  sourcesOf: (fn: IrFunction) => ValueSources | undefined,
   targets: ReadonlyMap<IrInstrCall, IntegerTarget>,
-  owners: ReadonlyMap<IrInstrCall, IrFunction>,
 ) {
   const cache = new Map<IrFunction, Map<string, State>>();
   const active = new Set<IrFunction>();
@@ -296,8 +278,8 @@ export function preparedIntegerContexts(
       fn.generatorBufferSlot !== undefined
     )
       return;
-    const source = flow(fn);
-    if (!source || source.body.opaque) return;
+    const sources = sourcesOf(fn);
+    if (!sources || sources.isOpaque) return;
     const key = fn.params
       .map((p, k) => {
         const r = args[k];
@@ -310,20 +292,18 @@ export function preparedIntegerContexts(
     if (states.size >= 12 && args.some(Boolean)) return;
     cache.set(fn, states);
     active.add(fn);
-    const result = solve(fn, source.body, source.types, targets, args, context);
+    const result = solve(fn, sources, targets, args, context);
     active.delete(fn);
     states.set(key, result);
     return result;
   }
-  function integerAt(call: IrInstrCall): PreparedIntegerContext | undefined {
-    const owner = owners.get(call),
-      site = targets.get(call);
-    if (!owner || !site) return;
-    const caller = context(owner);
+  function integerAt(owner: IrFunction, call: IrInstrCall): PreparedIntegerContext | undefined {
+    const site = targets.get(call);
+    const caller = site && context(owner);
     if (!caller) return;
     const args = site.target.params.map((_, k) => {
       const source = site.args[k];
-      return source === undefined || (site.kind === "guarded" && k === 0) ? undefined : caller.values.get(source);
+      return source === undefined || (site.kind === "guarded" && k === 0) ? undefined : caller.rangeOf.get(source);
     });
     const base = context(site.target);
     const hit = context(site.target, args);
@@ -339,21 +319,21 @@ export function preparedIntegerContexts(
     callee: IrFunction,
   ): InlinePredicateFold | undefined {
     const edge = targets.get(call);
-    if (edge?.kind !== "unit" || edge.target !== callee || owners.get(call) !== caller || caller === callee) return;
-    const source = flow(caller);
-    if (!source || !accepts(callee, call.args, source.types)) return;
+    if (edge?.kind !== "unit" || edge.target !== callee || caller === callee) return;
+    const sources = sourcesOf(caller);
+    if (!sources || !accepts(callee, call.args, sources.types)) return;
     const parent = context(caller);
     if (!parent) return;
     const hit = context(
       callee,
-      call.args.map((arg) => parent.values.get(arg)),
+      call.args.map((arg) => parent.rangeOf.get(arg)),
     );
     if (!hit?.constants.size) return;
     // The body has the callee's own IDs, and fresh ones for what it took in from its callees and for the joins of CFG
     // synthesis. They are renamed for the caller later.
     return (op) => {
       if (op.result === null || !op.resultType || !hit.constants.has(op.result) || !isIntegerPredicate(op)) return op;
-      const result = hit.values.get(op.result);
+      const result = hit.rangeOf.get(op.result);
       if (!singleton(result) || (result.min !== 0 && result.min !== 1)) return op;
       return {
         kind: "const",

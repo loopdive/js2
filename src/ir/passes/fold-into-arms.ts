@@ -8,7 +8,7 @@
  */
 import { isSideEffecting, movableBranch, type IrEffects } from "../analysis/effects.js";
 import { useCountsOf } from "../analysis/function-uses.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import {
   asValueId,
   directUses,
@@ -23,7 +23,7 @@ import {
 } from "../core/nodes.js";
 import { foldOperator } from "./constant-fold.js";
 import { renameDirectOperands } from "./inline-small.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 type Operator = IrInstrBinary | IrInstrUnary;
 
@@ -38,19 +38,21 @@ class ArmFolding {
   private valueCount: number;
 
   constructor(private readonly fn: IrFunction) {
-    this.defs = new Map(definitionsOf(fn));
+    this.defs = definitionsOf(fn);
     this.useCounts = useCountsOf(fn);
     this.valueCount = fn.valueCount;
   }
 
   apply(): IrFunction {
-    const blocks = rewriteBlocks(this.fn, (instr, out) => {
-      const folded = instr.kind === "binary" || instr.kind === "unary" ? this.foldOperand(instr, out) : undefined;
-      out.push(folded ?? instr);
-      if (folded) this.defs.set(folded.result!, folded);
-    });
+    const blocks = rewriteBlocks(this.fn, this.rewrite);
     return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
   }
+
+  private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
+    const folded = instr.kind === "binary" || instr.kind === "unary" ? this.foldOperand(instr, out) : undefined;
+    out.push(folded ?? instr);
+    if (folded) this.defs.set(folded.result!, folded);
+  };
 
   /** Takes the branch that gives `operator` an operand out of `before` and answers the one that gives its result. */
   private foldOperand(operator: Operator, before: IrInstr[]): IrInstrIf | undefined {

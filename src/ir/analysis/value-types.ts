@@ -12,15 +12,17 @@ export function forEachInstr(fn: IrFunction, visit: (instr: IrInstr) => void): v
  * The type each SSA value of `fn` is defined with: parameters, async-plan
  * values, block arguments and instruction results, nested buffers included.
  */
-export function irValueTypes(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
+export function irValueTypes(fn: IrFunction): Map<IrValueId, IrType> {
   const types = new Map<IrValueId, IrType>();
   for (const param of fn.params) types.set(param.value, param.type);
   for (const value of fn.asyncPlan?.values ?? []) types.set(value.value, value.type);
-  for (const { blockArgs, blockArgTypes } of fn.blocks)
+  for (const { blockArgs, blockArgTypes, instrs } of fn.blocks) {
     blockArgs.forEach((value, index) => types.set(value, blockArgTypes[index]!));
-  forEachInstr(fn, ({ result, resultType }) => {
-    if (result !== null && resultType) types.set(result, resultType);
-  });
+    for (const root of instrs)
+      forEachInstrDeep(root, ({ result, resultType }) => {
+        if (result !== null && resultType) types.set(result, resultType);
+      });
+  }
   return types;
 }
 

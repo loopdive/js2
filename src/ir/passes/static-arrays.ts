@@ -12,7 +12,7 @@
  * (#9472) The value of a number buffer, which a call was inlined with, is accessed as that buffer.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
+import { definitionsOf } from "../analysis/value-definitions.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,

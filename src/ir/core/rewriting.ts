@@ -8,7 +8,7 @@ import {
   type IrInstr,
   type IrInstrIf,
   type IrValueId,
-} from "../core/nodes.js";
+} from "./nodes.js";
 
 /** Adds to `out` what `instr` becomes, whose buffers already are rewritten. */
 type RewriteInstr = (instr: IrInstr, out: IrInstr[]) => void;
@@ -24,10 +24,13 @@ export function rewriteBuffer(buffer: readonly IrInstr[], rewrite: RewriteInstr)
   return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
 }
 
-/** The blocks of a function rewritten; the same ones where every instruction stays. */
-export const rewriteBlocks = ({ blocks }: IrFunction, rewrite: RewriteInstr): readonly IrBlock[] =>
+/** The blocks of a function with the instructions that `map` makes of each one's; the same ones where all stay. */
+export const mapBodies = (
+  { blocks }: IrFunction,
+  map: (buffer: readonly IrInstr[]) => readonly IrInstr[],
+): readonly IrBlock[] =>
   mapArray(blocks, (block) => {
-    const instrs = rewriteBuffer(block.instrs, rewrite);
+    const instrs = map(block.instrs);
     return instrs === block.instrs ? block : { ...block, instrs };
   });
 
@@ -38,3 +41,7 @@ export function withArmValues(branch: IrInstrIf, valueFor: (value: IrValueId, ou
   const elseValue = valueFor(branch.elseValue, otherwise);
   return { ...branch, then, thenValue, else: otherwise, elseValue };
 }
+
+/** The blocks of a function rewritten; the same ones where every instruction stays. */
+export const rewriteBlocks = (fn: IrFunction, rewrite: RewriteInstr): readonly IrBlock[] =>
+  mapBodies(fn, (buffer) => rewriteBuffer(buffer, rewrite));

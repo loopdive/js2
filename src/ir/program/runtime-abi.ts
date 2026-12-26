@@ -11,6 +11,7 @@ import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from ".
 import { irRuntimeCallableDeclaration, type IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { collectNativeAsyncCallableDemands, IrNativeAsyncCallableError } from "../runtime/native-async-callables.js";
 import { collectVectorCallableDemands, IrVectorCallableError } from "../runtime/vector-callables.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 type RuntimeCallableInput = Pick<PreparedIrProgramProducerInput, "inventory" | "ir" | "derivedUnits">;
 

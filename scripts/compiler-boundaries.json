@@ -166,6 +166,8 @@
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/previous-build.ts",
+        "src/ir/analysis/value-sources.ts",
+        "src/ir/analysis/value-definitions.ts",
         "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
@@ -233,6 +235,8 @@
         "src/ir/analysis/allocation-evidence/metadata.ts",
         "src/ir/analysis/allocation-evidence/verify.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/value-sources.ts",
+        "src/ir/analysis/value-definitions.ts",
         "src/ir/analysis/number-homes.ts"
       ],
       "minModules": 19
@@ -9986,20 +9990,12 @@
       "nextBoundary": "The program input of every source that is not TypeScript (#9535); it follows src/ir/abi-bindings.ts."
     },
     {
-      "path": "src/ir/passes/rewriting.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-passes",
-      "owner": "8964",
-      "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
-    },
-    {
       "path": "src/ir/passes/convert-indexes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "9313",
-      "nextBoundary": "It reads the core node module, pure analyses and rewriting.ts, and becomes an ir-passes root together with that module."
+      "nextBoundary": "It reads the core node modules and pure analyses, and becomes an ir-passes root."
     }
   ]
 }

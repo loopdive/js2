@@ -7,6 +7,7 @@
  */
 import { IR_DYN_ADD_FN, RELATIONAL_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { stateSlotsOf } from "../analysis/effects.js";
+import { leastAnswers } from "../analysis/least-fixpoint.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -91,22 +92,10 @@ export function carrierKindFlow(
   for (const { index, type } of fn.slots ?? []) if (type.kind === "externref") slots.add(index);
   for (const instr of instrs) for (const slot of stateSlotsOf(instr)) slots.delete(slot);
 
-  const found = new Map<FlowNode, Kinds>();
-  const readers = new Map<FlowNode, Set<FlowNode>>();
-  const pending = new Set<FlowNode>();
-  let reader: FlowNode;
-  /** What `node` holds so far; whoever reads it is judged again when that grows. */
-  const kindsAt = (node: FlowNode): Kinds => {
-    if (typeof node === "number" && !definitions.has(node)) return known.kindsOf(node);
-    const at = readers.get(node);
-    if (at) at.add(reader);
-    else {
-      readers.set(node, new Set([reader]));
-      if (typeof node !== "number") pending.add(node);
-    }
-    return found.get(node) ?? [];
-  };
-  const either = (a: Kinds, b: Kinds): Kinds => admitted.filter((kind) => a.includes(kind) || b.includes(kind));
+  const kindsAt = (node: FlowNode): Kinds =>
+    typeof node === "number" && !definitions.has(node) ? known.kindsOf(node) : foundAt(node);
+  const either = (a: Kinds, b: Kinds): Kinds =>
+    b.every((kind) => a.includes(kind)) ? a : admitted.filter((kind) => a.includes(kind) || b.includes(kind));
   /** What the stores that reach a read as `def` left in the slot. */
   const reachingKinds = (def: SlotDef): Kinds => {
     if (def.kind === "write") return kindsAt(def.write.value);
@@ -135,23 +124,14 @@ export function carrierKindFlow(
         return undefined;
     }
   };
-  const results = new Map<FlowNode, IrInstr>();
-  for (const instr of instrs) if (instr.result !== null) results.set(instr.result, instr);
-  for (const value of results.keys()) pending.add(value);
-  for (const node of pending) {
-    pending.delete(node);
-    reader = node;
-    const before = found.get(node) ?? [];
-    const held = typeof node === "number" ? (answered(results.get(node)!) ?? known.kindsOf(node)) : reachingKinds(node);
-    const after = either(before, held);
-    if (after.length === before.length) continue;
-    found.set(node, after);
-    for (const each of readers.get(node) ?? []) pending.add(each);
-  }
-  for (const value of results.keys() as Iterable<IrValueId>) {
-    const kinds = found.get(value) ?? [];
+  const foundAt = leastAnswers({ none: [], join: either }, (node: FlowNode): Kinds => {
+    if (typeof node !== "number") return reachingKinds(node);
+    return answered(definitions.get(node)!) ?? known.kindsOf(node);
+  });
+  const results = instrs.flatMap(({ result }) => (result === null ? [] : [result]));
+  const found = new Map(results.map((value) => [value, foundAt(value)]));
+  for (const [value, kinds] of found)
     if (kinds.length > 0 && kinds.length < known.kindsOf(value).length) known.learn(value, kinds);
-  }
 
   return numberSlotsOf(instrs, slots, (value) => found.get(value) ?? known.kindsOf(value));
 }

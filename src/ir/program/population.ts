@@ -14,6 +14,7 @@ import type { PreparedIrAbiSnapshot, PreparedIrProgramProducerInput } from "./pr
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { preparedIrProgramCallableResults } from "./callable-results.js";
 import { preparedIrDataMismatch } from "./data.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 
 type Population = Pick<PreparedIrProgramProducerInput, "inventory" | "ir" | "derivedUnits">;
 

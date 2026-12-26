@@ -14,7 +14,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { decidedComparisons } from "./slot-tests.js";
-import type { IrDefinitions } from "./value-ranges.js";
+import type { IrDefinitions } from "./value-definitions.js";
 
 /** `length` of the test `index < length`, which reads the index without its sign. */
 export function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): number | undefined {

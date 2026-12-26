@@ -12,7 +12,7 @@ import { isBranch, isComparison } from "../core/node-questions.js";
 import { irTypeIsBoolean } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { rewriteBlocks } from "../core/rewriting.js";
 
 export function repeatComparisons(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
