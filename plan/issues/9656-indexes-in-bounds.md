@@ -40,7 +40,11 @@ Stores under any key, `push` and holes do not matter: an index below that length
 
 An index that the source computes, such as `te[i]` in a loop, keeps its test.
 
-Acceptance: answers as in the engine, no test of the length in such an access, Octane and Acorn as fast as before.
+Reused: `i32LiteralValue` for the spelled index, `#get` and `#set` for the access. No code is copied; the shortening uses are found by the
+visitor that finds the other uses.
+
+Acceptance: answers as in the engine, no test of the length in such an access, Octane and Acorn as fast as before. For the quality of the
+code: one rule for both kinds of elements and both backends, and no second visitor or literal parser.
 
 ## Result
 

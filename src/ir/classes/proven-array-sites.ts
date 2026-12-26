@@ -14,7 +14,7 @@ import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { i32LiteralValue } from "../analysis/i32-slots.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
@@ -281,13 +281,6 @@ const arrayOf = (
   return new ProvenArray(builder, provenInstance(builder, value, shape), arrayElements(builder, array, shapes));
 };
 
-function spelledIndex(access: ts.Node): number | undefined {
-  const key = ts.isElementAccessExpression(access) ? skipOuterExpressions(access.argumentExpression) : undefined;
-  if (!key || !ts.isNumericLiteral(key)) return undefined;
-  const index = Number(key.text);
-  return Number.isInteger(index) ? index : undefined;
-}
-
 /** An access where every value besides null and undefined is such an array: `a[key]`, or `a.length`. */
 export class ProvenArrayMember implements MemberSite {
   readonly #isLength: boolean;
@@ -300,8 +293,8 @@ export class ProvenArrayMember implements MemberSite {
     private readonly shapes: SealedShapes,
   ) {
     this.#isLength = ts.isPropertyAccessExpression(access);
-    const index = spelledIndex(access);
-    this.#presentIndex = index !== undefined && index < array.leastLength ? index : undefined;
+    const index = ts.isElementAccessExpression(access) ? (i32LiteralValue(access.argumentExpression) ?? -1) : -1;
+    this.#presentIndex = index >= 0 && index < array.leastLength ? index : undefined;
   }
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */

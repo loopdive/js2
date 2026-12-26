@@ -8,7 +8,8 @@ const program = (body: string, more = ""): string => `
 class M {
   constructor() { this.e = [1, 2, 3, 4]; }
   first() { return this.e[0]; }
-  last() { return this.e[3]; }
+  last() { return this.lastAfter(1); }
+  lastAfter(n) { return n > 0 ? this.lastAfter(n - 1) : this.e[3]; }
   after() { return this.e[4]; }
   at(i) { return this.e[i]; }
   put(i, v) { this.e[i] = v; return this; }
@@ -19,15 +20,21 @@ function test() { var m = new M(), log = []; function all() { log.push(m.first()
   all(); ${body} all(); return log.map(String).join(" "); }`;
 
 async function agrees(source: string): Promise<void> {
-  expect(checkArrays(source, "test();")).toMatchObject({ wrong: [], thrown: undefined });
+  const { makers, met, wrong, thrown } = checkArrays(`${source}\ntest();`);
+  expect({ wrong, thrown }).toEqual({ wrong: [], thrown: undefined });
+  expect(makers).toContain("[1, 2, 3, 4]");
+  expect(met).toBeGreaterThan(0);
   const { answer, sealed } = await run(source);
   expect(answer).toBe(engineAnswerOf(source));
   expect(sealed).toContain("M");
 }
 
-/** Whether the read of the last element tests the length. */
-const testsLength = async (source: string): Promise<boolean> =>
-  /lt_u|le_u|gt_u|ge_u/.test(await textOf(source, "M_last__of_call_0"));
+/** Whether the read of the last element, in a function that calls itself and so stays one, tests the length. */
+async function testsLength(source: string): Promise<boolean> {
+  const text = await textOf(source, "M_lastAfter__of_call_0");
+  expect(text).toMatch(/array\.get|call \$__vec_get/);
+  return /i32\.(lt|le|gt|ge)_u/.test(text);
+}
 
 describe("#9656 indexes in bounds", { timeout: 120_000 }, () => {
   it.each([
