@@ -662,6 +662,11 @@ const VERDICTS = {
     why: "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
     evidence: [{ file: NODES, quote: "Store an i32, of which a packed element keeps the low bits" }],
   },
+  "buffer.value": {
+    verdict: "neutral",
+    why: "The address of a vector that the program allocates once over the memory of a buffer. It reads no element and creates no object, so nothing of a language can be observed.",
+    evidence: [{ file: NODES, quote: "The vector whose elements are the buffer's: always the same one" }],
+  },
   "vec.new_fixed": {
     verdict: "neutral",
     why: "Builds a dense vector from statically-known elements. Sparse literals are explicitly out of scope and fall back to legacy, so no hole can reach this node.",

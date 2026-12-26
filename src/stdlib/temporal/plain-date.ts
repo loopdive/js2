@@ -55,14 +55,8 @@ import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrins
 import {
   type ISODate,
   compareISODate,
-  isLeapYear,
   isValidISODate,
   isoDateWithinLimits,
-  isoDayOfWeek,
-  isoDayOfYear,
-  isoDaysInMonth,
-  isoDaysInYear,
-  isoWeekOfYear,
   requireISODateWithinLimits,
 } from "./iso-calendar.js";
 import { getDateTimeSlots } from "./iso-date-time.js";
@@ -76,8 +70,8 @@ import type { PlainMonthDay } from "./plain-month-day.js";
 import type { PlainYearMonth } from "./plain-year-month.js";
 import { type PlainDateSlots, plainDateSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
-import { getEpochNanosecondsFor, toTemporalTimeZoneIdentifier } from "./time-zone.js";
-import { toTimeRecordOrMidnight } from "./to-temporal-time.js";
+import { getEpochNanosecondsFor, getStartOfDay, toTemporalTimeZoneIdentifier } from "./time-zone.js";
+import { toTemporalTime, toTimeRecordOrMidnight } from "./to-temporal-time.js";
 import { SECONDS_PER_DAY } from "./units.js";
 import type { ZonedDateTime } from "./zoned-date-time.js";
 
@@ -293,9 +287,10 @@ export class PlainDate {
   toZonedDateTime(item: unknown): ZonedDateTime {
     const { isoDate, calendar } = requirePlainDate(this);
     const { timeZone, plainTime } = readZonedArgument(item);
-    // Without a time, the specification takes the start of the day, which is midnight in every zone here.
-    const time = toTimeRecordOrMidnight(plainTime);
-    const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
+    const epochNanoseconds =
+      plainTime === undefined
+        ? getStartOfDay(timeZone, isoDate)
+        : getEpochNanosecondsFor(timeZone, isoDate, toTemporalTime(plainTime, undefined));
     return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });
   }
 

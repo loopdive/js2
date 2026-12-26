@@ -228,6 +228,17 @@ export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrVal
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
+/** The realm's record behind `contract` into `record`; the first time it is made of `elements`. */
+export function realmRecord(
+  b: { readonly fresh: () => IrValueId },
+  contract: Parameters<typeof realmCall>[0],
+  elements: readonly IrValueId[],
+  record: IrValueId,
+): IrInstr[] {
+  const initial = b.fresh();
+  return [...vectorOf(b, elements, initial), realmCall(contract, [initial], record)];
+}
+
 /** Element `index` of the record `record`, an argument vector of the realm's own, becomes `value`. */
 export function setElement(
   b: { readonly fresh: () => IrValueId },
@@ -504,7 +515,7 @@ export const REALM_RESUME_HELPER = "__ir_realm_resume";
 export interface RealmErrorBuilders {
   readonly carrier: IrType;
   readonly fresh: () => IrValueId;
-  readonly text: (value: string, result: IrValueId) => IrInstr;
+  readonly text: (value: string, result: IrValueId, message?: true) => IrInstr;
 }
 
 /**
@@ -560,7 +571,7 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
 function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: RealmErrorMessage): IrInstr[] {
   const text = b.fresh();
   return [
-    ...(typeof message === "string" ? [b.text(message, text)] : message(text)),
+    ...(typeof message === "string" ? [b.text(message, text, true)] : message(text)),
     ...realmErrorOf(b, contract, text),
   ];
 }

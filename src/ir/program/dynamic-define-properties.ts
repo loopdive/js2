@@ -86,7 +86,7 @@ export function defineProperties(
   const ofObject = (properties: IrValueId): Arm => {
     const define = byTarget(describing(properties, typedArray), ordinary(properties));
     const listed = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
-    return unlessUnheldOwnKey(b, instr, b.program, properties, undefined, listed);
+    return unlessUnheldOwnKey(b, instr, b.program, properties, "every", listed);
   };
   const ofPrimitive = (properties: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
     if (kind === "string") {

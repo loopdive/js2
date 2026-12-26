@@ -237,7 +237,7 @@ describe("#4398 explicit platform capability requirements", () => {
         abiNamespace: `js2wasm:capability/${id}`,
         abiVersion: 1,
         selectedProviders: ["wasi-preview1"],
-        compatibleProviders: id === "clock" ? ["wasi-preview1", "embedder"] : ["wasi-preview1"],
+        compatibleProviders: ["wasi-preview1", "embedder"],
       });
       expect(wasiRequirement?.imports.every((entry) => entry.params && entry.results)).toBe(true);
     }
