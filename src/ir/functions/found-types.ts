@@ -39,21 +39,22 @@ export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
     if (ts.isConditionalExpression(node)) return mayBeNothing(node.whenTrue) || mayBeNothing(node.whenFalse);
     if (ts.isCallExpression(node)) return !onlyHolds(flow.expression(node.expression), answersSomething);
     const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
-    return !declaration || givesNothing(declaration);
+    return !declaration || mayGiveNothing(declaration);
   };
   /** The same for what a variable starts with, or a function answers. */
-  const givesNothing = leastFixpoint((given: ts.Node) => givenBy(given)?.some(mayBeNothing) !== false);
+  const mayGiveNothing = leastFixpoint((giver: ts.Node) => givenBy(giver)?.some(mayBeNothing) !== false);
   const answersSomething = (type: Type): boolean =>
-    typeof type !== "string" && typeof type.origin.at !== "string" && !givesNothing(type.origin.at);
+    typeof type !== "string" && typeof type.origin.at !== "string" && !mayGiveNothing(type.origin.at);
   return {
     ofValue: (node) => oneType(flow.expression(node), mayBeNothing(node)),
-    ofDeclaration: (declaration) => oneType(flow.declared(declaration), givesNothing(declaration)),
-    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), givesNothing(fn)) : undefined),
+    ofDeclaration: (declaration) => oneType(flow.declared(declaration), mayGiveNothing(declaration)),
+    ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), mayGiveNothing(fn)) : undefined),
   };
 }
 
-const givenBy = (given: ts.Node): readonly ts.Expression[] | undefined =>
-  isFunction(given) ? returnedExpressions(given) : initialValue(given);
+/** What a function may answer, or a variable starts with. */
+const givenBy = (giver: ts.Node): readonly ts.Expression[] | undefined =>
+  isFunction(giver) ? returnedExpressions(giver) : initialValue(giver);
 
 /** The one type of the value, apart from an undefined that its user asks for. */
 function oneType({ types, open }: Known, orNothing: boolean): FoundType | undefined {

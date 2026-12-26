@@ -72,4 +72,11 @@ Four tests stay red on main. None of them ran in a check of the merge queue.
 
 ## Review
 
-REVIEW
+Two fresh readers. The first tried several thousand programs on the results of functions and found no wrong answer that
+main does not give too. Repaired since: no test noticed when a bare `return;` was ignored, and the look at a variable's
+initializer was written a second time. A `var` that starts with itself counts as a number now. Early reads were never
+part of the answer, and a test shows that they give undefined.
+
+The second compared 53 programs around `super` with Node: all right, seven of them wrong on main. Repaired since: a name
+and two comments that said less or more than they should. A class whose constructor only throws, as abstract ones do, no
+longer counts as sealed, which costs nothing, since it has no instances.
