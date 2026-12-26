@@ -8,7 +8,7 @@ import { indexTestOf } from "../analysis/index-conversions.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { WideValues } from "../analysis/wide-values.js";
+import { mayHoldWideValues, WideValues } from "../analysis/wide-values.js";
 import { ARITHMETIC } from "../analysis/word-operations.js";
 import {
   collectTerminatorUses,
@@ -29,7 +29,8 @@ const NAN = -(1n << 62n);
 const LEAST_NUMBER = BigInt(Number.MIN_SAFE_INTEGER);
 
 export function widenIntegers(fn: IrFunction, program: ProgramRanges): IrFunction {
-  return fn.asyncPlan ? fn : new IntegerWidening(fn, program.rangesOfNarrowed(fn)).apply();
+  if (fn.asyncPlan || !mayHoldWideValues(fn)) return fn;
+  return new IntegerWidening(fn, program.rangesOfNarrowed(fn)).apply();
 }
 
 /** What the new instructions take their site from. */
