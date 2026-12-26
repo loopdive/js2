@@ -9,7 +9,25 @@
  * backtrack frame. The reference VM in `src/codegen/regex/vm.ts` is the
  * executable specification these arms mirror opcode for opcode.
  */
-import { BACKREF_CODE_POINTS, BACKREF_FOLDS } from "../../contracts/regexp-bytecode.js";
+import {
+  I32,
+  add,
+  and,
+  andThen,
+  c,
+  call,
+  eq,
+  eqz,
+  get,
+  if_,
+  inc,
+  mul,
+  or,
+  sel,
+  set,
+  xor,
+} from "./regexp-pattern-compiler/dsl.js";
+import { BACKREF_CODE_POINTS, BACKREF_FOLDS, INSTR_WIDTH, ReOp } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
@@ -37,6 +55,8 @@ export interface RegExpRunOperands {
    * sets, so its gc output stays byte-identical (CLAUDE.md, JS-environment bytes) until that change is approved.
    */
   typedLocalJoins: boolean;
+  /** Defaults to true. The legacy emitter opts out to keep its instruction stream unchanged. */
+  inlineLiteralAssertions?: boolean;
   /**
    * `__regex_linear_safe`, when the target has the linear fallback: a program
    * it accepts returns `REGEXP_RUN_BUDGET_EXHAUSTED` instead of throwing.
@@ -989,61 +1009,45 @@ export function backrefArm(operands: Operands): NeutralInstr[] {
   ];
 }
 
-/** LOOKAROUND (#1911): operand a = sub-program entry pc, b = bit0 negated |
- *  bit1 behind. Mirrors the LOOKAROUND arm in regex/vm.ts: snapshot caps,
- *  recursively run the sub-program at sp (dir = behind ? -1 : +1, same caps
- *  array — the Wasm VM mutates in place), then keep the sub's captures only
- *  on a positive success; every other outcome restores the snapshot. The
- *  recursion is what makes the assertion atomic. */
-export function lookaroundArm(operands: Operands): NeutralInstr[] {
-  const { runFuncIdx: funcIdx } = operands;
+/** Read a program word relative to a VM instruction index. */
+export function readProg(type: TypeHandle, offset: number, pc = PC): NeutralInstr[] {
+  const base = mul(get(pc), c(INSTR_WIDTH));
+  return [...get(PROG), ...(offset ? add(base, c(offset)) : base), { op: "sequence.get", type }];
+}
+
+/** The assertion chooses its own direction, independent of its parent. */
+const lookBehind = (): NeutralInstr[] => and(get(B), c(2));
+const negatedAssertion = (): NeutralInstr[] => and(get(B), c(1));
+
+/** A private stack makes the assertion atomic. Only positive success keeps sub-captures. */
+function recursiveLookaround(operands: Operands): NeutralInstr[] {
+  const args = [PROG, CTAB, NSLOTS, SDATA, SOFF, SLEN, SP, CAPS, A].map(get);
+  const direction = sel(I32, lookBehind(), c(-1), c(1));
   return [
     ...snapshotCaps(operands, "fresh"),
-    // ok = __regex_run(prog, ctab, nslots, sdata, soff, slen, sp, caps,
-    //                  subPc=a, dir = (b&2) ? -1 : 1)
-    { op: "local.get", index: PROG },
-    { op: "local.get", index: CTAB },
-    { op: "local.get", index: NSLOTS },
-    { op: "local.get", index: SDATA },
-    { op: "local.get", index: SOFF },
-    { op: "local.get", index: SLEN },
-    { op: "local.get", index: SP },
-    { op: "local.get", index: CAPS },
-    { op: "local.get", index: A },
-    { op: "local.get", index: B },
-    { op: "i32.const", value: 2 },
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: -1 }],
-      else: [{ op: "i32.const", value: 1 }],
-    },
-    { op: "call", funcIdx },
-    { op: "local.set", index: TMPI },
-    // matched = ok ^ negated
-    { op: "local.get", index: TMPI },
-    { op: "local.get", index: B },
-    { op: "i32.const", value: 1 },
-    { op: "i32.and" },
-    { op: "i32.xor" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // negated success never keeps sub-captures (§22.2.2.4).
-        { op: "local.get", index: B },
-        { op: "i32.const", value: 1 },
-        { op: "i32.and" },
-        { op: "if", blockType: { kind: "empty" }, then: restoreCaps(operands, SNAP) },
-        { op: "local.get", index: PC },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: PC },
-      ],
-      else: [...restoreCaps(operands, SNAP), { op: "i32.const", value: 1 }, { op: "local.set", index: FAILED }],
-    },
+    ...set(TMPI, call(operands.runFuncIdx, ...args, direction)),
+    ...if_(
+      xor(get(TMPI), negatedAssertion()),
+      [...if_(negatedAssertion(), restoreCaps(operands, SNAP)), ...inc(PC)],
+      [...restoreCaps(operands, SNAP), ...set(FAILED, c(1))],
+    ),
   ];
+}
+
+/** An exact CHAR miss decides even a long assertion before any capture can
+ * change. A hit decides it only before MATCH. Otherwise recurse from the
+ * original position with the full step budget. */
+export function lookaroundArm(operands: Operands): NeutralInstr[] {
+  const fallback = recursiveLookaround(operands);
+  if (operands.inlineLiteralAssertions === false) return fallback;
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
+  // A CHAR operand is a UTF-16 code unit, never neighbourUnit's -1 sentinel.
+  const unit = sel(I32, lookBehind(), neighbourUnit(operands, false), neighbourUnit(operands, true));
+  const decided = andThen(eq(word(0), c(ReOp.CHAR)), [
+    ...set(TMPI, eq(unit, word(1))),
+    ...or(eqz(get(TMPI)), eq(word(INSTR_WIDTH), c(ReOp.MATCH))),
+  ]);
+  return if_(decided, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
 }
 
 // Grow STACK if TOP == CAP_USED: double capacity, array.copy old -> new.
