@@ -29,6 +29,10 @@ export type Expression = Node &
     | { readonly kind: "set"; readonly elements: readonly Expression[] }
     /** An entry without a key is `**value`. */
     | { readonly kind: "dict"; readonly entries: readonly DictEntry[] }
+    /** `(name := value)` */
+    | { readonly kind: "named"; readonly target: ExpressionOf<"name">; readonly value: Expression }
+    /** `yield value` and `yield from value`. */
+    | { readonly kind: "yield"; readonly isFrom: boolean; readonly value: Expression }
     /** `*value` among the elements of a list or the arguments of a call. */
     | { readonly kind: "starred"; readonly value: Expression }
     | {
@@ -259,6 +263,7 @@ export type Statement =
             readonly last: readonly Statement[];
           }
         | { readonly kind: "global"; readonly names: readonly string[] }
+        | { readonly kind: "nonlocal"; readonly names: readonly string[] }
         | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
         | {
             readonly kind: "with";

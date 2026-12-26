@@ -26,7 +26,7 @@ class StatementParser extends ExpressionParser {
     if: (at) => this.conditional(at),
     while: (at) => ({
       kind: "while",
-      condition: this.expression(),
+      condition: this.named(),
       body: this.loopBody(),
       ...at,
     }),
@@ -54,11 +54,8 @@ class StatementParser extends ExpressionParser {
       return this.simple({ kind: "raise", error, ...at });
     },
     try: (at) => this.guarded(at),
-    global: (at) => {
-      const names = [this.name()];
-      while (this.accept(",")) names.push(this.name());
-      return this.simple({ kind: "global", names, ...at });
-    },
+    global: (at) => this.outerNames("global", at),
+    nonlocal: (at) => this.outerNames("nonlocal", at),
     import: (at) => this.simple(this.importedModule(at)),
     assert: (at) => {
       const condition = this.expression();
@@ -96,6 +93,12 @@ class StatementParser extends ExpressionParser {
     if (!read) return this.simple(this.assignment());
     this.take();
     return read({ position: token.position });
+  }
+
+  private outerNames(kind: "global" | "nonlocal", at: Node): Statement {
+    const names = [this.name()];
+    while (this.accept(",")) names.push(this.name());
+    return this.simple({ kind, names, ...at });
   }
 
   private decorated(): Statement {
@@ -177,15 +180,22 @@ class StatementParser extends ExpressionParser {
   }
 
   private assignment(): Statement {
-    const target = this.values();
+    const value = () => this.yielding(() => this.values());
+    const target = value();
     const { position } = target;
     const annotation = this.accept(":") ? this.annotation() : undefined;
     const { token } = this;
     if (this.accept("=")) {
-      const values = [this.values()];
-      while (this.accept("=")) values.push(this.values());
-      const value = values.pop()!;
-      return { kind: "assign", target, annotation, value, position, ...(values.length && { also: values }) };
+      const values = [value()];
+      while (this.accept("=")) values.push(value());
+      return {
+        kind: "assign",
+        target,
+        annotation,
+        value: values.pop()!,
+        position,
+        ...(values.length && { also: values }),
+      };
     }
     if (annotation) return { kind: "declaration", target, annotation, position };
     if (token.kind !== "operator" || !AUGMENTED.test(token.text))
@@ -196,7 +206,7 @@ class StatementParser extends ExpressionParser {
       kind: "augmented",
       target,
       operator,
-      value: this.values(),
+      value: value(),
       position,
     };
   }
@@ -230,7 +240,7 @@ class StatementParser extends ExpressionParser {
   }
 
   private conditional(at: Node): Statement {
-    const condition = this.expression();
+    const condition = this.named();
     const then = this.statements();
     const { position } = this.token;
     const otherwise = this.accept("elif")

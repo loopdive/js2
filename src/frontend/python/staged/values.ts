@@ -2,7 +2,7 @@
 /** What a Python expression is worth while the program is translated: a value known now, or a variable of the residual program. */
 import { refuse } from "../diagnostics.js";
 import { raise } from "./errors.js";
-import { localNames } from "../names.js";
+import { expressionsIn, localNames } from "../names.js";
 import type { ClassDefinition, FunctionDefinition, Node, Parameter, Statement } from "../syntax.js";
 import type { Scope } from "./scope.js";
 
@@ -185,6 +185,8 @@ export class FunctionObject {
   /** The class it is a method of. */
   owner: ClassObject | undefined;
   readonly locals: ReadonlySet<string>;
+  /** A call only makes something that gives the values of its `yield`s. */
+  readonly isGenerator: boolean;
   constructor(
     readonly name: string,
     readonly parameters: readonly Parameter[],
@@ -195,6 +197,7 @@ export class FunctionObject {
     readonly qualifiedName: string,
   ) {
     this.locals = localNames(body);
+    this.isGenerator = expressionsIn(body, "yield").length > 0;
   }
 }
 

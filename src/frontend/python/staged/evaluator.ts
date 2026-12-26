@@ -8,6 +8,7 @@ import { branched } from "./branches.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
+import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
 import { keysOf } from "./dicts.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
@@ -104,20 +105,23 @@ export class Evaluator {
   }
 
   private callFunction(callee: FunctionObject, args: Arguments, at: Node): Value {
+    const { body, scope: outer } = callee;
+    return this.within(callee, at, () => {
+      const running = { callee, self: args.values[0] };
+      const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
+      if (callee.isGenerator) return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
+      const end = runStatements(this, scope, body);
+      return typeof end === "object" ? end.value : NONE;
+    });
+  }
+
+  /** Run code of `callee`, which `at` asks for. */
+  private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
     if (this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
-    const { module } = callee.scope;
     const { position } = this.residual;
     this.depth++;
     try {
-      const end = this.inFile(module, at, () => {
-        const running = { callee, self: args.values[0] };
-        return runStatements(
-          this,
-          new Scope(bindArguments(callee, args, at), callee.scope, module, running),
-          callee.body,
-        );
-      });
-      return typeof end === "object" ? end.value : NONE;
+      return this.inFile(callee.scope.module, at, code);
     } finally {
       this.depth--;
       this.residual.position = position;

@@ -261,6 +261,11 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   list: takes([0, 1], (run, [values], at) => new ListObject(values ? run.iterate(values, at) : [])),
   tuple: takes([0, 1], (run, [values], at) => tuple(values ? run.iterate(values, at) : [])),
   iter: takes(1, (run, [values], at) => iteratorOf(run, values!, at)),
+  next: takes([1, 2], (run, [iterator, otherwise], at) => {
+    if (iterator?.kind !== "iterator")
+      return raise("TypeError", `'${typeName(iterator!)}' object is not an iterator`, at);
+    return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
+  }),
   sorted: takes(1, sorted, "key", "reverse"),
   reversed: takes(1, (run, [values], at) => {
     if (values?.kind !== "list" && values?.kind !== "tuple" && values?.kind !== "range")
