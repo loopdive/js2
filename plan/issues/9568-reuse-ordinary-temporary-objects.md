@@ -62,10 +62,10 @@ calls every object temporary makes the test fail; WasmGC output byte-identical; 
 
 ## Result
 
-Measured on 2026-12-26 against main at 51f52d784, linear memory, Node 22:
+Measured on 2026-12-26 against main at 8337bc255, linear memory, Node 22:
 
-- Acorn parsing its own 230 kB in one call: 6,683,520 to 6,088,848 bytes, 8.9 % less. Median time 24.0 and 23.9 ms,
-  minimum 23.3 and 22.9 ms, which is no difference. 23 of 23 syntax trees exact.
+- Acorn parsing its own 230 kB in one call: 6,683,520 to 6,088,848 bytes, 8.9 % less. Median time 24.6 and 24.7 ms,
+  minimum 22.9 and 23.2 ms, which is no difference. 23 of 23 syntax trees exact.
 - WasmGC: 805 programs and Acorn byte-identical.
 
 Measured on 2026-12-25 against `claude/train-speed-2` at aedcbb7a7, which is on main since:
@@ -104,4 +104,6 @@ A second reviewer looked at the reuse together with the regions and the collecto
 calls the program while a call of it waits for the page, the start behind which memory goes moves up and stays there. An
 object that the first call had made before was then given back, a new one took its block, and what that one refers to was
 released at the end of the call, because an older object is not expected to get a reference unnoticed. Now a record that lies
-before the innermost start gets into no list (`giveBackBlock`), for structs too. The program is among the tests.
+before the innermost start gets into no list (`giveBackBlock`), for structs too. The program is among the
+tests. The reviewer's random programs, written in the neutral form and compared with WasmGC, failed 12 times in 12,534 with
+such calls before, and not once in 8,846 after it.
