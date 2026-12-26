@@ -31,7 +31,12 @@ import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
 import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
-import { acornDriverProgram, packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
+import {
+  acornDriverProgram,
+  packageDriverProgram,
+  packagePerfEntry,
+  resolvedDriverProgram,
+} from "./lib/npm-compat-driver-program.mjs";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
@@ -808,11 +813,6 @@ function packagePerfFailure(spec, diagnostic) {
   return packagePerfRecord(spec.sampleOp, lanes);
 }
 
-function packageSpecifierFor(setup) {
-  const entry = relative(setup.root, setup.entryModulePath).split("\\").join("/");
-  return `./${entry.replace(/^\.\//, "")}`;
-}
-
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
 /**
  * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
@@ -879,10 +879,11 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   }
   // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
   // record shows ITS compile status, and only the unmeasurable checksum is attributed to the missing oracle.
+  const entry = packagePerfEntry(setup, spec);
   let nativeModule;
   let oracleFailure;
   try {
-    nativeModule = await import(pathToFileURL(setup.entryModulePath).href);
+    nativeModule = await import(entry.url);
   } catch (error) {
     oracleFailure = `native package import failed: ${errorText(error)}`;
   }
@@ -892,11 +893,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = await resolvedDriverProgram(
-        setup.root,
-        lane,
-        buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
-      );
+      program = await resolvedDriverProgram(setup.root, lane, buildNpmCompatPerfDriver(spec, entry.specifier, lane));
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }

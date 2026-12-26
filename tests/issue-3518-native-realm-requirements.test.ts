@@ -683,6 +683,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.wait%",
       "%Atomics.waitAsync%",
       "%Atomics.xor%",
+      // (#9723) held by a read of its key, as Date.prototype's
+      "%Symbol.prototype[@@toPrimitive]%",
       // (#8570) the weak holders
       "%WeakRef%",
       "%WeakRef.prototype.deref%",
