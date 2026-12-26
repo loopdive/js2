@@ -55,42 +55,37 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   const targetProfile = preparedCallTargets(mod.types);
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
-  const project = (module: M) => {
+  const populate = (module: M) => {
     const reads = singletonReads?.(module) ?? module;
-    const literals = realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
-    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
-    return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
+    return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
-  const finish = (module: M) =>
-    replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
+  const finish = (literals: M) => {
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
+    const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
+    const module = applyTruthinessProfile(mod, facts);
+    return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
+  };
   const training = profiling && {
     ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(finish(project(baseline))),
+    fingerprint: (baseline: M) => profiling.fingerprint(finish(baseline)),
   };
-  const projected = applyTruthinessProfile(
+  const projected = fusePropertyReads(
     mod,
-    project(
-      fusePropertyReads(
-        mod,
-        liftInvocationContext(closed, targetProfile),
-        training,
-        (fused, onProject) =>
-          outlineRelationalMissArms(
-            specializeNumberRegions(
-              mod,
-              keepSmallIntegers(
-                mod,
-                outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
-              ),
-              onProject,
-            ),
-            registeredI31Difference(mod.types),
-          ),
-        compactRecordParentCache,
-        targetProfile,
-        preparedGuardedCallHeat(mod.types),
+    liftInvocationContext(closed, targetProfile),
+    training,
+    (fused, onProject) =>
+      outlineRelationalMissArms(
+        specializeNumberRegions(
+          mod,
+          keepSmallIntegers(mod, outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError)),
+          onProject,
+        ),
+        registeredI31Difference(mod.types),
       ),
-    ),
+    compactRecordParentCache,
+    targetProfile,
+    preparedGuardedCallHeat(mod.types),
+    populate,
   );
   return finish(projected);
 }
