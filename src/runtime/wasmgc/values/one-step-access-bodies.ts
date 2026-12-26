@@ -108,19 +108,21 @@ const lastElement = (d: DenseArrayTypes, elements: number, length: number): Neut
   { op: "sequence.get", type: d.elementsTypeIdx },
 ];
 
+/** Consume a saved field value. Failure leaves the enclosing block before any observable read. */
+export function denseTail(arrays: DenseArrayTypes, value: number, first: number): Definition {
+  const { at, locals } = denseLocals(arrays, first);
+  const length = at.elements + 1;
+  return {
+    locals: [...locals, { name: "length", type: { kind: "i32" } }],
+    body: [...fullArray(arrays, [get(value)], at, length), ...lastElement(arrays, at.elements, length)],
+  };
+}
+
 /** `(object, key) -> value`: the last element of the array in an own data property of an ordinary object. */
 export function buildFieldTailRead(d: ObjectOperands, arrays: DenseArrayTypes): Definition {
   const field = ownFieldLocals(d);
-  const { at, locals } = denseLocals(arrays, 2 + field.length);
-  const length = at.elements + 1;
-  return {
-    locals: [...field, ...locals, { name: "length", type: { kind: "i32" } }],
-    body: orNull([
-      ...ownField(d, 2),
-      ...fullArray(arrays, [get(2)], at, length),
-      ...lastElement(arrays, at.elements, length),
-    ]),
-  };
+  const tail = denseTail(arrays, 2, 2 + field.length);
+  return { locals: [...field, ...tail.locals], body: orNull([...ownField(d, 2), ...tail.body]) };
 }
 
 const receiver: NeutralInstr[] = [get(0), { op: "value.to_object" }];
