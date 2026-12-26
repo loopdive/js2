@@ -160,29 +160,54 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
 ]);
 
+/**
+ * By a module that loads a file for each group of its members: the files, itself included, of which a program that takes
+ * members by name holds only what these ask for, at once or at their first use. Its other words say nothing:
+ * `getRandomValues` may be the global `crypto`'s.
+ */
+const BY_MEMBER: ReadonlyMap<string, readonly string[]> = new Map([["crypto", ["crypto", "internal/crypto/hash"]]]);
+
+/** Those files, cut to what the program takes of `modules`. */
+function cutByMember(library: LibraryFiles, modules: ModuleUses): ReadonlyMap<string, LibraryFile> {
+  const nothing: OwnPart = { texts: [], process: "", bindingNames: [], binding: () => undefined };
+  const cut = [...modules].flatMap(([id, members]) => {
+    const files = members === "all" ? undefined : BY_MEMBER.get(id)?.map((name) => library.file(name)!);
+    return files ? cutFiles(files, new Map([[id, members]]), nothing).files : [];
+  });
+  return new Map(cut.map((file) => [file.id, file]));
+}
+
 const mentionsNothing: Mentions = () => false;
+
+const loadsHere = (library: LibraryFiles, id: string): boolean => missingParts(library, id).length === 0;
+
+/** What an ordinary use of `file` loads later. */
+function firstUses(library: LibraryFiles, file: LibraryFile, mentions: Mentions, isCut: boolean): string[] {
+  const { id, process, requires, lazyExports } = file;
+  const later = isCut
+    ? requires.filter(({ lazy }) => lazy)
+    : [...lazyExports, ...(FIRST_USE_OF.get(id) ?? [])].filter(({ members }) => members.some(mentions));
+  return [
+    ...(FIRST_USE.get(id) ?? []),
+    ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
+    ...later.map(({ name }) => name).filter((name) => loadsHere(library, name)),
+  ];
+}
 
 /** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
 function programFiles(
   library: LibraryFiles,
   ids: readonly string[],
   mentions: Mentions,
+  cut: ReadonlyMap<string, LibraryFile> = new Map(),
 ): ReturnType<LibraryFiles["closure"]> {
-  const { files, missing } = library.closure(
-    ids.includes(PROCESS) ? [...ids, ...processParts(mentions)] : ids,
-    mentions,
-  );
+  const loaded = ids.includes(PROCESS) ? [...ids, ...processParts(mentions)] : ids;
+  const { files, missing } = library.closure(loaded, mentions, cut);
   const entered = new Set([...files.map(({ id }) => id), ...missing]);
   const firstUsed = files
-    .flatMap(({ id, process, lazyExports }) => [
-      ...(FIRST_USE.get(id) ?? []),
-      ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
-      ...[...lazyExports, ...(FIRST_USE_OF.get(id) ?? [])].flatMap(({ name, members }) =>
-        members.some(mentions) && missingParts(library, name).length === 0 ? [name] : [],
-      ),
-    ])
+    .flatMap((file) => firstUses(library, cut.get(file.id) ?? file, mentions, cut.has(file.id)))
     .filter((id) => !entered.has(id));
-  if (firstUsed.length > 0) return programFiles(library, [...ids, ...firstUsed], mentions);
+  if (firstUsed.length > 0) return programFiles(library, [...ids, ...firstUsed], mentions, cut);
   return { files, missing };
 }
 
@@ -191,8 +216,9 @@ export function libraryFiles(
   library: LibraryFiles,
   ids: readonly string[],
   mentions: Mentions = mentionsNothing,
+  cut?: ReadonlyMap<string, LibraryFile>,
 ): LibraryFile[] {
-  const { files, missing } = programFiles(library, ids, mentions);
+  const { files, missing } = programFiles(library, ids, mentions, cut);
   if (missing.length > 0) throw new Error(`Node's lib has no module ${missing.join(", ")}`);
   return files;
 }
@@ -229,7 +255,7 @@ export const shippedFiles = (
   parts: readonly string[] = [],
 ): CutLibrary =>
   cutFiles(
-    libraryFiles(library, [...modules.keys()], mentions),
+    libraryFiles(library, [...modules.keys()], mentions, cutByMember(library, modules)),
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
     ownPart(library, parts),

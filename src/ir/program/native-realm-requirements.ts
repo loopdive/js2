@@ -105,7 +105,6 @@ import {
   lazyIteratorIds,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
-  HAS_INSTANCE_ID,
   SPELLED_SYMBOL_KEYED_VALUES,
   STRING_ITERATOR_ID,
   type RaisedErrorName,
@@ -883,7 +882,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: [
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       STRING_ITERATOR_ID,
-      HAS_INSTANCE_ID,
+      ...SPELLED_VALUES,
       SYMBOL_TO_PRIMITIVE_ID,
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
     ],

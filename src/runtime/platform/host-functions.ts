@@ -148,7 +148,10 @@ export const contractPosition = ({ functions }: Functions, contract: string): nu
   position(functions, contract, (name) => name.endsWith(`:${contract}`));
 
 /** The same for a program that still uses that function. */
-export function askedPosition(program: PhysicalModuleStorage, contract: string): number | undefined {
+export function askedPosition(
+  program: { readonly functions: readonly Pick<WasmFunction<{ readonly op: string }>, "name" | "body">[] },
+  contract: string,
+): number | undefined {
   const at = contractPosition(program, contract);
   return at === undefined || isDropped(program.functions[at]!) ? undefined : at;
 }

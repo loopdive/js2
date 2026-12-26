@@ -30,13 +30,13 @@ function generated(): string {
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
   const whole = shippedFiles(library, wholeModules([...SHIPPED_MODULES, ...PROCESS_MODULES]), () => true);
-  // A stand-in gives way to Node's file where that asks for more, so each is looked for in a program with one module.
+  // Where a program asks for less than all, a stand-in is there for Node's file.
+  const standIns = whole.files.map(({ id }) => library.file(id)!).filter(({ standIn }) => standIn);
   const alone = [...SHIPPED_MODULES].map((id) => shippedFiles(library, wholeModules([id]), () => false));
-  const standIns = [whole, ...alone].flatMap(({ files }) => files).filter(({ standIn }) => standIn);
   const files = [
     ...whole.files.filter(({ standIn }) => !standIn),
-    // Whole: each of these programs reaches other members of it.
-    ...[...new Set(standIns.map(({ id }) => id))].map((id) => library.file(id)!),
+    // Whole: each program reaches other members of it.
+    ...standIns,
   ];
   checkMembers(library, files);
   const asked = new Set([whole, ...alone].flatMap(({ bindings }) => bindings.map(({ name }) => name)));

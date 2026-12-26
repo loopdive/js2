@@ -60,8 +60,8 @@ export class ValueNames {
   constructor(
     private readonly fn: IrFunction,
     private readonly texts: ReadonlyMap<IrValueId, string>,
-    /** Whether a call goes to a function of the source. */
-    private readonly isOwn: (call: IrInstrCall) => boolean,
+    /** The function of the source that a call goes to. */
+    private readonly ownName: (call: IrInstrCall) => string | undefined,
     /** A function split off another one has parameters that the source does not know. */
     hasSourceParams: boolean,
   ) {
@@ -99,7 +99,8 @@ export class ValueNames {
   }
 
   private callee(call: IrInstrCall): Cause {
-    if (this.isOwn(call)) return { reason: `\`${call.target.name}\` takes any value` };
+    const own = this.ownName(call);
+    if (own !== undefined) return { reason: `\`${own}\` takes any value` };
     const work = workOf(call);
     return { reason: work ? `the code that takes it ${work.text}` : "a helper of the compiler takes any value" };
   }
@@ -130,7 +131,8 @@ export class ValueNames {
 
   /** What a call answers, in the words of the source: what was read, or whose result it is. */
   private result(call: IrInstrCall): Origin | undefined {
-    if (this.isOwn(call)) return { unproven: `the result of \`${call.target.name}\`` };
+    const own = this.ownName(call);
+    if (own !== undefined) return { unproven: `the result of \`${own}\`` };
     const work = workOf(call);
     if (!work) return undefined;
     if (work.reads === undefined) return { unproven: "an intermediate result" };

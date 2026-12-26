@@ -133,27 +133,38 @@ const HELD_BY_LOADER: ReadonlySet<string> = new Set(["internal/bootstrap/realm",
 /** Whether the files of a program have the word `name` in their text. */
 export type Mentions = (name: string) => boolean;
 
+/** The words of a program that may use a hash of `crypto` as a stream. Without what arrays have too: `push`, `map`. */
+const STREAM_WORDS = `addListener compose cork destroy destroyed emit end eventNames finished isPaused iterator
+  listenerCount listeners off on once pause pipe pipeline prependListener prependOnceListener rawListeners read readable
+  readableEnded readableFlowing readableLength removeAllListeners removeListener resume setDefaultEncoding setEncoding
+  setMaxListeners uncork unpipe unshift wrap writable writableEnded writableFinished writableLength write`.split(/\s+/);
+
 /**
  * By a stand-in or a module that {@link SETTLED} changes: the modules whose program holds Node's own file instead, because
- * they ask more of it. A `word` says that they do so only in a program that has it in its text.
+ * they ask more of it. `words` say that they do so only in a program that has one of them in its text.
  */
-const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly word?: string }[]> = new Map([
-  ["internal/process/task_queues", [{ asker: "timers" }]],
-  [
-    "internal/url",
+const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly words?: readonly string[] }[]> =
+  new Map([
+    ["internal/process/task_queues", [{ asker: "timers" }]],
     [
-      { asker: "url" },
-      // A path may be a URL.
-      { asker: "internal/fs/utils", word: "URL" },
-      { asker: "internal/socketaddress" },
-      { asker: "internal/worker" },
-      { asker: "_http_client" },
-      { asker: "internal/test_runner/test" },
+      "internal/url",
+      [
+        { asker: "url" },
+        // A path may be a URL.
+        { asker: "internal/fs/utils", words: ["URL"] },
+        { asker: "internal/socketaddress" },
+        { asker: "internal/worker" },
+        { asker: "_http_client" },
+        { asker: "internal/test_runner/test" },
+      ],
     ],
-  ],
-  ["net", [{ asker: "net", word: "cluster" }]],
-  ["internal/repl/history", [{ asker: "repl" }, { asker: "internal/readline/interface", word: "onHistoryFileLoaded" }]],
-]);
+    ["net", [{ asker: "net", words: ["cluster"] }]],
+    ["internal/streams/lazy_transform", [{ asker: "stream" }, { asker: "internal/crypto/hash", words: STREAM_WORDS }]],
+    [
+      "internal/repl/history",
+      [{ asker: "repl" }, { asker: "internal/readline/interface", words: ["onHistoryFileLoaded"] }],
+    ],
+  ]);
 
 /** By module, an expression with a `require` and what that is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
@@ -228,10 +239,14 @@ export abstract class LibraryFiles {
     return files;
   }
 
-  /** The same, with the ids `lib/` has no file for: Node takes `internal/deps/` from another directory. */
+  /**
+   * The same, with the ids `lib/` has no file for: Node takes `internal/deps/` from another directory. What the files of
+   * `cut` load is less than what Node's own do.
+   */
   closure(
     ids: readonly string[],
     mentions: Mentions = () => true,
+    cut: ReadonlyMap<string, LibraryFile> = new Map(),
     nodesOwn: ReadonlySet<string> = new Set(),
   ): { readonly files: LibraryFile[]; readonly missing: string[] } {
     const entered = new Map<string, LibraryFile | undefined>();
@@ -239,16 +254,16 @@ export abstract class LibraryFiles {
       if (HELD_BY_LOADER.has(id) || entered.has(id)) return;
       const file = this.file(id, nodesOwn.has(id));
       entered.set(id, file);
-      for (const { name, lazy } of file?.requires ?? []) if (!lazy) enter(name);
+      for (const { name, lazy } of (cut.get(id) ?? file)?.requires ?? []) if (!lazy) enter(name);
     };
     for (const id of ids) enter(id);
     const replaced = [...NOT_BESIDE].flatMap(([id, askers]) =>
-      askers.some(({ asker, word }) => entered.has(asker) && (word === undefined || mentions(word))) &&
+      askers.some(({ asker, words }) => entered.has(asker) && (words === undefined || words.some(mentions))) &&
       !nodesOwn.has(id)
         ? [id]
         : [],
     );
-    if (replaced.length > 0) return this.closure(ids, mentions, new Set([...nodesOwn, ...replaced]));
+    if (replaced.length > 0) return this.closure(ids, mentions, cut, new Set([...nodesOwn, ...replaced]));
     return {
       files: [...entered.values()].filter((file) => file !== undefined),
       missing: [...entered].flatMap(([id, file]) => (file ? [] : [id])),

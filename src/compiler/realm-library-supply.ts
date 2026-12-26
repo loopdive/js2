@@ -9,6 +9,7 @@ import { ts } from "../ts-api.js";
 import {
   type GlobalObjectUse,
   holdsGlobalObjectIn,
+  namesGlobal,
   namesLibrary,
   type RealmLibrary,
 } from "../ir/realm-library/demand.js";
@@ -52,8 +53,13 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], ...more }: { members?: readonly string[] } & Pick<SourceSupply, "uses" | "inner"> = {},
-): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, ...more });
+  { members = [], holder, ...more }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
+): SourceSupply => ({
+  library: { name, globals, members, holder },
+  kind: "source",
+  text: `${text}export {};\n`,
+  ...more,
+});
 
 /** `supply` after everything it uses. */
 export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
@@ -96,10 +102,10 @@ export function demandedLibraries(
   dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
-  const files = [
-    ...sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName)),
-    ...codes,
-  ];
+  const ownFiles = sourceFiles.filter(
+    ({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName),
+  );
+  const files = [...ownFiles, ...codes];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
     absent: absentGlobals([...sourceFiles, ...codes]),
@@ -109,10 +115,13 @@ export function demandedLibraries(
   const nodesGlobalObject: GlobalObjectUse = { ...globalObject, isHeld: () => false };
   const named = supplies.filter(({ library }) => {
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
-    return sourceFiles.some((source) => {
-      const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
-      return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
-    });
+    return (
+      sourceFiles.some((source) => {
+        const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
+        return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
+      }) &&
+      (library.holder === undefined || namesGlobal(checker, ownFiles, texts, library.holder))
+    );
   });
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
@@ -184,12 +193,12 @@ export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: 
 /** TypeScript's "Cannot find name", without and with the advice to change the target library. */
 const MISSING_NAMES: readonly number[] = [2304, 2584];
 
-/** (#9157) Whether `diagnostic` misses a global that a library of the program defines: its types do not tell. */
-export const missesLibraryGlobal = (
-  supplies: readonly RealmLibrarySupply[],
-  { code, file, start = 0, length = 0 }: ts.Diagnostic,
-): boolean => {
-  if (file === undefined || !MISSING_NAMES.includes(code)) return false;
-  const name = file.text.slice(start, start + length);
-  return supplies.some(({ library }) => library.globals.includes(name));
-};
+/** (#9157) Whether `diagnostic` misses one of `globals`, which a library of the program defines: its types do not tell. */
+const missesOneOf = (globals: readonly string[], { code, file, start = 0, length = 0 }: ts.Diagnostic): boolean =>
+  file !== undefined && MISSING_NAMES.includes(code) && globals.includes(file.text.slice(start, start + length));
+
+export const missesLibraryGlobal = (supplies: readonly RealmLibrarySupply[], diagnostic: ts.Diagnostic): boolean =>
+  supplies.some(({ library }) => missesOneOf(library.globals, diagnostic));
+
+export const missesCompiledGlobal = ({ globals = [] }: CompiledLibrary, diagnostic: ts.Diagnostic): boolean =>
+  missesOneOf(globals, diagnostic);

@@ -10,7 +10,7 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { call, get, I32, i32, i64, loop, op, set, when } from "./emit.js";
+import { call, get, I32, i32, i64, loop, op, readGlobal, set, when, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { type FieldLayout, type Layouts, load, store } from "./record-layout.js";
 import { isAddress, unboxAddress } from "./value-code.js";
@@ -67,12 +67,18 @@ export class WeakRecords {
   written(type: number): Instr {
     const { first, link } = this.#lists.get(type)!;
     const body = (): Instr[] => [
-      ...[this.#allocator.top, { op: "global.set", index: this.#behind } as const],
+      ...[this.#allocator.top, writeGlobal(this.#behind)],
       ...[get(0), ...load(link), when([op("return")])],
-      ...[get(0), { op: "global.get", index: first } as const, ...store(link)],
-      ...[get(0), { op: "global.set", index: first } as const],
+      ...[get(0), readGlobal(first), ...store(link)],
+      ...[get(0), writeGlobal(first)],
     ];
     return call(this.#sink.helper(`__cache_written_${type}`, [I32], [], [], body));
+  }
+
+  /** `[] -> []`: the cache of `type` in the local `record` refers to nothing. */
+  empty(type: number, record: number): Instr[] {
+    const nothing = (type: ValType): Instr => (this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0));
+    return this.#layouts.references(type).flatMap(({ type, at }) => [get(record), nothing(type), ...store(at)]);
   }
 
   /** `[] -> []`: the memory from the address `start` pushes on goes, so no cache may refer to it. */
@@ -85,16 +91,12 @@ export class WeakRecords {
         ...[get(record), ...load(at), ...addressOf(type, this.#sink, this.#types), get(from), op("i32.ge_u")],
         op("i32.or"),
       ]);
-      const nothing = (type: ValType): Instr => (this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0));
-      const clear = references.flatMap(({ type, at }) => [get(record), nothing(type), ...store(at)]);
+      const clear = this.empty(list.type, record);
       const body = (): Instr[] => this.#each(list, record, next, [i32(0), ...goes, when(clear)]);
       return [...start, call(this.#sink.helper(`__cache_forget_${list.type}`, [I32], [], [I32, I32], body))];
     });
     const behind = this.#behind;
-    return [
-      ...[{ op: "global.get", index: behind } as const, ...start, op("i32.gt_u")],
-      when([...walks, ...start, { op: "global.set", index: behind }]),
-    ];
+    return [...[readGlobal(behind), ...start, op("i32.gt_u")], when([...walks, ...start, writeGlobal(behind)])];
   }
 
   /** `[] -> []`: empties the lists. */
@@ -103,7 +105,7 @@ export class WeakRecords {
       const [record, next] = [0, 1];
       const body = (): Instr[] => [
         ...this.#each(list, record, next, [get(record), i32(0), ...store(list.link)]),
-        ...[i32(LAST), { op: "global.set", index: list.first } as const],
+        ...[i32(LAST), writeGlobal(list.first)],
       ];
       return call(this.#sink.helper(`__cache_release_${list.type}`, [], [], [I32, I32], body));
     });
@@ -112,7 +114,7 @@ export class WeakRecords {
   /** `[] -> []`: runs `visit` with each record of the list in the local `record`. */
   #each({ first, link }: List, record: number, next: number, visit: readonly Instr[]): Instr[] {
     return [
-      ...[{ op: "global.get", index: first } as const, set(record)],
+      ...[readGlobal(first), set(record)],
       loop([
         ...[get(record), i32(LAST), op("i32.eq"), { op: "br_if", depth: 1 } as const],
         ...[get(record), ...load(link), set(next)],

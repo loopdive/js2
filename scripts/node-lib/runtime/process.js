@@ -34,7 +34,7 @@ module.exports = {
   versions: {
     node: "24.24.0",
     amaro: undefined,
-    openssl: requireBuiltin.library.bindings?.crypto && "3.5.7",
+    openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
     sqlite: undefined,
   },
   // Node 24 says true for `ipv6` and `uv` whatever it was built with; the others name what js2 lacks.

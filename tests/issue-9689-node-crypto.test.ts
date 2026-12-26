@@ -12,7 +12,9 @@ import { ripemd160 } from "../src/stdlib/cryptography/ripemd160.js";
 import { sha1 } from "../src/stdlib/cryptography/sha1.js";
 import { sha224, sha256 } from "../src/stdlib/cryptography/sha256.js";
 import { sha384, sha512, sha512Cut224, sha512Cut256 } from "../src/stdlib/cryptography/sha512.js";
+import { shippedFiles } from "../src/node-library/library-text.js";
 import { outlineOf } from "../src/node-library/outline.js";
+import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
@@ -128,4 +130,26 @@ it("#9689 a WASI command has the `crypto` of Node", { timeout: 900_000 }, async 
   expect(node.lines).toContain("last of the script");
   expect(wasi.lines.sort()).toEqual(node.lines.sort());
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
+});
+
+describe("#9689 a program that takes one function of `crypto`", () => {
+  const holds = (member: string, ...words: string[]) => {
+    const uses = new Map([["crypto", new Set([member])]]);
+    const { files } = shippedFiles(SHIPPED_LIBRARY, uses, (name) => words.includes(name));
+    return files.filter(({ standIn }) => !standIn).map(({ id }) => id);
+  };
+
+  it("holds the files behind that function", () => {
+    const others = ["stream", "internal/crypto/webcrypto", "internal/crypto/cipher", "internal/crypto/keys"];
+    const held = holds("createHash", "getRandomValues");
+    expect(held).toContain("internal/crypto/hash");
+    expect(held.filter((id) => others.includes(id))).toEqual([]);
+    expect(holds("createHmac")).toContain("internal/crypto/keys");
+    expect(holds("webcrypto")).toContain("internal/crypto/webcrypto");
+  });
+
+  it("holds the streams where it uses a hash as one", () => {
+    expect(holds("createHash", "update", "digest")).not.toContain("stream");
+    expect(holds("createHash", "pipe")).toContain("stream");
+  });
 });

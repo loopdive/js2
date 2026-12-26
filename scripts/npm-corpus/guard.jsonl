@@ -1,0 +1,12 @@
+{"file":"qs","compileMs":190180,"calls":[{"call":"p.parse('a[b]=c&d[]=1&d[]=2')","ok":true},{"call":"p.stringify({ a: { b: 'c' }, d: [1, 2] })","ok":true}]}
+{"file":"semver","compileMs":108533,"calls":[{"call":"p.valid('v1.2.3')","ok":true},{"call":"p.satisfies('1.2.3', '^1.0.0 || >=3')","ok":true},{"call":"p.inc('1.2.3', 'prerelease', 'beta')","ok":true},{"call":"p.sort(['2.0.0', '1.0.0-rc.1', '1.0.0'])","ok":true}]}
+{"file":"react","compileMs":90630,"calls":[{"call":"p.createElement('div', { id: 'a', key: 'k' }, 'x').props","ok":false,"stopped":"unreachable in native-realm:builtins:unmodelled:%console%"},{"call":"p.isValidElement(p.createElement('b'))","ok":false,"stopped":"unreachable in native-realm:builtins:unmodelled:%console%"},{"call":"p.Children.count([1, 2, [3]])","ok":false,"stopped":"unreachable in native-realm:builtins:unmodelled:%console%"}]}
+{"file":"js-yaml","compileMs":69037,"calls":[{"call":"load('a: 1\\nb: [x, 2]\\nc:\\n  d: true')","ok":true},{"call":"dump({ a: 1, b: ['x'] })","ok":true}]}
+{"file":"minimatch","compileMs":47403,"calls":[{"call":"minimatch('bar.foo', '*.foo')","ok":true},{"call":"minimatch('a/b/c.js', 'a/**/*.js')","ok":true}]}
+{"file":"marked","compileMs":38080,"calls":[{"call":"marked.parse('# Hi\\n\\n*a* **b** `c`')","ok":true},{"call":"marked.parse('- a\\n- b\\n\\n[x](http://y.z)')","ok":true}]}
+{"file":"immer","compileMs":32469,"calls":[{"call":"(() => { const a = { x: [1], y: { z: 1 } }; const b = produce(a, (d) => { d.x.push(2); }); return [a, b, a.y === b.y]; })()","ok":true}]}
+{"file":"is-regex","compileMs":31514,"calls":[{"call":"p(/a/g)","ok":false,"stopped":"aborted: call through a value of a built-in the realm cannot call"},{"call":"p({})","ok":false,"stopped":"aborted: call through a value of a built-in the realm cannot call"}]}
+{"file":"uuid","compileMs":115831,"calls":[{"call":"v5('hello', '6ba7b810-9dad-11d1-80b4-00c04fd430c8')","ok":true},{"call":"validate('not')","ok":true}]}
+{"file":"dayjs","compileMs":6353,"calls":[{"call":"p('2020-02-29T10:00:00').add(1, 'month').format('YYYY-MM-DD HH:mm')","ok":true},{"call":"p('2020-01-01').isBefore('2020-01-02')","ok":true}]}
+{"file":"ms","compileMs":2069,"calls":[{"call":"p('2 days')","ok":true},{"call":"p(60000)","ok":true},{"call":"p(2 * 3600000, { long: true })","ok":true},{"call":"p('-1.5h')","ok":true}]}
+{"file":"classnames","compileMs":1826,"calls":[{"call":"p('a', { b: true, c: false }, ['d', { e: 1 }])","ok":true}]}
