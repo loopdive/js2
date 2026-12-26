@@ -4,7 +4,7 @@
 // what stays refused, through the strict Prepared entry with the test262 runner's options. Accepted programs run twice
 // against node (its answer returns, a wrong one throws); refusals are asserted exactly.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { CATCHES, FIELDS } from "./helpers/object-static-probes.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -89,7 +89,7 @@ describe("#7354 O1 — Object.defineProperties and Object.create", () => {
   ])("%s", async (_name, body) => agrees(body), SLOW);
 });
 
-describe("#7354 O1 — what stays a refusal", () => {
+describe("#7354 O1 — what stays a refusal or the run-time abort", () => {
   it(
     "(18) a spread argument refuses by name",
     async () => {
@@ -99,11 +99,12 @@ describe("#7354 O1 — what stays a refusal", () => {
     },
     SLOW,
   );
+  it(
+    "a computed static aborts at run time",
+    async () => abortsAtRunTime("var o = {}; Object['defineProperty'](o, 'p', {value: 1});", runnerOptions()),
+    SLOW,
+  );
   it.each([
-    [
-      "a computed static",
-      "var o = {}; Object['defineProperty'](o, 'p', {value: 1}); var out = o.p + Object.keys(o).join();",
-    ],
     [
       "a prototype that is a function",
       "function F(){} var o = Object.create(F); var out = typeof o + (Object.getPrototypeOf(o) === F);",
