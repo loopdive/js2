@@ -27,6 +27,8 @@ import {
 import { ts } from "../ts-api.js";
 import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
 import { withDeferredModules } from "./deferred-modules.js";
+import { parseSloppyScript } from "../frontend/eval/script.js";
+import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
@@ -54,8 +56,9 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
-import { programPerformanceReport } from "../compiler/program-performance-report.js";
+import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
+import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -80,6 +83,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** (#8635) The sources are a library, or a program on one. */
+  readonly sharesRealm?: true;
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
   /** The run-time checks that miss, so that their slow paths run. */
@@ -355,7 +360,7 @@ function unchanged(rows: readonly DataRow[]): boolean {
 }
 
 type Artifacts = Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>;
-interface ResultRecord {
+interface ResultRecord extends Partial<ProgramSpeed> {
   readonly rows: readonly DataRow[];
   readonly outcome?: RequiredPreparedFailure;
   readonly frontendFailure?: RequiredPreparedFrontendFailure;
@@ -367,7 +372,6 @@ interface ResultRecord {
   readonly abortBodies?: readonly AbortBodyRow[];
   readonly abortSites?: readonly AbortSiteRow[];
   readonly unsupportedCode?: readonly UnsupportedCode[];
-  readonly performanceReport?: PerformanceReport;
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
 function current(result: CompileResult): ResultRecord | undefined {
@@ -429,6 +433,10 @@ export function requiredPreparedUnsupportedCode(result: CompileResult): readonly
 /** (#9476) The report of a program compiled with `performanceReport: true`. */
 export function requiredPreparedPerformanceReport(result: CompileResult): PerformanceReport | undefined {
   return current(result)?.performanceReport;
+}
+/** (#9513) The operations that the report counts by what is known of their types. */
+export function requiredPreparedTypedOperations(result: CompileResult): readonly ProvenOperation[] | undefined {
+  return current(result)?.typedOperations;
 }
 /** Only the shared compiler's real syntax/early branch can supply this observation. */
 export function requiredPreparedFrontendFailure(result: CompileResult): RequiredPreparedFrontendFailure | undefined {
@@ -632,7 +640,12 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
+        ...(standalone &&
+          standaloneSourceAnalysis({
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+          })),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -666,7 +679,10 @@ function present(
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
-  const elidedFiles = elide(deferringFiles, deferringAst, profile, options, importable);
+  // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
+  const givesTexts = standalone && scriptGoal && options.allowJs === true;
+  const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
+  const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
   const elidedAst = elidedFiles === deferringFiles ? deferringAst : analyze(elidedFiles);
   const compileWritten = (graph: Graph): CompileResult => {
     const joins = (libraries: readonly SourceSupply[]) =>
@@ -683,6 +699,17 @@ function present(
   const supplied = compileWritten(asSupplied);
   return supplied.success ? supplied : result;
 }
+
+const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
+  Object.keys(files).find((key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile))!;
+
+/** (#9218) `files`, whose entry is a Script, with the function of the texts it gives other realms; itself without any. */
+function withRealmTexts(files: Record<string, string>, entryFile: string): Record<string, string> {
+  const key = entryKeyOf(files, entryFile);
+  const text = withRealmCode(key, files[key]!, parseSloppyScript);
+  return text === files[key] ? files : { ...files, [key]: text };
+}
+
 /** `present`'s compile of one written graph, with the scripts of its dynamic code and the realm libraries it demands. */
 function presentWithTexts(
   request: PresentRequest,
@@ -693,9 +720,7 @@ function presentWithTexts(
   const { entryFile, options, scriptGoal, isolatedEval, profile } = request;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
-  const entryKey = Object.keys(analyzedFiles).find(
-    (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
-  )!;
+  const entryKey = entryKeyOf(analyzedFiles, entryFile);
   const codeTexts =
     options.allowJs !== true
       ? []
@@ -719,7 +744,9 @@ function presentWithTexts(
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources);
     joins(libraries);
-    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programFiles = libraries.length
+      ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
+      : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
@@ -727,9 +754,7 @@ function presentWithTexts(
   };
   // The libraries are JavaScript.
   const dynamicCode = parsedDynamicCode(codeTexts);
-  const supplies = options.allowJs
-    ? [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code)), ...(options.realmLibraries ?? [])]
-    : [];
+  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, dynamicCode.map(({ code }) => code)) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
   // source library joins a program on a compiled one, (#9338) which then needs that one's text.
@@ -746,6 +771,27 @@ function presentWithTexts(
   }
   const inspecting = compileWith({ sources: [...beside, inspection] });
   return inspecting.success ? inspecting : compileWith(demanded);
+}
+/**
+ * The libraries that the program of `ast` may name. (#9390) One that the caller brings takes the place of the compiler's
+ * own with the same globals, (#9594) also for a program that names only a member of that one.
+ */
+function suppliesOf(
+  { realmLibraries: given = [] }: Test262CompileOptions,
+  ast: MultiTypedAST,
+  dynamicCode: readonly ts.SourceFile[],
+): readonly RealmLibrarySupply[] {
+  const intl = intlLibrary(ast, dynamicCode);
+  const own = [...GLOBAL_LIBRARIES, intl];
+  const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
+    one.library.globals.some((name) => library.globals.includes(name));
+  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => hasGlobalOf(one, supply));
+  const brought = given.map((supply) => {
+    const members = own.filter((one) => hasGlobalOf(one, supply)).flatMap(({ library }) => library.members);
+    return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
+  });
+  // (#9549) Intl is the last: it writes methods of Temporal.
+  return [...GLOBAL_LIBRARIES.filter(isOwn), ...brought, ...[intl].filter(isOwn)];
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
@@ -947,12 +993,11 @@ function presentAnalyzed(
           abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
         }
       : {}),
-    ...(outcome.program.sourceFunctions && {
-      performanceReport: programPerformanceReport(outcome.program.sourceFunctions, exactFiles, located, {
+    ...(outcome.program.reported &&
+      programSpeed(outcome.program.reported, exactFiles, located, {
         emission: outcome.emission,
         binary: result.binary,
-      }),
-    }),
+      })),
     ...(throws && {
       unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
     }),

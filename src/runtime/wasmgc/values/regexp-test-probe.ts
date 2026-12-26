@@ -2,11 +2,12 @@
 
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { i32Const as n, localGet as get, localSlotTable, localTee as tee } from "./emit-idioms.js";
+import { i32Const as n, i32Local, ifEmpty, localGet as get, localSlotTable, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
+import type { RegExpMatchLocals } from "./regexp-legacy-bodies.js";
 import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -31,6 +32,8 @@ interface RegExpTestProbeOperands extends RegExpStartOperands {
     readonly words: number;
     readonly flatString: number;
     readonly test: FuncHandle;
+    /** (#9545) Records a match. */
+    readonly record?: (match: RegExpMatchLocals) => readonly NeutralInstr[];
   };
 }
 export interface Body {
@@ -181,6 +184,12 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
     });
     locals.push(...extra.locals);
     const { matcher, program, subject } = extra.at;
+    const recorded = (record: NonNullable<typeof i.record>): NeutralInstr[] => {
+      const own = localSlotTable(2 + locals.length, { matched: i32Local("matched") });
+      locals.push(...own.locals);
+      const { matched } = own.at;
+      return [tee(matched), ifEmpty([...record({ matcher, subject, start: [n(0)] })]), get(matched)];
+    };
     // The outer probe already established an inert lastIndex. A flagless
     // anchored test always starts at zero and never writes it. Rope strings
     // and other programs continue through the ordinary flatten/search path.
@@ -212,6 +221,7 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
       get(subject),
       field(i.flatString, NATIVE_STR_FIELD_LEN),
       { op: "call", funcIdx: i.test },
+      ...(i.record ? recorded(i.record) : []),
     ]);
   }
   return {

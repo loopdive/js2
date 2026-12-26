@@ -86,7 +86,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { changedPaths, conflictChecker, priorityFirst, priorityGate } from "./lib/queue-priority.mjs";
+import { changedPaths, conflictChecker, firstConflict, reportConflict, sharedFiles } from "./lib/queue-conflicts.mjs";
+import { priorityFirst, priorityGate } from "./lib/queue-priority.mjs";
 
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
 const MERGEABLE_SETTLE_MS = 2000;
@@ -235,6 +236,9 @@ export function requiredCheckNames(repo = REPO, runner = ghMaybe) {
 }
 
 const PENDING_CHECK_STATES = new Set(["pending", "queued", "in_progress"]);
+// (#9619) The changed root tests of a pull request. Not required, because the queue runs them again, but a PR queued
+// before they finish brings the failure along.
+const AWAITED_CHECK = /^quality-lane\b/;
 
 /**
  * #4094 — classify a PR's checks from real check rows (`{name, state}`).
@@ -266,7 +270,7 @@ export function classifyChecks(rows, requiredNames) {
       failures.push(`${name}: ${state}`);
       continue;
     }
-    if (!required.has(name)) continue;
+    if (!required.has(name) && !AWAITED_CHECK.test(name)) continue;
     if (PENDING_CHECK_STATES.has(state)) pendingRequired.push(`${name}: ${state}`);
     else seenRequired.add(name);
   }
@@ -477,59 +481,6 @@ export function connectionNodes(queryPage) {
     page = pageInfo?.hasNextPage ? `first:100,after:"${pageInfo.endCursor}"` : null;
   }
   return nodes;
-}
-
-/**
- * (2026-08-23, PR #4785 incident) ARM native auto-merge on a fully-eligible PR,
- * best-effort, so GitHub itself retries queue entry on its own events. Two gaps
- * this closes, both measured that day:
- *
- *   1. QUEUE DROPS: the serial queue drops a PR when main advances under it,
- *      and the only re-add was this sweep's ≤30-min cron (the workflow_run
- *      trigger fires on CI completion, not on queue membership changes). With
- *      auto-merge armed, GitHub re-queues the dropped PR the moment it is
- *      eligible again — no cron wait.
- *   2. THE workflow_run ALLOWLIST (#3889): a green transition produced by a
- *      workflow outside ["Test262 Sharded", "CI"] never fires the responsive
- *      trigger. GitHub's native arming keys on check state directly and does
- *      not depend on that allowlist.
- *
- * WHY THIS IS SAFE against the #1758 serial-queue hazards: arming auto-merge is
- * NOT an enqueue mutation — it never adds, removes, or re-adds a queue entry
- * itself, so it cannot poke a forming head or cancel an in-flight group. GitHub
- * performs the eventual entry as a normal trailing add.
- *
- * WHY THIS DOES NOT re-open #3878 (red non-required checks reaching the queue):
- * this is called ONLY after the caller's FULL eligibility gate has passed —
- * author trust, zero FAILURE-conclusion checks of ANY kind, required checks
- * green by ruleset name, not draft, no hold label. GitHub's own auto-merge
- * would key on required checks alone, which is why this helper must never be
- * hoisted above those gates.
- *
- * Idempotent: "already enabled" (and its clean-status refusal twin) count as
- * ok. All failures are telemetry, never a skip — the direct enqueue that
- * follows is still the primary mechanism.
- */
-function armAutoMerge(pullRequestId) {
-  try {
-    graphql(
-      `
-        mutation ($id: ID!) {
-          enablePullRequestAutoMerge(input: { pullRequestId: $id }) {
-            clientMutationId
-          }
-        }
-      `,
-      { id: pullRequestId },
-    );
-    return { ok: true, why: "auto-merge armed" };
-  } catch (e) {
-    const msg = errorLine(e);
-    // Benign shapes: already armed, or GitHub refuses because the PR is in a
-    // state where arming is unnecessary (already queued / already mergeable).
-    if (/already.*(enabled|auto.?merge)|clean status/i.test(msg)) return { ok: true, why: "auto-merge already armed" };
-    return { ok: false, why: `auto-merge arm failed: ${msg}` };
-  }
 }
 
 /**
@@ -1226,6 +1177,16 @@ function holdLabelRemovedAtMs(prNumber) {
   }
 }
 
+/** Tells the owner about a conflict (#9584). A comment that fails changes no decision of the sweep. */
+function tellOwner(pr, queued) {
+  if (DRY) return;
+  try {
+    reportConflict({ gh, repo: REPO }, pr, queued);
+  } catch (e) {
+    console.log(`enqueue-green-prs: no conflict comment on #${pr.number}: ${errorLine(e)}`);
+  }
+}
+
 // The live sweep is wrapped in runSweep() and only invoked when this file is
 // run as the main module (see the import.meta.url guard at the bottom). That
 // keeps `import { isTrustedAuthor } from "./enqueue-green-prs.mjs"` side-effect
@@ -1260,10 +1221,9 @@ function runSweep() {
   }
 
   const prs = priorityFirst(openPrs());
-  const waitsForPriority = priorityGate(prs, {
-    pathsOf: (number) => changedPaths(gh, REPO, number),
-    conflicts: conflictChecker({ gh, git, repo: REPO }),
-  });
+  const access = { pathsOf: changedPaths(gh, REPO), conflicts: conflictChecker({ gh, git, repo: REPO }) };
+  const waitsForPriority = priorityGate(prs, access);
+  const queuedPrs = prs.filter((pr) => inQueue.has(pr.number));
   // AUTHOR-TRUST GATE (#2549). Fetch authorAssociation for all open PRs once (gh
   // pr list cannot return it). The enqueue loop fails closed: a PR missing from
   // this map, or whose association is not trusted, is never auto-enqueued.
@@ -1362,6 +1322,7 @@ function runSweep() {
         const label = DRY ? { ok: true, why: "would-label" } : addStallLabel(pr.number);
         stalled.push([pr.number, `${diag.reason}; ${label.why}`]);
       }
+      if (gate.reason === "conflicting") tellOwner(pr);
       skipped.push([pr.number, `${gate.reason} (${diag.annotated})`]);
       continue;
     }
@@ -1464,6 +1425,19 @@ function runSweep() {
       skipped.push([pr.number, waits]);
       continue;
     }
+    // (#9584) The queue would keep it unbuilt, with its branch locked, until the other PR has landed.
+    let ahead;
+    try {
+      ahead = firstConflict(pr, queuedPrs, access);
+    } catch (e) {
+      skipped.push([pr.number, `queue-conflicts-unreadable: ${errorLine(e)}`]);
+      continue;
+    }
+    if (ahead) {
+      tellOwner(pr, ahead);
+      skipped.push([pr.number, `conflicts-with-queued:#${ahead.number} (shared: ${sharedFiles(ahead)})`]);
+      continue;
+    }
 
     // FINAL EXACT GUARD. Everything above used the sweep's initial open-PR
     // snapshot. A passive stack retarget can add its pending label and change
@@ -1506,12 +1480,6 @@ function runSweep() {
       enqueued.push([pr.number, `would-enqueue (green ${ageMin}m >= ${GRACE_MINUTES}m grace)`]);
       continue;
     }
-    // Arm native auto-merge FIRST (see armAutoMerge's header): if the direct
-    // enqueue below races a head move or a queue drop, GitHub's own retry is
-    // already in place. Placed after every eligibility gate on purpose — the
-    // arming must never widen what can reach the queue (#3878 note in the
-    // helper). Best-effort: an arm failure never blocks the direct enqueue.
-    const arm = armAutoMerge(pr.id);
     try {
       graphql(
         `
@@ -1523,6 +1491,7 @@ function runSweep() {
         `,
         enqueueMutationVariables(pr.id, headSha),
       );
+      queuedPrs.push(pr);
       // (#4094) TELEMETRY, not a decision. Record how far behind main this PR was
       // when it was accepted, and whether that divergence was skip-CI-only. This
       // is the evidence base for the re-scope itself: it shows, per enqueue,
@@ -1539,7 +1508,7 @@ function runSweep() {
       } catch {
         /* telemetry only */
       }
-      enqueued.push([pr.number, `enqueued (green ${ageMin}m${behindNote}; ${arm.why})`]);
+      enqueued.push([pr.number, `enqueued (green ${ageMin}m${behindNote})`]);
       // #3584: a PR flagged on an earlier sweep and enqueued now was a false
       // positive (or was rescued); drop the label so it cannot rot and dilute
       // the signal. No-op when the label is absent.
@@ -1577,10 +1546,7 @@ function runSweep() {
           continue;
         }
         refusals.push([pr.number, msg]);
-        // The arm status matters most on THIS path: a failed direct enqueue
-        // with auto-merge armed is self-healing (GitHub retries entry), while
-        // one without it strands until the next sweep.
-        skipped.push([pr.number, `enqueue-failed: ${msg} (${arm.why})`]);
+        skipped.push([pr.number, `enqueue-failed: ${msg}`]);
       }
     }
   }

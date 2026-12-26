@@ -5,6 +5,8 @@
  * `b.x` are one kind. Slots are no memory: only their own function reaches them, and they are known by index.
  */
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
+import { MEMORY_ACCESSES } from "../core/memory-access.js";
+import type { IrInstrMemoryLoad } from "../core/nodes.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 
@@ -17,6 +19,8 @@ export type IrMemoryKind =
   | "vector length"
   | "vector elements"
   | `buffer ${string}`
+  /** What a program addresses itself with accesses of one store instruction. */
+  | `addressed ${string}`
   /** What the runtime's objects hold: properties, prototype, internal slots (`runtime-operations.ts`). */
   | "object state";
 
@@ -27,7 +31,14 @@ export const NO_MEMORY: IrMemory = new Set();
 
 export const globalMemory = ({ binding }: IrGlobalRef): IrMemoryKind => `global ${irGlobalBindingKey(binding)}`;
 export const fieldMemory = (name: string): IrMemoryKind => `field ${name}`;
-export const bufferMemory = ({ id }: IrNumberBuffer): IrMemoryKind => `buffer ${id}`;
+export const bufferMemory = ({ id, isValue }: IrNumberBuffer): IrMemoryKind =>
+  isValue ? "vector elements" : `buffer ${id}`;
+
+const ADDRESSED = new Set(Object.values(MEMORY_ACCESSES).map(({ store }): IrMemoryKind => `addressed ${store}`));
+
+/** What an access of a program to its own memory touches; without one, all of that memory. */
+export const addressedMemory = (access?: Pick<IrInstrMemoryLoad, "access" | "alias">): IrMemory =>
+  access?.alias === "same" ? memoryOf(`addressed ${MEMORY_ACCESSES[access.access].store}`) : ADDRESSED;
 
 export function memoryOf(...kinds: readonly IrMemoryKind[]): IrMemory {
   return new Set(kinds);

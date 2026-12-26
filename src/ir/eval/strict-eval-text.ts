@@ -3,7 +3,7 @@
 import { identifierWritesOf, isStoreTarget } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
-import { textMayName } from "./eval-name-places.js";
+import { textMayName } from "./run-texts.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
 import { type EvalTextSite, strictEvalScript } from "./literal-eval-site.js";
 

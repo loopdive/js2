@@ -3,7 +3,18 @@
  * (#9168) The page's objects as a program on the IR path sees them, in JavaScript that is compiled into the program.
  * `page-abi.ts` says what it sends to the page.
  */
-import { EXCHANGE_CALL, SEND, unitAt, WINDOW } from "../shared/contracts/page-abi.js";
+import {
+  EXCHANGE_CALL,
+  KEPT_TEXT,
+  NEXT,
+  OPERATIONS,
+  REPLY,
+  SEND,
+  START,
+  TAG,
+  TAGS,
+  WINDOW,
+} from "../shared/contracts/page-abi.js";
 import {
   RUN_REALM_JOBS,
   TEXT_CALL_TYPES,
@@ -19,11 +30,14 @@ export const CALLED_BY_PAGE = `${B}call_back`;
 /** The library's export that holds the page's global `name`. */
 export const pageGlobal = (name: string): string => `${B}page_${name}`;
 
+/** An operation as the program sends it. */
+const operation = (name: (typeof OPERATIONS)[number]): number => OPERATIONS.indexOf(name);
+
 function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
-  if (kind === "method") return `  ${name}(...args) { return call(this, ${key}, args); }`;
-  return `  get ${name}() { return ask("get", this.${B}id, ${key}); }
-  set ${name}(value) { ask("set", this.${B}id, ${key}, toPage(value)); }`;
+  if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
+  return `  get ${name}() { return ask(${operation("get")}, this.${B}id, ${key}, []); }
+  set ${name}(value) { ask(${operation("set")}, this.${B}id, ${key}, [toPage(value)]); }`;
 }
 
 /** What a program uses of its page. */
@@ -38,13 +52,13 @@ export interface PageNames {
 }
 
 /** What only some programs need of the library, because each part brings much of the realm along. */
-export type LibraryPart = "classes" | "promises" | "bytes";
+export type LibraryPart = "classes" | "promises" | "bytes" | "names";
 
 /** The page's errors arrive as the program's, but for the class that only the page has. */
 const CLASSES = {
   method: `  Object.defineProperty(member, Symbol.hasInstance, {
     value: (value) => value instanceof PageObject
-      ? ask("instance", object.${B}id, name, toPage(value))
+      ? ask(${operation("instance")}, object.${B}id, name, [toPage(value)])
       : name === "DOMException" && value instanceof Error && value.${B}dom === true,
   });
 `,
@@ -52,66 +66,249 @@ const CLASSES = {
 `,
 };
 
-const PROMISES = `  if (value.p !== undefined)
-    return new Promise((...settle) => ask("settle", value.p, ...settle.map(toPage)));
+const PROMISES = `    case ${TAG.promise}:
+      return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
 `;
 
+/** Bytes cross as they are, and the page writes into a copy of those it is given. */
 const BYTES = {
-  toPage: `  if (value instanceof ArrayBuffer) return { b: textOf(new Uint8Array(value)), t: "ArrayBuffer" };
-  if (value instanceof Uint8Array) return { b: textOf(value), t: "Uint8Array" };
+  toPage: `  if (value instanceof ArrayBuffer || value instanceof Uint8Array) return value;
 `,
-  fromPage: `  if (value.b !== undefined) return bufferOf(value.b, value.t);
+  send: `  else if (value instanceof ArrayBuffer) writeBytes(${TAG.buffer}, new Uint8Array(value));
+  else if (value instanceof Uint8Array) writeBytes(${TAG.bytes}, value);
 `,
-  /** The page writes into a copy of the bytes it is given. */
-  written: `  if (written) args.forEach((value, index) => { if (written[index] !== null) write(value, written[index]); });
+  fromPage: `  if (value instanceof ArrayBuffer || value instanceof Uint8Array) return value;
+`,
+  written: `  read()?.forEach((bytes, index) => {
+    if (bytes !== null) viewOf(args[index]).set(viewOf(bytes));
+  });
 `,
   helpers: `
-function write(target, text) {
-  const bytes = target instanceof ArrayBuffer ? new Uint8Array(target) : target;
-  for (let index = 0; index < bytes.length; index++) bytes[index] = text.charCodeAt(index);
+const viewOf = (bytes) => bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+
+function writeBytes(tag, bytes) {
+  writeHead(tag, bytes.length);
+  for (let index = 0; index < bytes.length; index++) ${EXCHANGE_CALL}(+bytes[index]);
 }
 
-function textOf(bytes) {
-  let text = "";
-  for (let index = 0; index < bytes.length; index++) text += String.fromCharCode(bytes[index]);
-  return text;
-}
-
-function bufferOf(text, name) {
-  const bytes = new Uint8Array(text.length);
-  write(bytes, text);
-  return name === "ArrayBuffer" ? bytes.buffer : bytes;
+function readBytes(tag, length) {
+  const bytes = new Uint8Array(length);
+  for (let index = 0; index < length; index++) bytes[index] = ${EXCHANGE_CALL}(${NEXT});
+  return tag === ${TAG.buffer} ? bytes.buffer : bytes;
 }
 `,
 };
 
-export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
+/** A program that has no use for bytes may still meet some, as part of an event. `fromPage` refuses them. */
+const SKIPPED_BYTES = `
+function readBytes(tag, length) {
+  for (let index = 0; index < length; index++) ${EXCHANGE_CALL}(${NEXT});
+  return new Tagged(tag, null);
+}
+`;
+
+/** How the program's side of `page-abi.ts` sends values and reads them. Nothing here runs code of the program. */
+const LINE = (parts: ReadonlySet<LibraryPart>): string => `
+/** The compiler puts the import in place of a call of this, whose argument it must see to be a number. */
+function ${EXCHANGE_CALL}(number) { return number; }
+${TEXT_CALL_TYPES}
+/** A value that is no primitive, list or object of the page: its tag, and its number or the value that follows. */
+class Tagged {
+  constructor(tag, content) { this.tag = tag; this.content = content; }
+}
+
+/** The numbers of the texts that the page has read. */
+const sentTexts = new Map();
+/** The texts of the current request that get a number once the page has read them, each before its number. */
+let newTexts = [];
+let textCount = 0;
+const receivedTexts = [];
+
+function writeHead(tag, content) {
+  ${EXCHANGE_CALL}(+(${TAGS} * content + tag));
+}
+
+function writeText(text) {
+  const known = sentTexts.get(text);
+  if (known !== undefined) return writeHead(${TAG.knownText}, known);
+  if (text.length <= ${KEPT_TEXT.longest} && textCount < ${KEPT_TEXT.most}) {
+    newTexts.push(text, textCount);
+    writeHead(${TAG.keptText}, textCount++);
+    ${EXCHANGE_CALL}(+text.length);
+  } else writeHead(${TAG.text}, text.length);
+  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
+}
+
+function writeNumber(number) {
+  if (number !== number) return writeHead(${TAG.NaN}, 0);
+  const isNegative = number < 0 || 1 / number < 0;
+  writeHead(isNegative ? ${TAG.negative} : ${TAG.number}, 0);
+  const size = isNegative ? -number : number;
+  ${EXCHANGE_CALL}(+size);
+}
+
+function writeList(list) {
+  writeHead(${TAG.list}, list.length);
+  for (let index = 0; index < list.length; index++) write(list[index]);
+}
+
+function write(value) {
+  if (typeof value === "string") writeText(value);
+  else if (typeof value === "number") writeNumber(value);
+  else if (value === undefined) writeHead(${TAG.undefined}, 0);
+  else if (value === null) writeHead(${TAG.null}, 0);
+  else if (typeof value === "boolean") writeHead(value ? ${TAG.true} : ${TAG.false}, 0);
+  else if (value instanceof PageObject) writeHead(${TAG.object}, value.${B}id);
+  else if (typeof value === "function") writeHead(${TAG.function}, numberOf(value));
+${parts.has("bytes") ? BYTES.send : ""}  else if (value instanceof Tagged) {
+    writeHead(value.tag, 0);
+    write(value.content);
+  } else writeList(value);
+}
+
+function readText(length) {
+  const text = ${TEXT_CALLS.create}(+length);
+  for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));
+  return text;
+}
+
+function readKeptText(number) {
+  const text = readText(${EXCHANGE_CALL}(${NEXT}));
+  receivedTexts[number] = text;
+  return text;
+}
+
+function readList(length) {
+  const list = [];
+  for (let index = 0; index < length; index++) list.push(read());
+  return list;
+}
+
+const read = () => valueFrom(${EXCHANGE_CALL}(${NEXT}));
+
+/** The value that starts with the number \`head\`. */
+function valueFrom(head) {
+  const tag = head % ${TAGS};
+  const content = (head - tag) / ${TAGS};
+  switch (tag) {
+    case ${TAG.undefined}: return undefined;
+    case ${TAG.null}: return null;
+    case ${TAG.false}: return false;
+    case ${TAG.true}: return true;
+    case ${TAG.NaN}: return NaN;
+    case ${TAG.number}: return ${EXCHANGE_CALL}(${NEXT});
+    case ${TAG.text}: return readText(content);
+    case ${TAG.keptText}: return readKeptText(content);
+    case ${TAG.knownText}: return receivedTexts[content];
+    case ${TAG.list}: return readList(content);
+    case ${TAG.object}: return objectOf(content);
+    case ${TAG.method}: return new Tagged(tag, [content, read()]);
+    case ${TAG.promise}:
+    case ${TAG.function}: return new Tagged(tag, content);
+    case ${TAG.bytes}:
+    case ${TAG.buffer}: return readBytes(tag, content);
+    case ${TAG.error}:
+    case ${TAG.record}: return new Tagged(tag, read());
+  }
+}
+${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
+
+/**
+ * How a program finds the page's members by their names. The names that it writes out are accessors, which cost nothing
+ * else. One that has a name only at run time asks the page about each, through a proxy.
+ */
+const OBJECTS = {
+  byWrittenName: (members: PageNames["members"]): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
 ${[...members].map(([name, kind]) => accessor(name, kind)).join("\n")}
 }
 
+const pageObject = (id) => new PageObject(id);
+const addToWindow = (own) => Object.assign(objectOf(${WINDOW}), own);
+`,
+  byAnyName: (members: PageNames["members"]): string => `
+class PageObject {
+  constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
+}
+
+/** The names that are written out, as far as they are known: whether each is a method. */
+const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
+const methods = new Map();
+
+/** The function that calls the page's method \`name\` of its \`this\`, which is never the global object. */
+function methodNamed(name) {
+  "use strict";
+  let known = methods.get(name);
+  if (known === undefined) {
+    known = function (...args) { return run(${operation("call")}, this, name, args); };
+    methods.set(name, known);
+  }
+  return known;
+}
+
+/** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
+const isKept = (target, key) => typeof key === "symbol" || (key in target && (key !== "toString" || Object.hasOwn(target, key)));
+
+const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
+
+/** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
+const stores = [];
+const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
+
+/** The target has the number of the page's object and the properties that the program added. */
+const traps = {
+  get(target, key, receiver) {
+    if (isKept(target, key)) return Reflect.get(target, key, receiver);
+    return written.get(key) && !isStore(target) ? methodNamed(key) : askAbout(${operation("get")}, target, key);
+  },
+  set(target, key, value, receiver) {
+    const isOfPage = !isKept(target, key) && (written.get(key) === false || askAbout(${operation("takes")}, target, key));
+    if (!isOfPage) return Reflect.set(target, key, value, receiver);
+    ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
+    return true;
+  },
+  has: (target, key) => key in target || (typeof key !== "symbol" && askAbout(${operation("has")}, target, key)),
+  deleteProperty: (target, key) =>
+    isKept(target, key) ? Reflect.deleteProperty(target, key) : askAbout(${operation("delete")}, target, key),
+  ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
+  getOwnPropertyDescriptor(target, key) {
+    if (isKept(target, key)) return Reflect.getOwnPropertyDescriptor(target, key);
+    if (!askAbout(${operation("owns")}, target, key)) return undefined;
+    return { value: askAbout(${operation("get")}, target, key), writable: true, enumerable: true, configurable: true };
+  },
+};
+
+const pageObject = (id) => new Proxy(new PageObject(id), traps);
+const addToWindow = (own) => {
+  objects[${WINDOW}] = new Proxy(Object.assign(new PageObject(${WINDOW}), own), traps);
+};
+`,
+};
+
+export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
+${parts.has("names") ? OBJECTS.byAnyName(members) : OBJECTS.byWrittenName(members)}
+
+${LINE(parts)}
 const objects = [];
 const functions = [];
 const numbers = new Map();
 
 function run(operation, object, name, args) {
-  const { value, written } = exchange([operation, object.${B}id, name, args.map(toPage)]);
+  const value = exchange(operation, object.${B}id, name, args.map(toPage));
 ${parts.has("bytes") ? BYTES.written : ""}  return fromPage(value);
 }
-
-const call = (object, name, args) => run("call", object, name, args);
 
 /** A function of the page, which may be a class. */
 function method(object, name) {
   const member = function (...args) {
-    return run(new.target ? "new" : "call", object, name, args);
+    return run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
   };
 ${parts.has("classes") ? CLASSES.method : ""}  return member;
 }
 
 function objectOf(id) {
-  return (objects[id] ??= new PageObject(id));
+  return (objects[id] ??= pageObject(id));
 }
 
 function numberOf(value) {
@@ -123,23 +320,22 @@ function numberOf(value) {
   return number;
 }
 
+/** \`value\` as \`write\` takes it. This may run code of the program, such as getters. */
 function toPage(value) {
-  if (typeof value === "function") return { f: numberOf(value) };
-  if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) return { v: String(value) };
-  if (typeof value !== "object" || value === null) return value;
-  if (value instanceof PageObject) return { o: value.${B}id };
+  if (typeof value === "bigint") throw new TypeError("The IR path does not hand a BigInt to the page yet");
+  if (typeof value === "symbol") return null;
+  if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
-  if (value instanceof Error) return { e: [String(value.name), String(value.message), false] };
-${parts.has("bytes") ? BYTES.toPage : ""}  return { r: copyOf(value, toPage) };
+  if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
+${parts.has("bytes") ? BYTES.toPage : ""}  return new Tagged(${TAG.record}, Object.keys(value).flatMap((key) => [key, toPage(value[key])]));
 }
 
-function copyOf(record, convert) {
-  const copy = {};
-  for (const key of Object.keys(record)) copy[key] = convert(record[key]);
-  return copy;
+function recordOf(entries) {
+  const record = {};
+  for (let index = 0; index < entries.length; index += 2) record[entries[index]] = fromPage(entries[index + 1]);
+  return record;
 }
 
-${parts.has("bytes") ? BYTES.helpers : ""}
 const errors = { TypeError, RangeError, SyntaxError };
 
 function errorOf([name, message, dom]) {
@@ -148,56 +344,61 @@ function errorOf([name, message, dom]) {
 ${parts.has("classes") ? CLASSES.error : ""}  return error;
 }
 
+/** A value that \`read\` got, as the program knows it. */
 function fromPage(value) {
-  if (typeof value !== "object" || value === null) return value;
+  if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(fromPage);
-  if (value.o !== undefined) {
-    const object = objectOf(value.o);
-    return value.m === undefined ? object : method(object, value.m);
+${parts.has("bytes") ? BYTES.fromPage : ""}  switch (value.tag) {
+    case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
+    case ${TAG.function}: return functions[value.content];
+    case ${TAG.error}: return errorOf(value.content);
+${parts.has("promises") ? PROMISES : ""}    case ${TAG.record}: return recordOf(value.content);
   }
-${parts.has("promises") ? PROMISES : ""}  if (value.f !== undefined) return functions[value.f];
-  if (value.e !== undefined) return errorOf(value.e);
-${parts.has("bytes") ? BYTES.fromPage : ""}  if (value.r !== undefined) return copyOf(value.r, fromPage);
-  if (value.v === undefined) throw new TypeError("The IR path does not take this value from the page yet");
-  return value.v === "undefined" ? undefined : Number(value.v);
+  throw new TypeError("The IR path does not take this value from the page yet");
 }
 
 /** How many requests of the program are being answered. */
 let waiting = 0;
 
-/** The compiler puts the import in place of a call of this. */
-function ${EXCHANGE_CALL}(unit) { return unit; }
-${TEXT_CALL_TYPES}
-const ask = (...request) => fromPage(exchange(request).value);
+/** What the next request says about the reply before it. */
+let lastReply = ${REPLY.none};
 
-function exchange(request) {
-  const text = JSON.stringify(request);
-  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
+const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
+
+/** Sends a request and reads the value of its reply, or throws it. */
+function exchange(operation, object, name, values) {
+  if (newTexts.length > 0) newTexts = [];
+  ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
+  writeText(name);
+  for (let index = 0; index < values.length; index++) write(values[index]);
+  const texts = newTexts;
+  lastReply = ${REPLY.lost};
   waiting++;
-  const length = ${EXCHANGE_CALL}(${SEND});
+  const head = ${EXCHANGE_CALL}(${SEND});
   waiting--;
-  const answer = ${TEXT_CALLS.create}(length);
-  for (let index = 0; index < length; index++)
-    ${TEXT_CALLS.put}(answer, index, ${EXCHANGE_CALL}(${unitAt(0)} - index));
-  const reply = JSON.parse(answer);
-  if (reply.error !== undefined) throw fromPage(reply.error);
-  return reply;
+  // The page may have called the program, whose requests are over.
+  lastReply = ${REPLY.lost};
+  for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+  const value = head === ${TAG.thrown} ? read() : valueFrom(head);
+  lastReply = ${REPLY.read};
+  if (head === ${TAG.thrown}) throw fromPage(value);
+  return value;
 }
 
-${[...globals].map((name) => `export const ${pageGlobal(name)} = ask("global", ${JSON.stringify(name)});`).join("\n")}
-${realm.size > 0 ? `Object.assign(objectOf(${WINDOW}), { ${[...realm].join(", ")} });` : ""}
+${realm.size > 0 ? `addToWindow({ ${[...realm].join(", ")} });` : ""}
+${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
 
 function ${RUN_REALM_JOBS}() {}
 
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = ask("arguments");
+    const [self, ...args] = ask(${operation("arguments")}, 0, "", []);
     const answer = functions[number].apply(self, args);
     // The page takes no object of the program as an answer.
-    ask("answer", toPage(typeof answer === "object" ? undefined : answer));
+    ask(${operation("answer")}, 0, "", [toPage(typeof answer === "object" ? undefined : answer)]);
   } catch (error) {
-    ask("throw", toPage(error));
+    ask(${operation("throw")}, 0, "", [toPage(error)]);
   } finally {
     if (waiting === 0) ${RUN_REALM_JOBS}();
   }

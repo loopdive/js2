@@ -8,43 +8,56 @@ import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.j
 
 const F64 = irVal({ kind: "f64" });
 
+/** What a carrier was made from. */
+interface Boxed {
+  readonly value: IrValueId;
+  readonly kind: "number" | "boolean" | "string";
+}
+
 /**
  * The native number carrier stores either an exact signed i31 or the original
  * f64 (including -0). Its inverse can use the same SSA snapshot even across
  * effects. Never chase a mutable home or substitute a new read of its value.
- * (#8941) A boolean box gives back its ToNumber, 0 or 1.
+ * (#8941) A boolean box gives back its ToNumber, 0 or 1. (#9133) The carrier of
+ * a string is the string.
  * Hygiene drops a box only when the last carrier consumer is gone.
  */
 export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
-  const boxes = new Map<IrValueId, { readonly value: IrValueId; readonly boolean: boolean }>();
+  const boxes = new Map<IrValueId, Boxed>();
   const rename = new Map<IrValueId, IrValueId>();
   const converted = new Map<IrValueId, IrValueId>();
   let types: ReturnType<typeof irValueTypes> | undefined;
+  const typesOf = () => (types ??= irValueTypes(fn));
+  const box = (carrier: IrValueId, value: IrValueId, kind: Boxed["kind"]): void => {
+    boxes.set(carrier, { value: rename.get(value) ?? value, kind });
+  };
   const visit = (instr: IrInstr): void => {
     if (instr.result === null) return;
     // A narrowed use may copy a carrier into a fresh externref. A known
     // number box already is an externref, so this copy preserves its payload.
     if (instr.kind === "coerce.to_externref") {
-      const box = boxes.get(instr.value);
-      const type = instr.resultType;
-      if (box !== undefined && isPlainCarrier(type)) boxes.set(instr.result, box);
+      if (!isPlainCarrier(instr.resultType)) return;
+      const boxed = boxes.get(instr.value);
+      if (boxed) boxes.set(instr.result, boxed);
+      else if (typesOf().get(instr.value)?.kind === "string") box(instr.result, instr.value, "string");
       return;
     }
     if (
       instr.kind !== "intrinsic" ||
-      !["js.number.box", "js.boolean.box", "js.number.unbox"].includes(instr.id) ||
+      !["js.number.box", "js.boolean.box", "js.number.unbox", "js.value.as_string"].includes(instr.id) ||
       instr.provider ||
-      verifyIrIntrinsicSignature(instr, (types ??= irValueTypes(fn))).length > 0
+      verifyIrIntrinsicSignature(instr, typesOf()).length > 0
     )
       return;
     const input = instr.args[0]!;
-    if (instr.id !== "js.number.unbox") {
-      boxes.set(instr.result, { value: rename.get(input) ?? input, boolean: instr.id === "js.boolean.box" });
+    if (instr.id === "js.number.box" || instr.id === "js.boolean.box") {
+      box(instr.result, input, instr.id === "js.number.box" ? "number" : "boolean");
       return;
     }
-    const box = boxes.get(input);
-    if (box !== undefined) (box.boolean ? converted : rename).set(instr.result, box.value);
+    const boxed = boxes.get(input);
+    if (!boxed || (boxed.kind === "string") !== (instr.id === "js.value.as_string")) return;
+    (boxed.kind === "boolean" ? converted : rename).set(instr.result, boxed.value);
   };
   forEachBodyInstruction(fn, visit);
   if (!rename.size && !converted.size) return fn;

@@ -408,13 +408,13 @@ test("one full_run dispatch runs what the daily schedule runs (#7551)", async ()
   );
   assert.match(workflow, /\n {6}full_run:\n {8}description:/);
 });
-test("a linear measurement is the whole corpus on few runners, under its own artifact name (#9211)", async () => {
+test("a linear measurement is the whole corpus, as wide as the standalone one (#9667), under its own artifact name (#9211)", async () => {
   const dispatch = { COMPILER_PATH: "ir", MEASUREMENT_TARGET: "linear", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
   const { outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
   // The queue measures standalone only, so none of its rows are reused.
   assert.deepEqual(
     [outputs.target, outputs.scope, outputs.chunks, outputs.reuse_run, outputs.max_parallel],
-    ["linear", "full", "240", "", "20"],
+    ["linear", "full", "240", "", "100"],
   );
   assert.equal(outputs.artifact, IR_ARTIFACTS.linear);
   await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);

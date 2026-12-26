@@ -22,8 +22,9 @@ import {
 import { asVal, irTypeIsBoolean } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
-import { isWordOperator } from "./operator-ranges.js";
+import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
+import type { WordCalls, WordSignature } from "./word-calls.js";
 import { isMagnitude, WordOperations } from "./word-operations.js";
 
 const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
@@ -35,15 +36,29 @@ const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
 export class WordValues {
   private readonly operations: WordOperations;
   private readonly parameterTypes: ReadonlyMap<IrValueId, IrType>;
+  private readonly wordParameters: ReadonlySet<IrValueId>;
   private readonly uses: FunctionUses;
+  /** What the function returns behind its last instruction. */
+  private readonly answers: ReadonlySet<IrValueId>;
+
+  /** Which numbers the function gets and returns as words. */
+  readonly signature: WordSignature;
 
   constructor(
     fn: IrFunction,
     private readonly ranges: IntegerRanges,
+    private readonly calls: WordCalls,
   ) {
+    this.signature = calls.signatureOf(fn);
     this.operations = new WordOperations(ranges);
     this.parameterTypes = parameterTypesOf(fn);
-    this.uses = usesOf(fn);
+    this.wordParameters = new Set(
+      fn.params.filter((_, index) => this.signature.parameters[index]).map(({ value }) => value),
+    );
+    this.answers = new Set(
+      fn.blocks.flatMap(({ terminator }) => (terminator.kind === "return" ? terminator.values : [])),
+    );
+    this.uses = usesOf(fn, ({ terminator }) => !this.signature.result || terminator.kind !== "return");
   }
 
   isF64(value: IrValueId): boolean {
@@ -64,7 +79,8 @@ export class WordValues {
   /** The number is computed as its word. */
   isWord(value: IrValueId): boolean {
     if (!this.isF64(value) || this.staysNumber(value)) return false;
-    const def = this.ranges.defs.get(value)!;
+    const def = this.ranges.defs.get(value);
+    if (!def) return true;
     // Its operation answers a word already, which only a user of the word makes a difference to.
     const answersWord =
       (def.kind === "binary" && isWordOperator(def.op)) || (def.kind === "unary" && def.op === "f64.convert_i32_s");
@@ -96,7 +112,7 @@ export class WordValues {
     return this.divisorOf(rand) !== undefined || (this.isWord(rand) && this.operations.isInWord(rand));
   }
 
-  divisorOf(number: IrValueId): number | undefined {
+  divisorOf(number: IrValueId): IrValueId | undefined {
     return this.operations.divisorOf(number);
   }
 
@@ -104,7 +120,8 @@ export class WordValues {
   isLeftOver(instr: IrInstr): boolean {
     const { result } = instr;
     if (result === null || this.isReadAsNumber(result)) return false;
-    return this.divisorOf(result) !== undefined || (isMagnitude(instr) && this.usersOf(result).every(this.isTest));
+    if (this.divisorOf(result) !== undefined) return true;
+    return isMagnitude(instr) && !this.answers.has(result) && this.usersOf(result).every(this.operations.isTruthTest);
   }
 
   // The questions below look for a reason against the word, so a cycle of variables that no reason enters has words.
@@ -129,12 +146,14 @@ export class WordValues {
         return this.staysNumber(def.whenTrue) && this.staysNumber(def.whenFalse);
       case "unary":
         return def.op !== "f64.convert_i32_s";
+      case "call":
+        return !this.calls.calledBy(def).result;
       case "binary":
         if (isWordOperator(def.op)) return false;
         if (!WORD_ARITHMETIC.has(def.op) || !this.operations.isExact(number)) return true;
         return this.staysNumber(def.lhs) && this.staysNumber(def.rhs);
       default:
-        return true;
+        return !this.wordParameters.has(number);
     }
   });
 
@@ -159,6 +178,12 @@ export class WordValues {
         return !this.operations.isInWord(number) && this.divisorOf(number) === undefined;
       case "binary":
         return this.operatorTakesNumber(user);
+      case "call": {
+        const { parameters } = this.calls.calledBy(user);
+        return user.args.some((arg, index) => arg === number && !parameters[index]);
+      }
+      case "early.return":
+        return !this.signature.result;
       default:
         return true;
     }
@@ -177,13 +202,10 @@ export class WordValues {
   private takesWord(user: IrInstr, number: IrValueId): boolean {
     if (!this.takesNumber(user, number)) return true;
     if (user.result === null) return false;
-    if (isMagnitude(user)) return this.usersOf(user.result).some(this.isTest);
+    if (isMagnitude(user)) return this.usersOf(user.result).some(this.operations.isTruthTest);
     const isQuotient = this.divisorOf(user.result) !== undefined;
     return isQuotient && this.usersOf(user.result).some((own) => !this.takesNumber(own, user.result!));
   }
-
-  private readonly isTest = (user: IrInstr): boolean =>
-    user.kind === "binary" && this.operations.testedNumber(user) !== undefined;
 
   private usersOf(value: IrValueId): readonly IrInstr[] {
     return this.uses.users.get(value) ?? [];
