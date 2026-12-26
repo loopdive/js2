@@ -94,6 +94,7 @@ import {
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
+  IMMUTABLE_BUFFER_METHODS,
   MAX_BYTE_LENGTH_KEY,
   holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
@@ -1019,6 +1020,7 @@ export function programObjects(
       delegatesYield,
       ...iterators,
       resizableBuffers,
+      immutableBuffers: IMMUTABLE_BUFFER_METHODS.some((name) => identifiers.has(name) || methodValues.has(name)),
       derivedClasses,
       readsDescriptors,
       globalNames: globalNames === "all",

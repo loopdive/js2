@@ -33,7 +33,7 @@ import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { KEYED_ELEMENT_ALGORITHMS } from "./dynamic-promise-statics.js";
-import { bufferSlice } from "./dynamic-buffer-slice.js";
+import { bufferSlice, immutableSlice } from "./dynamic-buffer-slice.js";
 import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
@@ -78,7 +78,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   BUFFER_RESIZE_METHODS,
-  BUFFER_TRANSFER_METHODS,
+  BUFFER_TRANSFER_MODE,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -97,6 +97,7 @@ import {
   wrapperMethodId,
   type NativeObjectPrototypeMethod,
   heldGlobalFunction,
+  type BufferTransferMethod,
 } from "./builtin-prototype-keys.js";
 import {
   functionHasInstance,
@@ -436,11 +437,14 @@ const ARRAY_ALGORITHMS = {
 const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
   bufferSliceRung("ArrayBuffer"),
   bufferResizeRung("ArrayBuffer"),
-  ...BUFFER_TRANSFER_METHODS.map((name) =>
+  ...(Object.keys(BUFFER_TRANSFER_MODE) as BufferTransferMethod[]).map((name) =>
     identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
       name,
     }),
   ),
+  identityRung(realmMethodId("ArrayBuffer.prototype", "sliceToImmutable"), immutableSlice, {
+    name: "sliceToImmutable",
+  }),
   identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
     name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
     thisless: true,

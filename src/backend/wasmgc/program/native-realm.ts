@@ -765,7 +765,14 @@ function reserveKernelResources(
     ...(regexp ? { regexp: regexp.carrier } : {}),
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
-    ...(buffers?.typedArrays ? { ownElements: buffers.typedArrays.ownElements } : {}),
+    ...(buffers?.typedArrays
+      ? {
+          ownElements: {
+            ...buffers.typedArrays.ownElements,
+            isImmutable: buffers.contracts["js.object.buffer-is-immutable"],
+          },
+        }
+      : {}),
     ...(generators ? { generator: generators.carrier } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),

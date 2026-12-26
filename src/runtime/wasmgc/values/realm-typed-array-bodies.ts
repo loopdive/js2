@@ -47,6 +47,7 @@ import {
   type ElementLayout,
   type RealmBufferOperands,
 } from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 
 type HeldElement = TypedArrayElement | BigIntElement;
 export interface RealmTypedArrayOperands extends RealmBufferOperands {
@@ -433,6 +434,7 @@ export function buildTypedArrayWriteNumberDefinition(d: RealmTypedArrayOperands)
     locals: access.locals,
     body: [
       ...unlessNumbersAt(d, access, i32(0)),
+      ...whereViewsImmutable(d, carrierOf(d, access.typedArray), [i32(0), { op: "return" }]),
       ...atElement(d, access, empty, [i32(0)], writeElement(d, access)),
       i32(1),
     ],
