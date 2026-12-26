@@ -15,6 +15,9 @@ area: stdlib
 goal: ir-full-coverage
 sprint: current
 related: [8361, 8371, 9257, 9509]
+# 2026-12-26: written by scripts/build-realm-libraries.mjs. Main already has its 1,580 lines; this PR adds none.
+loc-budget-allow:
+  - src/stdlib/generated/intl-library.ts
 ---
 
 # #9628 — `Iterator.zip` and `Iterator.zipKeyed`

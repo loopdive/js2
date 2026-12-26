@@ -189,8 +189,8 @@ Options:
                     The exception is --ir with -O0: a program that prints
                     objects and needs no clock, timer or WASI is linked to
                     the compiled console library that ships with js2. The
-                    build takes about half the time, the file has about 2 MB
-                    and there is no .wat.
+                    build takes about half the time, the file has about
+                    2 MB and there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
