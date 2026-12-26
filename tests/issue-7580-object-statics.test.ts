@@ -367,8 +367,8 @@ var out = String(native.test(String(c))) + String("" + c === String(c));`),
   );
 
   it(
-    "aborts a computed key off Object",
-    async () => aborts('var k = "define" + "Property";\nvar out = typeof Object[k];'),
+    "answers a computed key off Object",
+    async () => agrees('var k = "define" + "Property";\nvar out = typeof Object[k];'),
     SLOW,
   );
 

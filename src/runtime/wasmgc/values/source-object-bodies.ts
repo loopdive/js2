@@ -26,7 +26,7 @@ import {
   branchIfShape,
   buildAccessorCall,
   findInStorage,
-  ifSameValue,
+  ifSameObject,
   testEachKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
@@ -729,7 +729,7 @@ export function buildSourceObjectUnheldDefinition(
             unheld.error,
           ),
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
-            ifSameValue(d.sameValue, cursor, object, [
+            ifSameObject(cursor, object, [
               ...tests(keys.slice(0, blocking)),
               // Every key counts at `object`, or for a read.
               ...testsWhere([{ op: "local.get", index: allKeys }, ...orFrozen], keys.slice(blocking)),
