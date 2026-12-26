@@ -18,9 +18,11 @@ import {
   lt,
   mul,
   set,
+  sub,
   tee,
   type X,
 } from "../regexp-pattern-compiler/dsl.js";
+import { find } from "../sequence-scans.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { inSet, type UnitSet } from "./unit-set.js";
 
@@ -94,6 +96,25 @@ export function matcherFrame({ words, units, stack, growStack }: DirectMatcherOp
   const behindStart = gt(get(at), get(OFFSET));
   const beforeEnd = lt(get(at), get(end));
   const nextIsIn = (accepted: UnitSet): X => unitIs(beforeEnd, 0, (local) => inSet(accepted, local));
+  // Share the fallback's private locals across all searches in this matcher.
+  const scanLocals = () => ({
+    a: locals.add("data", { kind: "ref", typeIdx: units }),
+    aStart: i32("base"),
+    place: i32("place"),
+    last: i32("last"),
+    wanted: i32("wanted"),
+  });
+  let scratch: ReturnType<typeof scanLocals> | undefined;
+  /** Advance to the first occurrence of wanted in [position, end), or to end. */
+  const seekUnit = (position: number, wanted: number): X => [
+    ...get(DATA),
+    ...get(position),
+    ...sub(get(end), get(position)),
+    ...c(wanted),
+    find(units, (scratch ??= scanLocals())),
+    ...set(unit),
+    ...if_(lt(get(unit), c(0)), set(position, get(end)), set(position, add(get(position), get(unit)))),
+  ];
   const reloadStack: X = [
     { op: "global.get", index: stack },
     { op: "object.non_null" },
@@ -116,7 +137,7 @@ export function matcherFrame({ words, units, stack, growStack }: DirectMatcherOp
   ];
   return {
     ...{ locals, from, at, end, unit, state, top, work, budget, frames, slotLocals },
-    ...{ unitAt, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, reloadStack, keep },
+    ...{ seekUnit, unitAt, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, reloadStack, keep },
   };
 }
 export type MatcherFrame = ReturnType<typeof matcherFrame>;
