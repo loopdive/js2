@@ -51,6 +51,7 @@ export interface FunctionLocals {
   temporary(type: number): number | undefined;
 }
 
+const V128: ValType = { kind: "v128" };
 const JS_VALUE: ValType = { kind: "externref" };
 const OBJECT: ValType = { kind: "anyref" };
 /** The numbers behind each sequence among a scan's operands, the last sequence first. */
@@ -179,6 +180,19 @@ export class ObjectLowering {
       case "sequence.set":
         this.#writeElement(instr, stack);
         break;
+      case "sequence.get_lanes": {
+        const element = this.#elementAddress(instr.type, stack);
+        this.#produce(stack, [{ op: "v128.load", ...element }], V128);
+        break;
+      }
+      case "sequence.set_lanes": {
+        const value = this.#locals.scratch("v128");
+        this.popAs(stack, V128);
+        stack.emit([set(value)]);
+        const element = this.#elementAddress(instr.type, stack);
+        stack.emit([get(value), { op: "v128.store", ...element }]);
+        break;
+      }
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
         this.#popAddress(stack);
@@ -415,6 +429,15 @@ export class ObjectLowering {
   #elementBase(type: number, inBounds?: true): Instr[] {
     const { elementSize } = this.#module.layouts.sequence(type);
     return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
+  }
+
+  /** `[sequence, index] -> [address]` of an index that is in bounds, and how an instruction names the element there. */
+  #elementAddress(type: number, stack: OperandStack): { readonly align: number; readonly offset: number } {
+    this.popAs(stack, I32);
+    this.#unboxBelow(stack);
+    stack.emit(this.#elementBase(type, true));
+    const { elements, elementSize } = this.#module.layouts.sequence(type);
+    return { align: Math.log2(elementSize), offset: elements.offset };
   }
 
   #readElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {

@@ -26,6 +26,7 @@ import {
   type Type,
 } from "./known.js";
 import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
+import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
@@ -34,6 +35,7 @@ import { isStoredAsPrototype } from "./start-up.js";
 /** What reaches one function, over all its calls. */
 export interface Activation {
   isReached: boolean;
+  readonly walk: Walk;
   /** The first moment at which it runs. */
   since: number;
   readonly self: Cell;
@@ -84,6 +86,7 @@ export class Functions {
     const parameters = api.isFunctionLike(fn) ? fn.parameters : [];
     const made: Activation = {
       isReached: false,
+      walk: new Walk(),
       since: AFTER_THE_FILE,
       self: this.flow.cell(),
       parameters: parameters.map(this.flow.cell),
@@ -105,10 +108,12 @@ export class Functions {
   }
 
   /** Walks the body at the first moment that it runs, unless a statement at the top of the file has run it. */
-  whenReached(fn: ts.Node, walk: () => void): void {
+  whenReached(fn: ts.Node, run: (walk: Walk) => void): void {
     const { current } = this.flow.contexts;
     if (current?.fn === fn && current.statement) return;
-    if (this.isReached(fn)) this.flow.clock.at(this.activation(fn).since, walk);
+    if (!this.isReached(fn)) return;
+    const { since, walk } = this.activation(fn);
+    this.flow.clock.at(since, () => run(walk));
   }
 
   isReached(fn: ts.Node): boolean {
@@ -124,10 +129,10 @@ export class Functions {
   enter(fn: ts.Node, self: Known, { listed, more }: Arguments): Activation {
     const { now } = this.flow.clock;
     const activation = this.activation(fn);
-    if (!activation.isReached) this.flow.growth.count++;
-    activation.isReached = true;
-    if (now < activation.since) {
-      activation.since = now;
+    if (!activation.isReached || now < activation.since) {
+      activation.isReached = true;
+      activation.since = Math.min(activation.since, now);
+      activation.walk.isDue = true;
       this.flow.growth.count++;
     }
     activation.self.add(self);

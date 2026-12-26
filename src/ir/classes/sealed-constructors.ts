@@ -106,7 +106,9 @@ function isPlainConstructor(instance: AbstractObject, known: KnownTypes, code: C
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
-  return !given.open && [...given.types].every((type) => typeof type !== "string");
+  const isObject = !given.open && [...given.types].every((type) => typeof type !== "string");
+  // (#9401) A prototype that the analysis does not know can be a proxy, whose traps every access under it may run.
+  return isObject && [...instance.chain()].every((above) => above.prototypes.open === undefined);
 }
 
 /**

@@ -35,7 +35,7 @@ export interface EvalRewrite {
   /** The function bodies whose `eval` is a `var` that starts as the global one. */
   readonly ownEval: Set<ts.Node>;
   /** The `let`s each statement gets before it. */
-  readonly late: Map<ts.Statement, readonly string[]>;
+  readonly late: Map<ts.Statement, ReadonlySet<string>>;
   /** The calls whose texts have `var`s among those. */
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
