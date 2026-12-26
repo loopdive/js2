@@ -5,6 +5,7 @@
  * (`realm-code-text.ts`), and its call stops the program.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { classHeritage } from "../../shared/class-syntax.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
@@ -59,7 +60,7 @@ type Given = readonly [ts.Expression, readonly ts.Expression[]];
 
 function textsGiven(
   script: ts.SourceFile,
-  givenBy: (node: ts.CallExpression | ts.NewExpression) => Given | undefined,
+  givenBy: (node: ts.Node) => Given | undefined,
   globals: BuiltinNames,
 ): readonly RealmText[] {
   const { kindsOf, constants } = builtinNames(script, globals);
@@ -67,7 +68,7 @@ function textsGiven(
   const known = (value: ts.Expression) => (ts.isIdentifier(value) ? constants.get(value.text) : undefined);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
-    const given = ts.isCallExpression(node) || ts.isNewExpression(node) ? givenBy(node) : undefined;
+    const given = givenBy(node);
     if (!given) return;
     const kinds = kindsOf(given[0]);
     const pieces = given[1].map((argument) => constantStringValue(argument, known));
@@ -78,11 +79,17 @@ function textsGiven(
   return texts;
 }
 
-const constructedOrCalled = (node: ts.CallExpression | ts.NewExpression): Given =>
-  constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
+/** (#9756) A `super()` passes what the program knows at run time only: of its texts, the one of no arguments is written. */
+function constructedOrCalled(node: ts.Node): Given | undefined {
+  const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
+  if (heritage) return [heritage, []];
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return undefined;
+  return constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
+}
 
 /** The target and the arguments of `Reflect.construct(target, [...])`; none where the source does not spell the list. */
-function constructedByReflect(node: ts.CallExpression | ts.NewExpression): Given | undefined {
+function constructedByReflect(node: ts.Node): Given | undefined {
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return undefined;
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "construct") return undefined;
   const [target, list] = node.arguments ?? [];
@@ -107,7 +114,10 @@ function builtinNames(script: ts.SourceFile, globals: BuiltinNames) {
   };
   let changed = true;
   const give = (name: ts.Node | undefined, value: ts.Expression): void => {
-    const kinds = kindsOf(value);
+    // (#9756) The program's own `Function` is one of a realm too, once a call through a variable takes it.
+    const given = skipOuterExpressions(value);
+    const isFunction = ts.isIdentifier(given) && given.text === "Function";
+    const kinds = isFunction ? KINDS_OF_MEMBER.get(given.text)! : kindsOf(given);
     if (!name || !ts.isIdentifier(name)) return;
     const had = names.get(name.text) ?? [];
     const more = kinds.filter((kind) => !had.includes(kind));
