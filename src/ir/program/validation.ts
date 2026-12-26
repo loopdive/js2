@@ -431,8 +431,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     for (const { instr, ref } of contents.callables) {
       const key = irCallableBindingKey(ref.binding);
       if (calls.has(key)) continue;
-      if (instr.kind === "call") invalid(`body ${fn.unitId} calls an undeclared callable ${key}`);
-      invalid(`body ${fn.unitId} captures an undeclared callable`);
+      if (instr.kind === "closure.new") invalid(`body ${fn.unitId} captures an undeclared callable`);
+      invalid(`body ${fn.unitId} calls an undeclared callable ${key}`);
     }
     for (const { target } of [...contents.ofKind("global.get"), ...contents.ofKind("global.set")])
       if (!globals.has(irGlobalBindingKey(target.binding)))

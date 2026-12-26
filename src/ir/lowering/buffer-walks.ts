@@ -18,9 +18,9 @@ import {
  * a value more often than the IR names it.
  */
 export function collectIrUses(instr: IrInstr): readonly IrValueId[] {
-  // The emission pushes the closure twice: as the implicit `__self` argument and as the source of the funcref. It needs
+  // Without a known target, the emission pushes the closure twice: as the implicit `__self` argument and as the source of the funcref. It needs
   // a local, or its (possibly side-effecting) subtree would be emitted twice.
-  return instr.kind === "closure.call" ? [...directUses(instr), instr.callee] : entryUses(instr);
+  return instr.kind === "closure.call" && !instr.target ? [...directUses(instr), instr.callee] : entryUses(instr);
 }
 
 /** The buffer at whose end the next pass of a loop begins. */

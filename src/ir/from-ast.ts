@@ -666,6 +666,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
+import { constantCallee } from "./functions/constant-callees.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
@@ -6499,6 +6500,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const known = cx.resolver?.knownCallSignature?.(expr);
   if (known)
     return lowerClosureCall(lowerExpr(expr.expression, cx, irDynamic()), known, expr.arguments, cx, statementPosition);
+  const constant = lowerConstantCall(expr, cx);
+  if (constant !== undefined) return constant;
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
     return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
@@ -6782,6 +6785,7 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
+  target?: IrFuncRef,
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
@@ -6791,7 +6795,7 @@ function lowerClosureCall(
   // its default; only a typed signature's f64 default suffix bounds the count from below.
   const dynamicContract = isDynamicClosureSignature(signature);
   const defaultParamStart = dynamicContract ? 0 : (signature.defaultParamStart ?? signature.params.length);
-  if (expandedArgExprs.length < defaultParamStart || expandedArgExprs.length > signature.params.length) {
+  if (expandedArgExprs.length < defaultParamStart || (!target && expandedArgExprs.length > signature.params.length)) {
     demoteToLegacy("call-arity-unsupported", `ir/from-ast: closure call arity mismatch in ${cx.funcName}`);
   }
   const args: IrValueId[] = [];
@@ -6817,13 +6821,28 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
-  if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+  // A known `target` looks neither at arguments it has no parameter for nor at how many it got.
+  if (target) for (const extra of expandedArgExprs.slice(signature.params.length)) lowerDiscardedExpression(extra, cx);
+  else if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
   return cx.builder.emitClosureCall(
     functionObjects.knownCallee(callee, signature, cx.builder),
     args,
     signature.returnType,
+    target,
   );
+}
+
+/** (#9360) A call whose callee is one source function whatever the program does ({@link constantCallee}). */
+function lowerConstantCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
+  const fn =
+    cx.checker && functionObjects.onPreparedDynamicLane(cx.resolver) ? constantCallee(expr, cx.checker) : undefined;
+  const signature = fn && cx.resolver?.dynamicClosureSignature?.(fn);
+  const unitId = fn && cx.identityContext?.unitIdByDeclaration.get(fn);
+  if (!signature || !unitId || !isDynamicClosureSignature(signature)) return undefined;
+  const callee = lowerExpr(expr.expression, cx, irDynamic());
+  const target = irUnitFuncRef({ unitId, name: (expr.expression as ts.Identifier).text });
+  return lowerClosureCall(callee, signature, expr.arguments, cx, false, target)!;
 }
 
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {

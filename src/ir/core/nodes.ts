@@ -848,6 +848,8 @@ export interface IrInstrClosureCap extends IrInstrBase {
 export interface IrInstrClosureCall extends IrInstrBase {
   readonly kind: "closure.call";
   readonly callee: IrValueId;
+  /** (#9360) The code of `callee`, where the call site knows it: then a direct call. */
+  readonly target?: IrFuncRef;
   readonly args: readonly IrValueId[];
 }
 
@@ -2249,6 +2251,12 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: InstrBuffer) =>
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
   for (const buffer of nestedBuffers(instr)) for (const sub of buffer) forEachInstrDeep(sub, visit);
+}
+
+/** The function whose code `instr` names: it calls it, or makes a closure of it. */
+export function namedFunction(instr: IrInstr): IrFuncRef | undefined {
+  if (instr.kind === "call" || instr.kind === "closure.call") return instr.target;
+  return instr.kind === "closure.new" ? instr.liftedFunc : undefined;
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */

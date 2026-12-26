@@ -4,14 +4,14 @@
 // names and which operations it has. They ask this instead of walking over the body again.
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr, namedFunction } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 
 type IrInstrOf<K extends IrInstr["kind"]> = Extract<IrInstr, { readonly kind: K }>;
 
-/** A direct call, or the function that a new closure runs. */
+/** A direct call, a call of a closure whose code is known, or the function that a new closure runs. */
 export interface CallableUse {
-  readonly instr: IrInstrOf<"call" | "closure.new">;
+  readonly instr: IrInstr;
   readonly ref: IrFuncRef;
   /** The block or semantic async state it is in, and its place there, nested instructions counted. */
   readonly region: string;
@@ -59,8 +59,8 @@ class Contents implements FunctionContents {
         const sameKind = this.#kinds.get(instr.kind);
         if (sameKind) sameKind.push(instr);
         else this.#kinds.set(instr.kind, [instr]);
-        if (instr.kind === "call") this.callables.push({ instr, ref: instr.target, region, ordinal });
-        if (instr.kind === "closure.new") this.callables.push({ instr, ref: instr.liftedFunc, region, ordinal });
+        const ref = namedFunction(instr);
+        if (ref) this.callables.push({ instr, ref, region, ordinal });
         ordinal++;
       });
   }
