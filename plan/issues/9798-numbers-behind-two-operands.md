@@ -59,8 +59,8 @@ they are about.
 
 ## Result
 
-- The 107 tests of 8891, 8965 and 9110, the 7 of 8963 and the 12 of 8997 pass, two of them new. So do those of ten other
-  files that read the IR of loops.
+- All tests of 8891, 8963, 8965, 8997 and 9110 pass, three new ones in 8997 among them. So do those of ten other files
+  that read the IR of loops.
 - 960 random programs with such conditions, jumps and exceptions answer as Node does, on both backends.
 
 Time compared with the version without this change, 2026-12-26, Node 25.9, 262,144 random elements, median of 40 runs in
