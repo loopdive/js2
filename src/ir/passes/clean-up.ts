@@ -8,7 +8,7 @@ import { constantFold, type DecidedBranches } from "./constant-fold.js";
 import { deadCode } from "./dead-code.js";
 import { simplifyCFG } from "./simplify-cfg.js";
 
-export interface CleanUpChoices {
+interface CleanUpChoices {
   readonly registry?: AllocSiteRegistry;
   readonly decidedBranches?: DecidedBranches;
   readonly reuseValues?: (fn: IrFunction) => IrFunction;

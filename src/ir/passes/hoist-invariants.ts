@@ -67,7 +67,7 @@ function isCheap(instr: IrInstr): boolean {
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
   private readonly moved = new Set<IrInstr>();
-  /** What defines each value of the loop, in program order. */
+  /** What defines each value of the loop; an instruction comes after those in its own buffers. */
   private readonly definitions: IrDefinitions;
   /** The cheap results that are the same in every pass. */
   private readonly copyable = new Set<IrValueId>();
