@@ -2,7 +2,7 @@
 
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
+import { normalizedOwnRead, type OwnDataReadSites, profileOwnDataReads } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
@@ -80,11 +80,8 @@ function preparePropertyReads<
   const { module: folded, sloppyReceiver } = foldSloppyReceivers(lifted, slots);
   const closed =
     slots?.globalVariables && !folded.imports.length ? readVariablesFromCells(folded, slots.globalVariables) : folded;
-  const withoutSites = (mod: M = closed) => {
-    const complete = finalize(mod);
-    return training ? profileOwnDataReads(complete, training) : complete;
-  };
-  if (!slots || closed.imports.length) return { kind: "complete", complete: withoutSites() } as const;
+  const withoutSites = (mod: M = closed) => ({ kind: "complete", complete: finalize(mod) }) as const;
+  if (!slots || closed.imports.length) return withoutSites();
 
   const entries = indexPhysicalTypes(closed.types).entries;
   const signature = (index: number) => {
@@ -100,7 +97,7 @@ function preparePropertyReads<
     getterType.results.length !== 1 ||
     getterType.results[0]?.kind !== "anyref"
   )
-    return { kind: "complete", complete: withoutSites() } as const;
+    return withoutSites();
 
   // A direct Get retains its receiver and needs no normalization.
   const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number, trackParents = false) =>
@@ -127,7 +124,7 @@ function preparePropertyReads<
     );
     return withoutSites(receivers?.lowerReads(outlined) ?? outlined);
   };
-  if (!("guard" in slots)) return { kind: "complete", complete: direct(slots.receiverLayout) } as const;
+  if (!("guard" in slots)) return direct(slots.receiverLayout);
 
   const normalizeType = signature(slots.normalize);
   if (
@@ -136,7 +133,7 @@ function preparePropertyReads<
     normalizeType.results.length !== 1 ||
     normalizeType.results[0]?.kind !== "anyref"
   )
-    return { kind: "complete", complete: withoutSites() } as const;
+    return withoutSites();
 
   const [fast, ...slow] = getter.body;
   const guardBody = closed.functions[slots.guard]?.body;
@@ -148,7 +145,7 @@ function preparePropertyReads<
     guardBody?.length !== 2 ||
     fast?.op !== "block"
   )
-    return { kind: "complete", complete: withoutSites() } as const;
+    return withoutSites();
 
   // The hinted read exits its block before looking at properties unless its input is ordinary.
   const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
@@ -164,13 +161,13 @@ function preparePropertyReads<
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
   )
-    return { kind: "complete", complete: withoutSites() } as const;
+    return withoutSites();
 
   let fastUsesReceiver = false;
   walkInstructionDag<NeutralInstr>([fast], (op) => {
     if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
-  if (fastUsesReceiver) return { kind: "complete", complete: withoutSites() } as const;
+  if (fastUsesReceiver) return withoutSites();
 
   const helper = closed.functions.length;
   const helperType = entries.length;
@@ -245,7 +242,7 @@ function preparePropertyReads<
     slots.receiverLayout && objectTest.type === slots.receiverLayout.object
       ? { ...slots.receiverLayout, sloppyReceiver }
       : undefined;
-  if (!fusesReads) return { kind: "complete", complete: direct(layout) } as const;
+  if (!fusesReads) return direct(layout);
 
   // Parameter two is the mark of a fused read. Its former receiver moves to the first local.
   const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
@@ -297,9 +294,15 @@ export function fusePropertyReads<
   compactRecordParentCache = false,
   targetProfile?: CallTargetPlan,
   inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
+  populate: (module: M) => M = (module) => module,
 ): M {
+  const finish = (module: M, project: (module: M) => M, sites?: OwnDataReadSites) => {
+    if (!training) return project(module);
+    const fingerprint = (baseline: M) => training.fingerprint(project(baseline));
+    return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
+  };
   const prepared = preparePropertyReads(original, lifted, training, finalize);
-  if (prepared.kind === "complete") return prepared.complete;
+  if (prepared.kind === "complete") return finish(prepared.complete, populate);
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
   let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
@@ -480,7 +483,7 @@ export function fusePropertyReads<
   const sliceAdvance = layout?.cursor?.sliceAdvance;
   const wordDispatch = layout?.cursor?.wordDispatch;
   const projectedDispatch = wordDispatch === undefined ? undefined : moved?.cursors.get(wordDispatch);
-  const inlineSites = (module: M) => {
+  const projectReads = (module: M) => {
     const source = result.inlineSites?.(module) ?? module;
     const outlined = outlineBackwardArrayScans(
       outlineCursorSliceMisses(
@@ -510,16 +513,18 @@ export function fusePropertyReads<
       get: slots.get,
       fused: helper,
     });
-    // Last, because the passes above find their sites by the calls of the general operations.
-    return recorded.placeKeys?.(complete) ?? complete;
+    // Place keys after matching general operations. Populate every literal table
+    // before changing the descriptor shape, including for the training fingerprint.
+    const filled = populate(recorded.placeKeys?.(complete) ?? complete);
+    return layout && inlineHeat?.size ? liveDataKeys(filled, layout.propEntry, layout.hashedString) : filled;
   };
-  const projectKeys = (m: M) =>
-    layout && inlineHeat?.size ? liveDataKeys(inlineSites(m), layout.propEntry, layout.hashedString) : inlineSites(m);
-  if (!training) return projectKeys(withSlots);
-  const profiled = profileOwnDataReads(
-    withSlots,
-    { ...training, fingerprint: (baseline) => training.fingerprint(projectKeys(baseline)) },
-    { fast: recorded.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
-  );
-  return projectKeys(profiled);
+  const sites = profiledHelpers &&
+    owners && {
+      fast: recorded.fast,
+      getter,
+      helpers: profiledHelpers,
+      owners,
+      rewriteChildren,
+    };
+  return finish(withSlots, projectReads, sites);
 }
