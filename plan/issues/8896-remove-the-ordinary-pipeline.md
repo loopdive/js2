@@ -1,10 +1,11 @@
 ---
 id: 8896
 title: "Remove the ordinary pipeline: the direct AST-to-Wasm codegen goes once the Prepared IR path is the default"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: xl
 feasibility: hard
@@ -83,8 +84,6 @@ are one change:
     `process.stdin.read(size)` on WASI; a crash of the compiler on a namespace object; a missing leaf in a nested pattern.
 - `scripts/harness-compile-budget.json`, `forEachChildCalls` 231,951 → 250,533: the gate measured the older compiler until now
   and measures the only one from here on. The program and its harness are the same.
-
-What this path still gets wrong and an older test covered is an `it.fails` with a `#8896 gap:` note.
 
 What CI checked for the older compiler and no longer checks:
 
