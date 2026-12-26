@@ -328,6 +328,14 @@ export type StringConcatManyRuntimeProviderId = (typeof STRING_CONCAT_MANY_RUNTI
  */
 export const STRING_CONCAT_MANY_NATIVE_ARITY = Object.freeze({ min: 3, max: 8 } as const);
 
+/** Every arity of {@link STRING_CONCAT_MANY_NATIVE_ARITY}, in ascending order. */
+export const STRING_CONCAT_MANY_NATIVE_ARITIES: readonly number[] = Object.freeze(
+  Array.from(
+    { length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 },
+    (_, index) => STRING_CONCAT_MANY_NATIVE_ARITY.min + index,
+  ),
+);
+
 /**
  * (#3526 F2-S8) The string LITERAL STORAGE seam's requirements — TWO features,
  * one per import NAMESPACE, not one per authority.
