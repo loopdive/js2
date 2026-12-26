@@ -41,7 +41,8 @@ the open PRs). These are the causes that ordinary programs meet too. Each ended 
 - `dynamic-bound-construction.ts`: the walk of a bound constructor (`unwrapBound`) also serves `instanceof`, which stops at
   a bound function with a @@hasInstance method of its own. InstanceofOperator is written once per site instead of twice.
 - RegExp family: reads and writes of the receiver and of `exec`'s answer go through `getNamedOf` and `objectOperation`,
-  which are the realm's own bodies in a program without proxies. The aborts go.
+  which are the realm's own bodies in a program without proxies; IsRegExp and the @@method lookup of the String methods
+  (`getSymbolProperty`) ask a proxy the same way. `source-plain-objects.ts` holds the @@methods in a program with proxies.
 - `new-target-survey.ts`: the callee of `new C(...list)` counts like the target of `Reflect.construct`.
 - `dynamic-function-methods.ts`: the limit of a list is 120,000, about V8's, and past it a RangeError as in V8.
 - `optional-chain.ts`: a chain has an end (`ChainEnd`), what it does with its last member: read it, or delete it.
@@ -50,18 +51,24 @@ Acceptance: each program above agrees with node, a program without them keeps it
 
 ## Result
 
-`tests/issue-9624-staging-gaps.test.ts` agrees with node. Eight files of `staging/sm` more pass: BigInt/Number-conversion-rounding,
-Function/{function-bind,has-instance} and RegExp/{match,replace,search,split}-trace, RegExp/toString.
+`tests/issue-9624-staging-gaps.test.ts` agrees with node. Twelve files of `staging/sm` more pass: Array/{concat-proxy,from-iterator-close}, BigInt/Number-conversion-rounding,
+Function/{function-bind,has-instance} and RegExp/{match,replace,search,split}-trace, RegExp/toString, String/fromCodePoint, expressions/optional-chain-tdz.
 
-Sizes in bytes, main d281d98a00 against this change (2026-12-26):
+Sizes in bytes, main beb8ed2a71 against this change (2026-12-26):
 
 | Program | Before | After |
 | --- | --- | --- |
-| without any of the features, optional chains, derived classes | same | same bytes |
-| `instanceof` of a bound function | 43,548 | 43,228 |
-| the same, with `Symbol.hasInstance` | 69,676 | 69,459 |
-| BigInt arithmetic | 80,247 | 80,418 |
-| RegExp methods beside a proxy | 202,717 | 215,072 |
-| `new A(...list)` | 562,756 | 564,260 |
+| derived classes; a proxy without RegExp | same | same bytes |
+| optional chains (console.log holds `bind`) | 436,652 | 436,606 |
+| `instanceof` of a bound function | 43,512 | 43,192 |
+| the same, with `Symbol.hasInstance` | 69,637 | 69,546 |
+| BigInt arithmetic | 80,266 | 80,437 |
+| RegExp and String methods beside a proxy | 202,549 | 298,658 |
+| `new A(...list)` | 562,672 | 564,130 |
 
-RegExp methods beside a proxy call the program's shared [[Get]] and [[Set]], which ask for a proxy first.
+Still a run-time abort: `new C(...list)` where `C` holds RegExp, Function or Proxy, a species that is a proxy of RegExp, and
+the realm's flag getters (`get RegExp.prototype.flags`) with a proxy as `this`. V8 reads the first element before the
+RangeError of an oversized `apply`, js2 does not.
+
+A program with a proxy and a RegExp grows by half: a String method hands the proxy's traps its @@symbol (`"a".split(p)`), so
+such a program holds every @@method of %RegExp.prototype%, where it answered without asking the proxy or aborted before.

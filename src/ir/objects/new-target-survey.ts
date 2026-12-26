@@ -110,12 +110,12 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const listElements = new Set<string>();
   const heritageNames = new Set<string>();
   let anyHeritage = false;
-  let anyReflected = false;
+  let anyOverList = false;
   let anyProxied = false;
   /** Each constructor that a parameter, a list's variable or a {@link listConstructTarget} may hold. */
   const unnamed = (): readonly NamedConstructor[] => {
     const extended = anyHeritage || [...heritageNames].some((name) => listElements.has(name));
-    return [...values].filter((ctor) => extended || (anyReflected && isServedTarget(ctor)));
+    return [...values].filter((ctor) => extended || (anyOverList && isServedTarget(ctor)));
   };
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
@@ -129,8 +129,8 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
       }
       const element = listElementName(node);
       if (element !== undefined) listElements.add(element);
-      const reflected = target === undefined ? listConstructTarget(node) : undefined;
-      anyReflected ||= reflected !== undefined && mayBeBuiltin(reflected);
+      const overList = target === undefined ? listConstructTarget(node) : undefined;
+      anyOverList ||= overList !== undefined && mayBeBuiltin(overList);
       anyProxied ||= global?.family === "proxy" && mayProxyBuiltin(node);
       if (global === undefined) return;
       read.add(global);

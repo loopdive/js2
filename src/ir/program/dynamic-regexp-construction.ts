@@ -3,7 +3,8 @@
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRegExp } from "./is-regexp.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
@@ -120,7 +121,7 @@ function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
   const construct = initializeRegExp(b, instr, pattern, flags);
   if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind])) return construct;
   const get = (name: string, value: IrValueId) => {
-    const property = getNamed(b, pattern, name, value);
+    const property = getNamedOf(b, pattern, name, value);
     return [...property.instrs, property.get];
   };
   // Branded objects provide internal slots even if public source and flags are shadowed.

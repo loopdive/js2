@@ -33,6 +33,13 @@ describe("#9624 general gaps of the staging tests", { timeout: 240_000 }, () => 
       out += ["x" instanceof thrice, o instanceof thrice, o instanceof once, own.call(once.bind(), o),
         own.call(thrice, "x"), own.call(twice, o), own.call({}, o)].join();`));
 
+  it("instanceof reads the @@hasInstance of a bound function once", () =>
+    agrees(`
+      function F() {}
+      var reads = 0, bound = F.bind();
+      Object.defineProperty(bound, Symbol.hasInstance, { get() { reads++; return reads === 1 ? () => 1 : () => 0; } });
+      var out = [new F() instanceof bound, reads].join();`));
+
   it("instanceof a function bound more than once in a program without Symbol", () =>
     agrees(
       `function F() {} var B = F.bind().bind().bind(); var out = [new F() instanceof B, {} instanceof B].join();`,
@@ -68,6 +75,21 @@ var s=/b/;s.exec=function(){return new Proxy(["b"],{get:function(o,k){return k==
 run(()=>["ab".replace(s,"c"),"ab".search(s),s.test("q")]);
 var out = rows.join("|");`));
 
+  it("split and matchAll copy a proxy of a RegExp by its source and flags", () =>
+    agrees(`
+      var p = new Proxy(/b/g, { get: (t, k) => Reflect.get(t, k, t) });
+      var out = [RegExp.prototype[Symbol.split].call(p, "abcb").join("-"),
+        [...RegExp.prototype[Symbol.matchAll].call(p, "abcb")].length].join();`));
+
+  it("a String method reads @@split of a proxy, and $<name> a proxy of the groups", () =>
+    agrees(`
+      var p = new Proxy(/b/g, { get: (t, k) => Reflect.get(t, k, t) });
+      var out = "abcb".split(p).join("-");
+      try { "abc".startsWith(p); } catch (e) { out += e.constructor.name; }
+      var re = /b/;
+      re.exec = () => ({ 0: "b", index: 1, length: 1, groups: new Proxy({ q: "Q" }, {}) });
+      out += RegExp.prototype[Symbol.replace].call(re, "abc", "[$<q>]");`));
+
   it("new of a built-in over a list of arguments", () =>
     agrees(`
       function make(C, ...args) { return new C(...args); }
@@ -77,7 +99,7 @@ var out = rows.join("|");`));
         make(Set, [1, 2, 2]).size, make(Error, "q").message, make(Date, 0).getTime(), make(Array, 3).length,
         make(Object).constructor === Object, new String(...["x"]).length].join("|");`));
 
-  it("apply and spread pass more than 10,000 arguments, and throw a RangeError past the engine's limit", () =>
+  it("apply and spread pass more than 10,000 arguments, and apply throws a RangeError past the engine's limit", () =>
     agrees(`
       var codes = [];
       for (var i = 0; i < 40000; i++) codes.push(97);

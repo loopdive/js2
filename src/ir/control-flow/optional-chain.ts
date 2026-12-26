@@ -129,11 +129,13 @@ function lowerLinks(
  * parenthesized one, whose `this` is the object the inner chain read its last member from (§13.3.6.1), `undefined`
  * where a `?.` skipped that. With `deletes`, the symbol of a [[Delete]], the `delete` of the chain ({@link deletesMember}).
  */
-export const lowerOptionalChain = (
+export function lowerOptionalChain(
   chain: ts.OptionalChain | ts.CallExpression,
   cx: OptionalChainHost,
   deletes?: string,
-): IrValueId => lowerChain(chain, cx, deletes === undefined ? READ : deletesMember(deletes));
+): IrValueId {
+  return lowerChain(chain, cx, deletes === undefined ? READ : deletesMember(deletes));
+}
 
 function lowerChain(chain: ts.OptionalChain | ts.CallExpression, cx: OptionalChainHost, end: ChainEnd): IrValueId {
   const links = chainLinks(chain);

@@ -18,6 +18,7 @@ import {
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
 import { unwrapBound } from "./dynamic-bound-construction.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentOf,
@@ -496,26 +497,72 @@ const notInstance: Arm = (r) => [unread(r)];
 
 /**
  * InstanceofOperator(`value`, `target`) as a boolean arm. (#8589) OrdinaryHasInstance of a bound function is
- * InstanceofOperator of its target, so `target` is first unwrapped, up to a bound function with a @@hasInstance method
- * of its own.
+ * InstanceofOperator of its target, so `target` is first unwrapped, up to a bound function whose @@hasInstance is not
+ * the realm's own. Reading that method is visible, so the walk keeps the one it stopped for.
  */
 function instanceofOperator(b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId): Arm {
   if (!bindsFunctions(b.program)) return unboundInstanceof(b, instr, value, target);
-  const inheritsMethod =
-    (bound: IrValueId): Arm =>
-    (r) => {
-      const [method, absent] = [b.fresh(), b.fresh()];
-      const ordinary = ordinaryHasInstanceTest(b, instr, method, absent);
-      return [
-        ...getMethod(b, instr, bound, "hasInstance", method, absent),
-        ...ordinary.instrs,
-        b.branch(ordinary.cond, (s) => [booleanConst(true, s)], notInstance, r, BOOLEAN),
-      ];
+  if (!readsSymbolKey(b.program.objects, "hasInstance"))
+    return (r) => {
+      const walk = unwrapBound(b, instr, target);
+      return [...walk.instrs, ...unboundInstanceof(b, instr, value, walk.target)(r)];
     };
-  const unwraps = readsSymbolKey(b.program.objects, "hasInstance") ? inheritsMethod : undefined;
+  const slot = b.slot("bound @@hasInstance", VALUE);
+  const inheritsMethod = (bound: IrValueId): Arm =>
+    byHasInstance(
+      b,
+      instr,
+      bound,
+      () => (r) => [booleanConst(true, r)],
+      (method) => (r) => [writeSlot(slot, method), booleanConst(false, r)],
+    );
   return (r) => {
-    const walk = unwrapBound(b, instr, target, { unwraps });
-    return [...walk.instrs, ...unboundInstanceof(b, instr, value, walk.target)(r)];
+    const [none, method, inherited] = [b.fresh(), b.fresh(), b.fresh()];
+    const walk = unwrapBound(b, instr, target, { unwraps: inheritsMethod });
+    return [
+      b.intrinsic(instr, "js.value.undefined", [], none),
+      writeSlot(slot, none),
+      ...walk.instrs,
+      readSlot(slot, method, CARRIER),
+      ...b.anyKind(instr, ["undefined"], method, inherited),
+      b.branch(
+        inherited,
+        unboundInstanceof(b, instr, value, walk.target),
+        askHasInstance(b, instr, value, walk.target, method),
+        r,
+        BOOLEAN,
+      ),
+    ];
+  };
+}
+
+/** ToBoolean of `target`'s @@hasInstance `method` called with `value`. */
+const askHasInstance =
+  (b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId, method: IrValueId): Arm =>
+  (r) => {
+    const answer = b.fresh();
+    return [
+      ...callbackCall(b, instr, "instanceof", method, target, [value], answer),
+      b.intrinsic(instr, "js.value.to_boolean", [answer], r),
+    ];
+  };
+
+/** GetMethod(`target`, @@hasInstance): `ordinary` where it is `absent` or the realm's own, else `replaced`. */
+function byHasInstance(
+  b: Builders,
+  instr: IrInstr,
+  target: IrValueId,
+  ordinary: (absent: IrValueId) => Arm,
+  replaced: (method: IrValueId) => Arm,
+): Arm {
+  return (r) => {
+    const [method, absent] = [b.fresh(), b.fresh()];
+    const test = ordinaryHasInstanceTest(b, instr, method, absent);
+    return [
+      ...getMethod(b, instr, target, "hasInstance", method, absent),
+      ...test.instrs,
+      b.branch(test.cond, ordinary(absent), replaced(method), r, BOOLEAN),
+    ];
   };
 }
 
@@ -528,25 +575,14 @@ function instanceofOperator(b: Builders, instr: IrInstr, value: IrValueId, targe
 function unboundInstanceof(b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId): Arm {
   const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
   if (!b.admitted.includes("symbol")) return hasInstanceSteps(b, instr, value, target, notCallable);
-  const called =
-    (method: IrValueId): Arm =>
-    (r) => {
-      const answer = b.fresh();
-      return [
-        ...callbackCall(b, instr, "instanceof", method, target, [value], answer),
-        b.intrinsic(instr, "js.value.to_boolean", [answer], r),
-      ];
-    };
-  const byMethod: Arm = (r) => {
-    const [method, absent] = [b.fresh(), b.fresh()];
-    const absentNotCallable: Arm = (s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)];
-    const ordinary = ordinaryHasInstanceTest(b, instr, method, absent);
-    return [
-      ...getMethod(b, instr, target, "hasInstance", method, absent),
-      ...ordinary.instrs,
-      b.branch(ordinary.cond, hasInstanceSteps(b, instr, value, target, absentNotCallable), called(method), r, BOOLEAN),
-    ];
-  };
+  const byMethod = byHasInstance(
+    b,
+    instr,
+    target,
+    (absent) =>
+      hasInstanceSteps(b, instr, value, target, (r) => [b.branch(absent, notCallable, notInstance, r, BOOLEAN)]),
+    (method) => askHasInstance(b, instr, value, target, method),
+  );
   return (r) => {
     const object = b.holds(instr, target, b.objects);
     return [
@@ -590,7 +626,8 @@ function ordinaryHasInstanceTest(
 
 /**
  * (#8589) §7.3.21 OrdinaryHasInstance(`target`, `value`) as a boolean arm, `notCallable` where `target` is not callable:
- * InstanceofOperator over the target of a bound function, else {@link hasInstanceSteps}.
+ * InstanceofOperator over the target of a bound function, else {@link hasInstanceSteps}. The method of a bound `target`
+ * itself is not asked, so only what it binds goes through the walk.
  */
 export function ordinaryHasInstance(
   b: Builders,

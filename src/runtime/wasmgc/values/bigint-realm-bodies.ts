@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7732) The Prepared realm's BigInt rows over the canonical narrow / wide carrier: StringToBigInt of a native string
- * (the carrier, or null where the string is no StringIntegerLiteral), NumberToBigInt of an integral f64, and the format of a carrier in a radix. Each composes the shared exact builders; none parses or
- * formats a second time.
+ * (the carrier, or null where the string is no StringIntegerLiteral), NumberToBigInt of an integral f64, and the format
+ * of a carrier in a radix. Each composes the shared exact builders; none parses or formats a second time.
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
