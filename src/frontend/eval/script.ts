@@ -113,6 +113,13 @@ export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
   return ts.isExternalModule(sourceFile) || declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 
+/** `text` parsed as sloppy code, if it is a Script without a static SyntaxError and TypeScript parses it as the spec does. */
+export function parseSloppyScript(text: string): ts.SourceFile | undefined {
+  if (hasHtmlLikeComment(text)) return undefined;
+  const { sourceFile } = parseEvalSource(text, false, false);
+  return sloppyScriptHasStaticSyntaxError(sourceFile) || hasScriptOnlyEarlyError(sourceFile) ? undefined : sourceFile;
+}
+
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
 function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolean {
   if ((ts.isReturnStatement(node) && async === undefined) || (ts.isAwaitExpression(node) && async !== true))

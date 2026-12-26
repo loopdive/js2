@@ -15,6 +15,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
+import { completedConstruction } from "./construction-failure.js";
 import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
 import {
   hasProperty,
@@ -141,7 +142,7 @@ function constructOverArrayLike(
     functionOperations.kinds.learn(r, functionOperations.objects);
     return whereConstructor(functionOperations, instr, target, checked, typeError)(r);
   };
-  return (r) =>
+  return completedConstruction(b, instr, (r) =>
     b.answeringProxies.splitKinds(
       instr,
       target,
@@ -150,7 +151,8 @@ function constructOverArrayLike(
       () => ordinary,
       r,
       CARRIER,
-    );
+    ),
+  );
 }
 
 /** §28.1.2 Reflect.construct. */

@@ -207,7 +207,7 @@ export const argumentCountOf = (
  */
 export function passedArgument(
   b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
-  call: BuiltinCall,
+  call: Pick<BuiltinCall, "args" | "argumentVector"> & { readonly instr: IrInstr },
   position: number,
   passed: IrValueId,
 ) {
