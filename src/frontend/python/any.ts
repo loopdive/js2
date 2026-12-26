@@ -41,7 +41,7 @@ const DICT_METHODS: ReadonlySet<string> = new Set([
   "update",
   "values",
 ]);
-const LIST_METHODS: ReadonlySet<string> = new Set(["append", "insert", "reverse", "sort"]);
+const LIST_METHODS: ReadonlySet<string> = new Set(["append", "extend", "insert", "remove", "reverse", "sort"]);
 /** The methods that texts and lists have. */
 const LISTS_HAVE: ReadonlySet<string> = new Set(["count", "index"]);
 

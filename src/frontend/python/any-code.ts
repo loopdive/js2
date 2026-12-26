@@ -172,7 +172,7 @@ def _delete_item(value, index) -> None:
     if isinstance(value, dict):
         del value[_require_key(index)]
     elif isinstance(value, list):
-        _unsupported("'del' for an element of a list")
+        del value[_require_place(index, "list")]
     else:
         negation = "doesn't" if isinstance(value, str) and isinstance(index, int) else "does not"
         raise TypeError("'" + _type_name(value) + "' object " + negation + " support item deletion")
@@ -194,6 +194,23 @@ def _contains(value, item) -> bool:
             return item in value
         raise TypeError("'in <string>' requires string as left operand, not " + _type_name(item))
     raise TypeError("argument of type '" + _type_name(value) + "' is not iterable")
+
+def _add_to(value, more) -> Any:
+    # value += more
+    if not isinstance(value, list):
+        return _sum(value, more)
+    if isinstance(more, (list, dict, str)):
+        value.extend(_each(more))
+    elif more is None or isinstance(more, (int, float)):
+        raise TypeError("'" + _type_name(more) + "' object is not iterable")
+    else:
+        _unsupported("'+=' of a list and a value of this type")
+    return value
+
+def _multiply_by(value, count) -> Any:
+    if isinstance(value, list):
+        _unsupported("'*=' on a list, which changes it in place,")
+    return _product(value, count)
 
 def _dict_with(value, method) -> dict[str, Any]:
     if isinstance(value, dict):

@@ -2,7 +2,7 @@
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
-import { hasAny, runAny } from "./any.js";
+import { askAny, hasAny, runAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
 import { LIBRARY } from "./builtins.js";
@@ -20,11 +20,24 @@ import { factsWhere } from "./narrowing.js";
 import { nothingOf } from "./optionals.js";
 import { isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
-import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
+import type {
+  ArithmeticOperator,
+  ClassDefinition,
+  Expression,
+  ExpressionOf,
+  Node,
+  Statement,
+  StatementOf,
+} from "./syntax.js";
 import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
 import { isList } from "./types.js";
+import { deleteFrom, extend } from "./list-methods.js";
+import { isListValue } from "./lists.js";
 
-const ONLY_KEYS = "'del' is only supported for a key of a dictionary";
+/** The functions of `any-code.ts` for the operators that change a list in place. */
+const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
+
+const ONLY_ELEMENTS = "'del' is only supported for a key of a dictionary and for elements of a list";
 const NESTED_IMPORT = "an import inside of another statement is not supported";
 
 /** `nested`: the statement stands inside another one, and what it assigns may not reach what follows. */
@@ -40,10 +53,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   with: unsupported("'with'"),
   delete: (body, { targets }) => {
     for (const target of targets) {
-      if (target.kind !== "index") return refuse(ONLY_KEYS, target);
+      if (target.kind !== "index") return refuse(ONLY_ELEMENTS, target);
       const object = lowerExpression(body, target.object);
       if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
-      else if (!isDictValue(object)) refuse(ONLY_KEYS, target);
+      else if (isListValue(object)) deleteFrom(body, object, target.index);
+      else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
       else removeItem(body, object, lowerAs(body, target.index, object.type.keyType, "the key"), target);
     }
   },
@@ -103,7 +117,17 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   augmented: (body, { target, operator, value }) => {
     const written = targetOf(body, target, false);
     const old = written.read();
-    if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+    if (isListValue(old)) {
+      if (operator !== "+") refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+      extend(body, old, value);
+      written.write(old);
+      return;
+    }
+    const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;
+    if (inPlace) {
+      written.write(askAny(body, inPlace, [old, lowerExpression(body, value)], target));
+      return;
+    }
     written.write(operated(body, operator, old, lowerExpression(body, value), target));
   },
   if: (body, statement, nested) => {

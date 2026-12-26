@@ -217,11 +217,6 @@ def _text_slice(text: str, start: int, stop: int) -> str:
     last = _bound(stop, length)
     return _part_of(text, first, last) if first < last else ""
 
-def _reverse(items: list[T]) -> None:
-    last = len(items) - 1
-    for place in range(len(items) // 2):
-        items[place], items[last - place] = items[last - place], items[place]
-
 def _contains(items: list[T], item: T) -> bool:
     for place in range(len(items)):
         if items[place] == item:
@@ -275,16 +270,6 @@ def _count(items: list[T]) -> int:
 
 def _item(items: list[T], place: int) -> T:
     return items[place]
-
-def _insert(items: list[T], place: int, item: T) -> None:
-    length = len(items)
-    if place < 0:
-        place = max(0, place + length)
-    items.append(item)
-    while length > place:
-        items[length] = items[length - 1]
-        length -= 1
-    items[length] = item
 
 def _joined(left: list[T], right: list[T]) -> list[T]:
     items: list[T] = []

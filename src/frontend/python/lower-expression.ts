@@ -10,7 +10,7 @@ import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { comparison } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
-import { callListMethod, indexed, indexType, joined, sliced, truth } from "./containers.js";
+import { indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { isListValue, newList } from "./lists.js";
 import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeBy, typeWithin } from "./literals.js";
@@ -18,6 +18,7 @@ import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
 import { callFormat, formattedText, percentFormatted } from "./formats.js";
+import { callListMethod } from "./list-methods.js";
 import { callTextMethod } from "./text-methods.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
@@ -398,9 +399,6 @@ function argumentsOf(
   });
 }
 
-/** Which argument of a list's method is an element. */
-const ELEMENT_ARGUMENT: Readonly<Record<string, number>> = { append: 0, insert: 1 };
-
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
@@ -421,18 +419,8 @@ function lowerAttributeCall(
   const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
   if (receiver.type === "str") return callTextMethod(body, object, receiver, name, at);
-  if (isList(receiver.type) && name === "sort") {
-    sort(body, object, receiver, at);
-    return undefined;
-  }
-  if (!isInstanceValue(receiver)) {
-    refuseKeywords(at);
-    const element = isList(receiver.type) ? receiver.type.element : undefined;
-    const values = at.args.map((arg, index) =>
-      lowerExpression(body, arg, index === ELEMENT_ARGUMENT[name] ? element : undefined),
-    );
-    return callListMethod(body, receiver, name, values, at);
-  }
+  if (isListValue(receiver)) return callListMethod(body, object, receiver, name, at);
+  if (!isInstanceValue(receiver)) return refuse(`the method '${name}' of ${receiver.type} is not supported`, at);
   const { instance, method } = methodOf(body, receiver, name, at);
   return body.call(method, [instance, ...argumentsOf(body, at, name, method, 1)], at);
 }

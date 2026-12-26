@@ -152,62 +152,15 @@ export function storeElement(
 export const withinLength = (body: PythonBody, of: PythonValue, place: IrValueId): IrValueId =>
   body.builder.emitBinary("i32.lt_s", place, length(body, of)!, irBool());
 
-type ListMethod = (
-  body: PythonBody,
-  list: ListValue,
-  args: readonly PythonValue[],
-  at: Node,
-) => PythonValue | undefined;
-
-const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
-  append: (body, list, [given, ...more], at) => {
-    const { element } = list.type;
-    const value = given && adapted(body, given, element);
-    if (!value || more.length || value.type !== element)
-      return refuse(`append to a ${list.type} takes one ${element}`, at);
-    const storage = elementStorage(element);
-    const stored = body.intoStorage(value, storage);
-    body.builder.emitCall(
-      irIntrinsicFuncRef(irVecElemSetSymbol(storage)),
-      [list.id, length(body, list)!, stored],
-      null,
-    );
-    return undefined;
-  },
-  insert: (body, list, args, at) => {
-    const { element } = list.type;
-    const [place, given, ...more] = args;
-    const value = given && adapted(body, given, element);
-    if (more.length || place?.type !== "int" || value?.type !== element)
-      return refuse(`insert into a ${list.type} takes a place and one ${element}`, at);
-    return body.call(body.prelude.function("_insert", element)!, [list, place, value], at);
-  },
-  reverse: (body, list, args, at) => {
-    if (args.length) refuse("reverse() takes no arguments", at);
-    return body.call(body.prelude.function("_reverse", list.type.element)!, [list], at);
-  },
-  pop: (body, list, args, at) => {
-    if (args.length) refuse("pop with an index is not supported", at);
-    const { builder } = body;
-    const size = length(body, list)!;
-    body.failIf(builder.emitUnary("i32.eqz", size, irBool()), "_empty_pop");
-    const last = builder.emitBinary("i32.sub", size, i32(body, 1), I32);
-    const element = elementAt(body, list, last);
-    builder.emitVecSetLength(list.id, last);
-    return element;
-  },
-};
-
-export function callListMethod(
-  body: PythonBody,
-  object: PythonValue,
-  name: string,
-  args: readonly PythonValue[],
-  at: Node,
-): PythonValue | undefined {
-  if (!isListValue(object) || !Object.hasOwn(LIST_METHODS, name))
-    return refuse(`the method '${name}' of ${object.type} is not supported`, at);
-  return LIST_METHODS[name]!(body, object, args, at);
+/** `list.append(given)` */
+export function append(body: PythonBody, list: ListValue, given: PythonValue, at: Node): void {
+  const { element } = list.type;
+  const value = adapted(body, given, element);
+  if (value.type !== element) refuse(`append to a ${list.type} takes one ${element}`, at);
+  const storage = elementStorage(element);
+  const size = body.builder.emitVecLenI32(list.id);
+  const stored = body.intoStorage(value, storage);
+  body.builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(storage)), [list.id, size, stored], null);
 }
 
 export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonValue {

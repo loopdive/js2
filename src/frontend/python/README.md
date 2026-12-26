@@ -55,7 +55,7 @@ Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with th
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`, `math.sqrt`, `math.floor`;
-generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
+generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, exceptions of the program's own, sets, empty tuples, closures, and everything else.
 
@@ -112,7 +112,7 @@ number beyond 2**53 - 1 without a second argument ends the program.
 contains itself. What a program does with such a value without having asked for its type is Python code (`any-code.ts`), which asks while the program runs and raises
 what CPython raises. A method that lists and dictionaries both have, such as `pop`, needs `isinstance` in front. Known differences, all of which end the program with a report
 that no `except` takes: a value of another type where the program declares one (`name: str = data["name"]`), which Python lets pass; a slice of a
-dictionary, a key that is no `str`, `del` for an element of a list, and `%` behind a text. The text of a list that contains itself has no end here.
+dictionary, a key that is no `str`, `*=` for a list, and `%` behind a text. The text of a list that contains itself has no end here.
 
 `json` is our own Python code (`json-code.ts`), since CPython's uses closures and regular expressions: `dumps` with `ensure_ascii`, `allow_nan`, `indent`, `separators` and `sort_keys`,
 `loads`, and `JSONDecodeError` with the messages of CPython 3.13. An `int` beyond 2**53 - 1, a character beyond U+FFFF and more than 1000 levels

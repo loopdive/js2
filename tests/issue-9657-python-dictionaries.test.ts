@@ -20,7 +20,7 @@ it("refuses what it would not run as Python does", () => {
     [`${D}print(d < d)`]: /'<' between dict/,
     [`${D}d["a"] = "b"`]: /the value has to be of type int, not str/,
     [`${D}print(d.get("a", 2, 3))`]: /get\(\) takes at most 2 arguments, not 3/,
-    "x = [1]\ndel x[0]": /'del' is only supported for a key of a dictionary/,
+    "x = 1\ndel x": /'del' is only supported for a key of a dictionary/,
     "print({1, 2})": /sets are/,
   };
   for (const [source, reason] of Object.entries(refused))

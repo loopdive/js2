@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `[element for target in iterable if condition]`, a loop that fills a new list. */
 import type { PythonBody, PythonValue } from "./body.js";
-import { callListMethod } from "./containers.js";
+import { append } from "./containers.js";
 import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
 import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
@@ -60,7 +60,7 @@ export function comprehension(body: PythonBody, at: Comprehension): PythonValue 
         );
       } else {
         type = listOf(value.type);
-        callListMethod(body, body.readSlot(type, slot), "append", [value], element);
+        append(body, { type, id: body.readSlot(type, slot).id }, value, element);
       }
     }),
   );

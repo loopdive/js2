@@ -6,6 +6,7 @@ import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
 import { JSON_MODULE } from "./json-code.js";
+import { LISTS } from "./list-code.js";
 import { parsePython } from "./parser.js";
 import type { ImportedNames, Statement } from "./syntax.js";
 import { TEXTS } from "./text-code.js";
@@ -23,6 +24,9 @@ export const TEXTS_MODULE = "<texts>";
 /** The name of `format-code.ts`. */
 export const FORMATS_MODULE = "<formats>";
 
+/** The name of `list-code.ts`. */
+export const LISTS_MODULE = "<lists>";
+
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
 
@@ -30,6 +34,7 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [ITERABLES_MODULE, ITERABLES],
   [DICTIONARIES_MODULE, DICTIONARIES],
   [ANY_MODULE, ANY],
+  [LISTS_MODULE, LISTS],
   [FORMATS_MODULE, FORMATS],
   [TEXTS_MODULE, TEXTS],
   ["json", JSON_MODULE],

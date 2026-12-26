@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** `items.append(value)` and the other methods of lists, and `del items[place]`. */
+import { boundArguments, refuseKeywords } from "./arguments.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import { comprehension, isGenerator } from "./comprehensions.js";
+import { append, elementAt } from "./containers.js";
+import { refuse } from "./diagnostics.js";
+import { callInstance } from "./generic.js";
+import { lowerIterable, sort } from "./iteration.js";
+import { LISTS_MODULE } from "./library.js";
+import { isLiteral } from "./literals.js";
+import { intConstant, MAX_INT } from "./numbers.js";
+import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { I32, irTypeOf } from "./types.js";
+
+/** The call `at` of the method `name` of the list `list`, the value of `object`; undefined if it returns None. */
+export function callListMethod(
+  body: PythonBody,
+  object: Expression,
+  list: ListValue,
+  name: string,
+  at: ExpressionOf<"call">,
+): PythonValue | undefined {
+  if (name === "sort") {
+    sort(body, object, list, at);
+    return undefined;
+  }
+  refuseKeywords(at);
+  const { type } = list;
+  if (name === "append") {
+    const [value, more] = at.args;
+    if (!value || more) return refuse("append() takes one value", at);
+    append(body, list, body.value(value, type.element), at);
+    return undefined;
+  }
+  if (name === "pop" && !at.args.length) return popLast(body, list);
+  const lists = body.module.library(LISTS_MODULE)!;
+  const generic = name === "pop" ? lists.generic("_pop") : lists.offered(name);
+  if (!generic) return refuse(`the method '${name}' of ${type} is not supported`, at);
+  // None is a value here, and none that decides which code a call gets.
+  const args = boundArguments(name, generic.definition.parameters, { ...at, args: [object, ...at.args] }, (arg) => {
+    if (arg === object) return list;
+    if (name === "extend") return valuesFor(body, list, arg);
+    const isElement = arg.kind === "none" || (name === "insert" && arg === at.args[1]);
+    return body.value(arg, isElement ? type.element : undefined);
+  });
+  return callInstance(body, generic, args, at);
+}
+
+/** The values of `more` for `list += more`. */
+export function valuesFor(body: PythonBody, list: ListValue, more: Expression): PythonValue {
+  if (isGenerator(more)) return comprehension(body, more);
+  return isLiteral(more) ? body.value(more, list.type) : lowerIterable(body, more);
+}
+
+function popLast(body: PythonBody, list: ListValue): PythonValue {
+  const { builder } = body;
+  const size = builder.emitVecLenI32(list.id);
+  body.failIf(builder.emitUnary("i32.eqz", size, irTypeOf("bool")), "_empty_pop");
+  const last = builder.emitBinary("i32.sub", size, builder.emitConst({ kind: "i32", value: 1 }, I32), I32);
+  const element = elementAt(body, list, last);
+  builder.emitVecSetLength(list.id, last);
+  return element;
+}
+
+const runLists = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): unknown =>
+  body.callLibrary(LISTS_MODULE, name, args, at);
+
+/** `list += more` */
+export function extend(body: PythonBody, list: ListValue, more: Expression): void {
+  runLists(body, "extend", [list, valuesFor(body, list, more)], more);
+}
+
+/** `del list[index]` */
+export function deleteFrom(body: PythonBody, list: ListValue, index: Expression): void {
+  const int = (value: Expression): PythonValue => body.valueAs(value, "int", "an index");
+  if (index.kind !== "slice") {
+    runLists(body, "_delete", [list, int(index)], index);
+    return;
+  }
+  if (index.step) refuse("a slice with a step is not supported", index);
+  const start = index.start ? int(index.start) : intConstant(body, 0);
+  const stop = index.stop ? int(index.stop) : intConstant(body, MAX_INT);
+  runLists(body, "_delete_part", [list, start, stop], index);
+}

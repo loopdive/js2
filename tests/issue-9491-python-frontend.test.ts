@@ -22,6 +22,7 @@ const FIXTURES = [
   "json-values",
   "texts",
   "formats",
+  "list-methods",
   "known-values",
   "library",
   "numbers",
