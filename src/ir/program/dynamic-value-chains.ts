@@ -21,6 +21,7 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { makesUndefinedEmulation } from "./dynamic-undefined-emulation.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { sharedCall } from "./shared-function-family.js";
 import { objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
@@ -113,6 +114,8 @@ export function specializePreparedKindTests(
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
 ): readonly IrFunction[] {
+  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
+  if (functions.some(makesUndefinedEmulation)) return functions;
   return mapPreparedValues(functions, ({ fn, types, path, boundsOf }) => {
     let next = fn.valueCount;
     let changed = false;
@@ -256,7 +259,11 @@ export function chainBuilders(
       of.map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
       result,
     ).instrs;
-  /** The kind's test into `result`; (#7354 O2) an object is none of the other admitted kinds. */
+  /**
+   * The kind's test into `result`; (#7354 O2) an object is none of the other admitted kinds. (#9722) An object with a
+   * link that stays its own holder (`prototype-chain-links.ts`) is on the proxy's carrier: below its proxies
+   * (`proxyBase`), where no proxy is left, it is an object.
+   */
   const kindTest = (
     instr: IrInstr,
     kind: CarrierKind,
@@ -267,7 +274,10 @@ export function chainBuilders(
     const test = KIND_TEST[kind];
     if (test === "complement") {
       const other = fresh();
-      const others = admitted.filter((candidate) => KIND_TEST[candidate] !== "complement");
+      const mayBeProxy = kinds.kindsOf(value).includes("proxy");
+      const others = admitted.filter(
+        (candidate) => KIND_TEST[candidate] !== "complement" && (candidate !== "proxy" || mayBeProxy),
+      );
       return [
         ...anyKind(instr, others, value, other),
         { kind: "unary", op: "i32.eqz", rand: other, result, resultType },

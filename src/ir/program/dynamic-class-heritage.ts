@@ -38,6 +38,7 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessRevoked } from "./dynamic-proxy.js";
 import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { linkFresh } from "./prototype-chain-links.js";
 import { sharedCall } from "./shared-function-family.js";
 import { SUPER_BUILTIN_HELPER } from "./to-primitive-variants.js";
 
@@ -51,17 +52,18 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * of the class's fresh `prototype` object to protoParent and of its `constructor` to constructorParent (step 13).
  * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
  * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
- * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
- * is the run-time abort: the realm links an ordinary object only. So is a proxy of a constructor: Get of its `prototype`
- * may run a trap, and the realm links a constructor to a function only; (#8254) for a revoked one that Get throws.
+ * constructor links to the heritage. (#9722) A protoParent that is a function or a proxy is a link of its own
+ * (`prototype-chain-links.ts`); where the program does not expect one, that is the run-time abort. So is a proxy of a
+ * constructor: Get of its `prototype` may run a trap, and the realm links a constructor to a function only; (#8254) for a
+ * revoked one that Get throws.
  * (#9317) %Function.prototype% has a link of its own.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
   const [heritage, prototype, classConstructor] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
-  const linkTo = (parent: IrValueId) => realmCall("js.object.set-prototype-link", [prototype, parent]);
-  const linked = (prototypeLink: IrInstr, constructorParent?: IrValueId) => (r: IrValueId) => [
-    prototypeLink,
+  const linkTo = (parent: IrValueId) => [realmCall("js.object.set-prototype-link", [prototype, parent])];
+  const linked = (prototypeLink: readonly IrInstr[], constructorParent?: IrValueId) => (r: IrValueId) => [
+    ...prototypeLink,
     ...(constructorParent !== undefined
       ? [realmCall("js.object.link-constructor-heritage", [classConstructor, constructorParent])]
       : []),
@@ -69,9 +71,12 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   ];
   const link = (parent: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
     if (kind === "null" || isOrdinaryObject(kind)) return linked(linkTo(parent), heritage)(r);
-    const unlinked: Arm = (s) => f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, s);
+    const exotic = linkFresh(b, kind, prototype, parent);
+    const unlinked: Arm = exotic
+      ? linked(exotic, heritage)
+      : (s) => f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, s);
     if (kind === "function" && holdsFamily(b.program, "function")) {
-      const toFunctionPrototype = linked(realmCall("js.object.link-function-prototype", [prototype]), heritage);
+      const toFunctionPrototype = linked([realmCall("js.object.link-function-prototype", [prototype])], heritage);
       const heir = () => identityTest(f, instr, FUNCTION_PROTOTYPE_ID, parent, toFunctionPrototype);
       return builtinMethodChain(f, [heir], unlinked, CARRIER)(r);
     }
@@ -80,7 +85,10 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   };
   const isConstructor: Arm = (r) => {
     const parent = f.fresh();
-    return [...getPrototype(f, heritage, parent), ...f.kindChain(instr, parent, r, link(parent), f.admitted, CARRIER)];
+    return [
+      ...getPrototype(f, heritage, parent),
+      ...b.answeringProxies.kindChain(instr, parent, r, link(parent), f.admitted, CARRIER),
+    ];
   };
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
   /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
