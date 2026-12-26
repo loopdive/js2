@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Makes what the page /demos/python-import/ (#9518) shows, which is committed: the builds, their sizes and times, and a
- * compiled function of the Python file. Loads Pyodide from npm for the comparison.
+ * compiled function of the Python file. Loads Pyodide from npm for the comparison, and needs the same version of regular
+ * Python as `python3.14`.
  *
  *   npx tsx scripts/python-import/build.mts
  */
@@ -14,6 +15,8 @@ import { ts } from "../../src/ts-api.ts";
 import { type BuildFile, measureBuilds, optimizedFunction, scratchFolder, sizeOf } from "../lib/demo-figures.mts";
 
 const PYODIDE_VERSION = "314.0.8";
+/** The Python that this Pyodide is. */
+const CPYTHON = "python3.14";
 /** What a page loads of it before Python runs. */
 const PYODIDE_FILES = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
 
@@ -80,6 +83,9 @@ const index = {
 };
 const save = (content: object) => writeFileSync(INDEX, `${JSON.stringify(content, null, 2)}\n`);
 save(index);
-const measured = measureBuilds(join(import.meta.dirname, "measure.mjs"), Object.keys(index.builds), pyodide);
+const cpythonVersion = execFileSync(CPYTHON, ["--version"], { encoding: "utf8" }).trim();
+const script = join(import.meta.dirname, "measure.mjs");
+const figures = measureBuilds(script, [...Object.keys(index.builds), "cpython"], pyodide, CPYTHON);
+const measured = { ...figures, engine: `${figures.engine}, ${cpythonVersion}` };
 save({ ...index, measured });
 console.log(measured);
