@@ -17,7 +17,7 @@ const SERVICES = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBED
 
 /** The web API that Node's global object has and the language does not. */
 const NODE_WEB_GLOBALS =
-  /^(?:AbortController|AbortSignal|Blob|File|FormData|Headers|Request|Response|fetch|URL|URLSearchParams|DOMException|Event|EventTarget|CustomEvent|MessageChannel|BroadcastChannel|TextDecoder|TextEncoder|atob|btoa|crypto|performance|navigator|(?:Readable|Writable|Transform|Compression|Decompression|TextDecoder|TextEncoder)Stream)$/;
+  /^(?:AbortController|AbortSignal|Blob|File|FormData|Headers|Request|Response|fetch|URL|URLSearchParams|DOMException|Event|EventTarget|CustomEvent|MessageChannel|BroadcastChannel|TextDecoder|TextEncoder|atob|btoa|crypto|performance|navigator|WebSocket|(?:Readable|Writable|Transform|Compression|Decompression|TextDecoder|TextEncoder)Stream)$/;
 
 /** Those that the window of a suite's page has itself are left out. */
 const nodeWebGlobals = (window = {}) =>
@@ -30,8 +30,10 @@ const nodeWebGlobals = (window = {}) =>
 const MAX_ROUNDS = 10_000;
 /** Turns of Node's event loop that a promise of the web API may take before a timer of the program is due. */
 const PAGE_TURNS = 5;
-/** How long a test on a document may take, whose timers and frames come at their real time. */
-const DOCUMENT_LIMIT_MS = 5_000;
+/** How long, in real time, one may take where the program has nothing else to do: signatures are made on other threads. */
+const PAGE_LIMIT_MS = 1_000;
+/** How long a test on a document may take, whose timers and frames come at their real time. React allows some 30 s. */
+const DOCUMENT_LIMIT_MS = 30_000;
 
 export class UpstreamEmbedder {
   /** The import kinds this embedder answers, as `module.name:kind`. */
@@ -108,14 +110,28 @@ export class UpstreamEmbedder {
         this.drain();
         if (settled()) return "settled";
       }
-      if (this.#wakeAt > end) return "idle";
+      if (this.#wakeAt > end) {
+        if (!(await this.#isBusyPage(settled))) return "idle";
+        continue;
+      }
       this.#skippedMs += Math.max(0, this.#wakeAt - this.#now());
       this.#resume();
     }
     return "busy";
   }
 
-  /** The same, but time passes: the page has timers and frames of its own. */
+  /** Waits for the page, and says whether the program goes on with what it answered. */
+  async #isBusyPage(settled) {
+    const wakeAt = this.#wakeAt;
+    for (const end = performance.now() + PAGE_LIMIT_MS; this.#hasPage && performance.now() < end; ) {
+      await sleep(1);
+      this.drain();
+      if (settled() || this.#wakeAt !== wakeAt) return true;
+    }
+    return false;
+  }
+
+  /** The same as `runUntil`, but time passes: the page has timers and frames of its own. */
   async #runOnDocument(settled) {
     const end = this.#now() + DOCUMENT_LIMIT_MS;
     while (this.drain()) {

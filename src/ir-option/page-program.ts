@@ -5,17 +5,17 @@ import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
-import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
-import {
-  CALLED_BY_PAGE,
-  type LibraryPart,
-  type MemberKind,
-  pageGlobal,
-  pageLibrary,
-  type PageNames,
-} from "./page-library.js";
+import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
+import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
+import type { MemberKind } from "./page-objects.js";
 import { runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
+
+/** The methods that answer an iterator. */
+const ITERATED = new Set(["entries", "keys", "values"]);
+
+/** What gives an object a text or a number of its own. */
+const CONVERTED = new Set(["toString", "valueOf", "toPrimitive", "Date"]);
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
@@ -42,15 +42,17 @@ interface PageMember {
 function pageMembers(library: ts.SourceFile): Map<string, PageMember> {
   const interfaces = library.statements.filter(ts.isInterfaceDeclaration).filter(isDomDeclaration);
   const all = new Map<string, PageMember>();
-  for (const member of interfaces.flatMap(({ members }) => [...members])) {
-    if (!member.name || !ts.isIdentifier(member.name)) continue;
-    const kind = kindOf(member);
-    const known = all.get(member.name.text);
-    all.set(member.name.text, {
+  const add = (name: string, kind: MemberKind, text: string): void => {
+    const known = all.get(name);
+    all.set(name, {
       kind: (known?.kind ?? kind) === kind ? kind : "property",
-      declared: `${known?.declared ?? ""}${member.getText(library)}\n`,
+      declared: `${known?.declared ?? ""}${text}\n`,
     });
-  }
+  };
+  for (const member of interfaces.flatMap(({ members }) => [...members]))
+    if (member.name && ts.isIdentifier(member.name)) add(member.name.text, kindOf(member), member.getText(library));
+  // TypeScript declares these apart, in lib.dom.iterable.
+  for (const name of ITERATED) add(name, "method", `${name}(): Iterator`);
   return all;
 }
 
@@ -59,6 +61,7 @@ function addParts(parts: Set<LibraryPart>, text: string): void {
   if (/\bPromise\b/.test(text)) parts.add("promises");
   // A stream stays an object of the page.
   if (/\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""))) parts.add("bytes");
+  if (/\b(?:Headers|FormData|URLSearchParams|Iterator)\b/.test(text)) parts.add("iterators");
 }
 
 const isWindow = (node: ts.Node): boolean => ts.isIdentifier(node) && (node.text === "window" || node.text === "self");
@@ -88,6 +91,17 @@ const givesMember = (node: ts.Node, name: string): boolean =>
   ts.isBinaryExpression(node.parent) &&
   node.parent.left === node &&
   node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+
+/** Whether `node` reads a member of a built-in, such as `Object.keys`, or an iterator of a `Map` or the like. */
+function isOfRealm(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const { expression, name } = node;
+  const isLanguages = (symbol: ts.Symbol | undefined): boolean =>
+    symbol?.declarations?.every((of) => isAmbient(of) && !isDomDeclaration(of)) === true;
+  if (ITERATED.has(name.text) && isLanguages(checker.getTypeAtLocation(expression).symbol)) return true;
+  if (!ts.isIdentifier(expression) || expression.text === "globalThis") return false;
+  return GLOBAL_VALUE_NAMES.has(expression.text) && isLanguages(checker.getSymbolAtLocation(expression));
+}
 
 /** Whether `node` names an entry of a page's object that takes any name, such as `dataset`. */
 function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
@@ -158,7 +172,7 @@ const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "U
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
   const own = ownSources(ast);
-  const { files, globals, mirrored, declarationOf, library, warnings } = pageReads(own, checker, forPage);
+  const { files, globals, mirrored, replaced, declarationOf, library, warnings } = pageReads(own, checker, forPage);
   if (!library) return { warnings };
 
   const all = pageMembers(library);
@@ -175,7 +189,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
   const needsNames = runTimeNames(checker, (name) => all.has(name));
   const visit = (node: ts.Node): void => {
-    const name = memberName(node)?.text;
+    const name = isOfRealm(node, checker) ? undefined : memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
       const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
@@ -192,9 +206,13 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (probe && isPageClass(probe.ofClass)) addTo(probed, probe.name, probe.ofClass.text);
     if (passesOptions(node)) parts.add("listeners");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
+    // A program that only takes them asks with `typeof value === "bigint"`.
+    if (ts.isBigIntLiteral(node) || (ts.isStringLiteralLike(node) && node.text === "bigint")) parts.add("bigints");
     if (ts.isIdentifier(node)) {
+      if (/bigint/i.test(node.text)) parts.add("bigints");
       if (isUint8(node.text)) parts.add("bytes");
       if (node.text === "handleEvent") parts.add("listeners");
+      if (CONVERTED.has(node.text)) parts.add("conversions");
     }
     ts.forEachChild(node, visit);
   };
@@ -204,7 +222,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   if (extendsPageClass(own, isPageClass)) parts.add("subclasses");
   for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
   for (const name of globals) addParts(parts, declarationOf(name)!.getText());
-  return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, parts } };
+  return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, replaced, parts } };
 }
 
 /** Joins the page library to the program. */

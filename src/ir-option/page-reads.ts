@@ -18,6 +18,8 @@ interface PageReads {
   readonly globals: ReadonlySet<string>;
   /** The globals that the program may read as members of `globalThis`. */
   readonly mirrored: ReadonlySet<string>;
+  /** The globals that the program may replace there, and reads by their name alone too. */
+  readonly replaced: ReadonlySet<string>;
   /** The page's declaration of a global that a program can read. */
   readonly declarationOf: (name: string) => ts.Declaration | undefined;
   /** The page's library, when the program needs a page. */
@@ -54,9 +56,18 @@ class GlobalThisReads {
   /** The page's names behind a dot, and those behind `globalThis` itself. */
   private readonly members: ts.Identifier[] = [];
   readonly direct: ts.Identifier[] = [];
+  /** What the program reads of its window by the window's name. */
+  private readonly ofWindow = new Set<string>();
   /** The files that name `globalThis`; where one does more than read its members, another name may stand for it. */
   private readonly files = new Set<ts.SourceFile>();
   private isRenamed = false;
+  /** Texts of the program, each of which may be the key in `globalThis[key]`. */
+  private readonly texts = new Set<string>();
+
+  /** The page's names behind a dot that may be members of `globalThis`. */
+  private get own(): readonly ts.Identifier[] {
+    return this.isRenamed ? this.members : this.direct;
+  }
 
   addGlobalThis(file: ts.SourceFile, node: ts.Identifier): void {
     const { parent } = node;
@@ -64,18 +75,32 @@ class GlobalThisReads {
     this.isRenamed ||= !(ts.isPropertyAccessExpression(parent) && parent.expression === node);
   }
 
-  /** Whether `name` is a member of `globalThis` itself. */
+  /** Notes the member `name`, and says whether it is one of `globalThis` itself. */
   addMember(name: ts.Identifier, { expression }: ts.PropertyAccessExpression): boolean {
     this.members.push(name);
-    const isDirect = ts.isIdentifier(expression) && expression.text === "globalThis";
-    if (isDirect) this.direct.push(name);
-    return isDirect;
+    const holder = ts.isIdentifier(expression) ? expression.text : undefined;
+    if (holder === "globalThis") this.direct.push(name);
+    if (holder === "window" || holder === "self") this.ofWindow.add(name.text);
+    return holder === "globalThis";
   }
 
   /** The names that need a copy of the page's value, of those that `isGlobal` finds in the page. */
   mirrored(isGlobal: (name: string) => boolean): Set<string> {
-    const read = this.isRenamed ? this.members : this.direct;
-    return new Set(read.map(({ text }) => text).filter(isGlobal));
+    return new Set(this.own.map(({ text }) => text).filter(isGlobal));
+  }
+
+  /** The names that the program may assign, of those that `isGlobal` finds in the page. */
+  replaced(isGlobal: (name: string) => boolean): Set<string> {
+    const assigned = this.own.filter(({ parent }) => isAssigned(parent as ts.Expression)).map(({ text }) => text);
+    return new Set([...assigned, ...(this.isRenamed ? this.texts : [])].filter(isGlobal));
+  }
+
+  isOfWindow(name: string): boolean {
+    return this.ofWindow.has(name);
+  }
+
+  addText(text: string): void {
+    this.texts.add(text);
   }
 
   get fileNames(): string[] {
@@ -113,8 +138,16 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
     const { flags } = checker.getTypeOfSymbolAtLocation(symbol!, declaration);
     return flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection) ? declaration : undefined;
   };
+  /** Whether `name` is a function or a class. The window has these as plain members, which a program can replace. */
+  const isReplaceable = (name: string): boolean => {
+    const declaration = declarationOf(name);
+    if (!declaration) return false;
+    const type = checker.getTypeOfSymbolAtLocation(symbolOf(name)!, declaration);
+    return type.getCallSignatures().length + type.getConstructSignatures().length > 0;
+  };
 
   const warnings: PageWarning[] = [];
+  const replacements: ts.Identifier[] = [];
   const reads: { readonly file: ts.SourceFile; readonly name: ts.Identifier }[] = [];
   const ofGlobal = new GlobalThisReads();
   const warnUnreached = (at: ts.Identifier): void => {
@@ -124,10 +157,14 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const visit = (file: ts.SourceFile, node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "globalThis") {
       ofGlobal.addGlobalThis(file, node);
+    } else if (ts.isStringLiteralLike(node)) {
+      ofGlobal.addText(node.text);
     } else if (ts.isIdentifier(node) && symbolOf(node.text)) {
       const { text: name, parent } = node;
-      if (ts.isPropertyAccessExpression(parent) && parent.name === node && !LIBRARY_GLOBALS.has(name)) {
-        if (ofGlobal.addMember(node, parent) && isAssigned(parent)) warnUnreached(node);
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+        if (ofGlobal.addMember(node, parent) && isAssigned(parent)) replacements.push(node);
+      } else if (ts.isPropertyAssignment(parent) && parent.name === node) {
+        ofGlobal.addText(name);
       } else if (valueSymbol(node, checker) === symbolOf(name)) {
         if (isAssigned(node)) {
           assigned.add(name);
@@ -138,17 +175,20 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
     ts.forEachChild(node, (child) => visit(file, child));
   };
   for (const file of files) visit(file, file);
+  for (const at of replacements) if (!isReplaceable(at.text) || ofGlobal.isOfWindow(at.text)) warnUnreached(at);
 
   const byFile = new Map<string, Set<string>>();
   for (const { file, name } of reads.filter(({ name }) => declarationOf(name.text)))
     byFile.set(file.fileName, (byFile.get(file.fileName) ?? new Set()).add(name.text));
   const globals = new Set([...byFile.values()].flatMap((names) => [...names]));
   const mirrored = ofGlobal.mirrored((name) => declarationOf(name) !== undefined);
+  const replaced = ofGlobal.replaced((name) => globals.has(name) && isReplaceable(name));
   const used = reads.filter(({ name }) => !ts.isTypeOfExpression(name.parent));
   // What js2 has itself needs no page, but where there is one its functions take only the page's objects.
-  const lacking = used.filter(({ name }) => !LIBRARY_GLOBALS.has(name.text));
+  const isLacking = (name: string): boolean => !LIBRARY_GLOBALS.has(name);
+  const lacking = used.filter(({ name }) => isLacking(name.text));
   const needsPage = lacking.some(({ name }) => globals.has(name.text) && !isGuarded(name, checker));
-  const [anyName] = [...globals, ...mirrored];
+  const [anyName] = [...globals, ...[...mirrored].filter(isLacking)];
   if (anyName === undefined || !(forPage || needsPage)) {
     const [first] = globals.size > 0 ? lacking : [];
     const withoutPage = `it is compiled to run without a page. The option platform: "web" gives it one.`;
@@ -156,12 +196,12 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
       const message = `The program asks for '${first.name.text}' before it uses it, so ${withoutPage}`;
       warnings.push({ at: first.name, message });
     }
-    const [member] = ofGlobal.direct;
+    const member = ofGlobal.direct.find(({ text }) => isLacking(text));
     if (member) {
       const message = `Reading 'globalThis.${member.text}' does not show that the program needs a page, so ${withoutPage}`;
       warnings.push({ at: member, message });
     }
-    return { files: byFile, globals, mirrored, declarationOf, warnings };
+    return { files: byFile, globals, mirrored, replaced, declarationOf, warnings };
   }
   for (const fileName of mirrored.size > 0 ? ofGlobal.fileNames : [])
     if (!byFile.has(fileName)) byFile.set(fileName, new Set());
@@ -170,5 +210,5 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   for (const at of [...ofPage.map(({ name }) => name), ...lost])
     warnings.push({ at, message: `The IR path does not support '${at.text}' yet. Write 'window.${at.text}'.` });
   const library = declarationOf(anyName)!.getSourceFile();
-  return { files: byFile, globals, mirrored, declarationOf, library, warnings };
+  return { files: byFile, globals, mirrored, replaced, declarationOf, library, warnings };
 }
