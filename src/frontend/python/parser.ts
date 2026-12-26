@@ -18,6 +18,9 @@ import { tokenize } from "./tokens.js";
 
 const AUGMENTED = /^(?:[-+*/%@&|^]|\*\*|\/\/|<<|>>)=$/;
 
+/** The classes of `typing` and `collections.abc` for what a generator returns. */
+export const ITERATORS: ReadonlySet<string> = new Set(["Iterator", "Iterable", "Generator"]);
+
 class StatementParser extends ExpressionParser {
   /** What a statement that starts with this keyword goes on with. The other statements start with an expression. */
   private readonly keywords: Readonly<Record<string, (at: Node) => Statement>> = {
@@ -172,8 +175,7 @@ class StatementParser extends ExpressionParser {
       return { kind: "assign", target, annotation, value, position, ...(values.length && { also: values }) };
     }
     if (annotation) return { kind: "declaration", target, annotation, position };
-    if (token.kind !== "operator" || !AUGMENTED.test(token.text))
-      return { kind: "expression", value: target, position };
+    if (token.kind !== "operator" || !AUGMENTED.test(token.text)) return evaluated(target);
     this.take();
     const operator = token.text.slice(0, -1) as ArithmeticOperator;
     return {
@@ -267,12 +269,18 @@ class StatementParser extends ExpressionParser {
     );
     if (required) refuse("a parameter without a default follows one with a default", required);
     const returns = this.accept("->") ? this.annotation() : undefined;
+    const outside = this.yields;
+    this.yields = 0;
+    const body = this.statements();
+    const isGenerator = this.yields > 0;
+    this.yields = outside;
     return {
       kind: "function",
       name,
       parameters,
       returns,
-      body: this.statements(),
+      body,
+      ...(isGenerator && { isGenerator }),
       ...at,
     };
   }
@@ -325,6 +333,15 @@ class StatementParser extends ExpressionParser {
     if (!this.accept("[")) return { kind: "name", name, position };
     if (name === "tuple") return { kind: "tuple", elements: this.listUntil("]", () => this.annotation()), position };
     const element = this.annotation();
+    if (ITERATORS.has(name)) {
+      if (name === "Generator")
+        for (const _ of ["sent", "returned"]) {
+          this.expect(",");
+          this.expect("None");
+        }
+      this.expect("]");
+      return { kind: "iterator", name, element, position };
+    }
     if (name !== "list" || !this.accept("]")) refuse(`the type '${name}[...]' is not supported`, { position });
     return { kind: "list", element, position };
   }
@@ -332,6 +349,22 @@ class StatementParser extends ExpressionParser {
   private wholeAnnotation(): Annotation {
     return this.simple(this.annotation());
   }
+}
+
+/** `value` as a statement. */
+function evaluated(value: Expression): Statement {
+  const { position } = value;
+  if (value.kind !== "yield" || !value.isFrom || !value.value) return { kind: "expression", value, position };
+  // Nothing can be sent to a generator, so this gives one value after the other.
+  const each: Expression = { kind: "name", name: "$each", position };
+  const given: Expression = { kind: "yield", value: each, isFrom: false, position };
+  return {
+    kind: "for",
+    target: each,
+    iterable: value.value,
+    body: [{ kind: "expression", value: given, position }],
+    position,
+  };
 }
 
 const isDocstring = (statement: Statement | undefined): boolean =>

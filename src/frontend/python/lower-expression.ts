@@ -3,16 +3,18 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { comparison } from "./comparisons.js";
-import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
+import { comprehension, isGenerator } from "./comprehensions.js";
+import { callListMethod, indexed, joined, newList, sliced, truth } from "./containers.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, decided } from "./generic.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
+import { iterableCall, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { calculated, floatConstant, intConstant, MAX_INT, negated, numberOf } from "./numbers.js";
 import { runtimeCall } from "./runtime-calls.js";
@@ -49,10 +51,13 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   dict: unsupported("dictionaries are"),
   ellipsis: unsupported("'...' is"),
   starred: unsupported("'*' in front of a value is"),
-  slice: unsupported("slices are"),
-  comprehension: unsupported("comprehensions are"),
+  slice: unsupported("a slice outside of [ ] is"),
+  comprehension: (body, at) =>
+    isGenerator(at)
+      ? refuse("a generator expression is only supported in a call such as sum(…)", at)
+      : comprehension(body, at),
   lambda: unsupported("lambda is"),
-  yield: unsupported("'yield' is"),
+  yield: unsupported("'yield' as a value or outside of a function is"),
   formatted: unsupported("a format in an f-string is"),
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
@@ -129,7 +134,19 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);
   },
-  index: (body, at) => indexed(body, lowerExpression(body, at.object), lowerExpression(body, at.index), at),
+  index: (body, at) => {
+    const object = lowerExpression(body, at.object);
+    if (at.index.kind !== "slice") return indexed(body, object, lowerExpression(body, at.index), at);
+    const { start, stop, step } = at.index;
+    if (step) refuse("a step in a slice is not supported", step);
+    const bounds = [start, stop].map((each) => each && each.kind !== "none" && lowerExpression(body, each));
+    return sliced(
+      body,
+      object,
+      bounds.map((each) => each || undefined),
+      at,
+    );
+  },
   call: (body, at) => lowerCall(body, at) ?? refuse("this call returns None, which is no value here", at),
 };
 
@@ -267,6 +284,8 @@ function callNamed(
   }
   const exception = newException(body, name, at, (arg) => lowerExpression(body, arg));
   if (exception) return objectOf(body, exception, at);
+  const iterable = iterableCall(body, name, at);
+  if (iterable) return iterable;
   if (name !== "print") refuseKeywords(at);
   const args = at.args.map((arg) => lowerExpression(body, arg));
   if (name === "print") {
@@ -297,17 +316,13 @@ function argumentsOf(
   });
 }
 
-/** Whether the program gives `name` a meaning of its own. */
-export const isOwnName = (body: PythonBody, name: string): boolean =>
-  body.isVariable(name) || body.module.isOwnFunction(name);
-
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
   { object, name }: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
   const args = (expected?: ValueType): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg, expected));
-  if (object.kind === "name" && body.module.imports.has(object.name) && !isOwnName(body, object.name)) {
+  if (object.kind === "name" && body.module.imports.has(object.name) && !body.isOwnName(object.name)) {
     body.useOfModule(object.name, object);
     const generic = body.module.library(object.name)?.generic(name);
     if (generic) return callGeneric(body, generic, at, (arg) => lowerExpression(body, arg));
@@ -317,6 +332,10 @@ function lowerAttributeCall(
     return library[name]!(body, args(), at);
   }
   const receiver = lowerExpression(body, object);
+  if (isList(receiver.type) && name === "sort") {
+    sort(body, object, receiver, at);
+    return undefined;
+  }
   if (!isInstanceValue(receiver)) {
     refuseKeywords(at);
     return callListMethod(body, receiver, name, args(isList(receiver.type) ? receiver.type.element : undefined), at);
@@ -324,3 +343,5 @@ function lowerAttributeCall(
   const { instance, method } = methodOf(body, receiver, name, at);
   return body.call(method, [instance, ...argumentsOf(body, at, name, method, 1)], at);
 }
+
+export const LOWERING: Lowering = { value: lowerExpression, valueAs: lowerAs, condition: lowerCondition };

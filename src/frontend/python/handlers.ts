@@ -6,7 +6,6 @@ import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { asked, caught } from "./exception-values.js";
 import { handledBy } from "./exceptions.js";
-import { isOwnName } from "./lower-expression.js";
 import { deletedNames } from "./names.js";
 import { throwAgain } from "./raising.js";
 import type { ExceptionHandler, Statement, StatementOf } from "./syntax.js";
@@ -21,7 +20,9 @@ export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: 
       `'try' in a ${body.module.raise ? "file that TypeScript imports" : "module of the library"} is not supported`,
       statement,
     );
-  const { cleanup } = statement;
+  const { cleanup, handlers, otherwise } = statement;
+  if (body.suspension?.isIn(cleanup ? [statement] : [...handlers.flatMap((each) => each.body), ...otherwise]))
+    refuse("'yield' in an 'except', an 'else' or with a 'finally' is not supported", statement);
   if (!cleanup) {
     handled(body, statement, lower);
     return;
@@ -100,7 +101,7 @@ function handleBy(
 function takes(body: PythonBody, handler: ExceptionHandler, slot: number): IrValueId {
   const { type } = handler;
   const { builder } = body;
-  const taken = handledBy(type, (name) => isOwnName(body, name));
+  const taken = handledBy(type, (name) => body.isOwnName(name));
   const isNamed = (other: string): IrValueId => builder.emitStringEq(name, builder.emitStringConst(other), false);
   if (!taken?.length) return truthConstant(body, !taken).id;
   const name = asked(body, caught(body, slot), "_get_name", handler).id;

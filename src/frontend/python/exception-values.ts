@@ -43,6 +43,8 @@ export function newException(
 ): NewException | undefined {
   const limited = body.module.isPrelude ? LIMITS.get(name) : undefined;
   if (!limited && !isWhole && !EXCEPTIONS.has(name)) return undefined;
+  if (name === "StopIteration" && !body.module.canHandle)
+    refuse("StopIteration in a file that TypeScript imports is not supported", at);
   const isCall = at.kind === "call";
   if (isCall) refuseKeywords(at);
   const [given, more] = isCall ? at.args : [];

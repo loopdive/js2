@@ -10,15 +10,15 @@ Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory
 
 ## What is shared, and what is not
 
-| Part | Python | JavaScript |
-| --- | --- | --- |
-| Tokens, syntax tree, types, scopes | this folder | TypeScript, `src/ir/from-ast.ts` |
-| Instructions of the core (`src/ir/core/nodes.ts`) | the same | the same |
-| Instructions of `src/ir/core/dialect/js.ts` | none | yes |
-| Verifier, optimizer, WasmGC and linear backends, emitter | the same | the same |
-| Structs of instances (`IrClassShape`, `class.new`, `class.get`, `class.set`) | the same | the same, for sealed classes |
-| Strings, number vectors, shortest number text, output, `fmod` | the same | the same |
-| Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
+| Part                                                                         | Python                                      | JavaScript                         |
+| ---------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------- |
+| Tokens, syntax tree, types, scopes                                           | this folder                                 | TypeScript, `src/ir/from-ast.ts`   |
+| Instructions of the core (`src/ir/core/nodes.ts`)                            | the same                                    | the same                           |
+| Instructions of `src/ir/core/dialect/js.ts`                                  | none                                        | yes                                |
+| Verifier, optimizer, WasmGC and linear backends, emitter                     | the same                                    | the same                           |
+| Structs of instances (`IrClassShape`, `class.new`, `class.get`, `class.set`) | the same                                    | the same, for sealed classes       |
+| Strings, number vectors, shortest number text, output, `fmod`                | the same                                    | the same                           |
+| Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth                      | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
 
 Python's own rules are built from core instructions, and those that need a
 function of their own are written in Python (`prelude.ts`). No instruction kind
@@ -71,9 +71,28 @@ strings, lists, tuples and instances; tuples with the types of their elements (`
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
+generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, exceptions of the program's own, dictionaries, empty tuples, lists of `bool`, closures,
-generators, slices, and everything else.
+decorators, exceptions of the program's own, dictionaries, empty tuples, lists of `bool`, closures, and everything else.
+
+## Generators and iterators
+
+A generator ([#9634](../../../plan/issues/9634-python-generators.md)) declares what it gives: `def f() -> Iterator[int]`, with the name from
+`typing` or `collections.abc`. An iterator is a struct with the variables of the generator and the place where its code
+goes on. Each generator has a struct and a type of its own, so a call of the next step is a direct one. `generators.ts`
+leaves the statements as they are: a call that goes on runs through those around the last `yield` and skips what has run.
+
+`iterables.ts` has the functions of Python for iterators, written in Python as generators without types: `enumerate`,
+`zip` (up to three), `map` (up to two), `filter`, `reversed`, `any`, `all`, `sum`, `min`, `max`, `list`, `sorted`.
+`iter` and `next` are in `iteration.ts`. A generator expression is supported where a call takes it as its argument:
+`sum(…)`, `list(…)`, `sorted(…)`, `min(…)`, `max(…)`, `any(…)`, `all(…)`.
+
+Refused: `yield` as a value or under `finally`, `except` or `else`; `Iterator[…]` as the type of a parameter, a variable
+or the result of another function; the text of an iterator. Known differences:
+
+- `sum` of no `float` is `0.0`, where Python gives the `int` 0.
+- The order that `sorted` gives to values without a consistent order, such as `nan`, is another one.
+- `close`, `send` and `throw` do not exist, so nothing ends a generator that the program does not run to its end.
 
 ## Exceptions
 
@@ -84,7 +103,7 @@ handler. `except` asks for the names of the built-in exceptions below the one it
 text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, and its `repr` are refused. After
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
 
-A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple stays in
+A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple or an iterator stays in
 Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.
 
 ## Importing a Python file into TypeScript
@@ -97,14 +116,14 @@ Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-pyth
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
 TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
 
-| Python | TypeScript | At the border |
-| --- | --- | --- |
-| `int`, `float` | `number` | an `int` has to be a whole number up to ±(2^53 − 1) |
-| `bool`, `str` | `boolean`, `string` | a string with characters beyond U+FFFF is refused |
-| `list[T]` | `T[]` | copied: a change on one side does not reach the other |
-| a class | a class | the same object on both sides; fields are accessors |
-| `None` | `null` | `undefined` means None too |
-| an exception | an `Error` | with Python's name and message |
+| Python         | TypeScript          | At the border                                         |
+| -------------- | ------------------- | ----------------------------------------------------- |
+| `int`, `float` | `number`            | an `int` has to be a whole number up to ±(2^53 − 1)   |
+| `bool`, `str`  | `boolean`, `string` | a string with characters beyond U+FFFF is refused     |
+| `list[T]`      | `T[]`               | copied: a change on one side does not reach the other |
+| a class        | a class             | the same object on both sides; fields are accessors   |
+| `None`         | `null`              | `undefined` means None too                            |
+| an exception   | an `Error`          | with Python's name and message                        |
 
 A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
 Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
@@ -143,16 +162,16 @@ one Python file from another.
 
 `staged/` ([#9550](../../../plan/issues/9550-nanogpt-evaluated-python.md)) runs a Python program at compile
 time: classes, dictionaries, strings, closures and every number that is known then. What depends on a value that
-only the run knows, such as a random number or an element of a tensor, becomes a *residual program*: a small typed
+only the run knows, such as a random number or an element of a tensor, becomes a _residual program_: a small typed
 Python program without classes, which goes through the frontend above. Example: Karpathy's nanoGPT with its
 unchanged `model.py` ends as one loop over the letters that calls kernels.
 
-| Part | Where |
-| --- | --- |
-| Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
-| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
-| `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
-| Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| Part                                                                                                         | Where                           |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts`     | compile time                    |
+| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program    |
+| `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts`                                    | compile time, down to addresses |
+| Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/`               | the same Wasm module            |
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
@@ -179,10 +198,10 @@ code that is thrown away (`inference.ts`). An argument that is None or the name 
 A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.
 
-| Module | Supported | Refused |
-| --- | --- | --- |
-| `bisect` | all | |
-| `heapq` | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop` | `merge`, `nlargest`, `nsmallest`: they need generators |
+| Module   | Supported                                                      | Refused                                                        |
+| -------- | -------------------------------------------------------------- | -------------------------------------------------------------- |
+| `bisect` | all                                                            |                                                                |
+| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop` | `merge`, `nlargest`, `nsmallest`: they need values of any type |
 
 ## Modules
 
@@ -190,7 +209,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 `lower-statement.ts`, `lower-expression.ts` (with `arguments.ts`, `constants.ts`, `numbers.ts`,
 `containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
-`exceptions.ts`; state: `body.ts`, `initialization.ts`, `names.ts`,
+`exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `initialization.ts`, `names.ts`,
 `module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its

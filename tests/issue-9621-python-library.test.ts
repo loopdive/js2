@@ -71,7 +71,7 @@ it("refuses a call at its own place", () => {
     [`${list}bisect.insort(h, 1, y=2)`]: /has no parameter 'y'/,
     [`${list}bisect.bisect(h, None)`]: /'x' is None or a function here/,
     [`${list}print(heapq.merge(h, h))`]: /heapq\.merge\(\) is not supported/,
-    [`${list}print(heapq.nsmallest(1, h))`]: /line 4, .*the module heapq: the function 'iter'/,
+    [`${list}print(heapq.nsmallest(1, h))`]: /line 4, .*the module heapq: the function 'object'/,
     "from heapq import nope": /heapq\.nope is not supported/,
     "from heapq import *": /'import \*' is not supported/,
     "def f() -> None:\n    heappop([1])\nf()\nfrom heapq import heappop": /f\(\) may run before 'heappop' has a value/,
@@ -83,7 +83,6 @@ it("refuses a call at its own place", () => {
       /K\.__lt__\(\) may run before 'LIMIT' has a value/,
     "def f(a: int, *, *, b: int) -> int:\n    return a": /a name has to follow the one '\*'/,
     "def f(a: int, *,) -> int:\n    return a": /a name has to follow the one '\*'/,
-    "def g() -> int:\n    yield 1": /'yield' is not supported/,
     "print(3 & 1)": /'&' of numbers is not supported/,
     "n = 2\nprint(1 << n)": /has to be a constant from 0 to 64/,
   };

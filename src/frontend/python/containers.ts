@@ -6,9 +6,10 @@ import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
-import { textConstant } from "./constants.js";
+import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
+import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, rangeOf } from "./numbers.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
@@ -102,6 +103,21 @@ export function unpacked(body: PythonBody, value: PythonValue, count: number, at
   return places.map((place) => elementAt(body, value, i32(body, place)));
 }
 
+/** The part of `of` from `start` to `stop`; without them, from its start or to its end. */
+export function sliced(
+  body: PythonBody,
+  of: PythonValue,
+  [start = intConstant(body, 0), given]: readonly (PythonValue | undefined)[],
+  at: Node,
+): PythonValue {
+  if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
+  const stop = given ?? lengthOf(body, of, at);
+  for (const { type } of [start, stop]) if (type !== "int") refuse(`an index has to be an int, not ${type}`, at);
+  return isListValue(of)
+    ? body.callListPrelude("_slice", of, start, stop)
+    : body.callPrelude("_text_slice", of, start, stop);
+}
+
 export function storeElement(
   body: PythonBody,
   of: PythonValue,
@@ -147,6 +163,10 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
       refuse(`insert into a ${list.type} takes a place and one ${list.type.element}`, at);
     return body.call(body.prelude.function("_insert", list.type.element)!, [list, ...args], at);
   },
+  reverse: (body, list, args, at) => {
+    if (args.length) refuse("reverse() takes no arguments", at);
+    return body.call(body.prelude.function("_reverse", list.type.element)!, [list], at);
+  },
   pop: (body, list, args, at) => {
     if (args.length) refuse("pop with an index is not supported", at);
     const { builder } = body;
@@ -185,6 +205,7 @@ export function truth(body: PythonBody, value: PythonValue): IrValueId {
   if (value.type === "bool") return value.id;
   const { builder } = body;
   if (isInstanceValue(value)) return isNotNone(body, value);
+  if (isIterator(value.type)) return truthConstant(body, true).id;
   const size = length(body, value);
   return size === undefined
     ? builder.emitBinary("f64.ne", value.id, floatConstant(body, 0), irBool())

@@ -6,6 +6,8 @@ import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
+import type { IteratorType } from "./iterators.js";
+import { TYPING } from "./library.js";
 import { assignedNames } from "./names.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
@@ -18,6 +20,7 @@ import type {
   Parameter,
   Statement,
 } from "./syntax.js";
+import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
 import { isScalar, keyOf, listOf, type ResultType, type ValueType } from "./types.js";
@@ -72,6 +75,8 @@ export interface ModuleStorage {
   /** What the code of a function without types returns; `owner.returns` does not say it. */
   resultOf(owner: BodyOwner): ResultType;
   functionRef(owner: BodyOwner): IrFuncRef;
+  /** The iterators of the generator `name` of `module`, which give values of `element`, if that is declared. */
+  iteratorType(module: PythonModule, name: string, element?: ValueType): IteratorType;
   /** The function that makes an instance and runs `__init__` on it. */
   constructorRef(type: InstanceType): IrFuncRef;
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef;
@@ -126,13 +131,22 @@ export class PythonModule {
   private importNames(statement: ImportedNames): void {
     if (statement.names.some(({ name }) => name === "*")) refuse("'import *' is not supported", statement);
     const library = this.storage.library(statement.module);
-    if (!library) this.storage.definitionsOf(statement).forEach((each) => this.define(each));
+    if (TYPING.has(statement.module)) this.importTypes(statement);
+    else if (!library) this.storage.definitionsOf(statement).forEach((each) => this.define(each));
     else
       for (const { name, local, position } of statement.names) {
         const found = library.generic(name) ?? refuse(`${library.name}.${name} is not supported`, { position });
         if (this.givesMeaning(local)) refuse(`'${local}' is defined twice`, { position });
         this.generics.set(local, found);
       }
+  }
+
+  private importTypes({ module, names }: ImportedNames): void {
+    for (const { name, local, position } of names) {
+      if (!ITERATORS.has(name)) refuse(`${module}.${name} is not supported`, { position });
+      if (local !== name) refuse(`another name for ${module}.${name} is not supported`, { position });
+      if (this.givesMeaning(name)) refuse(`'${name}' is defined twice`, { position });
+    }
   }
 
   /** The functions of a module of the library, and their other names: `bisect = bisect_right`. It does nothing else. */
@@ -229,12 +243,24 @@ export class PythonModule {
     let found = this.functions.get(key);
     if (!found) {
       const parameters = definition.parameters.map((each) => this.typeOf(typeOfParameter(each), element));
-      const returns = definition.returns ? this.resultOf(definition.returns, element) : "None";
+      const returns = definition.isGenerator
+        ? this.iteratorOf(name, definition)
+        : definition.returns
+          ? this.resultOf(definition.returns, element)
+          : "None";
       const [first] = parameters;
       const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;
       found = this.add({ module: this, name, definition, parameters, returns, receiver, element }, key);
     }
     return found;
+  }
+
+  /** What the generator `name` returns, by its annotation. */
+  private iteratorOf(name: string, { returns, ...at }: FunctionDefinition): IteratorType {
+    const annotation = returns?.kind === "quoted" ? returns.type : returns;
+    if (annotation?.kind !== "iterator")
+      return refuse(`${name}() has to declare the type of what it gives: def f() -> Iterator[int]`, at);
+    return this.storage.iteratorType(this, name, this.typeOf(annotation.element));
   }
 
   class(name: string): InstanceType | undefined {
@@ -280,6 +306,8 @@ export class PythonModule {
         // Every instance can be None.
         return isInstance(type) ? type : refuse(`'${type} | None' is not supported`, annotation);
       }
+      case "iterator":
+        return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
       case "tuple":
         if (this.givesMeaning("tuple")) refuse("the program gives 'tuple' another meaning", annotation);
         return this.tupleOf(annotation.elements.map((each) => this.typeOf(each, element)));

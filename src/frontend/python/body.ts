@@ -7,6 +7,7 @@ import { isInstance } from "./classes.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
+import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
 import type { Constant } from "./generic.js";
 import type { BodyOwner, ModuleVariable, PythonFunction, PythonModule } from "./module.js";
@@ -50,6 +51,16 @@ type Place = { readonly type: ValueType } & (
   | { readonly kind: "value"; readonly value: PythonValue }
 );
 
+/** How expressions become values (`lower-expression.ts`), for the code that expressions need themselves. */
+export interface Lowering {
+  /** `expected`: the type the context asks for, which only an empty list and None need. */
+  value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
+  /** The value of `expression`, which has to be of the type `type`; `what` names it. */
+  valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
+  /** Whether `expression` is true. */
+  condition(body: PythonBody, expression: Expression): IrValueId;
+}
+
 export class PythonBody {
   bound: Bound;
   readonly loops: Loop[] = [];
@@ -62,12 +73,15 @@ export class PythonBody {
   readonly constants: Map<string, Constant>;
   /** The type of what the code returns, while it is only being found out. */
   inferred: Inference | undefined;
+  /** In a generator. */
+  suspension: Suspension | undefined;
   private readonly places = new Map<string, Place>();
   /** How often the text assigns each local variable; the module's own code has none. */
-  private readonly assignments: ReadonlyMap<string, number>;
+  private readonly assignments: Map<string, number>;
   private readonly globals: ReadonlySet<string>;
 
   constructor(
+    private readonly lowering: Lowering,
     readonly builder: IrFunctionBuilder,
     readonly module: PythonModule,
     readonly prelude: PythonModule,
@@ -104,6 +118,23 @@ export class PythonBody {
     return this.assignments.has(name) || this.module.assigned.has(name);
   }
 
+  /** Whether the program gives `name` a meaning of its own. */
+  isOwnName(name: string): boolean {
+    return this.isVariable(name) || this.module.isOwnFunction(name);
+  }
+
+  value(expression: Expression, expected?: ValueType): PythonValue {
+    return this.lowering.value(this, expression, expected);
+  }
+
+  valueAs(expression: Expression, type: ValueType, what: string): PythonValue {
+    return this.lowering.valueAs(this, expression, type, what);
+  }
+
+  condition(expression: Expression): IrValueId {
+    return this.lowering.condition(this, expression);
+  }
+
   /** Whether a `global` statement here says that `name` is a variable of the module. */
   isGlobal(name: string): boolean {
     return this.globals.has(name);
@@ -122,11 +153,49 @@ export class PythonBody {
     else this.checkBound(name, at);
     if (place.kind === "value") return place.value;
     const { type } = place;
-    const id =
-      place.kind === "slot"
-        ? this.builder.emitSlotReadAs(place.slot, ownStorage(type))
-        : this.builder.emitGlobalGet(place.ref, sharedStorage(type));
-    return this.fromStorage(type, id);
+    if (place.kind === "slot") return this.readSlot(type, place.slot);
+    return this.fromStorage(type, this.builder.emitGlobalGet(place.ref, sharedStorage(type)));
+  }
+
+  readSlot(type: ValueType, slot: number): PythonValue {
+    return this.fromStorage(type, this.builder.emitSlotReadAs(slot, ownStorage(type)));
+  }
+
+  writeSlot(slot: number, value: PythonValue): void {
+    this.builder.emitSlotWrite(slot, this.intoStorage(value, ownStorage(value.type)));
+  }
+
+  /** The local variables that surely have a value here and can change. */
+  get slots(): readonly { readonly name: string; readonly type: ValueType; readonly slot: number }[] {
+    return [...this.places].flatMap(([name, place]) =>
+      place.kind === "slot" && this.bound?.has(name) ? { name, type: place.type, slot: place.slot } : [],
+    );
+  }
+
+  /** Lower code with variables of its own, `names`, which hide those outside. */
+  withOwnNames(names: ReadonlySet<string>, lower: () => void): void {
+    const outside = [...names].map((name) => ({
+      name,
+      count: this.assignments.get(name),
+      place: this.places.get(name),
+      constant: this.constants.get(name),
+    }));
+    const { bound } = this;
+    for (const name of names) {
+      this.assignments.set(name, 1);
+      this.places.delete(name);
+      this.constants.delete(name);
+    }
+    this.bound = bound && new Set([...bound].filter((name) => !names.has(name)));
+    lower();
+    for (const { name, count, place, constant } of outside) {
+      if (count === undefined) this.assignments.delete(name);
+      else this.assignments.set(name, count);
+      if (place) this.places.set(name, place);
+      else this.places.delete(name);
+      if (constant) this.constants.set(name, constant);
+    }
+    this.bound = this.bound && bound;
   }
 
   /** The value of type `type` that a variable, a field or a list holds as `id`. */
@@ -177,7 +246,7 @@ export class PythonBody {
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
     this.bind(name);
     if (place.kind === "value") return;
-    if (place.kind === "slot") this.builder.emitSlotWrite(place.slot, this.intoStorage(value, ownStorage(value.type)));
+    if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
   }
 

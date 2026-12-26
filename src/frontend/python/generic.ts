@@ -7,8 +7,10 @@ import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin } from "./builtins.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
+import { elementOf } from "./iterators.js";
+import { ITERABLES_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
-import type { Expression, ExpressionOf, FunctionDefinition } from "./syntax.js";
+import type { Expression, ExpressionOf, FunctionDefinition, Node } from "./syntax.js";
 import { keyOf, type ValueType } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
@@ -47,14 +49,38 @@ export function callGeneric(
   const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower));
   const types = args.map((arg) => ("id" in arg ? arg.type : arg));
   const values = args.filter((arg) => "id" in arg);
+  return called(body, { module, definition }, types, values, at);
+}
+
+/** Call `generic` with `values`, one for each parameter. */
+export const callInstance = (
+  body: PythonBody,
+  generic: GenericFunction,
+  values: readonly PythonValue[],
+  at: Node,
+): PythonValue | undefined =>
+  called(
+    body,
+    generic,
+    values.map(({ type }) => type),
+    values,
+    at,
+  );
+
+function called(
+  body: PythonBody,
+  { module, definition }: GenericFunction,
+  types: readonly ArgumentType[],
+  values: readonly PythonValue[],
+  at: Node,
+): PythonValue | undefined {
   try {
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {
     if (!(error instanceof PythonCompileError)) throw error;
-    return refuse(
-      `${name}(${types.map((type) => (isConstant(type) ? nameOf(type) : `${type}`)).join(", ")}) of the module ${module.name}: ${error.detail}`,
-      at,
-    );
+    const args = types.map((type) => (isConstant(type) ? nameOf(type) : `${type}`)).join(", ");
+    const origin = module.name === ITERABLES_MODULE ? "" : ` of the module ${module.name}`;
+    return refuse(`${definition.name}(${args})${origin}: ${error.detail}`, at);
   }
 }
 
@@ -71,16 +97,24 @@ function argumentOf(body: PythonBody, value: Expression, lower: (expression: Exp
   return { kind: "function", module, name };
 }
 
-/** What `condition` surely is in a function made for a call, by the types alone: whether a name is None. */
+/** What `condition` surely is in a function made for a call, by the types alone, such as whether a name is None. */
 export function decided(body: PythonBody, condition: Expression): boolean | undefined {
   if (condition.kind === "not") {
     const inner = decided(body, condition.operand);
     return inner === undefined ? undefined : !inner;
   }
+  if (condition.kind === "call" && body.module.name === ITERABLES_MODULE) return givesFloat(body, condition);
   if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
   if ((operator !== "is" && operator !== "is not") || left!.kind !== "name" || right!.kind !== "none") return undefined;
   const isNone = body.isNone(left!.name);
   return isNone === undefined ? undefined : isNone === (operator === "is");
+}
+
+/** `_gives_float(name)` in `iterables.ts`; undefined for another call. */
+function givesFloat(body: PythonBody, { callee, args: [of] }: ExpressionOf<"call">): boolean | undefined {
+  if (callee.kind !== "name" || callee.name !== "_gives_float" || of?.kind !== "name") return undefined;
+  const type = body.typeOf(of.name);
+  return type !== undefined && elementOf(type) === "float";
 }

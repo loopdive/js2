@@ -9,6 +9,7 @@ import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
+import { isIterator } from "../iterators.js";
 import { isTuple } from "../tuples.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
@@ -62,7 +63,9 @@ const isPublic = (name: string): boolean => !name.startsWith("_");
 /** A tuple and an exception that Python keeps have no counterpart as a value of TypeScript. */
 const staysInPython = (type: ResultType): boolean => {
   if (type === "None") return false;
-  return isList(type) ? staysInPython(type.element) : isTuple(type) || (isInstance(type) && type.module.isPrelude);
+  return isList(type)
+    ? staysInPython(type.element)
+    : isTuple(type) || isIterator(type) || (isInstance(type) && type.module.isPrelude);
 };
 const canCross = ({ parameters, returns }: PythonFunction): boolean => ![...parameters, returns].some(staysInPython);
 const isOptional = (annotation: Annotation): boolean =>

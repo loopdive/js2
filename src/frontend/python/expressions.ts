@@ -57,6 +57,9 @@ export class ExpressionParser {
     return (token.kind === "name" || token.kind === "operator") && token.text === text;
   }
 
+  /** How many `yield`s were read. */
+  protected yields = 0;
+
   /** Whether the token behind the next one is the operator `text`. */
   private follows(text: string): boolean {
     return this.tokens[this.index + 1]?.text === text;
@@ -97,6 +100,7 @@ export class ExpressionParser {
       return { kind: "lambda", parameters, body: this.expression(), position };
     }
     if (this.accept("yield")) {
+      this.yields++;
       const isFrom = this.accept("from");
       return { kind: "yield", value: this.endsValues() ? undefined : this.values(), isFrom, position };
     }

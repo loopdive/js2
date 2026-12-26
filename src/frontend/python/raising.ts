@@ -4,7 +4,7 @@ import type { PythonBody } from "./body.js";
 import { refuse } from "./diagnostics.js";
 import { exceptionType, type NewException, newException, throwNew } from "./exception-values.js";
 import { type InstanceValue, isInstanceValue, isPresent, present } from "./instances.js";
-import { isOwnName, lowerExpression } from "./lower-expression.js";
+import { lowerExpression } from "./lower-expression.js";
 import type { Expression, StatementOf } from "./syntax.js";
 
 /**
@@ -35,7 +35,7 @@ export function throwAgain(body: PythonBody, slot: number): void {
 /** The exception that `error` makes, where it calls or names a built-in one. */
 function madeBy(body: PythonBody, error: Expression, isWhole = false): NewException | undefined {
   const callee = error.kind === "call" ? error.callee : error;
-  if (callee.kind !== "name" || isOwnName(body, callee.name)) return undefined;
+  if (callee.kind !== "name" || body.isOwnName(callee.name)) return undefined;
   return newException(body, callee.name, error, (given) => lowerExpression(body, given), isWhole);
 }
 
@@ -48,7 +48,7 @@ function checked(body: PythonBody, error: InstanceValue): InstanceValue {
 
 /** The value of `error`, which has to be an exception that the program holds. */
 function exceptionOf(body: PythonBody, error: Expression): InstanceValue {
-  const isMissing = error.kind === "call" && error.callee.kind === "name" && !isOwnName(body, error.callee.name);
+  const isMissing = error.kind === "call" && error.callee.kind === "name" && !body.isOwnName(error.callee.name);
   const value = isMissing || error.kind === "none" ? undefined : lowerExpression(body, error);
   return value && isInstanceValue(value) && value.type === exceptionType(body)
     ? value

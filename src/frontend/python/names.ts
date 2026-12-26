@@ -23,7 +23,7 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
 }
 
 /** Visit all statements of a function or module, also those in others, but not the code of definitions in it. */
-function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
+export function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
   for (const statement of statements) {
     visit(statement);
     if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
@@ -58,8 +58,17 @@ export function hasTry(statements: readonly Statement[]): boolean {
   return found;
 }
 
+/** Whether the code can raise `StopIteration`, which a generator takes. */
+export function raisesStop(code: unknown): boolean {
+  if (typeof code !== "object" || code === null) return false;
+  const { kind, name, callee } = code as { kind?: unknown; name?: unknown; callee?: Expression };
+  if (kind === "name" && name === "StopIteration") return true;
+  if (kind === "call" && callee!.kind === "name" && callee!.name === "next") return true;
+  return Object.values(code).some(raisesStop);
+}
+
 /** The names that an assignment to `target` binds. */
-function namesIn(target: Expression): readonly string[] {
+export function namesIn(target: Expression): readonly string[] {
   if (target.kind === "name") return [target.name];
   if (target.kind === "starred") return namesIn(target.value);
   return target.kind === "tuple" || target.kind === "list" ? target.elements.flatMap(namesIn) : [];

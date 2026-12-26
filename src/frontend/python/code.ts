@@ -5,7 +5,7 @@ import type { AllocSiteRegistry } from "../../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../../ir/builder.js";
 import { irUnitFuncRef } from "../../ir/core/callable-bindings.js";
 import type { IrFunction, IrValueId } from "../../ir/core/nodes.js";
-import { type IrType, irTypeIsBoolean } from "../../ir/core/types.js";
+import { type IrClassFieldDescriptor, type IrType, irTypeIsBoolean } from "../../ir/core/types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrModuleInitPlan } from "../../ir/program/startup.js";
 import type { TypedIrProgramGlobal } from "../../ir/program/input-contracts.js";
@@ -14,12 +14,14 @@ import { createIrClassId } from "../../shared/contracts/identity-values.js";
 import { PythonBody } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { type PythonPosition, refuse } from "./diagnostics.js";
+import { Suspension } from "./generators.js";
 import { Inference } from "./inference.js";
 import { none, present } from "./instances.js";
+import { fieldsOf, IteratorType } from "./iterators.js";
 import { libraryCode } from "./library.js";
-import { lowerAs } from "./lower-expression.js";
+import { LOWERING, lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
-import { hasTry } from "./names.js";
+import { hasTry, raisesStop } from "./names.js";
 import {
   type BodyOwner,
   type FunctionSignature,
@@ -31,8 +33,9 @@ import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
 import type { ImportedNames, Node, Statement } from "./syntax.js";
+import { structOf, type StructTypes } from "./structs.js";
 import { TupleTypes } from "./tuples.js";
-import { F64, irTypeOf, isNumeric, type ResultType, sharedStorage, type ValueType } from "./types.js";
+import { F64, I32, irTypeOf, isNumeric, ownStorage, type ResultType, sharedStorage, type ValueType } from "./types.js";
 
 type UnitName = Pick<IrFunction, "unitId" | "name">;
 
@@ -98,7 +101,7 @@ export class PythonCode implements ModuleStorage {
     private readonly statements: readonly Statement[],
     private readonly home: CodeHome,
   ) {
-    this.canHandle = !home.raise && hasTry(statements);
+    this.canHandle = !home.raise && (hasTry(statements) || raisesStop(statements));
     this.prelude = new PythonModule(parsePython(PRELUDE), this, "prelude", "python");
     this.module = new PythonModule(statements, this, "program", "__main__");
   }
@@ -140,9 +143,19 @@ export class PythonCode implements ModuleStorage {
     return module;
   }
 
+  iteratorType(module: PythonModule, name: string, element?: ValueType): IteratorType {
+    return new IteratorType(`${module.name}.${name}`, this.classId(), element);
+  }
+
   resultOf(owner: BodyOwner): ResultType {
     // Only the types of what this code returns matter, so it is no part of the program.
     const builder = new IrFunctionBuilder(this.home.start, []);
+    if (owner.definition.isGenerator) {
+      const type = this.iteratorType(owner.module, owner.name);
+      this.lowerGenerator(builder, owner, type);
+      if (!type.element) refuse("no code of it gets to a 'yield'", owner.definition);
+      return type;
+    }
     const body = this.openBody(builder, owner);
     body.inferred = new Inference();
     lowerStatements(body, owner.definition.body, false);
@@ -153,6 +166,7 @@ export class PythonCode implements ModuleStorage {
   functionRef(owner: BodyOwner): IrFuncRef {
     const { module, name, definition, parameters, returns, element } = owner;
     const { foreign } = this.home;
+    if (definition.isGenerator) return this.generatorRef(owner, returns as IteratorType);
     if (definition.foreign)
       return this.place(name, definition, { exported: false, needsLayout: false }, (id) => foreign!.lower(owner, id))
         .ref;
@@ -170,6 +184,47 @@ export class PythonCode implements ModuleStorage {
   private placeFunction(display: string, owner: BodyOwner, exported: boolean): IrFuncRef {
     const traits = { exported, needsLayout: false };
     return this.place(display, owner.definition, traits, (id) => this.lowerFunction(owner, id, exported)).ref;
+  }
+
+  /** The function that makes the iterator, beside the one with the code. */
+  private generatorRef(owner: BodyOwner, type: IteratorType): IrFuncRef {
+    const { definition } = owner;
+    type.advance = this.place(`${type.key}.next`, definition, { exported: false, needsLayout: false }, (id) => {
+      const builder = this.functionBuilder(id, "bool", false);
+      this.lowerGenerator(builder, owner, type);
+      builder.terminate({ kind: "unreachable" });
+      return builder.finish();
+    }).ref;
+    return this.place(type.key, definition, { exported: false, needsLayout: true }, (id) => {
+      const builder = this.functionBuilder(id, type, false);
+      const names = definition.parameters.map(({ name }) => name);
+      const args = names.map((name, index) => builder.addParam(name, irTypeOf(owner.parameters[index]!)));
+      builder.openBlock();
+      const body = this.newBody(builder, owner.module, owner);
+      const made = newStruct(builder, type, ({ name }) => {
+        const index = names.indexOf(name);
+        const value = owner.parameters[index];
+        return value && body.intoStorage({ type: value, id: args[index]! }, ownStorage(value));
+      });
+      builder.terminate({ kind: "return", values: [made] });
+      return builder.finish();
+    }).ref;
+  }
+
+  /** The code of a generator, up to its next `yield`. */
+  private lowerGenerator(builder: IrFunctionBuilder, owner: BodyOwner, type: IteratorType): void {
+    const iterator = builder.addParam("iterator", type.irType);
+    builder.openBlock();
+    const value = { type, id: structOf(builder, iterator, type) };
+    const { definition, parameters } = owner;
+    parameters.forEach((parameter, index) => type.hold(definition.parameters[index]!.name, parameter));
+    const probe = this.newBody(builder, owner.module, owner);
+    const fields = fieldsOf(probe, value);
+    const body = this.bodyWith(builder, owner, (index) => {
+      return fields.read(definition.parameters[index]!.name, parameters[index]!).id;
+    });
+    body.suspension = new Suspension(body, value, definition.body);
+    body.suspension.run(() => lowerStatements(body, definition.body, true));
   }
 
   /** The function `owner` for Python, beside the one that the host calls and that reports what leaves it. */
@@ -207,8 +262,12 @@ export class PythonCode implements ModuleStorage {
     return body;
   }
 
+  private newBody(builder: IrFunctionBuilder, module: PythonModule, owner?: BodyOwner): PythonBody {
+    return new PythonBody(LOWERING, builder, module, this.prelude, owner);
+  }
+
   private moduleBody(builder: IrFunctionBuilder): PythonBody {
-    const body = new PythonBody(builder, this.module, this.prelude);
+    const body = this.newBody(builder, this.module);
     this.moduleBodies.push(body);
     return body;
   }
@@ -265,14 +324,19 @@ export class PythonCode implements ModuleStorage {
 
   /** The body of `owner` with its parameters. */
   private openBody(builder: IrFunctionBuilder, owner: BodyOwner): PythonBody {
-    const { module, definition, parameters } = owner;
-    const ids = definition.parameters.map((parameter, index) =>
-      builder.addParam(parameter.name, irTypeOf(parameters[index]!)),
+    const ids = owner.definition.parameters.map((parameter, index) =>
+      builder.addParam(parameter.name, irTypeOf(owner.parameters[index]!)),
     );
     builder.openBlock();
-    const body = new PythonBody(builder, module, this.prelude, owner);
+    return this.bodyWith(builder, owner, (index) => ids[index]!);
+  }
+
+  /** The body of `owner`, whose parameters have the values that `read` emits. */
+  private bodyWith(builder: IrFunctionBuilder, owner: BodyOwner, read: (index: number) => IrValueId): PythonBody {
+    const { module, definition, parameters } = owner;
+    const body = this.newBody(builder, module, owner);
     definition.parameters.forEach((parameter, index) => {
-      const id = ids[index]!;
+      const id = read(index);
       // A method is only called on an instance.
       const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
       body.assign(parameter.name, self || { type: parameters[index]!, id }, parameter, true);
@@ -302,7 +366,7 @@ export class PythonCode implements ModuleStorage {
     const args = parameters.map((type, index) => builder.addParam(definition.parameters[index]!.name, irTypeOf(type)));
     builder.openBlock();
     const type = returns === "None" ? null : irTypeOf(returns);
-    reporting(new PythonBody(builder, this.module, this.prelude), definition, () =>
+    reporting(this.newBody(builder, this.module), definition, () =>
       builder.emitEarlyReturn(builder.emitCall(callee, args, type)),
     );
     builder.terminate({ kind: "unreachable" });
@@ -316,13 +380,9 @@ export class PythonCode implements ModuleStorage {
     const parameters = initializer?.parameters.slice(1) ?? [];
     const args = parameters.map((parameter, index) => builder.addParam(`arg${index}`, irTypeOf(parameter)));
     builder.openBlock();
-    const { shape } = type.present;
     if (!initializer && [...type.fieldNames].length)
       refuse(`${type} has fields but no __init__ that assigns them`, type.definition);
-    const made = builder.emitClassNew(
-      shape,
-      shape.fields.map((field) => emptyContent(builder, field.type)),
-    );
+    const made = newStruct(builder, type);
     if (initializer) builder.emitCall(initializer.ref, [made, ...args], null);
     builder.terminate({ kind: "return", values: [made] });
     return builder.finish();
@@ -375,7 +435,19 @@ function translate(placed: PlacedFunction): void {
   if (begin) placed.code = begin();
 }
 
+/** A new struct whose fields have the values of `content`, or are empty. */
+const newStruct = (
+  builder: IrFunctionBuilder,
+  { present: { shape } }: StructTypes,
+  content: (field: IrClassFieldDescriptor) => IrValueId | undefined = () => undefined,
+): IrValueId =>
+  builder.emitClassNew(
+    shape,
+    shape.fields.map((field) => content(field) ?? emptyContent(builder, field.type)),
+  );
+
 const emptyContent = (builder: IrFunctionBuilder, type: IrType): IrValueId => {
   if (type === F64) return builder.emitConst({ kind: "f64", value: 0 }, type);
+  if (type === I32) return builder.emitConst({ kind: "i32", value: 0 }, type);
   return builder.emitConst(irTypeIsBoolean(type) ? { kind: "bool", value: false } : { kind: "null", ty: type }, type);
 };

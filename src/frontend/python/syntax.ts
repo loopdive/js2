@@ -124,6 +124,8 @@ export type Annotation = Node &
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
     | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
+    /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
+    | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
     /** `"X"`, which Python does not evaluate. */
@@ -163,6 +165,8 @@ export interface FunctionDefinition extends Node {
   readonly returns: Annotation | undefined;
   readonly decorators?: readonly Expression[];
   readonly body: readonly Statement[];
+  /** There is a `yield` in its code. */
+  readonly isGenerator?: boolean;
 }
 
 export interface ClassDefinition extends Node {

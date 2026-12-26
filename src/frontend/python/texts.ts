@@ -6,6 +6,7 @@ import { type InstanceType, isInstance } from "./classes.js";
 import { joined } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isNotNone, isPresent, present } from "./instances.js";
+import { isIterator } from "./iterators.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
@@ -25,6 +26,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   const { type } = value;
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
   if (isTupleValue(value)) return tupleText(body, value, at);
+  if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
   requireText(body, type.element, at);
   return body.callListPrelude("_list_text", { ...value, type }).id;

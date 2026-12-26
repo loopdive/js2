@@ -3,6 +3,7 @@
 import { irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
+import type { IteratorType } from "./iterators.js";
 import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
@@ -15,7 +16,7 @@ const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const s
 
 export type ScalarType = keyof typeof SCALARS;
 /** Every type exists once, so `===` compares them. */
-export type ValueType = ScalarType | ListType | TupleType | InstanceType;
+export type ValueType = ScalarType | ListType | TupleType | InstanceType | IteratorType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -32,7 +33,7 @@ export abstract class ReferenceType {
   private listed: ListType | undefined;
 
   /** The type of the lists of such values. */
-  asElement(this: ListType | TupleType | InstanceType): ListType {
+  asElement(this: Exclude<ValueType, ScalarType>): ListType {
     this.listed ??= new ListType(this);
     return this.listed;
   }

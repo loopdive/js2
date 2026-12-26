@@ -46,6 +46,10 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
     const callee = irIntrinsicFuncRef("js.object.string-char-code-at");
     return { type: "int", id: builder.emitCall(callee, [builder.emitCoerceToExternref(char!), start], F64)! };
   },
+  _part_of: (body, [text, ...places]) => {
+    const [start, stop] = places.map((place) => body.builder.emitUnary("i32.trunc_sat_f64_s", place, I32));
+    return { type: "str", id: partOfText(body, text!, start!, stop!) };
+  },
   _printable_borders: ({ builder }) => ({ type: "str", id: builder.emitStringConst(PRINTABLE_BORDERS) }),
   _size: unary("float", "f64.abs"),
   _floor: unary("float", "f64.floor"),

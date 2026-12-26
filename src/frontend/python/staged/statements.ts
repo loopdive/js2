@@ -79,8 +79,10 @@ const IN_PLACE: Partial<Record<ArithmeticOperator, string>> = {
 };
 
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
-  function: (run, scope, at) =>
-    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at)),
+  function: (run, scope, at) => {
+    if (at.isGenerator) refuse("a function with 'yield' is not supported", at);
+    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at));
+  },
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
   from: (run, scope, at) => {
     const module = run.importModule(at.module, at);

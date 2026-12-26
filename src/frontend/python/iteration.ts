@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** What a program does with iterators, beside loops: the functions of `iterables.ts`, `iter` and `next`. */
+import type { PythonBody, PythonValue } from "./body.js";
+import { comprehension, isGenerator, quantified } from "./comprehensions.js";
+import { newList } from "./containers.js";
+import { refuse } from "./diagnostics.js";
+import { callGeneric, callInstance } from "./generic.js";
+import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
+import { ITERABLES_MODULE } from "./library.js";
+import { callOf, rangeArguments } from "./loops.js";
+import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { listOf, irTypeOf } from "./types.js";
+
+const iterables = ({ module }: PythonBody) => module.library(ITERABLES_MODULE)!;
+
+/** An iterator over the values of `value`. */
+export function iteratorOf(body: PythonBody, value: PythonValue, at: Node): IteratorValue {
+  if (isIteratorValue(value)) return value;
+  if (!elementOf(value.type)) refuse(`the values of ${value.type} one after the other are not supported`, at);
+  return callInstance(body, iterables(body).generic("_iterate")!, [value], at) as IteratorValue;
+}
+
+/** The value of `expression` for code that takes its values once: a range is an iterator here. */
+export function lowerIterable(body: PythonBody, expression: Expression): PythonValue {
+  const range = callOf(body, expression, "range");
+  if (!range) return body.value(expression);
+  return callInstance(body, iterables(body).generic("_range")!, rangeArguments(body, range), range)!;
+}
+
+/** The names in `iterables.ts` of functions that Python writes with any number of arguments. */
+const BY_COUNT: Readonly<Record<string, (count: number) => string>> = {
+  zip: (count) => `_zip${count}`,
+  map: (count) => `_map${count - 1}`,
+  min: (count) => (count === 1 ? "_least" : ""),
+  max: (count) => (count === 1 ? "_greatest" : ""),
+};
+
+/** The functions that take all values before they do anything else. */
+const TAKING_ALL: ReadonlySet<string> = new Set(["list", "max", "min", "sorted", "sum"]);
+
+type Call = (body: PythonBody, at: ExpressionOf<"call">) => PythonValue;
+
+const nextOf: Call = (body, at) => {
+  const [of, standard, more] = at.args;
+  const iterator = of && body.value(of);
+  if (!iterator || more || at.keywords.length || !isIteratorValue(iterator))
+    return refuse("next takes an iterator and a value for its end", at);
+  const { element } = iterator.type;
+  if (!standard) {
+    if (!body.module.canHandle)
+      refuse("next without a value for the end is not supported in a file that TypeScript imports", at);
+    const { builder } = body;
+    const ended = builder.emitUnary("i32.eqz", advance(body, iterator).id, irTypeOf("bool"));
+    body.failIf(ended, "_no_next");
+    return current(body, iterator);
+  }
+  const instead = body.valueAs(standard, element!, "the value for the end");
+  return body.choose(
+    element!,
+    advance(body, iterator).id,
+    () => current(body, iterator).id,
+    () => instead.id,
+  );
+};
+
+const OWN: Readonly<Record<string, Call>> = {
+  iter: (body, at) => {
+    const [of, more] = at.args;
+    if (!of || more || at.keywords.length) return refuse("iter takes one value", at);
+    return iteratorOf(body, lowerIterable(body, of), of);
+  },
+  next: nextOf,
+};
+
+/** What only the code of `iterables.ts` can call. */
+const INTERNAL: Readonly<Record<string, Call>> = {
+  _advance: (body, at) => advance(body, body.value(at.args[0]!) as IteratorValue),
+  _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
+  _empty: (body, at) => {
+    const element = elementOf(body.value(at.args[0]!).type) ?? refuse("this is no iterable", at);
+    return newList(body, listOf(element) ?? refuse(`a list of ${element} is not supported`, at), []);
+  },
+};
+
+/** The call `at` of Python's own function `name`, if it is about iterators; undefined for another one. */
+export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"call">): PythonValue | undefined {
+  const isInside = body.module.name === ITERABLES_MODULE;
+  if (isInside && Object.hasOwn(INTERNAL, name)) return INTERNAL[name]!(body, at);
+  if (Object.hasOwn(OWN, name)) return OWN[name]!(body, at);
+  const found = Object.hasOwn(BY_COUNT, name) ? BY_COUNT[name]!(at.args.length) : name.startsWith("_") ? "" : name;
+  const generic = iterables(body).generic(found);
+  if (!generic) return undefined;
+  const [first] = at.args;
+  if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
+    return quantified(body, first, name === "all");
+  return callGeneric(body, generic, at, (arg) =>
+    TAKING_ALL.has(name) && isGenerator(arg) ? comprehension(body, arg) : lowerIterable(body, arg),
+  );
+}
+
+/** `items.sort()`, where `items` has the value `list`. */
+export function sort(body: PythonBody, items: Expression, list: PythonValue, at: ExpressionOf<"call">): void {
+  if (at.args.length) refuse("sort() takes no positional arguments", at);
+  callGeneric(body, iterables(body).generic("_sort")!, { ...at, args: [items] }, (arg) =>
+    arg === items ? list : body.value(arg),
+  );
+}

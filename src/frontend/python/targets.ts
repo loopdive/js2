@@ -2,11 +2,10 @@
 /** What an assignment can write: a variable, an element of a list, a field of an instance. */
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { indexed, storeElement } from "./containers.js";
+import { indexed, storeElement, unpacked } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
-import { lowerExpression } from "./lower-expression.js";
-import type { Expression } from "./syntax.js";
+import type { Expression, ExpressionOf } from "./syntax.js";
 import { isList, type ValueType } from "./types.js";
 
 /** A target whose parts are evaluated. */
@@ -24,8 +23,8 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
         write: (value) => body.assign(target.name, value, target, once),
       };
     case "index": {
-      const object = lowerExpression(body, target.object);
-      const index = lowerExpression(body, target.index);
+      const object = body.value(target.object);
+      const index = body.value(target.index);
       return {
         read: () => indexed(body, object, index, target),
         write: (value) => storeElement(body, object, index, value, target),
@@ -36,7 +35,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
       const own = body.unfinished(target.object);
       if (own)
         return {
-          read: () => lowerExpression(body, target),
+          read: () => body.value(target),
           write: (value) => {
             const { initialization, self } = own;
             if (!initialization.type.knows(name)) initialization.type.defineField(name, value.type, target);
@@ -44,7 +43,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
             body.bind(initialization.keyOf(name));
           },
         };
-      const object = lowerExpression(body, target.object);
+      const object = body.value(target.object);
       return {
         read: () => readField(body, object, name, target),
         write: (value) => writeField(body, object, name, value, target),
@@ -69,4 +68,18 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
 export function isForeignField(body: PythonBody, target: Expression): boolean {
   const object = target.kind === "attribute" ? targetType(body, target.object) : undefined;
   return object !== undefined && isInstance(object) && object.isForeign;
+}
+
+export const isPattern = (target: Expression): target is ExpressionOf<"tuple" | "list"> =>
+  target.kind === "tuple" || target.kind === "list";
+
+/** Assign `value` to `target`, which can have parts that take its elements. */
+export function store(body: PythonBody, target: Expression, value: PythonValue, once: boolean): void {
+  if (!isPattern(target)) {
+    targetOf(body, target, once).write(value);
+    return;
+  }
+  const { elements } = target;
+  const values = unpacked(body, value, elements.length, target);
+  elements.forEach((each, index) => store(body, each, values[index]!, once));
 }

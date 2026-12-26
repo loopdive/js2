@@ -9,7 +9,7 @@ import { isInstanceValue, isSame, nameOf, ordered, orderOf, raiseNoOrder } from 
 import { compared, textsOrdered } from "./numbers.js";
 import type { ComparisonOperator, Expression, OrderComparison } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
-import { irTypeOf, isNumeric, type ValueType } from "./types.js";
+import { irTypeOf, isList, isNumeric, type ValueType } from "./types.js";
 
 export function comparison(
   body: PythonBody,
@@ -35,6 +35,12 @@ function compare(
       return refuse(`the operator '${operator}' is not supported`, at);
     case "is":
     case "is not":
+      if (isList(left.type) && left.type === right.type)
+        return unless(
+          body,
+          operator === "is not",
+          body.builder.emitBinary("ref.eq", left.id, right.id, irTypeOf("bool")),
+        );
       if (!isInstanceValue(left) || left.type !== right.type) return refused(operator, left, right, at);
       return unless(body, operator === "is not", isSame(body, left, { ...right, type: left.type }));
     case "==":

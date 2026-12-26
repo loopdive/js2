@@ -28,6 +28,15 @@ def _no_exception() -> None:
 def _no_order(operator: str, left: str, right: str) -> None:
     raise TypeError(f"'{operator}' not supported between instances of '{left}' and '{right}'")
 
+def _generator_runs() -> None:
+    raise ValueError("generator already executing")
+
+def _generator_stops() -> None:
+    raise RuntimeError("generator raised StopIteration")
+
+def _no_next() -> None:
+    raise StopIteration
+
 def _require_count(count: int, wanted: int) -> None:
     if count > wanted:
         raise ValueError(f"too many values to unpack (expected {wanted})")
@@ -189,6 +198,27 @@ def _is_printable(char: str) -> bool:
         else:
             low = middle + 1
     return low % 2 == 1
+
+def _bound(place: int, length: int) -> int:
+    return max(0, place + length) if place < 0 else min(place, length)
+
+def _slice(items: list[T], start: int, stop: int) -> list[T]:
+    length = len(items)
+    part: list[T] = []
+    for place in range(_bound(start, length), _bound(stop, length)):
+        part.append(items[place])
+    return part
+
+def _text_slice(text: str, start: int, stop: int) -> str:
+    length = len(text)
+    first = _bound(start, length)
+    last = _bound(stop, length)
+    return _part_of(text, first, last) if first < last else ""
+
+def _reverse(items: list[T]) -> None:
+    last = len(items) - 1
+    for place in range(len(items) // 2):
+        items[place], items[last - place] = items[last - place], items[place]
 
 def _new_list() -> list[T]:
     items: list[T] = []
