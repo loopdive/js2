@@ -1350,6 +1350,17 @@ change `src/` are measured. It runs in the queue, not on main.
     - richards # 2026-12-25: <why>
   ```
 
+### npm packages in the queue (#9679) — a lane, not a seventh context
+
+`quality-lane (npm)` compiles the packages of `scripts/npm-corpus/guard.jsonl` and compares their calls with that file.
+It fails when a package has no program any more (refused, or more than three times its compile time there plus a
+minute), when a call that was right is not, or when a call gives a new wrong answer. Only entries that change `src/`
+or the corpus are measured. It runs in the queue, not on main; all packages run once a day (`npm-sample-calls.yml`).
+
+- Reproduce: `node scripts/npm-corpus/install.mjs && pnpm run check:npm [--packages qs,react]`.
+- After an intended change or an improvement, copy the rows of `.tmp/npm-guard.jsonl` into `guard.jsonl`, the slowest
+  package first, so that no long compile starts last.
+
 `benchmark-refresh.yml` (the playground perf gate) is not in the required-
 checks list but its `pull_request` event path is a hard fail on regression
 (§6). Promote it to required once we have a longer stable signal window.

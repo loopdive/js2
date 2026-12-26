@@ -4,15 +4,16 @@
  *
  *   node scripts/npm-corpus/install.mjs
  *   npx tsx scripts/npm-corpus/run.mts --out .tmp/npm-corpus-run.jsonl
- *     [--packages a,b,c] [--jobs N] [--timeout-s S] [--compare OLD.jsonl] [--publish]
+ *     [--packages a,b,c] [--jobs N] [--timeout-s S] [--compare OLD.jsonl [--guard]] [--publish]
  *
  * One JSONL row per package. A second call with the same `--out` measures only what is missing. `--compare` lists the
- * calls that another run got right and this one does not, and the wrong answers it did not give, and exits with 1 if
- * there is one. `--publish` writes the figures of a run over all packages to `benchmarks/results/npm-sample-calls.json`,
+ * packages that another run compiled and this one does not, the calls it got right and this one does not, and the wrong
+ * answers it did not give, and exits with 1 if there is one. `--guard` measures the packages of that run afresh, each
+ * within three times the compile time it had there: the merge queue does so with `guard.jsonl`. `--publish` writes the figures of a run over all packages to `benchmarks/results/npm-sample-calls.json`,
  * which the website shows. `.github/workflows/npm-sample-calls.yml` runs it once a day.
  */
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,12 +23,16 @@ import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { loadToolchain, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
 import { compileInput, corpusFacts, expectedTexts, installProblem, packageNames, writeProgram } from "./program.mts";
-import { lostCalls, newWrongAnswers, publishedPackages, renderSummary, type Row } from "./summary.mts";
+import { lostCalls, lostPrograms, newWrongAnswers, publishedPackages, renderSummary, type Row } from "./summary.mts";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(SELF), "../..");
 /** What the website shows; the page depends on its format. */
 const RESULTS = join(REPO_ROOT, "benchmarks/results/npm-sample-calls.json");
+
+/** How long a guarded package may take: this many times its compile time, and the time around the compile. */
+const SLOWDOWN_LIMIT = 3;
+const OVERHEAD_MS = 60_000;
 
 const OPTIONS = {
   out: { type: "string" },
@@ -35,6 +40,7 @@ const OPTIONS = {
   jobs: { type: "string", default: "2" },
   "timeout-s": { type: "string", default: "600" },
   compare: { type: "string" },
+  guard: { type: "boolean", default: false },
   publish: { type: "boolean", default: false },
 } as const;
 
@@ -101,20 +107,37 @@ function publish(rows: readonly Row[]): void {
   writeFileSync(RESULTS, `${JSON.stringify(results, null, 2)}\n`);
 }
 
+/** Says what `after` lost against `before`, the rows of `source`; true if nothing. */
+function reportLosses(source: string, before: readonly Row[], after: readonly Row[]): boolean {
+  const losses = {
+    "packages without a program": lostPrograms(before, after),
+    lost: lostCalls(before, after),
+    "new wrong answers": newWrongAnswers(before, after),
+  };
+  for (const [title, lines] of Object.entries(losses))
+    console.log(`\n${title} against ${source}: ${lines.length}${lines.map((line) => `\n  ${line}`).join("")}`);
+  return Object.values(losses).every((lines) => lines.length === 0);
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: OPTIONS });
   if (!values.out) throw new Error("--out is required");
   const problem = installProblem();
   if (problem) throw new Error(`${problem}\nrun: node scripts/npm-corpus/install.mjs`);
   const out = resolve(values.out);
-  const names = values.packages?.split(",") ?? packageNames();
+  const before = values.compare === undefined ? undefined : readRows<Row>(resolve(values.compare));
+  if (values.guard && !before?.length) throw new Error("--guard needs the rows of --compare");
+  const guarded = new Map(values.guard ? before!.map(({ file, compileMs }) => [file, compileMs!]) : []);
+  if (values.guard) rmSync(out, { force: true });
+  const names = values.packages?.split(",") ?? (values.guard ? [...guarded.keys()] : packageNames());
   const list = `${out}.files.txt`;
   writeFileSync(list, `${names.join("\n")}\n`);
   await runPool({
     files: list,
     out,
     jobs: Number(values.jobs),
-    timeoutMs: Number(values["timeout-s"]) * 1000,
+    timeoutMs: (name) =>
+      guarded.has(name) ? SLOWDOWN_LIMIT * guarded.get(name)! + OVERHEAD_MS : Number(values["timeout-s"]) * 1000,
     child: ["--max-old-space-size=4096", SELF, "--child"],
     cwd: REPO_ROOT,
     recycleAfter: 15,
@@ -122,14 +145,7 @@ async function main(): Promise<void> {
   const rows = readRows<Row>(out);
   console.log(renderSummary(rows));
   if (values.publish) publish(rows);
-  if (values.compare === undefined) return;
-  const before = readRows<Row>(resolve(values.compare));
-  const report = (title: string, calls: readonly string[]): void => {
-    console.log(`\n${title} against ${values.compare}: ${calls.length}${calls.map((call) => `\n  ${call}`).join("")}`);
-    if (calls.length > 0) process.exitCode = 1;
-  };
-  report("lost", lostCalls(before, rows));
-  report("new wrong answers", newWrongAnswers(before, rows));
+  if (before && !reportLosses(values.compare!, before, rows)) process.exitCode = 1;
 }
 
 if (process.argv[2] === "--child") {
