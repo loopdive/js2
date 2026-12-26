@@ -136,6 +136,10 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
 | `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
 | Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
+
+`libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
+C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
