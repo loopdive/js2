@@ -170,9 +170,9 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
     return parent.name.text;
   }
   if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
-    // §13.2.5.5: a literal's `__proto__: value` defines no property.
-    const name = propertyKeyFunctionName(parent.name);
-    return setsLiteralPrototype(parent) ? "" : name;
+    // The predicate would narrow `parent` to nothing in the other arm.
+    const isPrototype: boolean = setsLiteralPrototype(parent);
+    return isPrototype ? "" : propertyKeyFunctionName(parent.name);
   }
   if (ts.isPropertyDeclaration(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
   if (

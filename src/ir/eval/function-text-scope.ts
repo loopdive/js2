@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the text of a dynamic function may do outside the function's own scopes. */
-import { identifierWritesOf, isPlainAssignmentTarget } from "../../shared/binding-writes.js";
+import { identifierWritesOf, isStoreOnlyTarget } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
@@ -31,7 +31,7 @@ export function leavesOwnScope(node: ts.Node, storesProperty: StoresProperty): b
   // A sloppy formal binding named eval cannot evaluate code. Strict formals are rejected by the separate early-error
   // check. Any reference but a plain store and the callee of a written eval may evaluate.
   if (ts.isIdentifier(node) && node.text === "eval" && !(ts.isParameter(node.parent) && node.parent.name === node))
-    return !isGuardedCallee(node) && !(isPlainAssignmentTarget(node) && storesProperty("eval"));
+    return !isGuardedCallee(node) && !(isStoreOnlyTarget(node) && storesProperty("eval"));
   if (identifierWritesOf(node).some(({ target }) => !resolvesBelowScript(target) && !storesProperty(target.text)))
     return true;
   return ts.forEachChild(node, (child) => leavesOwnScope(child, storesProperty)) === true;

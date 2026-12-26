@@ -10,6 +10,8 @@ import {
 import { isLocalAccess, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { checkedMethodGroup } from "./nested-field-proof.js";
+import type { NestedReceiverPlan } from "./nested-receiver-fields.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 import { checkReceiverParent, inheritedPair, resolveInheritedPair } from "./inherited-layout-pair.js";
@@ -90,6 +92,7 @@ export function methodGroup(
   locals: readonly { type: ValType }[],
   rewrite: (ops: NeutralInstr[]) => NeutralInstr[],
   dispatch?: { owner: number; parent: number; checked: number },
+  nested?: NestedReceiverPlan,
 ) {
   const first = match(ops, start, sites, slots, tags, fn);
   if (!first) return;
@@ -109,7 +112,7 @@ export function methodGroup(
     { op: "sequence.get", type: receiverViewType(slots) },
   ];
   // A later region can reuse only the dispatch parent proof. Recheck
-  // shadowing and the live typed payload at each site. A cold predecessor
+  // shadowing at each site. A cold predecessor
   // leaves checked at zero, so the outlined lookup still runs in order.
   const warm: NeutralInstr[] = [];
   if (ready === undefined) {
@@ -140,6 +143,9 @@ export function methodGroup(
       ],
     });
   const exit: NeutralInstr[] = [];
+  const checks: NeutralInstr[] = [];
+  const entries: { slot: number; key: number }[] = [];
+  let restore: NeutralInstr[] = [];
   const initialSize = locals.length;
   for (const { pair, use, base, read, proof } of rows) {
     // Same invariant as boundFieldValue. The sentinel, deleted entry and
@@ -153,7 +159,11 @@ export function methodGroup(
       bits.value !== 0
     )
       return;
-    warm.push(...load(slotOf(pair.inherited)), tee(cell), read, tee(temp), ...proof.guard(temp));
+    const slot = slotOf(pair.inherited);
+    entries.push({ slot, key: pair.own.key });
+    // A hit still has to leave the last selected cell and value in scratch.
+    restore = [...load(slot), tee(cell), read, set(temp)];
+    checks.push(...restore, ...proof.guard(temp));
     // The rejection path should not emit the original fast probes again.
     // Keep the surrounding blocks so the existing rejection depths still apply.
     const fallback = resolveInheritedPair(pair, lookup, rewrite, use);
@@ -173,10 +183,11 @@ export function methodGroup(
       save,
       { ...check, body: check.body.slice(1) },
     ];
-    const member = outline(mod, fn, slow, locals, temp + 1, pair.own.key, slotOf(pair.own), slotOf(pair.inherited));
+    const member = outline(mod, fn, slow, locals, temp + 1, pair.own.key, slotOf(pair.own), slot);
     if (!member) return;
     exit.push(...member);
   }
+  warm.push(...checkedMethodGroup(mod, slots, nested, view, first.proof.closureRoot, entries, checks, restore));
   const parentChecked = ready !== undefined && sameParent ? dispatch.checked : undefined;
   if (parentChecked !== undefined) warm.push(n(1), set(parentChecked));
   if (!deadScratch(mod.functions[fn]!.body, ops, start + rows.length * 37, first.raw))

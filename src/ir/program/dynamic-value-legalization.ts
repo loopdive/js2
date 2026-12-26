@@ -5,7 +5,8 @@ import { defaultPrototypeOfHelper } from "./default-prototype-family.js";
 import { defaultPrototypeFunction } from "./dynamic-default-prototype.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
-import { throughProxies } from "./proxy-target-checks.js";
+import { typeofAnswer, typeofComparison } from "./dynamic-typeof.js";
+import { withSense } from "./dynamic-value-types.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
@@ -143,7 +144,9 @@ import {
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import { exchangeAsyncContext } from "./dynamic-async-context.js";
+import { emulateUndefined } from "./dynamic-undefined-emulation.js";
 import { trackRejections } from "./dynamic-host-callbacks.js";
+import { EMULATES_UNDEFINED_ENTRY } from "../../shared/contracts/undefined-emulation.js";
 import { ASYNC_CONTEXT_ENTRY, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
@@ -194,8 +197,7 @@ import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
 import { INTERNAL_SLOT_ALGORITHMS } from "./dynamic-internal-slots.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
-import { linksByProxy } from "./prototype-chain-links.js";
-import { literalPrototype } from "./dynamic-literal-prototype.js";
+import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import {
   classHeritageAlgorithm,
   derivedResult,
@@ -212,7 +214,6 @@ import {
   NUMBER_REPRESENTATION_HELPER,
   CLASS_HERITAGE_HELPER,
   CONSTRUCT_SPREAD_HELPER,
-  HOME_PROTOTYPE_HELPER,
   LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
   IS_OBJECT_HELPER,
@@ -284,7 +285,6 @@ import {
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
-  KINDS_OF_TYPEOF,
   admittedKinds,
   carrierKindOf,
   holdsFamily,
@@ -398,6 +398,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
   [ASYNC_CONTEXT_ENTRY, exchangeAsyncContext],
+  [EMULATES_UNDEFINED_ENTRY, emulateUndefined],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
   [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
@@ -420,9 +421,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [NUMBER_REPRESENTATION_HELPER, numberRepresentation],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
-  [LITERAL_PROTOTYPE_HELPER, literalPrototype(linksByProxy)],
-  // The home object of a method is no other object than the literal.
-  [HOME_PROTOTYPE_HELPER, literalPrototype(() => false)],
+  [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [SUPER_CONSTRUCT_LIST_HELPER, superConstructList],
@@ -453,21 +452,6 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...ITERATION_ALGORITHMS,
   ...AGENT_ENTRY_ALGORITHMS,
 ]);
-
-// `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
-const withSense = (
-  fresh: () => IrValueId,
-  instr: IrInstr,
-  negate: boolean,
-  positive: (result: IrValueId) => IrInstr[],
-): IrInstr[] => {
-  if (!negate) return positive(instr.result!);
-  const value = fresh();
-  return [
-    ...positive(value),
-    { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
-  ];
-};
 
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
@@ -642,30 +626,12 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        // (#9635) `typeof` of a proxy asks what the proxy stands for, which can be of every other admitted kind.
-        const operandKinds = kinds.kindsOf(comparison.operand);
-        const held = operandKinds.includes("proxy") ? admitted.filter((kind) => kind !== "proxy") : operandKinds;
-        const possible = held.filter((kind) => KINDS_OF_TYPEOF.get(comparison.literal)?.includes(kind));
-        if (possible.length === 0 || possible.length === held.length)
-          return [
-            {
-              kind: "const",
-              value: { kind: "bool", value: (possible.length !== 0) !== comparison.negate },
-              result: instr.result,
-              resultType: instr.resultType,
-            },
-          ];
-        const checked = throughProxies(objectStatics, instr, comparison.operand);
-        return [
-          ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, possible, checked.base, result)),
-        ];
+        return typeofComparison(objectStatics, instr, comparison);
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
       case "dyn.typeof": {
         if (typeofs.consumed.has(instr.result!)) return [];
-        const checked = throughProxies(objectStatics, instr, instr.value);
-        return [...checked.instrs, ...builders.typeofText(instr, checked.base, instr.result!)];
+        return typeofAnswer(objectStatics, instr, instr.value);
       }
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":

@@ -111,7 +111,7 @@ t(() => o.a); t(() => new Record().size); t(() => Partial()); t(() => PropertyKe
 
   it("Reflect.construct makes a Function of a text and a RegExp, by the prototype of its newTarget", () =>
     agrees(`
-class Mine {}
+function Mine() {}
 var f = Reflect.construct(Function, ["a", "return a + 1"], Mine);
 t(() => [f(2), Object.getPrototypeOf(f) === Mine.prototype, Function.prototype.toString.call(f)]);
 t(() => Reflect.construct(Function, ["a b", ""], Mine));

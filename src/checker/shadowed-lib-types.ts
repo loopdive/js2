@@ -4,6 +4,8 @@
  * a Script's `class Record {}` conflicts with the alias, and the checker then finds no value by that name.
  */
 
+import { ts } from "../ts-api.js";
+
 /** A match in a comment, a text or a function renames an alias that no JavaScript names. */
 const DECLARED_CLASS = /\bclass\s+([A-Za-z_$][\w$]*)/g;
 const TYPE_ALIAS = /^\s*(?:declare\s+)?type\s+(\w+)/gm;
@@ -15,15 +17,15 @@ const ALIASES = new Map<string, ReadonlySet<string>>();
 
 /**
  * The aliases of the library `libName` whose names a class of `files`, by their names, may have. A program with a file
- * that is not JavaScript (`isJavaScript`) may name the types itself: none.
+ * that is not JavaScript may name the types itself: none.
  */
 export function shadowedLibTypes(
   files: ReadonlyMap<string, string>,
-  isJavaScript: (fileName: string) => boolean,
+  kindOf: (fileName: string) => ts.ScriptKind | undefined,
   libName: string,
   textOf: (libName: string) => string | undefined,
 ): readonly string[] {
-  if (![...files.keys()].every(isJavaScript)) return [];
+  if (![...files.keys()].every((name) => kindOf(name) === ts.ScriptKind.JS)) return [];
   const declared = [...new Set([...files.values()].flatMap((text) => [...namesIn(text, DECLARED_CLASS)]))];
   if (declared.length === 0) return [];
   const aliases = ALIASES.get(libName) ?? namesIn(textOf(libName) ?? "", TYPE_ALIAS);

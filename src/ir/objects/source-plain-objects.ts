@@ -140,6 +140,7 @@ import {
 import { KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
+import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { copiesDataProperties, destructuring } from "../bindings/destructuring-pattern-shape.js";
 import { OWN_KEY_LISTS, ownKeyListOf } from "../runtime/contracts/manifest.js";
@@ -639,6 +640,7 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
 
 /** What the `identifiers` and `families` of a program say about how its agent runs. */
 const entryFacts = (
+  sourceFiles: readonly ts.SourceFile[],
   identifiers: ReadonlySet<string>,
   families: ReadonlySet<RealmFamily>,
   { isCommand = false, moduleNamespaces = false, yieldsToHost = false }: ProgramLane,
@@ -650,6 +652,7 @@ const entryFacts = (
     cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
     tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
     carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
+    emulatesUndefined: emulatesUndefined(identifiers, sourceFiles),
     yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
   });
 
@@ -722,8 +725,7 @@ export function programObjects(
   let readsObjectValue = readsGlobal("Object");
   let withEnvironment = false;
   const [memberNames, lazyIteratorNames] = [new Set<string>(), new Set<string>()];
-  let storesAccessor = false;
-  let namesArrayIterationKind = false;
+  let [storesAccessor, namesArrayIterationKind] = [false, false];
   const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
   const newTargets = newTargetSurvey(globalConstructors);
@@ -953,8 +955,9 @@ export function programObjects(
       queriesOwnKeys: listsOwnKeys || copiesProperties,
       rawJson: methodNames.rawJson(),
       recompilesRegExp: methodNames.recompilesRegExp(),
+      linksFresh: functionPrototypes.linksFresh(derivedClasses),
     }),
-    ...entryFacts(identifiers, realmFamilies, lane),
+    ...entryFacts(sourceFiles, identifiers, realmFamilies, lane),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),

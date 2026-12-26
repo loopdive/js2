@@ -4,14 +4,14 @@
  * `other.eval("(class {})")`. Each text the source spells (`realm-texts.ts`) becomes code of one function at the end of
  * the Script, `REALM_CODE(kind, count, a, b, c)`, which answers what the built-in `kind` answers for those `count`
  * arguments. The realm's built-in caller and `new` of a value call it (`program/dynamic-realm-code.ts`) in the
- * realm of the built-in, whose copy of the function makes that realm's objects (`realm-copies.ts`). A program of one
- * realm has the function for the texts it constructs by `Reflect.construct(Function, ["return 1"], newTarget)`.
+ * realm of the built-in, whose copy of the function makes that realm's objects (`realm-copies.ts`).
  *
  * The function holds only a text whose meaning there is proven the one it has as a Script of its own; for any other the
  * call stops the program. The realm may be the program's own (`globalThis.eval("x")`), so a name the Script binds is the
  * global object's property only where that object has it.
  */
-import { declarationOfTexts, sourceTextOfTexts } from "../eval/function-site-texts.js";
+import { sourceTextOfTexts } from "../eval/function-kinds.js";
+import { declarationOfTexts } from "../eval/function-site-texts.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import {
   REALM_CODE,
@@ -24,18 +24,17 @@ import { ts } from "../../ts-api.js";
 import { makesRealms } from "./realm-entry.js";
 import { evalCode } from "./realm-eval-code.js";
 import { freeNames, namesAtItsEnd, type ScriptNames } from "./realm-script-names.js";
-import { FUNCTION_HEADS, realmTexts, reflectedTexts, type FunctionKind, type RealmText } from "./realm-texts.js";
+import { FUNCTION_HEADS, realmTexts, type FunctionKind, type RealmText } from "./realm-texts.js";
 
 /** `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`). */
 type ParseSloppyScript = (text: string) => ts.SourceFile | undefined;
 
 /** The Script `text` with the function of the texts it gives other realms; itself where it gives none. */
 export function withRealmCode(fileName: string, text: string, parse: ParseSloppyScript): string {
-  if (!text.includes(CREATE_REALM_ENTRY) && !text.includes(".construct(")) return text;
+  if (!text.includes(CREATE_REALM_ENTRY)) return text;
   const script = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  // A program of one realm has its other texts where they stand (`ir/eval`).
-  const texts = makesRealms([script]) ? realmTexts(script) : reflectedTexts(script);
-  if (texts.length === 0) return text;
+  if (!makesRealms([script])) return text;
+  const texts = realmTexts(script);
   const bound = namesAtItsEnd(script);
   const arms = new Set<string>();
   // The realm's `eval` runs a Script's text too, and does not see whose it is.
@@ -47,15 +46,22 @@ export function withRealmCode(fileName: string, text: string, parse: ParseSloppy
         : functionArm(bound, kind, pieces);
     if (arm !== undefined) arms.add(arm);
   }
-  if (arms.size === 0) return text;
-  return `${text}\nfunction ${REALM_CODE}(${REALM_CODE_PARAMETERS.join(", ")}) {\n${[...arms].join("\n")}\nreturn ${REALM_CODE_STOP};\n}\n`;
+  return arms.size === 0 ? text : text + realmCodeFunction([...arms]);
 }
 
+/** §19.2.1.1 PerformEval step 2: what is no string is the answer. */
+const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]} !== "string") return ${REALM_CODE_ARGUMENTS[0]};`;
+
+/** The function of the texts, which stands at the end of the Script. */
+export const realmCodeFunction = (arms: readonly string[]): string =>
+  `\nfunction ${REALM_CODE}(${REALM_CODE_PARAMETERS.join(", ")}) {\n${[EVAL_OF_VALUE, ...arms].join("\n")}\nreturn ${REALM_CODE_STOP};\n}\n`;
+
 /** `if` the call is of `kind` with `pieces`, `then`; the second time a stop where it has its meaning only the `once`. */
-function arm(kind: FunctionKind | "%eval%", pieces: readonly string[], then: string, once: boolean): string {
+export function arm(kind: FunctionKind | "%eval%", pieces: readonly string[], then: string, once: boolean): string {
   const test = [
     `kind === ${JSON.stringify(kind)}`,
-    `${REALM_CODE_COUNT} === ${pieces.length}`,
+    // `eval` reads one argument.
+    ...(kind === "%eval%" ? [] : [`${REALM_CODE_COUNT} === ${pieces.length}`]),
     ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
   ].join(" && ");
   return `if (${test}) { ${once ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
@@ -70,7 +76,7 @@ const onlyOnce = (text: string): string => {
   return `if (${ran}) ${REALM_CODE_STOP}; ${ran} = true; `;
 };
 
-const holdsTaggedTemplate = (node: ts.Node): boolean =>
+export const holdsTaggedTemplate = (node: ts.Node): boolean =>
   ts.isTaggedTemplateExpression(node) || ts.forEachChild(node, holdsTaggedTemplate) === true;
 
 /** §20.2.1.1.1 CreateDynamicFunction of `pieces`, where the function reaches no binding of the program's Script. */

@@ -19,7 +19,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
-import { isArrayLiteralCall, isLiteralPrototypeCall } from "./dynamic-realm-calls.js";
+import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_KINDS,
   FUNCTION_PROTOTYPE_METHODS,
@@ -376,6 +376,8 @@ export interface ProgramObjects {
    * may not be the one it was made with.
    */
   readonly setsPrototypeOf: boolean;
+  /** (#9722) The prototype of what a literal or a class makes may be a function or a proxy (`function-prototypes.ts`). */
+  readonly linksFresh?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
@@ -390,6 +392,8 @@ export interface ProgramObjects {
   readonly tracksRejections?: true;
   /** (#9540) The source names the entry that sets the async context (`dynamic-async-context.ts`). */
   readonly carriesAsyncContext?: true;
+  /** (#9722) The program makes the host's object that emulates `undefined` (`dynamic-undefined-emulation.ts`). */
+  readonly emulatesUndefined?: true;
   /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
   readonly isCommand?: true;
   /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
@@ -616,14 +620,13 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
- * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy as its
- * prototype, that makes it a value of the proxy kind, at any time after.
+ * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy or (#9722) a
+ * function as its prototype, that makes it a value of the proxy kind, at any time after.
  */
 export const madeObjectKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
-  program.objects.setsPrototypeOf ? linkedLiteralKinds(program) : ["object"];
-/** (#9741) Those of an object literal with a prototype, which is made of the proxy kind where that is a function or a proxy. */
-export const linkedLiteralKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
-  holdsFamily(program, "proxy") ? ["proxy", "object"] : ["object"];
+  (program.objects.setsPrototypeOf || program.objects.linksFresh) && holdsFamily(program, "proxy")
+    ? ["proxy", "object"]
+    : ["object"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
@@ -649,8 +652,7 @@ export function carrierKindOf(
   const produced = (id: IntrinsicId) => definition?.kind === "intrinsic" && definition.id === id;
   if (boxTag === JS_TAG_IDS.Boolean || produced("js.boolean.box")) return "boolean";
   if (boxTag === JS_TAG_IDS.Null || (definition?.kind === "const" && definition.value.kind === "null")) return "null";
-  if (isArrayLiteralCall(definition) || isLiteralPrototypeCall(definition)) return "object";
-  if (definition?.kind === "dyn.global_object") return "object";
+  if (isArrayLiteralCall(definition) || definition?.kind === "dyn.global_object") return "object";
   if (type?.kind === "dynamic") return type.tag === JS_TAG_IDS.Function ? "function" : "dynamic";
   if (type?.kind === "string") return type.kind;
   // (#8948) A sealed instance is an object. A nullable reference to one, and what its slot holds on the carrier, is any value.

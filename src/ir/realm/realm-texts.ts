@@ -43,7 +43,7 @@ export const realmTexts = (script: ts.SourceFile): readonly RealmText[] => [
 ];
 
 /** Those that `Reflect.construct` gives a constructor of functions, of a kind that `script` has. */
-export const reflectedTexts = (script: ts.SourceFile): readonly RealmText[] =>
+const reflectedTexts = (script: ts.SourceFile): readonly RealmText[] =>
   textsGiven(script, constructedByReflect, [["Function", ["%Function%"]]]).filter(
     ({ kind }) => kind === "%Function%" || hasFunctionOf(kind, script),
   );
