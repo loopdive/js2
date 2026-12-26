@@ -28,10 +28,10 @@ const NOTHING_FOUND: FoundTypes = {
 export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   if (!flow) return NOTHING_FOUND;
   const known = new Map<ts.Declaration, boolean>();
-  /** Whether the variable starts with a value, or with one read under a key that may be missing. */
+  /** Whether the variable starts with a value, or with an undefined that its user asks for (`isValueOrMissing`). */
   const startsWithValue = (declaration: ts.Declaration | undefined): boolean => {
     if (!declaration || !ts.isVariableDeclaration(declaration)) return false;
-    // The name of each element in turn, one of which may be missing.
+    // Each value that the loop gets in turn, one of which may be undefined, as a missing element is.
     if (ts.isForOfStatement(declaration.parent.parent)) return true;
     if (!declaration.initializer) return false;
     const answer = known.get(declaration);
@@ -42,7 +42,7 @@ export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
     known.set(declaration, starts);
     return starts;
   };
-  /** Whether each undefined that the expression gives is a missing element: who uses the value asks for that itself. */
+  /** Whether each undefined that the expression gives stands for a missing element: who uses the value asks for that itself. */
   const isValueOrMissing = (expression: ts.Expression): boolean => {
     const node = skipOuterExpressions(expression);
     if (ts.isElementAccessExpression(node) || takesElement(node, flow) || !flow.expression(node).types.has("undefined"))
@@ -57,7 +57,7 @@ export function foundTypes(flow: KnownTypes | undefined): FoundTypes {
   };
 }
 
-/** An array answers with an element, or undefined where it has none. */
+/** Whether an array, of whatever type, gives up its last or first element, or undefined where it has none. */
 const takesElement = (node: ts.Expression, flow: KnownTypes): boolean =>
   ts.isCallExpression(node) &&
   ["Array.prototype.pop", "Array.prototype.shift"].includes(onlyBuiltIn(flow.expression(node.expression)) ?? "");
