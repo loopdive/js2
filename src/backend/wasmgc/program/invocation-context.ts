@@ -7,20 +7,23 @@ import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { i32Const as n, localSet, objectNull } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { freeName } from "./function-names.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
+import { inlinePublishers } from "./published-arguments.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
 /** Apply only to the closed projection produced by internalGcCarriers, whose exports `closedScalarInterface` checked. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
->(mod: M, profile?: CallTargetPlan): M {
-  const slots = mod.invocationContext;
-  if (!slots) return mod;
+>(original: M, profile?: CallTargetPlan): M {
+  const slots = original.invocationContext;
+  if (!slots) return original;
+  const mod = inlinePublishers(original, slots);
   const plan = planInvocationContext(mod, slots, profile);
-  if (!plan || !plan.functionMasks.some(Boolean)) return mod;
+  if (!plan || !plan.functionMasks.some(Boolean)) return original;
   const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
   const signature = physicalFunctionSignatures(entries, "expected invocation function signature");
   const types = [...plan.types];
@@ -57,6 +60,12 @@ export function liftInvocationContext<
         return field === 1 ? { op: "i32.const", value: -1 } : { op: "object.null", type: COMPARABLE_OBJECT };
       });
     const targets = new Map<number, number>();
+    /** What a callee leaves of the count and the further arguments that it took: nothing. */
+    const consumed: NeutralInstr[] = [
+      ...(privateMask & 2 && register[1]! >= 0 ? [n(-1), localSet(register[1]!)] : []),
+      ...(privateMask & 4 && register[2]! >= 0 ? [objectNull(COMPARABLE_OBJECT), localSet(register[2]!)] : []),
+    ];
+    const publishes = plan.published.get(f);
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     function body(ops: NeutralInstr[]): NeutralInstr[] {
       const seen = memo.get(ops);
@@ -92,12 +101,8 @@ export function liftInvocationContext<
             {
               const callee = physicalFunctionIndex(mod, op.funcIdx);
               out.push(...pass(functionMasks[callee]!, plan!.semanticMasks[callee]!));
-              if (op.op === "call" && plan!.consumers.has(callee) && privateMask & 6) {
-                out.push(op);
-                if (privateMask & 2 && register[1]! >= 0)
-                  out.push({ op: "i32.const", value: -1 }, { op: "local.set", index: register[1]! });
-                if (privateMask & 4 && register[2]! >= 0)
-                  out.push({ op: "object.null", type: COMPARABLE_OBJECT }, { op: "local.set", index: register[2]! });
+              if (op.op === "call" && (plan!.consumers.has(callee) || publishes?.has(op))) {
+                out.push(op, ...consumed);
                 continue;
               }
             }
@@ -117,6 +122,10 @@ export function liftInvocationContext<
               op: "local.get",
               index,
             });
+            if (publishes?.has(op) && op.op === "function.call") {
+              out.push(op, ...consumed);
+              continue;
+            }
             break;
           }
           default:
@@ -166,14 +175,14 @@ export function liftInvocationContext<
   // can test an exported function against that group's exact canonical type.
   const groups = new Map<string, number[]>(),
     sequence = { id: 0 };
-  const original = canonicalTypes(mod.types, groups, sequence);
+  const before = canonicalTypes(mod.types, groups, sequence);
   const projected = canonicalTypes(types, groups, sequence);
   for (const old of mod.exports) {
     if (old.desc.kind !== "func") continue;
     const index = physicalFunctionIndex(mod, old.desc.index);
     const was = mod.functions[index]!;
     const now = functions[wrappers.get(index) ?? index]!;
-    if (original[was.typeIdx] !== projected[now.typeIdx]) return mod;
+    if (before[was.typeIdx] !== projected[now.typeIdx]) return original;
   }
   const lifted = {
     ...mod,

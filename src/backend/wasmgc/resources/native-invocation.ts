@@ -788,6 +788,10 @@ export function fillNativeInvocationResources(
       ...(pack.argumentsLength ? [pack.argumentsLength.handle] : []),
       ...pack.callerCallables.map((c) => c.function.handle),
     ],
+    publishers: [
+      ...(pack.publishArgc ? [pack.publishArgc.handle] : []),
+      ...pack.publishExtras.map((row) => row.function.handle),
+    ],
     adapters: [
       ...pack.methods.map((method) => method.function.handle),
       ...(pack.applyVector ? [pack.applyVector.handle] : []),
