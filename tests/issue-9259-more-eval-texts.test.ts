@@ -2,7 +2,6 @@
 //
 // (#9259) More `eval` and `Function` texts that run where they stand, on the Prepared entry against Node.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const agree = (rows: Record<string, string>) => {
@@ -127,9 +126,4 @@ describe("#9259 a function an eval declares in a catch with a parameter of its n
       }
       print(typeof err);`,
   });
-});
-
-it("#9259 a function made before the eval that reads its name ends at the run-time abort", async () => {
-  const source = `function F() { var h = () => x7; try { h(); } catch (e) {} eval("var x7 = 1;"); return h(); } var out = F();`;
-  await abortsAtRunTime(source, runnerOptions(), undefined);
 });

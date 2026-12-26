@@ -13,7 +13,7 @@ import { i32Const as n, localGet as get, localTee as tee } from "../src/runtime/
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
-function fixture(alias = false) {
+function fixture(alias = false, shared = false) {
   const mod = neutralModule();
   const i32 = { kind: "i32" } as const,
     any = { kind: "anyref" } as const;
@@ -53,7 +53,9 @@ function fixture(alias = false) {
   const call = (index: number): NeutralInstr[] => [
     { op: "object.null", type: COMPARABLE_OBJECT },
     get(3),
-    { op: "call", funcIdx: 2, prototypeMethod: "m" + index },
+    shared && index === 1
+      ? { op: "call", funcIdx: 4, prototypeMethod: "m0", sharedMethodArity: 0 }
+      : { op: "call", funcIdx: 2, prototypeMethod: "m" + index },
   ];
   mod.functions.push({
     name: "probe",
@@ -71,6 +73,7 @@ function fixture(alias = false) {
     ],
   });
   mod.exports.push({ name: "probe", desc: { kind: "func", index: 3 } });
+  if (shared) mod.functions.push({ ...mod.functions[2]!, name: "shared", body: [n(88), { op: "integer.box" }] });
   const invocationContext: InvocationContextSlots = { globals: [0, 0, 0], constructRecord: [], adapters: [] };
   const sites = guardedEntrySites({
     undefinedGlobal: 0,
@@ -78,8 +81,20 @@ function fixture(alias = false) {
     targets: [0, 1].map((handle) => ({ handle, allocation: base(handle), self: 0, arity: 0 })),
   });
   walkInstructionDag(mod.functions[3]!.body, sites.inspect);
-  return guardSourceEntries({ ...mod, invocationContext }, sites, [0, 0, 0, 0]);
+  return guardSourceEntries(
+    { ...mod, invocationContext },
+    sites,
+    mod.functions.map(() => 0),
+  );
 }
+
+it("keeps the right fallback for two zero-argument calls of the same source method", () => {
+  const mod = fixture(false, true);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
+  const probe = exports.probe as (closure: number, site: number, capture: number) => number;
+  expect([probe(0, 0, 3), probe(0, 1, 3)]).toEqual([13, 13]);
+  expect([probe(1, 0, 3), probe(1, 1, 3)]).toEqual([99, 88]);
+});
 
 function verify(binary: Uint8Array) {
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binary)));
