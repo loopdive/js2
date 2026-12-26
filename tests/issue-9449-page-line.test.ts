@@ -61,9 +61,9 @@ const PROGRAM = `
     indexedDB.deleteDatabase(bytes);
     return bytes.length + ", " + page.echo("after");
   }
-  export function big() {
+  export function unreadable() {
     try {
-      page.echo([1, 2n]);
+      page.echo([1, { get x() { throw new TypeError("no x"); } }]);
     } catch (error) {
       return error.name + ", " + page.echo("after");
     }
@@ -124,7 +124,7 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
 
   it("sends nothing of a request whose values cannot be read", () => {
     expect(api.interrupted!()).toBe("RangeError: inside, after");
-    expect(api.big!()).toBe("TypeError, after");
+    expect(api.unreadable!()).toBe("TypeError, after");
   });
 
   it("leaves the program no bytes when the page gave them away", () => {
