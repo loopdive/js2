@@ -2599,6 +2599,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir-option/typescript-text",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9854",
+      "nextBoundary": "Edits of a TypeScript source's text; it moves with ir-option/javascript-program.ts."
+    },
+    {
       "path": "src/ir/analysis",
       "state": "clean",
       "layer": "ir-analysis"

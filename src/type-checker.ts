@@ -19,16 +19,6 @@ export const transform = typescript.transform;
 export const transpileModule = typescript.transpileModule;
 export const visitEachChild = typescript.visitEachChild;
 
-/** One entry of a source map's `mappings`; `decodeMappings` is not part of TypeScript's declared API. */
-export interface Mapping {
-  readonly generatedLine: number;
-  readonly generatedCharacter: number;
-  readonly sourceLine?: number;
-  readonly sourceCharacter?: number;
-}
-export const decodeMappings = (typescript as unknown as { decodeMappings(mappings: string): Iterable<Mapping> })
-  .decodeMappings;
-
 /** TypeScript's host of files on disk, with trees of js2's own parser. */
 export function createCompilerHost(options: ts.CompilerOptions): ts.CompilerHost {
   const host = typescript.createCompilerHost(options);
