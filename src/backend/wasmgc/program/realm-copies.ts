@@ -69,7 +69,7 @@ interface RoutedCalls {
 }
 
 /** The `functions`, in their `slots`, that run in the realm of a parameter, their callee; and the `builtinCaller`. */
-export const routedCalls = (
+const routedCalls = (
   functions: readonly Pick<IrFunction, "unitId" | "realmOfParameter">[],
   slots: ReadonlyMap<IrUnitId, { readonly handle: FuncHandle }>,
   builtinCaller: { readonly global: GlobalReservation } | undefined,
@@ -81,13 +81,28 @@ export const routedCalls = (
 });
 
 /**
+ * (#8781) Attaches to `module` the slots of the realm copies, where the program's `realm` serves the entry
+ * `js.object.create-realm`. `routed` are the arguments of {@link routedCalls}.
+ */
+export function attachRealmCopies(
+  module: { realmCopies?: RealmCopySlots },
+  tx: PhysicalModuleReservations,
+  inventory: RealmReservations | undefined,
+  realm: { readonly access: { readonly uses: Parameters<typeof realmCopySlots>[2] } } | undefined,
+  ...routed: Parameters<typeof routedCalls>
+): void {
+  if (!inventory || !realm) return;
+  module.realmCopies = realmCopySlots(tx, inventory, realm.access.uses, routedCalls(...routed));
+}
+
+/**
  * The slots of a program whose realm serves the entry `js.object.create-realm`, else none: from its realm's
  * reservations, and the count of realms each of the entry's `uses` carries as its selector, one per Script. The
  * routed functions are the program's that run in their callee's realm. A realm's globals are its kernel's, and (#8781)
  * the key count its arrays' prototypes were last checked at (`dense-array-bodies.ts`), which is of the realm's own
  * prototypes.
  */
-export function realmCopySlots(
+function realmCopySlots(
   tx: PhysicalModuleReservations,
   reservations: RealmReservations,
   uses: readonly { readonly feature: string; readonly selector?: number }[],
