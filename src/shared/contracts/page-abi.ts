@@ -86,10 +86,12 @@ export const TAG = {
 export const KEPT_TEXT = { longest: 40, most: 4096 } as const;
 
 /**
- * How many errors each side keeps, so that one that comes back is the same object. The two sides number them apart: the
+ * How many of its own errors, and of the other's, each side keeps, so that one that comes back is the same object. The two sides number them apart: the
  * program's are even, the page's odd.
  */
 export const KEPT_ERRORS = 256;
+/** An error has the place that its number says, modulo this. */
+export const ERROR_SLOTS = 2 * KEPT_ERRORS;
 
 /** An error, by its number. The rest is for a side that does not have it any more, or whose error says something else. */
 export type WireError = readonly [name: string, message: string, isDOMException: boolean, number: number];
@@ -190,9 +192,11 @@ export type PageRequest =
   | readonly [operation: "throw", object: number, member: string, value: Wire]
   /**
    * What a program with names that it only knows at run time asks about one: whether the object has the member, whether
-   * it takes a value for it, whether it lists the member as its own, and to delete it.
+   * it takes a value for it, and whether it lists the member as its own.
    */
-  | readonly [operation: "has" | "takes" | "owns" | "delete", object: number, member: string]
+  | readonly [operation: "has" | "takes" | "owns", object: number, member: string]
+  /** `isCovered`: the program had a value of its own there, which hid the page's. */
+  | readonly [operation: "delete", object: number, member: string, isCovered: Wire]
   /** The names of the members that the object lists as its own. */
   | readonly [operation: "keys", object: number, member: string]
   /** The object's member, a class, as an object with members of its own. */
@@ -206,7 +210,7 @@ export type PageRequest =
    * an object without a class.
    */
   | readonly [operation: "prototype", object: number, member: string]
-  /** The names of the methods that such a prototype has itself, and those of its other members. */
+  /** Of such a prototype, what the function `membersOf` of the page tells. */
   | readonly [operation: "members", prototype: number, member: string];
 
 /**

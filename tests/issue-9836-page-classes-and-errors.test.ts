@@ -51,7 +51,9 @@ export function errors() {
   out.push(send(changed) === changed);
   changed.message = "after";
   out.push(send(changed) === changed, seen.message);
-  for (let count = 0; count < 300; count++) send(new Error(String(count)));
+  for (let count = 0; count < 250; count++) send(new Error(String(count)));
+  out.push(given.signal.reason === mine);
+  for (let count = 0; count < 50; count++) send(new Error(String(count)));
   out.push(given.signal.reason === mine, given.signal.reason.message, send(mine) === mine);
   return out.join();
 }
@@ -99,11 +101,56 @@ describe.each(["standalone", "linear"] as const)("#9836 classes and errors of th
     const expected = [
       "true,true,true,true,true,mine,,function,function,function,function,TypeError,TypeError",
       "mine,false,false,1,input,true,true,true",
-      "true,true,AbortError,true,true,after,false,mine,true",
+      "true,true,AbortError,true,true,after,true,false,mine,true",
       "a1,7,bigint,18446744073709551617,true",
       "true,false,true,0",
       "true,true,1,false,x,false",
     ];
     expect(answers).toEqual(expected.slice(0, answers.length));
   });
+});
+
+/** It names neither the class of its input nor a BigInt, and lives in an element of the page. */
+const IN_ELEMENT = `
+const root = document.body, input = root.appendChild(document.createElement("input"));
+export function classes(name) {
+  input.value = "typed";
+  const { prototype } = input.constructor;
+  let detail;
+  root.addEventListener("sent", (event) => { detail = event.detail; });
+  root.dispatchEvent(new CustomEvent("sent", { detail: HTMLElement.prototype }));
+  const isSame = detail === HTMLElement.prototype;
+  delete detail[name];
+  return [
+    input.constructor === HTMLElement, input.constructor.name, typeof Object.getOwnPropertyDescriptor(prototype, "value").get,
+    new Image().constructor === Image, new Image().constructor.name, isSame, input instanceof HTMLElement,
+  ].join();
+}
+export function given() {
+  const isLinked = Headers.prototype === Object.getPrototypeOf(new Headers()), { get } = Headers.prototype;
+  Headers.prototype.get = function (name) { return "patched " + get.call(this, name); };
+  return [isLinked, new Headers({ a: "1" }).get("a"), HTMLElement.prototype instanceof Headers].join();
+}
+export function standIn(name) {
+  window[name] = { mine: 1 };
+  const { mine } = window[name];
+  return [mine, delete window[name], window[name]?.mine].join();
+}
+export function kind(value) {
+  let seen;
+  root.addEventListener("kind", ({ detail }) => { seen = typeof detail === "bigint"; });
+  root.dispatchEvent(new CustomEvent("kind", { detail: big }));
+  return seen;
+}`;
+
+it("gives a program in an element classes of its own (#9836)", { timeout: 240_000 }, async () => {
+  const source = `const { big } = window;\n${IN_ELEMENT}`;
+  const result = await compileApart(source, { ir: true, target: "standalone", allowJs: true, fileName: "page.js" });
+  expect(result.errors).toEqual([]);
+  const { api, window } = run(result, { Headers, big: 5n });
+  expect(api.classes!("click")).toBe("false,HTMLInputElement,function,false,HTMLImageElement,true,true");
+  expect(typeof window.HTMLElement.prototype.click).toBe("function");
+  expect(api.given!()).toBe("true,patched 1,false");
+  expect(api.standIn!("FocusEvent")).toBe("1,true,");
+  expect(api.kind!()).toBe(true);
 });

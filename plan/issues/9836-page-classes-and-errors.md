@@ -42,15 +42,17 @@ exchange values:
 | `src/ir-option/page-errors.ts`, `src/runtime/page-errors.ts` | errors cross with a number; each side keeps the last 256 |
 | `src/shared/contracts/page-abi.ts`, `src/runtime/page-line.ts` | tag for a `BigInt`, the number of an error |
 
-Only a program that names `X.prototype`, `x.constructor` or extends a class of the page asks for prototypes: one more
-request for each object of the page that it meets, and one list of names for each class.
+Only a program that names the `prototype` of a page's class or of an `x.constructor`, or extends such a class, asks for
+prototypes: one more request for each object of the page that it meets, and one list of names for each class.
 
 Quality: the two ways to find members (by written names, by names of run time) and the two states of prototypes stay in
 one module; the check whether a prototype was changed, which each read paid for, is gone.
 
 ## Limits
 
-- An error keeps its identity while it is among the last 256 that crossed, and as long as its name and message stay.
+- Each side keeps the last 256 errors of its own and of the other's. An older one, or one whose name or message changed
+  since, comes back as a copy.
+- A program that compares `x.constructor` with a class of the page, and names no prototype, still finds them different.
 - `delete X.prototype.member` does not hide the member from `"member" in object`.
 - `Function(text)` with a text that is only known at run time stays unsupported: js2 compiles ahead of time.
 

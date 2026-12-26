@@ -23,15 +23,15 @@ import {
   copyOfBytes,
   type Holder,
   isBytes,
+  isClassPrototype,
   isGivenAway,
   isIterator,
   isError,
   isHolder,
   isList,
   keyOf,
-  isClassPrototype,
-  membersOf,
   isRecord,
+  membersOf,
   tagOf,
   takesValue,
 } from "./page-values.js";
@@ -85,6 +85,10 @@ const DOCUMENT_NODE = 9;
 
 const isObject = (value: unknown): value is Holder => isHolder(value) && typeof value === "object";
 
+/** A function of the window works on the window alone. A class still has its prototype and members then. */
+const boundTo = (window: Holder | undefined, value: unknown): unknown =>
+  typeof value === "function" ? Object.setPrototypeOf(value.bind(window), value) : value;
+
 /** Stands for an object of the page that cannot be read, such as the storage of a page without an origin. */
 class Unreadable {
   constructor(readonly reason: unknown) {}
@@ -135,12 +139,8 @@ export class PageHost {
       this.part = new DomSubtree("nodeType" in root ? root : this.body);
     }
     const window = this.body?.ownerDocument?.defaultView as Holder | undefined;
-    // A function of the window works on the window alone.
-    const bound = Object.entries(globals).map(([name, value]) => [
-      name,
-      typeof value === "function" ? value.bind(window) : value,
-    ]);
-    this.given = Object.fromEntries(bound);
+    const entries = Object.entries(globals).map(([name, value]) => [name, boundTo(window, value)]);
+    this.given = Object.fromEntries(entries);
     this.window = window ?? this.given;
     Object.assign(this.given, { document: this.document, window: this.window, self: this.window });
     // What the embedder gives is the program's as it is.
@@ -191,8 +191,7 @@ export class PageHost {
         return null;
       }
       case "delete":
-        // Deleting what the document has changes nothing, but here it may be a stand-in.
-        return request[1] === DOCUMENT || Reflect.deleteProperty(this.changed(request[1], request[2]), request[2]);
+        return this.delete(request[1], request[2], request[3] === true);
       case "has":
         return request[2] in this.receiver(request[1], request[2]);
       case "takes":
@@ -220,7 +219,7 @@ export class PageHost {
         return isClassPrototype(prototype) ? this.numberOf(prototype) : null;
       }
       case "members":
-        return membersOf(this.objects[request[1]]!);
+        return membersOf(this.objects[request[1]]!, (name) => this.receiver(WINDOW, name)[name]);
       case "instance": {
         const [, id, member, value] = request;
         return this.fromProgram(value) instanceof this.receiver(id, member)[member];
@@ -230,10 +229,19 @@ export class PageHost {
 
   /** The holder of a member that the program changes. */
   private changed(id: number, member: string): Holder {
-    const receiver = this.receiver(id, member);
-    const isOutside = receiver === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
-    if (isOutside) throw this.outside(member);
-    return receiver;
+    if (this.isOutside(id, member)) throw this.outside(member);
+    return this.receiver(id, member);
+  }
+
+  /** Whether the program may not change the member. */
+  private isOutside(id: number, member: string): boolean {
+    return this.receiver(id, member) === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
+  }
+
+  private delete(id: number, member: string, isCovered: boolean): boolean {
+    // Deleting what the document has changes nothing, but here it may be a stand-in.
+    if (id === DOCUMENT || (isCovered && this.isOutside(id, member))) return true;
+    return Reflect.deleteProperty(this.changed(id, member), member);
   }
 
   private read(id: number, member: string): Wire {

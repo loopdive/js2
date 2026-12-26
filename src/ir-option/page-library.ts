@@ -24,12 +24,9 @@ import {
   TEXT_CALLS,
   VALUE_BRIDGE_PREFIX as B,
 } from "../shared/contracts/value-bridge-abi.js";
-import { pageObjects } from "./page-objects.js";
+import { type MemberKind, pageObjects } from "./page-objects.js";
 import { errorsOf } from "./page-errors.js";
 import { INSTANCES, LISTENERS, probes, PROTOTYPES, STATICS, SUBCLASSES } from "./page-classes.js";
-
-/** A name that is a method on some of the page's objects only is a property: its value may be a method. */
-export type MemberKind = "method" | "property";
 
 /** The library's export through which the page calls a function of the program. */
 export const CALLED_BY_PAGE = `${B}call_back`;
@@ -125,7 +122,7 @@ const BIGINTS = {
 };
 
 /** `formData.forEach(callback, self)`: the page would call back with a copy of `self`. */
-const BOUND_CALLBACK = `  if (name === "forEach" && typeof args[0] === "function") args = [args[0].bind(args[1])];
+const BOUND_CALLBACK = `  if (name === "forEach" && args.length > 1 && typeof args[0] === "function") args = [args[0].bind(args[1])];
 `;
 
 /** Bytes cross as they are, and the page writes into a copy of those it is given. */
@@ -302,11 +299,7 @@ export function pageLibrary(names: PageNames): string {
   const prototype = accessors(members) + when("subclasses", SUBCLASSES.define);
   const iterable = when("iterators", ITERATORS.member);
   const hasPrototypes = isExtended || parts.has("prototypes");
-  const memberSetup = [
-    when("classes", INSTANCES.member),
-    when("statics", STATICS.member),
-    hasPrototypes ? PROTOTYPES.member : "",
-  ].join("");
+  const memberSetup = [when("classes", INSTANCES.member), when("statics", STATICS.member)].join("");
   const helpers = [
     hasPrototypes ? PROTOTYPES.helper : "",
     when("classes", INSTANCES.helper),
@@ -342,11 +335,11 @@ function assign(object, name, value) {
 
 /** A function of the page, which may be a class. */
 function method(object, name) {
-${when("subclasses", SUBCLASSES.element)}${hasPrototypes ? PROTOTYPES.known : ""}  const member = function (...args) {
+${hasPrototypes ? PROTOTYPES.known : ""}${when("subclasses", SUBCLASSES.element)}  const member = function (...args) {
     const value = run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
     return ${when("subclasses", SUBCLASSES.result, "value")};
   };
-${memberSetup}  return member;
+${memberSetup}${hasPrototypes ? PROTOTYPES.member : ""}  return member;
 }
 ${helpers}
 function objectOf(id) {
@@ -384,7 +377,7 @@ function fromPage(value) {
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(fromPage);
 ${when("bytes", BYTES.fromPage)}  switch (value.tag) {
-${hasPrototypes ? `    case ${TAG.object}: return objectOf(value.content);\n` : ""}    case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
+${hasPrototypes ? `    case ${TAG.object}: return prototypes[value.content] ?? objectOf(value.content);\n` : ""}    case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
     case ${TAG.function}: return functions[value.content];
     case ${TAG.error}: return errorOf(value.content);
 ${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}${when("bigints", BIGINTS.fromPage)}    case ${TAG.record}: return recordOf(value.content);

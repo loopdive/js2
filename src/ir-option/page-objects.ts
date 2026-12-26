@@ -2,10 +2,13 @@
 /** The page's objects as a program has them, in JavaScript that is part of `page-library.ts`. */
 import { operation } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
-import type { PageNames } from "./page-library.js";
+
+/** A name that is a method on some of the page's objects only is a property: its value may be a method. */
+export type MemberKind = "method" | "property";
 
 interface ObjectNeeds {
-  readonly members: PageNames["members"];
+  /** The names that objects of a page have. */
+  readonly members: ReadonlyMap<string, MemberKind>;
   /** The members of the class of the page's objects. */
   readonly accessors: string;
   readonly iterable: string;
@@ -39,6 +42,23 @@ function isAdded(target, key) {
 `,
 };
 
+const created = (hasPrototypes: boolean): string =>
+  hasPrototypes ? "Object.setPrototypeOf(new PageObject(id), prototype)" : "new PageObject(id)";
+
+/** Functions that call the page's method `name` of their `this`, which is never the global object. */
+const METHODS = `
+const methods = new Map();
+function methodNamed(name) {
+  "use strict";
+  let known = methods.get(name);
+  if (known === undefined) {
+    known = function (...args) { return run(${operation("call")}, this, name, args); };
+    methods.set(name, known);
+  }
+  return known;
+}
+`;
+
 /** The names that the program writes out are accessors, which cost nothing else. */
 const byWrittenName = ({ accessors, iterable, hasPrototypes }: ObjectNeeds): string => `
 class PageObject {
@@ -46,7 +66,7 @@ class PageObject {
 ${accessors}
 ${iterable}}
 
-${hasPrototypes ? "const pageObject = (id, prototype) => Object.setPrototypeOf(new PageObject(id), prototype);" : "const pageObject = (id) => new PageObject(id);"}
+const pageObject = (id, prototype) => ${created(hasPrototypes)};
 `;
 
 /** About a name that it has only at run time the program asks the page, through a proxy. */
@@ -60,18 +80,6 @@ ${iterable}}
 
 /** The names that are written out, as far as they are known: whether each is a method. */
 const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
-const methods = new Map();
-
-/** The function that calls the page's method \`name\` of its \`this\`, which is never the global object. */
-function methodNamed(name) {
-  "use strict";
-  let known = methods.get(name);
-  if (known === undefined) {
-    known = function (...args) { return run(${operation("call")}, this, name, args); };
-    methods.set(name, known);
-  }
-  return known;
-}
 
 /** Whether the program gave \`key\` to the object. */
 ${isAdded}
@@ -101,8 +109,9 @@ ${set}    const isOfPage = !isKept(target, key) && ((written.get(key) === false 
   },
   has: (target, key) => (isKept(target, key) ? key in target : askAbout(${operation("has")}, target, key)),
   deleteProperty(target, key) {
-    const isOwnOnly = isKept(target, key) && (typeof key === "symbol" || !askAbout(${operation("has")}, target, key));
-    return Reflect.deleteProperty(target, key) && (isOwnOnly || askAbout(${operation("delete")}, target, key));
+    const isCovered = isKept(target, key);
+    const isDeleted = Reflect.deleteProperty(target, key);
+    return typeof key === "symbol" ? isDeleted : isDeleted && ask(${operation("delete")}, target.${B}id, key, [isCovered]);
   },
   ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
   getOwnPropertyDescriptor(target, key) {
@@ -112,9 +121,10 @@ ${set}    const isOfPage = !isKept(target, key) && ((written.get(key) === false 
   },
 };
 
-${hasPrototypes ? "const pageObject = (id, prototype) => new Proxy(Object.setPrototypeOf(new PageObject(id), prototype), traps);" : "const pageObject = (id) => new Proxy(new PageObject(id), traps);"}
+const pageObject = (id, prototype) => new Proxy(${created(hasPrototypes)}, traps);
 `;
 }
 
 /** How a program finds the members of the page's objects. */
-export const pageObjects = (needs: ObjectNeeds): string => (needs.hasNames ? byAnyName(needs) : byWrittenName(needs));
+export const pageObjects = (needs: ObjectNeeds): string =>
+  (needs.hasNames || needs.hasPrototypes ? METHODS : "") + (needs.hasNames ? byAnyName(needs) : byWrittenName(needs));

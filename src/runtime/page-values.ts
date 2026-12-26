@@ -25,12 +25,20 @@ export function isRecord(value: Holder): boolean {
 export const isClassPrototype = (value: unknown): value is Holder =>
   isHolder(value) && Object.getPrototypeOf(value) !== null;
 
-/** The names of the methods that `prototype` has itself, and those of its other members. */
-export function membersOf(prototype: Holder): [methods: string[], others: string[]] {
+/**
+ * What `prototype` has itself: the name of its class, empty where `globalNamed` does not find it, the names of its
+ * methods, and those of its other members.
+ */
+export function membersOf(
+  prototype: Holder,
+  globalNamed: (name: string) => unknown,
+): [className: string, methods: string[], others: string[]] {
+  const name = String(prototype.constructor?.name);
+  const found = globalNamed(name);
   const members = Object.entries(Object.getOwnPropertyDescriptors(prototype));
   const names = (areMethods: boolean): string[] =>
     members.filter(([, { value }]) => (typeof value === "function") === areMethods).map(([name]) => name);
-  return [names(true), names(false)];
+  return [isHolder(found) && found.prototype === prototype ? name : "", names(true), names(false)];
 }
 
 export const tagOf = (value: Holder): string => Object.prototype.toString.call(value).slice(8, -1);

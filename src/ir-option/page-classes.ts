@@ -26,8 +26,8 @@ function knowInstances(member, object, name) {
 };
 
 /**
- * For a program that uses prototypes. Each prototype of the page has one here, with those of the known members that are
- * its own, so that a change to it reaches the objects of its class and no others. The last one,
+ * For a program that uses prototypes. Each prototype of the page has one here, with its class and those of the known
+ * members that are its own, so that a change to it reaches the objects of its class and no others. The last one,
  * `PageObject.prototype`, has them all: for objects without a class, and for members that an object has itself.
  */
 export const PROTOTYPES = {
@@ -35,7 +35,8 @@ export const PROTOTYPES = {
   known: `  const isClass = object.${B}id === ${WINDOW} && /^[A-Z]/.test(name);
   if (isClass && classes.has(name)) return classes.get(name);
 `,
-  member: `  member.prototype = isClass ? ofClass(member, name) : PageObject.prototype;
+  member: `  if (isClass) becomeClass(member, name);
+  else member.prototype = PageObject.prototype;
 `,
   toPage: `  if (value instanceof PageObject && value.${B}id === undefined) return pagePrototype(value);
 `,
@@ -52,36 +53,36 @@ function prototypeOf(id, name) {
 function addPrototype(number) {
   const prototype = Object.create(prototypeOf(number, ""));
   prototypes[number] = prototype;
-  const [methods, others] = ask(${operation("members")}, number, "", []);
-  const add = (name, change) => {
-    const member = Object.getOwnPropertyDescriptor(PageObject.prototype, name);
-    if (member !== undefined && name !== "constructor") Object.defineProperty(prototype, name, change(name, member));
-  };
-  for (const name of methods) add(name, asMethod);
-  for (const name of others) add(name, (_name, member) => member);
+  const [className, methods, others] = ask(${operation("members")}, number, "", []);
+  for (const name of methods) addMember(prototype, name, true);
+  for (const name of others) addMember(prototype, name, false);
+  if (className !== "") {
+    const value = method({ ${B}id: ${WINDOW} }, className);
+    Object.defineProperty(prototype, "constructor", { value, writable: true, configurable: true });
+  }
   return prototype;
 }
 
-/** Some of the page's objects have a method under the name \`member\`, others a value. */
-function asMethod(name, member) {
-  if (member.get === undefined) return member;
-  const value = function (...args) { return run(${operation("call")}, this, name, args); };
-  return { value, writable: true, configurable: true };
+/** Some of the page's objects have a method under \`name\`, others a value. */
+function addMember(prototype, name, isMethod) {
+  const known = Object.getOwnPropertyDescriptor(PageObject.prototype, name);
+  if (known === undefined || name === "constructor") return;
+  const isOther = isMethod && known.get !== undefined;
+  const member = isOther ? { value: methodNamed(name), writable: true, configurable: true } : known;
+  Object.defineProperty(prototype, name, member);
 }
 
-/** The page's object for a prototype, also for that of the program's own class. */
+/** What stands on the way to the page for a prototype, also for that of the program's own class. */
 function pagePrototype(prototype) {
   let at = prototype;
   while (at !== PageObject.prototype && !prototypes.includes(at)) at = Object.getPrototypeOf(at);
-  return at === PageObject.prototype ? null : objectOf(prototypes.indexOf(at));
+  return at === PageObject.prototype ? null : new PageObject(prototypes.indexOf(at));
 }
 
-function ofClass(member, name) {
+function becomeClass(member, name) {
   classes.set(name, member);
-  const prototype = prototypeOf(${WINDOW}, name);
-  if (prototype !== PageObject.prototype && !Object.hasOwn(prototype, "constructor"))
-    Object.defineProperty(prototype, "constructor", { value: member, writable: true, configurable: true });
-  return prototype;
+  Object.defineProperty(member, "name", { value: name });
+  member.prototype = prototypeOf(${WINDOW}, name);
 }
 `,
 };
@@ -93,8 +94,8 @@ function ofClass(member, name) {
 export const probes = (probed: ReadonlyMap<string, ReadonlySet<string>>): string => `
 const lacks = (type, member) => {
   if (!ask(${operation("has")}, ${WINDOW}, type, [])) return true;
-  const prototype = ask(${operation("get")}, ask(${operation("class")}, ${WINDOW}, type, []).${B}id, "prototype", []);
-  return !ask(${operation("has")}, prototype.${B}id, member, []);
+  const prototype = ask(${operation("prototype")}, ${WINDOW}, type, []);
+  return prototype === null || !ask(${operation("has")}, prototype, member, []);
 };
 for (const [member, types] of ${JSON.stringify([...probed].map(([member, types]) => [member, [...types]]))})
   if (types.every((type) => lacks(type, member))) delete PageObject.prototype[member];
@@ -125,7 +126,7 @@ function addStatics(member, object, name) {
  * `innerHTML`, it calls the class, whose constructor finds the element in `making`.
  */
 export const SUBCLASSES = {
-  element: `  if (object.${B}id === ${WINDOW} && /^HTML\\w*Element$/.test(name)) return (elementClasses[name] ??= elementClass(object, name));
+  element: `  if (isClass && /^HTML\\w*Element$/.test(name)) return elementClass(object, name);
 `,
   result: `new.target && value instanceof PageObject ? become(value, new.target) : value`,
   /** The method \`define\` of the page's registry. */
@@ -134,21 +135,19 @@ export const SUBCLASSES = {
   helper: (memberSetup: string): string => `
 const become = (object, type) => Object.setPrototypeOf(object, type.prototype);
 
-const elementClasses = {};
 const elementNames = new Map();
 /** The element that the page is making of each class. */
 const making = new Map();
 
 function elementClass(object, name) {
-  const isClass = true;
   const member = function () {
     if (new.target === undefined) throw new TypeError("Illegal constructor");
     const element = making.get(new.target) ?? ask(${operation("element")}, numberOf(new.target), "", []);
     making.delete(new.target);
     return become(element, new.target);
   };
-  Object.defineProperty(member, "name", { value: name });
-${memberSetup}  elementNames.set(member, name);
+${memberSetup}  becomeClass(member, name);
+  elementNames.set(member, name);
   return member;
 }
 

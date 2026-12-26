@@ -6,14 +6,8 @@ import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
-import {
-  CALLED_BY_PAGE,
-  type LibraryPart,
-  type MemberKind,
-  pageGlobal,
-  pageLibrary,
-  type PageNames,
-} from "./page-library.js";
+import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
+import type { MemberKind } from "./page-objects.js";
 import { runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
@@ -202,7 +196,8 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (probe && isPageClass(probe.ofClass)) addTo(probed, probe.name, probe.ofClass.text);
     if (passesOptions(node)) parts.add("listeners");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
-    if (ts.isBigIntLiteral(node)) parts.add("bigints");
+    // A program that only takes them asks with `typeof value === "bigint"`.
+    if (ts.isBigIntLiteral(node) || (ts.isStringLiteralLike(node) && node.text === "bigint")) parts.add("bigints");
     if (ts.isIdentifier(node)) {
       if (/bigint/i.test(node.text)) parts.add("bigints");
       if (isUint8(node.text)) parts.add("bytes");
