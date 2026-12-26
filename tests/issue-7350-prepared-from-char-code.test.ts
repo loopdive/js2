@@ -37,6 +37,13 @@ it("keeps the fixed argument list scalar only after authenticating the saved cal
   await yieldToRpc();
   const result = await compile(
     `
+      function numeric(receiver) { return receiver.fromCharCode(-1, 65.9, NaN, Infinity, 4294967361, 0xd800); }
+      if (numeric(String) !== "\\uffffA\\0\\0A\\ud800") throw 4;
+      var custom = { fromCharCode: function(a, b, c, d, e, f) {
+        return this === custom && arguments.length === 6 && a === -1 && b === 65.9 &&
+          c !== c && d === Infinity && e === 4294967361 && f === 0xd800;
+      }};
+      if (!numeric(custom)) throw 5;
       function fixed(receiver, arg) { return receiver.fromCharCode(arg(1), arg(2)); }
       var original = String.fromCharCode;
       var trace = "";
@@ -77,7 +84,10 @@ it("keeps the fixed argument list scalar only after authenticating the saved cal
   const fallback = functions.findIndex((fn) => fn.startsWith("$__call_fn_method_2 "));
   for (const [name, index] of Object.entries({ buffer, put, fallback })) expect(index, name).toBeGreaterThanOrEqual(0);
   const fixed = functions.find((fn) => fn.startsWith("$fixed "));
-  const calls = (index: number) => fixed?.match(new RegExp(`call ${index}\\s*$`, "gm"))?.length;
+  const numeric = functions.find((fn) => fn.startsWith("$numeric "));
+  const calls = (index: number, body = fixed) => body?.match(new RegExp(`call ${index}\\s*$`, "gm"))?.length;
+  expect(calls(buffer, numeric)).toBe(1);
+  expect(calls(put, numeric)).toBe(6);
   expect(calls(buffer)).toBe(1);
   expect(calls(put)).toBe(2);
   expect(calls(fallback)).toBe(1);

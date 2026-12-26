@@ -9,13 +9,13 @@ import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
-import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
+import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
-import { isDerivedConstructor } from "../../src/shared/class-syntax.ts";
+import { classHeritage, isDerivedConstructor } from "../../src/shared/class-syntax.ts";
 import { ts } from "../../src/ts-api.ts";
 
 export interface CheckedStructs {
@@ -66,12 +66,10 @@ const isStoreOnly = (node: ts.Node): boolean =>
   node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
 /** (#9150) The code of a class too, where `this` is there from the start or after a leading `super(…)`. */
-const isChecked = (
-  node: ts.Node,
-): node is ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration | ts.ConstructorDeclaration =>
+const isChecked = (node: ts.Node): node is ts.FunctionDeclaration | ts.FunctionExpression | ClassCode =>
   (ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
-    (ts.isMethodDeclaration(node) && ts.isClassLike(node.parent)) ||
+    ((ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && ts.isClassLike(node.parent)) ||
     (ts.isConstructorDeclaration(node) && (!isDerivedConstructor(node) || startsWithSuper(node)))) &&
   node.body !== undefined;
 
@@ -82,6 +80,10 @@ const startsWithSuper = ({ body }: ts.ConstructorDeclaration): boolean => {
 
 const keyOf = (node: ts.AccessExpression): string =>
   ts.isPropertyAccessExpression(node) ? node.name.text : (node.argumentExpression as ts.StringLiteral).text;
+
+/** A private name cannot be read from outside, so the access brings a function that reads it. */
+type ReadPrivate = (value: unknown) => unknown;
+const isPrivate = (key: string): boolean => key.startsWith("#");
 
 /** `driver` runs after the program, as calls of its exports do. */
 export function checkStructs(source: string, driver = ""): CheckedStructs {
@@ -143,7 +145,11 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     for (const key of Reflect.ownKeys(object))
       if (!layout.fields.some(({ name }) => name === key)) wrong.add(`${layout.name} has no field ${String(key)}`);
     for (const { name, type } of layout.fields)
-      if ((isWhole || Object.hasOwn(object, name)) && !holds(type, (object as Record<string, unknown>)[name]))
+      if (
+        !isPrivate(name) &&
+        (isWhole || Object.hasOwn(object, name)) &&
+        !holds(type, (object as Record<string, unknown>)[name])
+      )
         wrong.add(`${layout.name}.${name} is no ${JSON.stringify(type.kind)}`);
   };
   const keep = (maker: SealedConstructor, what: string, value: unknown): void => {
@@ -164,8 +170,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     const isRight = target ? isFunction(method, target.callable) : call.mayLackMethod && method == null;
     if (!isRight) wrong.add(`${place(node)}: another function`);
   };
+  const valueAt = (value: unknown, key: string, read: ReadPrivate): unknown =>
+    isPrivate(key) ? read(value) : (value as Record<string, unknown>)[key];
   /** The access is the callee of a direct call. */
-  const checkCallee = (node: ts.Node, value: unknown, views: readonly SealedView[]): void => {
+  const checkCallee = (node: ts.Node, value: unknown, views: readonly SealedView[], read: ReadPrivate): void => {
     const { parent } = node;
     if (value == null || !ts.isCallExpression(parent) || parent.expression !== node) return;
     const key = keyOf(node as ts.AccessExpression);
@@ -173,7 +181,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       const call = calls.get(parent);
       if (!call) continue;
       const isPlain = call.access ? call.access === node : call.args === parent.arguments;
-      checkCall(parent, call, isPlain ? (value as Record<string, unknown>)[key] : value);
+      checkCall(parent, call, isPlain ? valueAt(value, key, read) : value);
     }
   };
   const checkInputs = ({ fn, self, parameters }: SealedCallable, given: unknown, passed: ArrayLike<unknown>): void => {
@@ -182,7 +190,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (!holds(type, passed[at])) wrong.add(`${place(fn)}: another argument ${at}`);
     });
   };
-  const checkReceiver = (node: ts.Node, value: unknown, { accesses }: SealedView): void => {
+  const checkReceiver = (node: ts.Node, value: unknown, { accesses }: SealedView, read: ReadPrivate): void => {
     const access = accesses.get(node);
     const maker = made.get(value as object);
     if (!maker) {
@@ -195,10 +203,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       return;
     }
     const { key } = access;
-    const content = (value as Record<string, unknown>)[key];
     const field = maker.layout.fields.find(({ name }) => name === key);
-    if (field && !isStoreOnly(node) && !holds(field.type, content))
-      wrong.add(`${place(node)}: a field of another type`);
+    if (field && isStoreOnly(node)) return;
+    const content = valueAt(value, key, read);
+    if (field && !holds(field.type, content)) wrong.add(`${place(node)}: a field of another type`);
     if (!field && maker.keptKeys.has(key)) keep(maker, `prototype.${key}`, content);
   };
   const runtime = {
@@ -222,7 +230,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     entered(index: number, self: object, target: unknown, passed: ArrayLike<unknown>, context?: Context): void {
       const node = nodes[index]!;
       // Where the analysis takes code for dead, every claim about what that code does can be wrong.
-      if (!isReached(node)) wrong.add(`${place(node)}: runs`);
+      if (ts.isFunctionLike(node) && !isReached(node)) wrong.add(`${place(node)}: runs`);
       if (facts.receivesObject(node) && Object(self) !== self) wrong.add(`${place(node)}: this`);
       // Behind `super(…)` it runs on the object of another class, and one that is made to be a prototype has no struct.
       const maker = constructorAt((target && classes.get(target)) ?? node, context);
@@ -235,13 +243,13 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))
         if (callable) checkInputs(callable, self, passed);
     },
-    receiver(index: number, value: unknown, context?: Context): unknown {
+    receiver(index: number, value: unknown, context: Context | undefined, read: ReadPrivate): unknown {
       const node = nodes[index]!;
       const views = viewsAt(node, context);
       receivers.set(node, value);
       if (made.has(value as object)) met++;
-      for (const view of views) checkReceiver(node, value, view);
-      checkCallee(node, value, views);
+      for (const view of views) checkReceiver(node, value, view, read);
+      checkCallee(node, value, views, read);
       return value;
     },
     returned(index: number, value: unknown, context?: Context): unknown {
@@ -265,7 +273,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (maker) {
         isDone.add(value);
         checkFields(value, maker, true);
-        for (const key of maker.keptKeys) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
+        for (const key of maker.keptKeys)
+          if (!isPrivate(key)) keep(maker, `prototype.${key}`, (value as Record<string, unknown>)[key]);
       }
       return value;
     },
@@ -280,27 +289,30 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   };
   /** The variable for the context of the function. */
   const nameOf = (fn: ts.Node): string => `__context${fn.pos}`;
-  const mark = (node: ts.Node, at: ts.Node, method: string, first = ""): void => {
+  const mark = (node: ts.Node, at: ts.Node, method: string, { first = "", last = "" } = {}): void => {
     let outer = at;
     while (ts.isAccessExpression(outer.parent) && outer.parent.expression === outer) outer = outer.parent;
     // `new f(…).C()` calls `f` with `new`; elsewhere a parenthesis could go on with the line above.
     const isInCallee = ts.isNewExpression(outer.parent) && outer.parent.expression === outer;
     const [before, after] = isInCallee ? ["(", ")"] : ["", ""];
     const open = `${before}__check.${method}(${nodes.length},(${first}`;
-    marks.push({ from: at.getStart(), to: at.end, open, close: `)${contextAt(node)})${after}` });
+    marks.push({ from: at.getStart(), to: at.end, open, close: `)${contextAt(node) || ",undefined"}${last})${after}` });
     nodes.push(node);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isAccessExpression(node)) {
-      if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver");
+      const last = ts.isPrivateIdentifier((node as ts.PropertyAccessExpression).name ?? node)
+        ? `,(each)=>each.${keyOf(node)}`
+        : "";
+      if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver", { last });
     } else if (ts.isNewExpression(node))
-      mark(node, node, "constructed", `__check.constructing(${nodes.length}),${callingAt(node)}`);
+      mark(node, node, "constructed", { first: `__check.constructing(${nodes.length}),${callingAt(node)}` });
     else if (
       ts.isCallExpression(node) &&
       !isSuperCall(node) &&
       (hasContext.has(node) || views.some(({ calls }) => calls.has(node)))
     )
-      mark(node, node, "returned", callingAt(node));
+      mark(node, node, "returned", { first: callingAt(node) });
     else if (isChecked(node)) {
       const directives = node.body!.statements.filter(
         (each) => ts.isExpressionStatement(each) && ts.isStringLiteral(each.expression),
@@ -317,7 +329,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     }
     if (ts.isClassLike(node)) {
       const at = node.members.pos;
-      marks.push({ from: at, to: at, open: `static{__check.defined(${nodes.length},this)}`, close: "" });
+      // The first field of an object: its other fields and a missing constructor work on it already.
+      const first = `#__first=__check.entered(${nodes.length},this,Object.getPrototypeOf(this).constructor,[]${contextAt(node)});`;
+      const open = `static{__check.defined(${nodes.length},this)}${classHeritage(node) ? "" : first}`;
+      marks.push({ from: at, to: at, open, close: "" });
       nodes.push(node);
     }
     ts.forEachChild(node, visit);
