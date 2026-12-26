@@ -23,14 +23,14 @@ import {
 } from "./dynamic-define-property.js";
 import { defineProperties } from "./dynamic-define-properties.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
-import { withProxies } from "./proxy-dispatch.js";
+import { byLinkHolder, withProxies } from "./proxy-dispatch.js";
 import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { sharedCall } from "./shared-function-family.js";
 import { CREATE_INDEX_HELPER } from "./to-primitive-variants.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
-import { byPrototypeHolder, NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
+import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
@@ -451,7 +451,7 @@ export function objectStatic(
   if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
-  const dispatch = name === "setPrototypeOf" ? byPrototypeHolder : withProxies;
+  const dispatch = name === "setPrototypeOf" ? byLinkHolder : withProxies;
   return dispatch(
     b,
     instr,

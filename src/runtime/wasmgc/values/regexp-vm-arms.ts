@@ -33,6 +33,8 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** What the body of `__regex_run` needs from the module it is emitted into. */
 export interface RegExpRunOperands {
+  /** The old emitter opts out to keep its instruction stream byte-identical. */
+  deferBacktrackFrames?: boolean;
   /** `array (mut i32)`: programs, class tables and capture slots. */
   i32ArrayTypeIdx: TypeHandle;
   /** `array (mut i16)`: the subject's code units. */
@@ -103,6 +105,11 @@ const C1 = 29; // i32 backref left-hand unit (#1912)
 export const INB = 30; // i32 direction-aware in-bounds flag (#1911)
 export const BUDGET = 31; // i32 length-scaled step budget (#3549)
 
+// Only Prepared keeps the most recent alternative in registers. A negative
+// PC means the stack owns every outstanding alternative (PC zero is valid).
+export const PENDING_PC = 32;
+export const PENDING_SP = 33;
+
 /** The declared locals, in index order from `PC`: the same frame as the indices above. */
 export function runLocals(operands: Operands): LocalDef[] {
   const { i32ArrayTypeIdx: i32Arr, frameTypeIdx: frameIdx, frameArrayTypeIdx: frameArrIdx } = operands;
@@ -131,6 +138,12 @@ export function runLocals(operands: Operands): LocalDef[] {
     { name: "c1", type: { kind: "i32" } },
     { name: "inb", type: { kind: "i32" } },
     { name: "budget", type: { kind: "i32" } },
+    ...(operands.deferBacktrackFrames === false
+      ? []
+      : ([
+          { name: "pendingPc", type: { kind: "i32" } },
+          { name: "pendingSp", type: { kind: "i32" } },
+        ] satisfies LocalDef[])),
   ];
 }
 
@@ -517,15 +530,9 @@ function isLineTerm(local: number): NeutralInstr[] {
   ];
 }
 
-export function splitArm(operands: Operands): NeutralInstr[] {
-  // push frame {pc:b, sp, caps:snapshot}; pc = a
-  return [
-    ...growStackIfFull(operands),
-    ...pushFrame(operands),
-    // pc = a
-    { op: "local.get", index: A },
-    { op: "local.set", index: PC },
-  ];
+/** Materialise an alternative before its register pair or its captures are overwritten. */
+export function saveAlternative(operands: Operands, target: number, position: number): NeutralInstr[] {
+  return [...growStackIfFull(operands), ...pushFrame(operands, target, position)];
 }
 
 export function saveArm(operands: Operands): NeutralInstr[] {
@@ -1085,8 +1092,8 @@ function growStackIfFull(operands: Operands): NeutralInstr[] {
 }
 
 /**
- * The `__regex_run` SPLIT push: store `{pc: b, sp, caps: snap}` at `stack[top]`
- * and bump `top`.
+ * Store `{pc: target, sp: position, caps: snap}` at `stack[top]` and bump
+ * `top`. On a delayed push, B and SP may already belong to a later step.
  *
  * With frame reuse on, a slot that already holds a frame from an earlier push
  * — of this run OR, thanks to the #3673 round 22 stack pool, of a previous one
@@ -1097,11 +1104,11 @@ function growStackIfFull(operands: Operands): NeutralInstr[] {
  * on growth preserves index identity; the freshly grown tail is null and falls
  * to the allocating arm.
  */
-function pushFrame(operands: Operands): NeutralInstr[] {
+function pushFrame(operands: Operands, target: number, position: number): NeutralInstr[] {
   const { frameTypeIdx: frameIdx, frameArrayTypeIdx: frameArrIdx, reuseFrames } = operands;
   const allocate: NeutralInstr[] = [
-    { op: "local.get", index: B },
-    { op: "local.get", index: SP },
+    { op: "local.get", index: target },
+    { op: "local.get", index: position },
     { op: "local.get", index: SNAP },
     { op: "record.new", type: frameIdx },
     { op: "local.set", index: FRAME },
@@ -1143,11 +1150,11 @@ function pushFrame(operands: Operands): NeutralInstr[] {
         // Already in the slot at this index — rewrite the three fields.
         { op: "local.get", index: FRAME },
         { op: "object.non_null" },
-        { op: "local.get", index: B },
+        { op: "local.get", index: target },
         { op: "record.set", type: frameIdx, field: 0 },
         { op: "local.get", index: FRAME },
         { op: "object.non_null" },
-        { op: "local.get", index: SP },
+        { op: "local.get", index: position },
         { op: "record.set", type: frameIdx, field: 1 },
         { op: "local.get", index: FRAME },
         { op: "object.non_null" },

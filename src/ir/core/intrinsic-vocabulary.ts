@@ -98,6 +98,8 @@ export type ExternBoundaryIntrinsicId = (typeof EXTERN_BOUNDARY_INTRINSIC_IDS)[n
  */
 export const DYNAMIC_VALUE_INTRINSIC_IDS = Object.freeze([
   "js.value.as_string",
+  "js.value.emulate_undefined",
+  "js.value.emulates_undefined",
   "js.value.is_boolean",
   "js.value.is_function",
   "js.value.is_number",

@@ -16,14 +16,13 @@ import {
   realmStringKeys,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
-import { objectOperation } from "./dynamic-object-operations.js";
+import { objectOperation, sharedObjectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { symbolDescription } from "./dynamic-symbol.js";
-import { holdsObject, type Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, booleanConst, holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { article, IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER } from "./dynamic-value-types.js";
-import { getFromPrimitiveBase } from "./prototype-chain-links.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
@@ -132,6 +131,54 @@ export function objectRead(b: MemberAccessBuilders, access: PropertyGet, r: IrVa
   return [realmCall("js.object.has", [base, key], found), b.branch(found, get, absent, r, b.carrier)];
 }
 
+/** The access of a primitive of `kind` under `key` on `base`, the realm object it reads and writes through. */
+interface PrimitiveAccess extends Omit<PropertyGet, "name" | "prototype"> {
+  readonly instr: IrInstr;
+  readonly base: IrValueId;
+}
+
+/**
+ * (#9723) `proxied` of the prototype of the access's base where a program made that a proxy and the base has no own such
+ * key; else `ordinary`, which the realm answers. Object.prototype never has a prototype.
+ */
+export function throughProxyAbove(
+  b: MemberAccessBuilders,
+  { instr, kind, base, key }: PrimitiveAccess,
+  proxied: (proxy: IrValueId) => Arm,
+  ordinary: Arm,
+): Arm {
+  if (b.proxies === undefined || !b.objects.setsPrototypeOf || heldPrototype(b, kind) === undefined) return ordinary;
+  return (r) => {
+    const [parent, proxy, isProxy, passes] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    b.kinds.learn(proxy, ["proxy"]);
+    const lacksKey: Arm = (s) => {
+      const own = b.fresh();
+      return [
+        ...b.selectorCall("js.object.has-own", [base, key], 0, own),
+        { kind: "unary", op: "i32.eqz", rand: own, result: s, resultType: BOOLEAN },
+      ];
+    };
+    return [
+      realmCall("js.object.get-prototype-of", [base], parent),
+      ...b.anyKind(instr, ["proxy"], parent, isProxy),
+      b.branch(isProxy, lacksKey, (s) => [booleanConst(false, s)], passes, BOOLEAN),
+      b.branch(passes, (s) => [carried(parent, proxy), ...proxied(proxy)(s)], ordinary, r, b.carrier),
+    ];
+  };
+}
+
+/** (#9748) [[Get]] of the access's key on its base with the primitive as receiver, `ordinary` where no proxy answers it. */
+export function primitiveGet(
+  b: MemberAccessBuilders,
+  access: PrimitiveAccess,
+  ordinary: Arm = (r) => [realmCall("js.object.get", [access.base, access.key, access.recv], r)],
+): Arm {
+  const proxied =
+    (proxy: IrValueId): Arm =>
+    (r) => [sharedObjectOperation("get", [proxy, access.key, access.recv], r)];
+  return throughProxyAbove(b, access, proxied, ordinary);
+}
+
 /**
  * (#7561) The read of the access's key off a primitive of `kind`: [[Get]] on the realm object it reads through
  * (`primitiveBase`), with the primitive as receiver; where the program holds none, Object.prototype's method the key
@@ -151,10 +198,7 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
       : b.realmIntrinsic(objectPrototypeMethodId(method), r);
   const base = b.fresh();
   const ordinary: Arm = (s) => objectRead(b, { ...access, base, prototype }, s, (why, t) => b.abort(instr, why, t));
-  return [
-    ...b.realmIntrinsic(prototype, base),
-    ...getFromPrimitiveBase(b, { instr, recv: access.recv, key: access.key, base }, ordinary)(r),
-  ];
+  return [...b.realmIntrinsic(prototype, base), ...primitiveGet(b, { ...access, instr, base }, ordinary)(r)];
 }
 
 /**

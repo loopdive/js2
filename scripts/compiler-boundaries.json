@@ -3339,6 +3339,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/undefined-emulation.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/stdlib/generated/web-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8842,6 +8847,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-typeof.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-undefined-emulation.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-buffer-slice.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -9122,6 +9137,14 @@
       "destination": "frontend-ts",
       "owner": "8781",
       "nextBoundary": "The Test262 host's private realm entry (#8781): its front end reads the TS source (the count, the typeof fold) and builds with builder.ts, so it cannot be ir-core; splits with function-object-lowering's host entries."
+    },
+    {
+      "path": "src/ir/realm/undefined-emulation-entry.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8781",
+      "nextBoundary": "The Test262 host's private entry for the object that emulates undefined (#9722): it reads the TS source for the typeof fold, so it cannot be ir-core; splits with realm-entry's."
     },
     {
       "path": "src/ir/program/dynamic-builtin-call.ts",
@@ -9840,6 +9863,22 @@
       "destination": "compiler",
       "owner": "8873",
       "nextBoundary": "Generated text of src/stdlib/intl and third_party/formatjs (#8873), written by scripts/build-intl-library.mjs; a source join of compiler/intl-library.ts."
+    },
+    {
+      "path": "src/stdlib/generated/temporal-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9729",
+      "nextBoundary": "Generated text of src/stdlib/temporal (#9729), written by scripts/build-realm-libraries.mjs; a source join of compiler/temporal-library.ts."
+    },
+    {
+      "path": "src/compiler/temporal-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9729",
+      "nextBoundary": "The library of the global Temporal for a program (#9729); moves with realm-library-supply.ts."
     },
     {
       "path": "src/stdlib/intl/locale-match.ts",

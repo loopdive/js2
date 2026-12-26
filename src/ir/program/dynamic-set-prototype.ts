@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { orThrow } from "./dynamic-define-property.js";
-import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
@@ -11,7 +9,6 @@ import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-val
 import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { withProxies } from "./proxy-dispatch.js";
-import { mayBeProxy } from "./proxy-target-checks.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
@@ -123,19 +120,14 @@ export function ordinarySetPrototype(
       );
   const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
     const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
-    const acyclic = guard(
-      "js.object.same-value",
-      [target, proto],
-      denied,
-      guard(inherits, [proto, target], denied, write),
-    );
+    const unlessCycle = (search: Parameters<typeof guard>[0], change: Arm): Arm =>
+      guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
+    const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
     if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
     // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
-    const proxied = guard(
+    const linkProxy = unlessCycle(
       "js.object.closes-cycle",
-      [target, proto],
-      denied,
       guard(
         "js.object.is-ordinary-carrier",
         [proto],
@@ -147,7 +139,7 @@ export function ordinarySetPrototype(
       b,
       instr,
       proto,
-      () => proxied,
+      () => linkProxy,
       () => whereKind(proto, "null", write, object),
       BOOLEAN,
     );
@@ -182,30 +174,6 @@ export function ordinarySetPrototype(
     ofObject,
     whereKind(target, "function", ofFunction, unsupported),
   );
-}
-
-/**
- * (#8211) `proxied` where the target of a prototype change is a proxy, else `ordinary` with the target. (#9748) An object with
- * a proxy among its prototypes is a value of the proxy kind, but a record that holds its link itself: `ordinary` too.
- */
-export function byPrototypeHolder(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  proxied: (proxies: ProxyArms, proxy: IrValueId) => Arm,
-  ordinary: (object: IrValueId) => Arm,
-  resultType: IrType,
-): Arm {
-  const other = withProxies(b, instr, target, proxied, ordinary, resultType);
-  if (!mayBeProxy(b, target)) return other;
-  return (r) => {
-    const [isRecord, record] = [b.fresh(), b.fresh()];
-    b.kinds.learn(record, ["object"]);
-    return [
-      realmCall("js.object.is-ordinary-carrier", [target], isRecord),
-      b.branch(isRecord, (s) => [carried(target, record), ...ordinary(record)(s)], other, r, resultType),
-    ];
-  };
 }
 
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */

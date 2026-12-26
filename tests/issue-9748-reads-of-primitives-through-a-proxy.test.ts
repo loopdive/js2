@@ -2,7 +2,7 @@
 // (#9748) Reads of a primitive whose prototype has a proxy above it, and another prototype for an object that already has
 // one, against Node.
 import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 
@@ -75,3 +75,15 @@ log.push(o.x, last.x, Reflect.setPrototypeOf(o, new Proxy(last, {})), Object.get
 var out = log.join();`,
   ],
 ])("agrees with Node: %s", (_name, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
+
+// The prototype of a primitive has an internal slot, which the sites that read one cannot see behind a proxy.
+const LINKED = "var out = 0, p = new Proxy({}, {}); Object.setPrototypeOf(Number.prototype, p);";
+it.each([
+  ["the prototype as the target of Reflect", `${LINKED} Reflect.setPrototypeOf(Number.prototype, null);`],
+  ["the prototype's own prototype", `${LINKED} Object.getPrototypeOf(Number.prototype);`],
+  ["a list from a primitive", `${LINKED} Array.from(5);`],
+])(
+  "stops, never with a wrong answer: %s",
+  (_name, body) => abortsAtRunTime(body, runnerOptions(), undefined, freshRealmOut),
+  SLOW,
+);

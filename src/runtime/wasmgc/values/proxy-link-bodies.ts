@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9401) An object whose prototype became a proxy. A record's link holds an ordinary object alone, so it holds a stand-in
- * (`$ProxyLink`) that keeps the proxy in its slot. Such an object, and each one that inherits from it, is a value of the
+ * (`$ProxyLink`) that keeps the proxy in its slot. (#9722) A function as the prototype takes the proxy's place there.
+ * Such an object, and each one that inherits from it, is a value of the
  * proxy kind from then on: `is-proxy`, `proxy-target` and `proxy-link` answer it as they do one that `create-linked` made,
  * but that it holds its own properties itself. A realm body that gets one as an ordinary object finds the proxy where it
- * goes on to the prototype (`entryLink`), and aborts there, as `is-proxy` does for an object with internal slots; the stand-in's mark and its unresolved null link keep the
- * quicker walks away.
+ * goes on to the prototype (`entryLink`), and aborts there, as `is-proxy` does for an object with internal slots; the
+ * stand-in's mark and its unresolved null link keep the quicker walks away.
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
@@ -48,6 +49,24 @@ export const answerAtProxy = (d: ProxyLinkOperands, value: number, answered: num
   { op: "value.to_object" },
   { op: "object.is", type: d.proxyTypeIdx },
   when(answer(answered)),
+];
+
+/** (#9723) The link of the value in the local `value` where it is of the proxy carrier, null for a proxy; else `otherwise`. */
+export const carrierLink = (d: ProxyLinkOperands, value: number, otherwise: NeutralInstr[]): NeutralInstr[] => [
+  get(value),
+  { op: "value.to_object" },
+  { op: "object.is", type: d.proxyTypeIdx },
+  {
+    op: "if",
+    blockType: { kind: "val", type: { kind: "externref" } },
+    then: [
+      get(value),
+      { op: "value.to_object" },
+      { op: "object.as", type: d.proxyTypeIdx },
+      { op: "record.get", type: d.proxyTypeIdx, field: PROXY_FIELD.link },
+    ],
+    else: otherwise,
+  },
 ];
 
 /** The [[Prototype]] of the ordinary object that `object` pushes, where it is a proxy, else `otherwise`: an externref. */
@@ -97,93 +116,17 @@ const hasSlots = (
   ];
 };
 
-/** Whether the value in the local `value` is an object of `type`. */
-const isType = (value: number, type: number): NeutralInstr[] => [
-  get(value),
-  { op: "value.to_object" },
-  { op: "object.is", type },
-];
-
-/** Moves the local `cursor` along the links of proxy carriers, to a value of another type: null after a proxy. */
-const passCarriers = ({ proxyTypeIdx }: ProxyLinkOperands, cursor: number): NeutralInstr => ({
-  op: "loop",
-  blockType: { kind: "empty" },
-  body: [
-    ...isType(cursor, proxyTypeIdx),
-    when([
-      get(cursor),
-      { op: "value.to_object" },
-      { op: "object.as", type: proxyTypeIdx },
-      { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD.link },
-      { op: "local.set", index: cursor },
-      { op: "br", depth: 1 },
-    ]),
-  ],
-});
-
 /**
- * (#9723) Answers 0 where the prototypes of param 1, a value of the proxy kind, go on at a function before a proxy. Any
- * other chain of one ends at a proxy, or at an ordinary object that inherits from one.
- */
-const refuseFunctionLink = (d: ProxyLinkOperands, cursor: number): NeutralInstr[] => [
-  get(1),
-  { op: "local.set", index: cursor },
-  passCarriers(d, cursor),
-  get(cursor),
-  { op: "value.to_object" },
-  { op: "object.is_null" },
-  ...isType(cursor, d.objectTypeIdx),
-  { op: "i32.or" },
-  { op: "i32.eqz" },
-  when(answer(0)),
-];
-
-/**
- * (#9748) `(object, prototype) -> i32`: whether the ordinary object param 0 is param 1, a value of the proxy kind, or one of
- * its prototypes before a proxy, where the search for a cycle ends (§10.1.2.1 step 8.c.i).
- */
-export function buildClosesCycleDefinition(d: ProxyLinkOperands): Definition {
-  const cursor = 1;
-  const record = (local: number): NeutralInstr[] => [
-    get(local),
-    { op: "value.to_object" },
-    { op: "object.as", type: d.objectTypeIdx },
-  ];
-  return {
-    locals: [],
-    body: [
-      {
-        op: "loop",
-        blockType: { kind: "empty" },
-        body: [
-          passCarriers(d, cursor),
-          ...isType(cursor, d.objectTypeIdx),
-          { op: "i32.eqz" },
-          when(answer(0)),
-          ...record(cursor),
-          ...record(0),
-          { op: "object.same" },
-          when(answer(1)),
-          ...linkedProxy(d, [get(cursor)], [...linkOf(d, [get(cursor)]), { op: "value.from_object" }]),
-          { op: "local.set", index: cursor },
-          { op: "br", depth: 0 },
-        ],
-      },
-      { op: "unreachable" },
-    ],
-  };
-}
-
-/**
- * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to param 1, a value of the proxy kind. It
- * answers 0 and links nothing where the object has internal slots, but (#9723) a wrapper: a primitive reads and writes
- * through its prototype (`primitiveSet`), and any other use of the wrapper itself stops at `is-proxy`.
+ * `(object, prototype) -> i32`: links the ordinary extensible object param 0 to param 1, a value of the proxy kind or
+ * (#9722) a function. It answers 0 and links nothing where the object has internal slots, but (#9723) a wrapper: a
+ * primitive reads and writes through its prototype (`throughProxyAbove`), and any other use of the wrapper itself stops
+ * at `is-proxy`.
  */
 export function buildLinkProxyDefinition(
   d: ProxyLinkOperands & { readonly createNull: FuncHandle },
   slotted: SlottedTypes,
 ): Definition {
-  const [object, blank, cursor] = [2, 3, 4];
+  const [object, blank] = [2, 3];
   const { nullPrototype } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
   const read = (local: number, field: number): NeutralInstr[] => [
     get(local),
@@ -195,7 +138,6 @@ export function buildLinkProxyDefinition(
     locals: [
       { name: "object", type: nullable },
       { name: "blank", type: nullable },
-      { name: "cursor", type: { kind: "externref" } },
     ],
     body: [
       get(0),
@@ -203,7 +145,6 @@ export function buildLinkProxyDefinition(
       { op: "local.set", index: object },
       ...hasSlots(d, slotted.promises, [get(object)]),
       when(answer(0)),
-      ...refuseFunctionLink(d, cursor),
       { op: "call", funcIdx: d.createNull },
       ...asObject,
       { op: "local.set", index: blank },
@@ -213,7 +154,7 @@ export function buildLinkProxyDefinition(
       ),
       get(1),
       { op: "value.to_object" },
-      { op: "object.as", type: d.proxyTypeIdx },
+      { op: "object.as", type: COMPARABLE_OBJECT },
       { op: "record.new", type: d.linkTypeIdx },
       { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
       get(object),

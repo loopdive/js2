@@ -69,7 +69,6 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
-import { getFromPrimitiveBase, throughProxyAbove } from "./prototype-chain-links.js";
 import { UNPINNED_KEY, keyPathReaches, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
   constantIndex,
@@ -99,10 +98,12 @@ import {
   readOwnBeforeInherited,
   heldPrototype,
   primitiveBase,
+  primitiveGet,
   primitiveRead,
   readsWithoutPrototype,
   sharedReadBase,
   sharesRead,
+  throughProxyAbove,
   type Abort,
 } from "./dynamic-member-reads.js";
 
@@ -612,7 +613,7 @@ function primitivePinnedGet(
   const prototype = primitiveBase(b, kind);
   if (prototype === undefined) return unheld(r);
   const base = b.fresh();
-  const get = getFromPrimitiveBase(b, { ...site, base });
+  const get = primitiveGet(b, { ...site, kind, base });
   return [
     ...b.realmIntrinsic(prototype, base),
     ...pinnedGet(b, site, base, (s) => b.abort(site.instr, reason, s), r, get),
@@ -815,7 +816,10 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
       const { key, instrs } = "key" in property ? { key: property.key, instrs: [] } : namedKey(b, name);
       const inherited: Arm = (s) => {
         const base = b.fresh();
-        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, throwTypeError, s)];
+        return [
+          ...b.realmIntrinsic(prototype, base),
+          ...primitiveSet(b, site, kind, base, key, absent, throwTypeError, s),
+        ];
       };
       const write = isStringOwnKey(kind, name)
         ? stringIndexWrite(b, instr, instr.recv, key, readOnlyOfString, inherited, r)
@@ -1184,7 +1188,7 @@ function computedPrimitiveRead(
   const bySymbol: Arm = (r) => {
     if (prototype === undefined) return abort(r);
     const base = b.fresh();
-    const get = getFromPrimitiveBase(b, { instr, recv, key, base });
+    const get = primitiveGet(b, { instr, recv, key, kind, base });
     const aborted: Abort = (reason, s) => b.abort(instr, reason, s);
     const access = { ...site, recv: base, key };
     return [...b.realmIntrinsic(prototype, base), ...accessSymbolKey(b, access, wellKnown, r, b.carrier, get, aborted)];
@@ -1238,7 +1242,8 @@ function computedPrimitiveWrite(
     (r) => {
       const absent = refused("create", name);
       if (prototype === undefined) return absent(r);
-      if (prototype === heldPrototype(b, kind)) return primitiveSet(b, site, base, key, absent, throwTypeError, r);
+      if (prototype === heldPrototype(b, kind))
+        return primitiveSet(b, site, kind, base, key, absent, throwTypeError, r);
       const hidden = b.fresh();
       return [realmCall("js.object.has", [base, key], hidden), b.branch(hidden, abort, absent, r, b.carrier)];
     };
@@ -1279,6 +1284,7 @@ function computedPrimitiveWrite(
 function primitiveSet(
   b: MemberAccessBuilders,
   { instr, recv, mode: write }: SiteOf<"write">,
+  kind: CarrierKind,
   base: IrValueId,
   key: IrValueId,
   absent: Arm,
@@ -1292,7 +1298,11 @@ function primitiveSet(
       b.branch(called, (s) => [b.intrinsic(instr, "js.value.undefined", [], s)], absent, r, b.carrier),
     ];
   };
-  return throughProxyAbove(b, { instr, recv, key, mode: write, base }, ordinary, throwTypeError)(result);
+  const proxied =
+    (proxy: IrValueId): Arm =>
+    (r) =>
+      b.proxies!.access({ instr, recv: proxy, key, mode: { ...write, receiver: recv } }, r, throwTypeError);
+  return throughProxyAbove(b, { instr, recv, key, kind, base }, proxied, ordinary)(result);
 }
 
 /**
