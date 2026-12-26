@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { BuildPreference, LaneWidth } from "../../shared/contracts/build-preference.js";
-import type { LoopSharing } from "../passes/share-loops.js";
+import type { LoopSharing } from "../passes/contracts/loop-sharing.js";
 import type { IrGvnMode } from "../passes/contracts/gvn.js";
 
 export interface IrPreparationControls {

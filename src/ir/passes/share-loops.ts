@@ -37,19 +37,12 @@ import { irVal, type IrType } from "../core/types.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import { entryCheck } from "./entry-check.js";
 import { SHARED_LOOP_NAMES } from "../../shared/contracts/shared-loop-names.js";
+import type { LoopSharing } from "./contracts/loop-sharing.js";
 import { I32, NewValues } from "./new-values.js";
 import { widenPasses } from "./widen-passes.js";
 import { withWordIndexes } from "./word-indexes.js";
 
 type SharedRole = keyof typeof SHARED_LOOP_NAMES;
-
-export interface LoopSharing {
-  /** How many IR instructions a loop runs at least to be divided. */
-  readonly leastWork: number;
-}
-
-/** For threads: waking one that sleeps costs as much as some ten thousand instructions. */
-export const THREAD_SHARING: LoopSharing = { leastWork: 200_000 };
 
 export interface SharedLoops {
   readonly functions: readonly IrFunction[];

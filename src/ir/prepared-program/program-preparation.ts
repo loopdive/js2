@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { prepareIrProgramSources, captureTypedIrProgramInput, type IrProgramSourceInput } from "./program-source.js";
-import { THREAD_SHARING } from "../passes/share-loops.js";
+import { THREAD_SHARING } from "../passes/contracts/loop-sharing.js";
 import { resolveIrPreparationControlsFromEnv } from "./program-middleend.js";
 import { createGvnCounters } from "../passes/gvn-core.js";
 import { recordLegacyGvnCountersOnce } from "../passes/gvn.js";

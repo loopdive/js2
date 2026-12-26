@@ -6,7 +6,7 @@
 import { emitBinary } from "../emit/binary.js";
 import type { CSource } from "../frontend/c/preprocessor.js";
 import { cProgram, type CProgramOptions } from "../frontend/c/program.js";
-import type { LoopSharing } from "../ir/passes/share-loops.js";
+import type { LoopSharing } from "../ir/passes/contracts/loop-sharing.js";
 import { launchStubs, shareLoopsWithHost } from "../runtime/platform/shared-loops.js";
 import { toAddressedCommand } from "../runtime/platform/wasi/addressed-command.js";
 import { WASI } from "../runtime/platform/wasi/system-calls.js";

@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { startLoopThreads } from "../scripts/loop-threads.mjs";
 import { compileC } from "../src/compiler/c-program.js";
 import { compileMulti } from "../src/index.js";
-import { THREAD_SHARING } from "../src/ir/passes/share-loops.js";
+import { THREAD_SHARING } from "../src/ir/passes/contracts/loop-sharing.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 type Run = (which: number, n: number) => number;

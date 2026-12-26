@@ -3548,6 +3548,11 @@
       "layer": "ir-passes"
     },
     {
+      "path": "src/ir/passes/contracts/loop-sharing.ts",
+      "state": "clean",
+      "layer": "ir-passes"
+    },
+    {
       "path": "src/ir/core/instruction-fields.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -8685,6 +8690,11 @@
     },
     {
       "path": "src/runtime/platform/embedder/host-services.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/shared-loops.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
