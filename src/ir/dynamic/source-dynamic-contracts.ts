@@ -70,6 +70,7 @@ import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldRealmObject } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
+import { writesImmutableBinding } from "../bindings/const-binding-writes.js";
 import {
   refuseReplacedGlobal,
   unboundProgramGlobal,
@@ -139,7 +140,7 @@ import {
 } from "../functions/function-declaration-values.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
-import { templateSites } from "../arrays/template-homes.js";
+import { homeSites, type HomeSite } from "../modules/site-homes.js";
 import { scriptBlockFunctions } from "../functions/annexb-block-function-values.js";
 import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
@@ -479,8 +480,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly declarationValues: readonly ValueDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
   readonly blockFunctions: readonly AnnexBBlockFunction[];
-  /** (#8955) The program's tagged templates, each with a home (`template-homes.ts`). */
-  readonly templateSites: readonly ts.TaggedTemplateExpression[];
+  /** The program's tagged templates and classes with a home (`site-homes.ts`). */
+  readonly homeSites: readonly HomeSite[];
   /** The dynamic (or host Promise) contract of a parameter of `declaration`, if any. */
   readonly parameter: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => IrType | undefined;
   /** The dynamic result contract of `declaration`, or natively its Boolean carrier, if any. */
@@ -1002,7 +1003,7 @@ export function programDynamicContracts(
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
-    templateSites: functionObjects ? templateSites(own, identity.moduleInitUnitIdBySourceFile) : [],
+    homeSites: functionObjects ? homeSites(checker, own, identity.moduleInitUnitIdBySourceFile) : [],
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
     parameter: (declaration, place) => arrayType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
@@ -1193,6 +1194,8 @@ function refuseImplicitDynamicFlows(
     ts.isElementAccessExpression(parent.left) &&
     isPlainAssignmentTarget(parent.left) &&
     numberVectors.buffers.memoryOf(parent.left.expression) !== undefined;
+  const storesNothing = (e: ts.Node): boolean =>
+    ts.isBinaryExpression(e) && ts.isIdentifier(e.left) && writesImmutableBinding(e.left);
   const visit = (node: ts.Node): void => {
     if (runsNever(node)) return;
     const { parent } = node;
@@ -1204,6 +1207,7 @@ function refuseImplicitDynamicFlows(
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
+      storesNothing(parent) ||
       isStoredIntoBuffer(e) ||
       isPassedAsProven(e, oracle) ||
       isReturnedAsProven(e) ||

@@ -8911,12 +8911,12 @@
       "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
     },
     {
-      "path": "src/ir/arrays/template-homes.ts",
+      "path": "src/ir/modules/site-homes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "8955",
-      "nextBoundary": "The scan for tagged templates moves to the frontend; the startup bindings and homes stay with the other module-init homes."
+      "nextBoundary": "The scan for sites moves to the frontend; the startup bindings and homes stay with the other module-init homes."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",

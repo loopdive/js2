@@ -32,11 +32,13 @@ import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "
 import type { IrModuleInitPlan } from "../program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { functionObjectContract } from "../functions/arguments-object.js";
+import { isGeneratorFunction } from "../async/generator-selection.js";
+import { functionObjectContract, takesFunctionObject } from "../functions/arguments-object.js";
 import { newTargetContract } from "../functions/this-binding.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
 export function sourceCallSignature(
+  checker: ts.TypeChecker,
   declaration: ts.FunctionDeclaration,
   params: readonly IrType[],
   bodyResult: IrType | null,
@@ -49,7 +51,13 @@ export function sourceCallSignature(
       ? irDynamic()
       : (preparedIrProgramCallableResults({ funcKind, resultTypes: bodyResult ? [bodyResult] : [] })[0] ?? null);
   const lane = onPreparedDynamicLane(resolver);
-  const leading = { ...newTargetContract(declaration, lane), ...(lane && functionObjectContract(declaration)) };
+  // (#9735) A generator whose binding is written has no home that holds its function object, nor a direct call.
+  const leading = lane && {
+    ...newTargetContract(declaration, true),
+    ...functionObjectContract(
+      takesFunctionObject(declaration) || (isGeneratorFunction(declaration) && callReadsBinding(checker, declaration)),
+    ),
+  };
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&

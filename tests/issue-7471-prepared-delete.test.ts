@@ -136,12 +136,12 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
     [
       "a function's own arguments",
       "function f() {} var o = {}; if (o) o = f; var x = delete o.arguments;",
-      "member delete 'arguments' of a function needs a sloppy function's own arguments object",
+      "a function's own arguments object",
     ],
     [
       "a function's own arguments on a receiver that is always a function",
       "function f() {} var x = delete f.arguments;",
-      "member delete 'arguments' of a function needs a sloppy function's own arguments object",
+      "a function's own arguments object",
     ],
   ])(
     "ends %s at the run-time abort (#7486: its reason)",

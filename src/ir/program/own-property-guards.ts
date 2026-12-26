@@ -12,6 +12,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   UNHELD_ACCESS,
   isArrayIndexKey,
+  type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringObjectOwnsIndex, stringOwnsKey } from "./string-own-properties.js";
@@ -38,6 +39,9 @@ export interface OwnPropertyKey {
   readonly key: IrValueId;
   readonly known: string | undefined;
 }
+
+/** The keys of an operation on many: it lists `"every"` one or the `"names"` alone, or defines `"any"` of them. */
+type ManyOwnKeys = "every" | "names" | "any";
 
 /**
  * An own-property query: HasOwnProperty of `object`'s ToObject with its key, requiring the enumerable attribute too
@@ -91,23 +95,37 @@ export const ownPropertyOfKind =
 
 /**
  * The built-ins a realm may hold without some of their own keys, `unheld` those it lacks even where the program asks for
- * one: (#7574) the root, short only in a list (#9574), and (#7557) Function.prototype. A program obtains one only where
- * it holds one of `families`: (#8523) what reads a prototype off a value holds the Object family.
+ * one, `refuses` the operations on many keys that stop at it: (#7574) the root, short only in a list (#9574), and
+ * (#7557) Function.prototype, (#9735) whose list of names the kernel itself refuses where its row is partial. A program
+ * obtains one only where it holds one of `families`: (#8523) what reads a prototype off a value holds the Object family.
  */
-const PARTIAL_PROTOTYPES = [
-  { id: OBJECT_PROTOTYPE_ID, families: ["object"], unheld: new Set<string>(), reason: ROOT_OWN },
+const PARTIAL_PROTOTYPES: readonly {
+  readonly id: string;
+  readonly families: readonly RealmFamily[];
+  readonly unheld: ReadonlySet<string>;
+  readonly refuses: readonly ManyOwnKeys[];
+  readonly reason: string;
+}[] = [
+  {
+    id: OBJECT_PROTOTYPE_ID,
+    families: ["object"],
+    unheld: new Set(),
+    refuses: ["every", "names"],
+    reason: ROOT_OWN,
+  },
   {
     id: FUNCTION_PROTOTYPE_ID,
     families: ["function", "object"],
     unheld: FUNCTION_PROTOTYPE_UNHELD_KEYS,
+    refuses: ["every", "any"],
     reason: FUNCTION_PROTOTYPE_OWN,
   },
-] as const;
+];
 
 /**
  * An own-property operation on `object` that the realm could answer "absent" for a property it lacks is the run-time
  * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property `property`
- * (`js.object.unheld`, the realm's own answer), or where the operation lists `"every"` key or defines `"any"` of them.
+ * (`js.object.unheld`, the realm's own answer), or where it is on many of its keys.
  * A constant key the realm holds needs no test. (#8547) A program that lists own keys may hold a well-known symbol's
  * property too: there only one `object` does not store aborts. (#8589) A computed key that may be a Symbol names the
  * values the source's read of their key holds (`readSpelledValues`).
@@ -117,15 +135,19 @@ export function unlessUnheldOwnKey(
   instr: IrInstr,
   program: LegalizationProgram,
   object: IrValueId,
-  property: OwnPropertyKey | "every" | "any",
+  property: OwnPropertyKey | ManyOwnKeys,
   then: Arm,
 ): Arm {
   const one = typeof property === "string" ? undefined : property;
   const known = one?.known;
   const partial = PARTIAL_PROTOTYPES.filter(
-    ({ families, unheld }) =>
+    ({ families, unheld, refuses }) =>
       families.some((family) => holdsFamily(program, family)) &&
-      (property === "every" || (known === undefined ? unheld.size > 0 : unheld.has(known))),
+      (one === undefined
+        ? refuses.some((keys) => keys === property)
+        : known === undefined
+          ? unheld.size > 0
+          : unheld.has(known)),
   ).map(({ id, reason }) => () => {
     const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
     return one === undefined ? owner : whereUnheld(b, owner, object, one.key);
@@ -257,5 +279,5 @@ export function ownKeyList(
   const { keys } = OWN_KEY_LISTS[contract];
   return keys === "enumerable-strings" || (keys === "all" && program.objects.listsOwnKeys)
     ? list
-    : unlessUnheldOwnKey(b, instr, program, object, "every", list);
+    : unlessUnheldOwnKey(b, instr, program, object, keys === "strings" ? "names" : "every", list);
 }

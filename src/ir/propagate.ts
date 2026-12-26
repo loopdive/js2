@@ -1410,14 +1410,14 @@ function collectIndexedFunctionDeclarations(
     if (
       !declaration ||
       !ts.isFunctionDeclaration(declaration) ||
-      !declaration.name ||
       !declaration.body ||
       !ts.isSourceFile(declaration.parent) ||
       !selectedSources.has(declaration.parent)
     ) {
       continue;
     }
-    functions.push({ unitId: unit.id, displayName: declaration.name.text, declaration });
+    // The one without a name is a module's `export default function () {}`.
+    functions.push({ unitId: unit.id, displayName: declaration.name?.text ?? "default", declaration });
   }
   return functions;
 }

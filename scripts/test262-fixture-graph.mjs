@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { frontmatterList } from "./test262-frontmatter.mjs";
 import {
   moduleBesideScript,
   typedModuleEncoding,
@@ -301,6 +302,12 @@ function resolveFixture(testRoot, importerPath, specifier, { required = true, ty
   return { absolute, fixturePath, exists, type };
 }
 
+/** A test file as a module beside the entry, behind the harness files that a host runs as scripts before it. */
+function testFileModule(test262Root, text) {
+  const harness = ["assert.js", "sta.js", ...(frontmatterList(text, "includes") ?? [])];
+  return [...harness.map((name) => fs.readFileSync(join(test262Root, "harness", name), "utf8")), text].join("\n");
+}
+
 /**
  * Read the reachable static Test262 fixture graph for one entry and separately
  * inventory the literal dynamic fixture imports, each with the fixtures it
@@ -321,23 +328,29 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
   // because evaluation must never be reached. Preserve the edge for
   // standalone's honest #3494 verdict, but do not let an unevaluated target
   // abort discovery of the whole corpus.
-  const read = ({ absolute, fixturePath, exists, type }, files) => {
+  const read = ({ absolute, fixturePath, exists, type, isTestFile }, files) => {
     const name = type === undefined ? fixturePath : typedModuleName(fixturePath, type);
     if (visited.has(name)) return;
     visited.add(name);
-    const text = exists ? fs.readFileSync(absolute, typedModuleEncoding(type)) : null;
+    const source = exists ? fs.readFileSync(absolute, typedModuleEncoding(type)) : null;
+    const text = isTestFile ? testFileModule(test262Root, source) : source;
     files[`./${name}`] = exists && type !== undefined ? typedModuleSource(fixturePath, text, type) : text;
     if (exists && type === undefined) visit(fixturePath, text, files);
   };
-  // (#9199) A fixture may import a test file: the entry, which is in the graph, or another one.
+  // (#9199) A module may import a test file: the entry, which is in the graph, or another one.
   const testFiles = (importerPath, source) =>
     staticRelativeModuleSpecifiers(source)
       .map((specifier) => resolve(testRoot, dirname(importerPath), specifier))
       .filter((absolute) => absolute.endsWith(".js") && !absolute.endsWith("_FIXTURE.js") && fs.existsSync(absolute))
-      .map((absolute) => ({ absolute, fixturePath: relative(testRoot, absolute).replaceAll("\\", "/"), exists: true }))
+      .map((absolute) => ({
+        absolute,
+        fixturePath: relative(testRoot, absolute).replaceAll("\\", "/"),
+        exists: true,
+        isTestFile: true,
+      }))
       .filter(({ fixturePath }) => fixturePath !== normalizedEntry);
   const visit = (importerPath, source, files) => {
-    if (importerPath !== normalizedEntry) for (const testFile of testFiles(importerPath, source)) read(testFile, files);
+    for (const testFile of testFiles(importerPath, source)) read(testFile, files);
     const siblings = () => fs.readdirSync(join(testRoot, dirname(importerPath)));
     for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source, siblings)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, { required: false }));
