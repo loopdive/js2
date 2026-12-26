@@ -18,9 +18,10 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { type DeclarationEdits, declarationEdits } from "./eval-declaration-edits.js";
-import { dependsOnText, type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
+import { type NamePlace, placeNames, statementRunningOnce, withGivenNames } from "./eval-name-places.js";
 import { type EvalRewrite, heldBuiltin, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
+import { givenToCaller } from "./optional-vars.js";
 import { globalArgumentsStores, sloppyFunctionCall } from "./sloppy-function-call.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterParameter } from "./text-at-call.js";
@@ -50,12 +51,14 @@ export function inlinedText(
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
   if (!argumentsStores) return undefined;
-  const atScript = isSloppy || (!direct && !(isAtCall && bindsTheSameAtCall(call, site, fresh)));
+  const atScript = isSloppy || (!direct && !(isAtCall && bindsTheSameAtCall(call, site, rewrite)));
   if (atScript && !facts.isOnlyScript) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
+  // Global code has no optional names.
+  if (!body && givenToCaller(text).size > 0) return undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
-  const places = placeNames(call, site, freshBefore, rewrite, atScript);
+  const places = placeNames(call, site, freshBefore, rewrite, kind === "guess", atScript);
   const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
     places &&
@@ -65,6 +68,7 @@ export function inlinedText(
       !atScript && callerBody(call) ? "globalThis" : "this",
       held,
       facts.observesGlobalObject,
+      (name) => rewrite.optional!.of(body!, name),
     );
   if (!declarations) return undefined;
   const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
@@ -72,8 +76,7 @@ export function inlinedText(
   const givesOwnEval = namesAt("own-eval").length > 0;
   if (freshNames.length + lateNames.length > 0 || givesOwnEval) {
     // The caller has its `var`s whichever of the texts runs.
-    const isOneOfMany = () => givesOwnEval || [...freshNames, ...lateNames].some((name) => dependsOnText(call, name));
-    if (kind === "guess" && isOneOfMany()) return undefined;
+    if (kind === "guess" && givesOwnEval) return undefined;
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
@@ -89,7 +92,7 @@ export function inlinedText(
   }
   return atScript
     ? runAtScriptStart(rewrite, arrowBodyOf(script, used, declarations))
-    : runInPlace(script, used, declarations);
+    : withGivenNames(call, runInPlace(script, used, declarations), rewrite.optional);
 }
 
 /** The text as an expression in the scopes of its call. */

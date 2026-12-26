@@ -5,10 +5,14 @@ import type { Value } from "./values.js";
 export class Scope {
   private readonly bindings = new Map<string, Value>();
 
-  /** `isVarScope`: that of a function or of the script, which a `var` below it belongs to. */
+  /**
+   * `isVarScope`: that of a function or of the script, which a `var` below it belongs to. `isStrict`: its code is
+   * strict, whatever the code around it is.
+   */
   constructor(
     readonly outer?: Scope,
     private readonly isVarScope = false,
+    readonly isStrict: boolean = outer?.isStrict ?? false,
   ) {}
 
   declare(name: string, value: Value): void {
@@ -16,9 +20,11 @@ export class Scope {
   }
 
   declareVar(name: string, value: Value): void {
-    const scope = this.isVarScope || !this.outer ? this : undefined;
-    if (scope) scope.declare(name, value);
-    else this.outer!.declareVar(name, value);
+    this.varScope().declare(name, value);
+  }
+
+  varScope(): Scope {
+    return this.isVarScope || !this.outer ? this : this.outer.varScope();
   }
 
   /** The scope that binds `name`. */

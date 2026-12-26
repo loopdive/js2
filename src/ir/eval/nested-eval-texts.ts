@@ -8,6 +8,8 @@ import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { applyEdits, insertion, textMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
+import { declarationEdits } from "./eval-declaration-edits.js";
+import { placesInFunction, withGivenNames } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { placeOfMark } from "./place-of-mark.js";
@@ -23,7 +25,8 @@ import {
 } from "./literal-eval-site.js";
 import { mayHaveOctalLiteral, respelledOctal } from "./octal-literals.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
-import { hasOtherMeaningInCaller } from "./text-at-call.js";
+import { givenToCaller, type OptionalVars } from "./optional-vars.js";
+import { callerBody, hasOtherMeaningInCaller } from "./text-at-call.js";
 
 const STRICT = '"use strict";';
 
@@ -38,6 +41,7 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
   const head = kind === "strict" ? STRICT : "";
   const file = ts.createSourceFile("text.js", head + text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const holders = rewrite.facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
+  const optional = rewrite.optional?.ofText();
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
     const before = edits.length;
@@ -45,7 +49,7 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
       (ts.isFunctionLike(node) || ts.isClassLike(node)) && !(kind === "function" && node === file.statements[0]);
     const place = mark ? placeOfMark(node) : undefined;
     if (mark && place === undefined) return;
-    const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite) : undefined;
+    const written = ts.isCallExpression(node) ? writtenEval(node, holders, rewrite, optional) : undefined;
     const literal = respelledOctal(node);
     if (written !== undefined) edits.push(callReplacement(node as ts.CallExpression, written));
     else if (literal !== undefined) edits.push({ pos: node.getStart(), end: node.end, text: literal });
@@ -53,11 +57,17 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
     if (place !== undefined && edits.length > before) edits.push(insertion(place, ` ${textMark(node.getText())}`));
   };
   visit(file);
+  if (optional) edits.push(...optional.declarations());
   return applyEdits(head + text, edits).slice(head.length);
 }
 
-function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewrite: EvalRewrite): string | undefined {
-  const direct = directRun(call, rewrite);
+function writtenEval(
+  call: ts.CallExpression,
+  holders: ReadonlySet<string>,
+  rewrite: EvalRewrite,
+  optional: OptionalVars | undefined,
+): string | undefined {
+  const direct = directRun(call, rewrite, optional);
   if (direct !== undefined) return rewrite.facts.mayReplaceEval ? guardedEvalCall(call, direct, false) : direct;
   // A direct eval of a text without a run here has the scopes of its call.
   const held = !isDirectEvalCall(call) && mayCallHeldEval(call, holders) ? heldRun(call, rewrite) : undefined;
@@ -67,20 +77,33 @@ function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewr
 const NO_DECLARATIONS = { hoisted: [], edits: [] };
 
 /** The run of a literal text of a direct eval: its scopes are those of the call. */
-function directRun(call: ts.CallExpression, rewrite: EvalRewrite): string | undefined {
+function directRun(
+  call: ts.CallExpression,
+  rewrite: EvalRewrite,
+  optional: OptionalVars | undefined,
+): string | undefined {
   const literal = literalEvalSite(call);
-  if (!literal) return undefined;
-  return runOf(call, literal.text, literal.direct, rewrite, ({ script }) =>
-    literal.direct ? runInPlace(script, true, NO_DECLARATIONS) : undefined,
-  );
+  if (!literal?.direct) return undefined;
+  return runOf(call, literal.text, true, rewrite, (site) => {
+    const places = declaresNames(site) ? optional && placesInFunction(call, site, optional) : new Map();
+    const pairOf = (name: string) => optional!.of(callerBody(call) ?? call.getSourceFile(), name);
+    const declarations = places && declarationEdits(site.script, places, "globalThis", undefined, false, pairOf);
+    const written = declarations && runInPlace(site.script, true, declarations);
+    return written && withGivenNames(call, written, optional);
+  });
 }
+
+/** Whether a text declares something in its caller's variable environment. */
+const declaresNames = ({ script, names }: EvalTextSite): boolean =>
+  !script.evalIsStrict && names.varNames.size + names.blockFunctionNames.size > 0;
 
 /** The run of a literal text by a held `eval`: a function of the script, which may be strict where the text is not. */
 function heldRun(call: ts.CallExpression, rewrite: EvalRewrite): string | undefined {
   const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
   if (text === undefined) return undefined;
   return runOf(call, text, false, rewrite, (site) => {
-    if (hasOtherMeaningInCaller(site.script.sourceFile)) return undefined;
+    if (declaresNames(site) || givenToCaller(site.text).size > 0 || hasOtherMeaningInCaller(site.script.sourceFile))
+      return undefined;
     if (hasUseStrictPrologue(rewrite.file.statements) && !meansTheSameStrict(call, site, rewrite)) return undefined;
     return runAtScriptStart(rewrite, arrowBodyOf(site.script, true, NO_DECLARATIONS));
   });
@@ -89,7 +112,7 @@ function heldRun(call: ts.CallExpression, rewrite: EvalRewrite): string | undefi
 /** Whether the code around the outer eval, which is not seen here, may say if the text of a direct eval is valid. */
 const asksCaller = (text: string): boolean => /\bsuper\b|\btarget\b|[#\\]/.test(text);
 
-/** What runs `text`: a throw where it is no program, and `run` of one that declares nothing in its caller. */
+/** What runs `text`: a throw where it is no program, and the `run` of any other. */
 function runOf(
   call: ts.CallExpression,
   text: string,
@@ -101,7 +124,5 @@ function runOf(
   if (own && !(direct && asksCaller(text)) && rejectsEvalSite(call, own)) return INVALID_TEXT;
   const site =
     own && evalTextSite(call, direct, withOwnEvals(text, rewrite, own.script.evalIsStrict ? "strict" : undefined));
-  if (!site || !isValidEvalSite(site)) return undefined;
-  const { varNames, blockFunctionNames } = site.names;
-  return site.script.evalIsStrict || varNames.size + blockFunctionNames.size === 0 ? run(site) : undefined;
+  return site && isValidEvalSite(site) ? run(site) : undefined;
 }

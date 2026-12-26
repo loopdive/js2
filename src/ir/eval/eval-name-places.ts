@@ -11,6 +11,8 @@ import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
 import type { EvalRewrite } from "./eval-rewrite.js";
+import { givenToCaller, type OptionalVars } from "./optional-vars.js";
+import { callerScope } from "./text-at-call.js";
 import { type EvalTextSite, evalTextSite, literalEvalSite } from "./literal-eval-site.js";
 import {
   codeMayName,
@@ -31,24 +33,26 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  * - `late`: a `let` at the call's statement, for a name that means nothing before it, so that a read there throws the
  *   same ReferenceError;
  * - `own-eval`: the name `eval` as a `var` that starts as the global one, which the name means until the text runs;
+ * - `optional`: one of the pairs of `optional-vars.ts`, for a function where the name may be there or not;
  * - `global`: a property the text creates on the global object;
  * - `hidden`: such a property of a function, whose name means another binding: a catch parameter around the call (B.3.4)
  *   or the `let` of a further Script.
  */
-export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden";
+export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "optional" | "global" | "hidden";
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
 
 /**
  * Undefined where a name has no such place. `freshBefore`: what earlier evals of the caller declared so.
- * `atScript`: the text runs in a function of the script's own level, where no binding around the call hides a global one.
+ * `isGuess`: another text may run instead, one that does not declare what this one does. `atScript`: the text runs in a function of the script's own level, where no binding around the call hides a global one.
  */
 export function placeNames(
   call: ts.CallExpression,
   site: EvalTextSite,
   freshBefore: ReadonlySet<string>,
-  { facts: { observesGlobalObject, isOnlyScript }, scriptLets }: Pick<EvalRewrite, "facts" | "scriptLets">,
+  { facts: { observesGlobalObject, isOnlyScript }, scriptLets, optional }: EvalRewrite,
+  isGuess: boolean,
   atScript: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
@@ -88,12 +92,75 @@ export function placeNames(
     if (!isSeen || (!deletesName(owner, name) && isDeclaredFirst())) return "fresh";
     return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
   };
+  const body = isGlobal ? undefined : (owner as ts.FunctionLikeDeclaration).body;
+  /** Whether each reference to the `name` may choose what it means. */
+  const mayBeOptional = (name: string): boolean =>
+    body !== undefined && isInFunctionBody(call, body) && !callerDeclares(owner, call, name) && name !== "eval";
+  const isFixed = (name: string, place: NamePlace | "text" | undefined): boolean =>
+    place !== undefined && !(isGuess && (place === "fresh" || place === "late") && dependsOnText(call, name));
   for (const name of declared) {
-    const place = placeOf(name);
-    if (!place) return undefined;
-    if (place !== "text") places.set(name, place);
+    let place = body && optional?.namesOf(body)?.has(name) ? "optional" : placeOf(name);
+    if (!isFixed(name, place)) {
+      if (!optional || !mayBeOptional(name)) return undefined;
+      optional.add(body!, name);
+      place = "optional";
+    }
+    if (place !== "text") places.set(name, place!);
   }
   return places;
+}
+
+const isInFunctionBody = (call: ts.Node, body: ts.Node): boolean =>
+  ts.isBlock(body) &&
+  !ts.isClassStaticBlockDeclaration(body.parent) &&
+  ts.findAncestor(call, (node) => node === body) !== undefined;
+
+/**
+ * The places of the names of a text of the direct eval `call` in a text, where each that the function around it does not
+ * declare is optional: a name of the function around the outer eval where the text has none. Undefined where one has no
+ * place.
+ */
+export function placesInFunction(
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  optional: OptionalVars,
+): NamePlaces | undefined {
+  const places = new Map<string, NamePlace>();
+  if (site.script.evalIsStrict) return places;
+  const { declared, functions } = declaredNames(site);
+  if (declared.size === 0) return places;
+  const owner = callerScope(call) ?? call.getSourceFile();
+  const isOwn = !ts.isSourceFile(owner);
+  if ((isOwn && !isInFunctionBody(call, owner.body!)) || declared.has("eval") || isInWithBody(call, true))
+    return undefined;
+  if (collidesWithCallerLexical(call, true, functions)) return undefined;
+  for (const name of declared) {
+    const isCallers = callerDeclares(owner, call, name);
+    if (isCallers && functions.has(name) && nameBoundBelow(call, name, owner)) return undefined;
+    if (!isCallers && isOwn) optional.add(owner.body!, name);
+    places.set(name, isCallers ? "caller" : "optional");
+  }
+  return places;
+}
+
+/**
+ * `written` in place of `call`, with a place for the names that its evals give the function around it, which a text alone
+ * leaves to its own caller; undefined where one has none.
+ */
+export function withGivenNames(
+  call: ts.CallExpression,
+  written: string,
+  optional: OptionalVars | undefined,
+): string | undefined {
+  const given = givenToCaller(written);
+  if (given.size === 0) return written;
+  const owner = callerScope(call) ?? call.getSourceFile();
+  if ([...given].some((name) => callerDeclares(owner, call, name) || nameBoundBelow(call, name, owner)))
+    return undefined;
+  if (ts.isSourceFile(owner)) return written;
+  if (!optional || !isInFunctionBody(call, owner.body!)) return undefined;
+  for (const name of given) optional.add(owner.body!, name);
+  return optional.inBody(owner.body!, written);
 }
 
 /** The names that a sloppy text declares in its caller's variable environment, and those of them that are functions. */

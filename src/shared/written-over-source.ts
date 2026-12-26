@@ -31,6 +31,33 @@ export function applyEdits(source: string, edits: readonly TextEdit[]): string {
   return result + source.slice(at);
 }
 
+/**
+ * The edits of a source that give what `further` ones make of the text that `edits` gave. Each of those stays inside
+ * what one of `edits` brought in, or outside of them all.
+ */
+export function overWritten(edits: readonly TextEdit[], further: readonly TextEdit[]): readonly TextEdit[] {
+  const rest = inOrder(further);
+  let shift = 0;
+  const inSource: TextEdit[] = [];
+  /** Takes the edits before the first one that is not `isWanted` from the front of `rest`. */
+  const takeWhile = (isWanted: (edit: TextEdit) => boolean): TextEdit[] => {
+    const end = rest.findIndex((edit) => !isWanted(edit));
+    return rest.splice(0, end < 0 ? rest.length : end);
+  };
+  const moved = (by: number) => (edit: TextEdit) => ({ ...edit, pos: edit.pos - by, end: edit.end - by });
+  for (const { pos, end, text } of inOrder(edits)) {
+    const start = pos + shift;
+    // An insertion at the start of a text stands before it.
+    inSource.push(
+      ...takeWhile((edit) => edit.pos < start || (edit.pos === start && edit.end === start)).map(moved(shift)),
+    );
+    const inText = takeWhile((edit) => edit.pos < start + text.length).map(moved(start));
+    inSource.push({ pos, end, text: inText.length > 0 ? applyEdits(text, inText) : text });
+    shift += text.length - (end - pos);
+  }
+  return [...inSource, ...rest.map(moved(shift))];
+}
+
 /** What a file's text was made from. */
 export interface WrittenOver {
   readonly source: string;
