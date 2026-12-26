@@ -111,7 +111,8 @@ async function runReactJestSuite(name, { quiet = false, only = "" } = {}) {
     gated += all.result.native.count - run.result.native.count;
     alone.push(...passedNames(run));
     if (passes(run.result.native) > 0) scorable.set(file, sizes);
-    else runs.push(run);
+    // One with nothing but gated tests is no file without a result.
+    else if (run.result.native.count > 0 || all.result.native.count === 0) runs.push(run);
   }
 
   const programs = [];

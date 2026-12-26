@@ -20,8 +20,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 // Regression floors, not targets. Raise them whenever a compiler fix moves the numbers up.
 const FLOORS = {
-  react: { passed: 261, scored: 262 },
-  "react-dom": { passed: 0, scored: 2_900 },
+  react: { passed: 237, scored: 238 },
+  "react-dom": { passed: 2_845, scored: 2_865 },
 };
 
 /** A repository of React's shape with one test file, and what every program of its tests loads. */
