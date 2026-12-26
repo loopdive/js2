@@ -33,7 +33,7 @@ import { Heap } from "./heap.js";
 import { HostRegions } from "./host-regions.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
-import { pagesOf } from "./memory-image.js";
+import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -54,15 +54,19 @@ interface LinearOptions {
   readonly reserved?: number;
 }
 
-/** A program without objects has nothing to lower and is returned as it is. */
+/**
+ * A program without objects has nothing to lower and is returned as it is. One that addresses memory itself can have
+ * constant objects: they lie behind the pages that it says are its own.
+ */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
   { analyzes, start, reserved }: LinearOptions = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
-  if (program.imports.length || program.tables.length || program.memories.length)
-    throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program, reserved);
+  if (program.imports.length || program.tables.length)
+    throw new Error("linear backend: a program with objects cannot have an import or a table");
+  const [own] = program.memories;
+  const lowering = new ModuleLowering(program, own ? own.min * PAGE_SIZE : reserved);
   const module = (rest: M): WithBodies<M, Instr> => ({ ...rest, ...lowering.lower(rest) });
   const started = start && runStart(module(program), lowering, start);
   const rest = started ? { ...withoutFinishedSetups(program, started.globalValue), startFuncIdx: undefined } : program;
@@ -175,6 +179,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       const { locals, body } = this.#analyzed ? (this.#analyzed.get(index) ?? NEVER_RUNS) : this.#body(fn, index);
       return { ...this.#function(fn.name, this.types.signature(fn.typeIdx), locals, body), exported: fn.exported };
     });
+    if (program.memories.length && this.#allocator.used)
+      throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const exports = program.exports.map((entry) => ({ ...entry, desc: this.#export(entry) }));
     return {
       ...this.#output,

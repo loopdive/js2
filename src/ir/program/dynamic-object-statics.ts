@@ -72,10 +72,10 @@ import {
   constantArgumentOf,
   constantOperandOf,
   accessSymbolKey,
-  unlessUnpinned,
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
+import { unlessUnpinned } from "./unmodelled-keys.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
@@ -631,7 +631,7 @@ function ordinaryObjectStatic(
       // The realm defines the whole map: it stores entries alone.
       const define = defineProperties(b, instr, "defineProperties", first, second);
       const supported = unlessStringObject(b, instr, b.program, first, undefined, define);
-      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, undefined, supported));
+      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, "any", supported));
     }
     case "fromEntries":
       return objectFromEntries(b, instr, first)(result);

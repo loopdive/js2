@@ -823,10 +823,11 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+export const EVAL_ID = "%eval%";
 // (#8213) These rows supply the function values. (#8928) A call through a value runs those that are "native"; `eval`
 // retains the named unavailable algorithm. Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
-  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable(EVAL_ID, "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"], [], false, "native"),
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"], [], false, "native"),
   ...GLOBAL_NUMBER_PREDICATES.map((name) =>
@@ -2194,6 +2195,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...lazyIteratorIds("helper"),
   // (#8653) Appended alike.
   ...BIGINT_ARRAY_IDS,
+  // (#8781) The prototypes of the native errors.
+  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
   // (#8415) Appended alike.
