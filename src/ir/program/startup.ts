@@ -19,8 +19,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-/** (#8955) A template home is initialized when its site first runs. */
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "template";
+/** The home of a site (`site-homes.ts`) is initialized when the site first runs. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "site";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
