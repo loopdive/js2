@@ -26,11 +26,14 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 export const functionOfTexts = (texts: readonly string[], rewrite: EvalRewrite): string =>
   functionWithTemplates(texts, rewrite) ?? placedFunction(texts, rewrite) ?? callOfFunction(texts);
 
-/** One whose text holds a tagged template stands in the program, which gives each run of `Function` its template objects. */
+/**
+ * One whose text holds a tagged template stands in the program, which gives each run of `Function` its template objects.
+ * Undefined where a template is left, which all runs would share.
+ */
 function functionWithTemplates(texts: readonly string[], rewrite: EvalRewrite): string | undefined {
   if (!rewrite.facts.isOnlyScript || !holdsTemplate(sourceTextOfTexts(texts, "function"))) return undefined;
   const made = functionOfKeyword("function", texts, rewrite);
-  return made === "error" ? undefined : made;
+  return made === undefined || made === "error" || holdsTemplate(made) ? undefined : made;
 }
 
 /** The same for texts that are a guess: undefined where the program has no such function, and cannot refuse them. */

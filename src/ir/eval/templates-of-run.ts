@@ -96,7 +96,9 @@ function templateObject(template: ts.TemplateLiteral, rewrite: EvalRewrite): str
     `[${texts.map((text) => (text === undefined ? "void 0" : JSON.stringify(text))).join(", ")}]`;
   const freeze = heldBuiltin(rewrite, "Object.freeze");
   const define = heldBuiltin(rewrite, "Object.defineProperty");
-  return `${freeze}(${define}(${array(cooked)}, "raw", { __proto__: null, value: ${freeze}(${array(raw)}) }))`;
+  // Frozen, because the checker reports `__proto__` in a literal that is the descriptor itself.
+  const descriptor = `${freeze}({ __proto__: null, value: ${freeze}(${array(raw)}) })`;
+  return `${freeze}(${define}(${array(cooked)}, "raw", ${descriptor}))`;
 }
 
 export const parsedText = (text: string): ts.SourceFile =>
