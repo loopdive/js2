@@ -10,6 +10,7 @@ import type { BenchmarkResult } from "./harness.js";
  */
 export async function addColdTimes(
   program: PreparedBenchmarkProgram,
+  usesPage: boolean | undefined,
   js: BenchmarkResult | undefined,
   measured: readonly { row: BenchmarkResult; build: PreparedBenchmarkBuild }[],
 ): Promise<void> {
@@ -19,7 +20,7 @@ export async function addColdTimes(
     const cold = await measureCold(
       program,
       lanes.map(({ binary }) => binary),
-      { entry: "run" },
+      { entry: "run", usesPage },
     );
     js.coldMs = cold.jsUs / 1000;
     for (const [index, { row }] of lanes.entries()) row.coldMs = cold.wasmUs[index]! / 1000;

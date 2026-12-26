@@ -149,16 +149,20 @@ describe("#7354 O1 — a shadowed or assigned Object never takes the native stat
       "Object.getOwnPropertyDescriptor({a: 1}, 'a'); function Object(){}",
     ],
     ["a class declaration after (TDZ)", "Object.defineProperties({}, {}); class Object {}"],
-    [
-      "an assignment in a function never called",
-      "function never(){ Object = 1; } Object.defineProperty({}, 'p', {value: 1});",
-    ],
     ["Object.is under a function declaration (#7106)", "function Object(){} var out = String(Object.is(1, 1));"],
   ])(
     "%s refuses by name",
     async (_name, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");
     },
+    SLOW,
+  );
+  it(
+    "(#9342) an assignment in a function never called leaves the statics",
+    async () =>
+      agrees(
+        "function never(){ Object = 1; } var o = {}; Object.defineProperty(o, 'p', {value: 1}); var out = String(o.p);",
+      ),
     SLOW,
   );
   // (#7616) A script `var Object` holding an object is an ordinary object: its member call is its own function's.

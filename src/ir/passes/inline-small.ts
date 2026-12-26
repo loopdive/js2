@@ -511,7 +511,13 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   return { source: callee, ...body, operations, size, hasLoop, callsFunctions, hasPredicate };
 }
 
-/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or as the choice between numbers and a call. */
+/** They stand around what a function of `float` calculates with `double`, and take one machine instruction each. */
+const FLOAT_WIDTH_CONVERSIONS: ReadonlySet<string> = new Set(["f32.demote_f64", "f64.promote_f32"]);
+
+/**
+ * Asked for each instruction of a body in order: whether the limit leaves it out, as a constant, a change of a float's
+ * width or the choice between numbers and a call.
+ */
 function freeOperations(): (instr: IrInstr) => boolean {
   const constants = new Set<IrValueId>();
   const numberTests = new Set<IrValueId>();
@@ -520,6 +526,7 @@ function freeOperations(): (instr: IrInstr) => boolean {
       constants.add(instr.result!);
       return true;
     }
+    if (instr.kind === "unary" && FLOAT_WIDTH_CONVERSIONS.has(instr.op)) return true;
     if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
     return (
       instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"
