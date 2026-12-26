@@ -948,7 +948,7 @@ export function programObjects(
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor, storesAccessor);
   const mayHoldStringObjects = wrappers.has("String");
   if (computedRead) methodNames.iteratorTexts.forEach((name) => lazyIteratorNames.add(name));
-  holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects);
+  holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects, iteratorKey && computedRead);
   holdReadWrappers(wrappers, realmFamilies, callsStringMethods || iteratesString, readPrimitives);
   if (iterableCollections.size > 0) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
@@ -1087,13 +1087,17 @@ function reserveImplicitFamilies(
  * statics and `flatMap` iterate objects, which an array answers with an array iterator and a String object with a string
  * iterator; Iterator.from takes a string too, and `chunks` and `windows` yield arrays. `names` keeps the statics only where
  * the source reaches %Iterator%.
+ *
+ * (#9742) `object[key]`, whose key may be Symbol.iterator, reads the method of a String object too.
  */
 function holdLazyIterators(
   realmFamilies: Set<RealmFamily>,
   names: Set<string>,
   { holdsIterators, reachesIterator }: Pick<IteratorReach, "holdsIterators" | "reachesIterator">,
   stringObjects: boolean,
+  readsIteratorByKey: boolean,
 ): void {
+  if (stringObjects && readsIteratorByKey) realmFamilies.add("stringIterator");
   if (!holdsIterators) return;
   if (!reachesIterator) ITERATOR_STATICS.forEach(([name]) => names.delete(name));
   if (![...names].some(isLazyIteratorName) || !holdsIteratorFamily(realmFamilies)) return;

@@ -26,6 +26,7 @@ import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-ob
 import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
+import { sharedNamedCall } from "./dynamic-shared-named-access.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
 import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
@@ -833,8 +834,33 @@ const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId)
   };
 };
 
+/** Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site. */
+const SITE_METHODS: ReadonlySet<string> = new Set([
+  ...["apply", "bind", "call"],
+  ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
+]);
+
+/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program uses it often. */
+const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
+  program.sharedNames?.has(name) === true &&
+  program.objects.functions &&
+  !SITE_METHODS.has(name) &&
+  heldBuiltinRungs(program).some((rung) => rung.name === name);
+
+/** (#9600) The body of the shared function of a method's call, whose call is `instr`. */
+export function sharedMethodCall(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  name: string,
+): IrInstr[] {
+  const call = { ...instr, target: irClosureMethodReference(instr.args.length - 2) };
+  return methodCallByName(b, call, name, definitions, false, undefined) ?? [call];
+}
+
 /**
- * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module
+ * The legalized dispatcher call, where its callee may be a built-in the realm holds: (#9600) the call of the function
+ * that the program's sites of a name used often share, or the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
  * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */
@@ -847,8 +873,23 @@ export function dynamicPrototypeMethodCall(
 ): IrInstr[] | undefined {
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
+  const arity = instr.args.length - 2;
+  if (name !== undefined && sharesMethod(b.program, name))
+    return [sharedNamedCall(instr, { access: "call", name, arity }, instr.args, instr.result!)];
+  const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
+  return methodCallByName(b, instr, name, definitions, guardSourceEntries, creation);
+}
+
+/** {@link dynamicPrototypeMethodCall} written in place, of the method `name` if the site names one. */
+function methodCallByName(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  name: string | undefined,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  guardSourceEntries: boolean,
+  creation: Call | undefined,
+): IrInstr[] | undefined {
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  const creation = args.length === 2 ? ownArguments.get(args[1]!) : undefined;
   // The dispatcher reaches the installed built-in caller, which answers what no name selects.
   if (name === undefined && b.program.sharedBuiltinCaller) return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
