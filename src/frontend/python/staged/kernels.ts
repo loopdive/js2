@@ -2,11 +2,13 @@
 /** The kernels as functions that Python code can call: C functions, whose numbers become Python's. */
 import type { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../../../ir/builder.js";
-import { Code, type CValue, irTypeOf } from "../../c/code.js";
-import { CModule, type ModuleHome } from "../../c/module.js";
+import type { ModuleHome } from "../../addressed-module.js";
+import { Code, type CValue } from "../../c/code.js";
+import { CModule } from "../../c/module.js";
 import { cUnits } from "../../c/program.js";
 import type { TranslationUnit } from "../../c/syntax.js";
 import { type CType, DOUBLE, kindOf, type PointerType, type ScalarType, UNSIGNED } from "../../c/types.js";
+import { irTypeOf } from "../../machine-code.js";
 import type { ForeignCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syntax.js";

@@ -1204,6 +1204,16 @@ export function requireCompletedNativeRuntimeSlots(
   const intrinsicIndex = (name: NativeSourceObjectFeature): number | undefined => intrinsicIndices(new Set([name]))[0];
   const create = intrinsicIndex("js.object.create-with-prototype");
   const fresh = intrinsicIndex(DISTINCT_RECORD_INITIALIZER);
+  const literal = intrinsicIndex("js.object.create-default");
+  const define = intrinsicIndex("js.object.define-data");
+  const storage = k &&
+    pack && {
+      object: k.layouts.object.typeIndex,
+      propMap: k.layouts.propMap.typeIndex,
+      propEntry: k.layouts.propEntry.typeIndex,
+      hashedString: pack.strings.strings.layout.hashedStrTypeIdx,
+      createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
+    };
   const set = intrinsicIndex("js.object.set");
   const constructible = intrinsicIndex("js.object.is-constructor");
   const dynamic = number?.dynamicValues;
@@ -1273,6 +1283,11 @@ export function requireCompletedNativeRuntimeSlots(
   return Object.freeze({
     ...(k && {
       builtinSingletons: {
+        ...(storage &&
+          literal !== undefined &&
+          define !== undefined && {
+            literals: { ...storage, literal, define, fields: firstSlot(k.layouts.object) },
+          }),
         state: tx.physicalIndex(k.kernel.globals.state),
         initialize: tx.physicalIndex(k.kernel.functions.initialize),
         getters: new Map(
@@ -1290,6 +1305,7 @@ export function requireCompletedNativeRuntimeSlots(
     }),
     ...(pack &&
       k &&
+      storage &&
       usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
@@ -1333,14 +1349,10 @@ export function requireCompletedNativeRuntimeSlots(
             },
           }),
           receiver: receiver && tx.physicalIndex(receiver),
-          createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
+          ...storage,
           findOwn: tx.physicalIndex(k.lookup.findOwn),
           state: tx.physicalIndex(k.kernel.globals.state),
           initialize: tx.physicalIndex(k.kernel.functions.initialize),
-          object: k.layouts.object.typeIndex,
-          propMap: k.layouts.propMap.typeIndex,
-          propEntry: k.layouts.propEntry.typeIndex,
-          hashedString: pack.strings.strings.layout.hashedStrTypeIdx,
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
