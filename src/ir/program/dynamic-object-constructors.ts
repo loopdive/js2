@@ -98,7 +98,7 @@ export function thisFamilyValue(
   );
 }
 
-/** `Object(…args)` or `new Object(…args)`, into the instruction's result. */
+/** `Object(…args)` or `new Object(…args)`, into the instruction's result. A Proxy is an object, so it stays itself. */
 export function dynamicObjectConstruction(
   b: RealmConstructionBuilders,
   instr: RealmConstruction,
@@ -108,7 +108,7 @@ export function dynamicObjectConstruction(
   const empty = (r: IrValueId): IrInstr[] => [realmCall("js.object.create-default", [], r)];
   if (value === undefined) return empty(instr.result!);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => toObjectOf(b, value, kind, r)?.instrs ?? empty(r);
-  return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+  return b.answeringProxies.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */

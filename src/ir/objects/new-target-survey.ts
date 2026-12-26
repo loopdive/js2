@@ -47,11 +47,10 @@ function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
   const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
-  if (builtin === undefined || !isNamedConstructor(builtin)) return undefined;
-  return !ts.isClassLike(node) && !isServedTarget(builtin) ? undefined : builtin;
+  return builtin !== undefined && isNamedConstructor(builtin) ? builtin : undefined;
 }
 
-/** `Reflect.construct(RegExp, …)`, `new RegExp(...list)` and a proxy's of it are not served (`constructBuiltin`). */
+/** A `Reflect.construct` of RegExp under another name, and a proxy's of it, are not served. */
 const isServedTarget = ({ family }: RealmConstructor): boolean => family !== "regexp";
 
 /** Whether `value` may be a built-in: it is no function, class or object that it creates itself. */

@@ -72,3 +72,5 @@ RangeError of an oversized `apply`, js2 does not.
 
 A program with a proxy and a RegExp grows by half: a String method hands the proxy's traps its @@symbol (`"a".split(p)`), so
 such a program holds every @@method of %RegExp.prototype%, where it answered without asking the proxy or aborted before.
+
+`iterated-values.ts` takes what the source iterates out of `source-plain-objects.ts`, which had grown past 1,500 lines with main.

@@ -4,7 +4,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -178,6 +178,24 @@ export function literalOperands(fn: WasmFunction<NeutralInstr>) {
       : key?.op === "local.get"
         ? (locals ??= literalLocals(fn)).get(key.index)
         : undefined;
+}
+
+/**
+ * The literal property key that an operand of a function of `mod` loads: {@link literalOperands}, where the function's
+ * writes say all.
+ */
+export function literalKeyOperands(mod: PhysicalModuleStorage<NeutralInstr>, hashedString: number) {
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  return (fn: WasmFunction<NeutralInstr>) => {
+    const { params } = signatures[fn.typeIdx]!.definition as FuncTypeDef;
+    const literalOf = literalOperands(fn);
+    return (key: NeutralInstr | undefined): number | undefined => {
+      // A parameter can hold another key than the function's writes to it say.
+      if (key?.op === "local.get" && key.index < params.length) return;
+      const global = literalOf(key);
+      return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
+    };
+  };
 }
 
 function observeCalls(
