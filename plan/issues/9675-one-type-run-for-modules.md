@@ -54,3 +54,7 @@ The 805 programs and six Octane programs have the same bytes.
 
 A large program whose layouts are hopeless used to end the flow early (`whileLayoutsArePossible`). It now runs to the end,
 because the types are of use without the layouts.
+
+A Python file that calls a TypeScript function took what it answers as any value. With the types of all modules known, a
+function can answer a text or a number of its own type, so `fromJavaScript` (`src/frontend/python/imported/join.ts`) first
+brings the answer into the form for any value (tests/issue-9520-python-uses-typescript.test.ts found it).

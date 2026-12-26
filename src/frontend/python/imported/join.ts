@@ -3,7 +3,7 @@
 import { IrFunctionBuilder } from "../../../ir/builder.js";
 import { irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
 import type { IrFunction, IrValueId } from "../../../ir/core/nodes.js";
-import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
+import { irTypeEquals, irTypeIsBoolean, type IrType } from "../../../ir/core/types.js";
 import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
@@ -12,7 +12,7 @@ import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../.
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { parsePython } from "../parser.js";
 import type { ImportedNames, Statement } from "../syntax.js";
-import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
+import { EXTERNREF, F64, irTypeOf, STRING } from "../types.js";
 import type { BorderType, Entry } from "./entries.js";
 import { type Exit, Exits } from "./exits.js";
 import { facadeOf, type ImportedFile, RAISE, START } from "./facade.js";
@@ -190,14 +190,22 @@ function exitCaller(
 
 const carried = (type: BorderType): IrType => (type === "js" ? EXTERNREF : irTypeOf(type));
 
-/** `id`, which the facade has checked. */
+/** `id`, which the facade has checked; code that is proven to give another type never gets here. */
 function fromJavaScript(builder: IrFunctionBuilder, id: IrValueId, type: BorderType): IrValueId {
   const wanted = carried(type);
   if (irTypeEquals(builder.typeOf(id), wanted)) return id;
-  if (type === "bool") return builder.emitIntrinsic("js.value.to_boolean", [id]);
-  if (wanted === F64) return builder.emitIntrinsic("js.number.unbox", [id]);
-  if (wanted === STRING) return builder.emitIntrinsic("js.value.as_string", [id]);
-  return builder.emitFrameHeld(id, wanted);
+  const value = asJavaScript(builder, id);
+  if (type === "bool") return builder.emitIntrinsic("js.value.to_boolean", [value]);
+  if (wanted === F64) return builder.emitIntrinsic("js.number.unbox", [value]);
+  if (wanted === STRING) return builder.emitIntrinsic("js.value.as_string", [value]);
+  return builder.emitFrameHeld(value, wanted);
+}
+
+/** `id` in the one form that holds any JavaScript value. */
+function asJavaScript(builder: IrFunctionBuilder, id: IrValueId): IrValueId {
+  const type = builder.typeOf(id);
+  if (irTypeIsBoolean(type)) return builder.emitIntrinsic("js.boolean.box", [id]);
+  return irTypeEquals(type, F64) ? builder.emitIntrinsic("js.number.box", [id]) : builder.emitCoerceToExternref(id);
 }
 
 function toJavaScript(
@@ -208,6 +216,5 @@ function toJavaScript(
 ): IrValueId {
   if (id === undefined || type === "None") return builder.emitIntrinsic("js.value.undefined", []);
   if (irTypeEquals(builder.typeOf(id), wanted)) return id;
-  if (type === "js" || !isNumeric(type)) return builder.emitCoerceToExternref(id);
-  return builder.emitIntrinsic(type === "bool" ? "js.boolean.box" : "js.number.box", [id]);
+  return asJavaScript(builder, id);
 }
