@@ -4,13 +4,13 @@
  * class shape has `elements`: it is a sequence of them and no struct, `vec.new_fixed` makes it, and nothing changes it.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
+import { BUFFER_LAYOUTS, isUnpackedElement, typedArrayType } from "../core/number-buffers.js";
 import { type IrClassShape, type IrType, irTypeEquals, irVal } from "../core/types.js";
 import { describeKind, valKindOf } from "./value-kinds.js";
 
 type InstrOf<Kind extends IrInstr["kind"]> = Extract<IrInstr, { kind: Kind }>;
 type ElementAccess = InstrOf<"vec.get" | "vec.set" | "buffer.get" | "buffer.set">;
-type VectorInstr = ElementAccess | InstrOf<"vec.set_length" | "vec.new_fixed" | "buffer.matches">;
+type VectorInstr = ElementAccess | InstrOf<"vec.set_length" | "vec.new_fixed" | "buffer.matches" | "buffer.value">;
 type TypeOf = ReadonlyMap<IrValueId, IrType>;
 
 /** The shape of a type whose instances are sequences. */
@@ -40,6 +40,12 @@ function searchProblems({ buffer, index, value }: InstrOf<"buffer.matches">, typ
   const kinds = [index, value].map((operand) => valKindOf(typeOf, operand));
   const isInt32 = BUFFER_LAYOUTS[buffer.element].storage === "i32" && kinds.every((kind) => !kind || kind === "i32");
   return isInt32 ? [] : ["buffer.matches compares i32 elements"];
+}
+
+/** The value of a buffer is a vector of its elements. */
+function valueProblems({ buffer, resultType }: InstrOf<"buffer.value">): string[] {
+  const isVector = resultType && irTypeEquals(resultType, typedArrayType(buffer));
+  return isVector ? [] : [`buffer.value of ${buffer.name} is no vector of ${buffer.element} elements`];
 }
 
 function changeProblems(instr: InstrOf<"vec.set" | "vec.set_length">, typeOf: TypeOf): string[] {
@@ -93,6 +99,8 @@ export function vectorProblems(instr: VectorInstr, typeOf: TypeOf): string[] {
       return [...accessProblems(instr, typeOf), ...changeProblems(instr, typeOf)];
     case "buffer.matches":
       return searchProblems(instr, typeOf);
+    case "buffer.value":
+      return valueProblems(instr);
     default:
       return accessProblems(instr, typeOf);
   }

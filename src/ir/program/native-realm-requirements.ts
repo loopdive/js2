@@ -61,6 +61,7 @@ import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
+  REGEXP_WITHOUT_STATICS_SELECTOR,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
   BIGINT_ID,
@@ -93,6 +94,7 @@ import {
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_FUNCTION_IDS,
+  GLOBAL_NUMBER_PREDICATES,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
@@ -517,6 +519,23 @@ const pinnedMembers =
     });
   };
 /**
+ * (#9545) `pinned` without the legacy statics of %RegExp% where the program cannot reach %RegExp% itself, or (#9445) its
+ * source reads %RegExp% and none of them: `input` is a common name, and a realm that holds one records each match.
+ */
+const withoutUnreachedStatics =
+  (pinned: ReturnType<typeof pinnedMembers>): ReturnType<typeof pinnedMembers> =>
+  (uses, named) => {
+    const ids = pinned(uses, named);
+    const reached =
+      !usesSelector(uses, REGEXP_WITHOUT_STATICS_SELECTOR) &&
+      (named.has(REGEXP_ID) ||
+        uses.some(
+          ({ feature, constantKey }) =>
+            constantKey === "constructor" || (constantKey === undefined && COMPUTED_KEY_CONTRACTS.has(feature)),
+        ));
+    return reached ? ids : ids.filter((id) => !REGEXP_LEGACY_STATIC_IDS.includes(id));
+  };
+/**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
  * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too, and
  * (#8361) those the built-in caller compares its callee with.
@@ -742,6 +761,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set([
       ...REGEXP_CREATING,
       "js.object.shared-regexp",
+      "js.object.set-regexp-input",
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
@@ -751,18 +771,20 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
-    pinned: pinnedMembers([
-      {
-        name: "RegExp",
-        creates: (use) => REGEXP_CREATING.has(use.feature),
-        always: ["exec"],
-      },
-      {
-        name: "RegExp",
-        creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
-        always: ["test", "exec"],
-      },
-    ]),
+    pinned: withoutUnreachedStatics(
+      pinnedMembers([
+        {
+          name: "RegExp",
+          creates: (use) => REGEXP_CREATING.has(use.feature),
+          always: ["exec"],
+        },
+        {
+          name: "RegExp",
+          creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
+          always: ["test", "exec"],
+        },
+      ]),
+    ),
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
@@ -899,6 +921,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.take-jobs",
       "js.object.agent-waiters",
       "js.object.rejection-watcher",
+      "js.object.async-context",
     ]),
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
@@ -923,10 +946,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8586) The element functions, which only a keyed combinator names.
   { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
-  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, each alone; their contracts throw
-  // nothing.
+  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, (#9162) isNaN and isFinite, each
+  // alone; their contracts throw nothing.
   {
-    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES].map(intrinsicId),
+    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES, ...GLOBAL_NUMBER_PREDICATES].map(
+      intrinsicId,
+    ),
     contracts: new Set(),
     base: [],
   },

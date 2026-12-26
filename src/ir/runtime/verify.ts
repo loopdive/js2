@@ -60,6 +60,7 @@ import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
+import { memoryOperandMismatches } from "./verify-memory.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -1703,9 +1704,14 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.new_fixed": "checked",
   "vec.set": "checked",
   "vec.set_length": "checked",
+  "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
   "buffer.matches": "checked",
+  "memory.load": "checked",
+  "memory.store": "checked",
+  "memory.bulk": "checked",
+  "memory.grow": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -2689,10 +2695,19 @@ function verifyInstrTypeRules(
       case "vec.set":
       case "vec.set_length":
       case "vec.new_fixed":
+      case "buffer.value":
       case "buffer.get":
       case "buffer.set":
       case "buffer.matches": {
         for (const message of vectorProblems(instr, typeOf)) errors.push({ message, func: func.name, block: blockId });
+        break;
+      }
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow": {
+        for (const message of memoryOperandMismatches(instr, (value) => valKindOf(typeOf, value)))
+          errors.push({ message, func: func.name, block: blockId });
         break;
       }
       // Slot discipline: read/write indices must be within `func.slots` bounds.
