@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
+import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../../shared/contracts/longest-string.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
@@ -17,7 +17,7 @@ export const withinStringLimit =
     return [
       numberConst(NATIVE_STRING_MAX_LENGTH, limit),
       booleanOf("f64.lt", limit, size, tooLong),
-      b.branch(tooLong, (s) => rangeErrorAnswer(b, instr, "Invalid string length", s), build, r, CARRIER),
+      b.branch(tooLong, (s) => rangeErrorAnswer(b, instr, STRING_TOO_LONG, s), build, r, CARRIER),
     ];
   };
 

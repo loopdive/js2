@@ -10,6 +10,7 @@ import {
   type IrInstrWhileLoop,
   type IrLabelId,
 } from "../src/ir/index.js";
+import { PREPARED_NUMBER_TO_STRING } from "../src/ir/program/number-to-string-target.js";
 import { hoistInvariants } from "../src/ir/passes/hoist-invariants.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 import { F64, bin, fn, forLoop, ifStmt, inTry, jump, num, read, whileLoop, write } from "./helpers/slot-ir.js";
@@ -129,6 +130,55 @@ describe("#9120 what moves in front of a loop", () => {
   });
 });
 
+describe("#9749 native number formatting", () => {
+  const format = (arg: number): IrInstr => ({
+    kind: "call",
+    target: PREPARED_NUMBER_TO_STRING,
+    args: [asValueId(arg)],
+    result: asValueId(20),
+    resultType: { kind: "string" },
+  });
+
+  it("only formats an invariant number on entry, and leaves host calls alone", () => {
+    const input = fn([TEST, whileLoop([], 80, [format(90)])]);
+    expect(hoistInvariants(input)).toBe(input);
+    const out = hoistInvariants(input, true);
+    expect(verifyIrFunction(out)).toEqual([]);
+    expect(out.blocks[0]!.instrs.slice(1)).toMatchObject([
+      {
+        kind: "if",
+        cond: 80,
+        result: 20,
+        then: [{ kind: "call", args: [90] }],
+        else: [{ kind: "const", value: { kind: "null", ty: { kind: "string" } } }],
+      },
+      { kind: "while.loop", body: [] },
+    ]);
+  });
+
+  it("keeps a loop parameter in the loop even if it starts at a constant", () => {
+    const param = { kind: "loop.param", name: "i", result: asValueId(70), resultType: F64 } as const;
+    const loop = whileLoop([], 80, [format(70), bin(21, "f64.add", 70, 1)]);
+    const input = fn([
+      TEST,
+      num(1, 1),
+      { ...loop, params: [param], inits: [asValueId(1)], nexts: [asValueId(21)] } as IrInstr,
+    ]);
+    expect(hoistInvariants(input, true)).toBe(input);
+  });
+
+  it("keeps a changing argument, a conditional call and an early exit in the loop", () => {
+    for (const body of [
+      [read(2), format(2), write(90)],
+      [ifStmt(80, [format(90)])],
+      [ifStmt(80, [jump("break")]), format(90)],
+    ]) {
+      const input = fn([TEST, whileLoop([], 80, body)]);
+      expect(hoistInvariants(input, true)).toBe(input);
+    }
+  });
+});
+
 describe("#9120 a read that fails for null", () => {
   const cond = [cellGet(30, 91), bin(31, "f64.lt", 90, 30)];
 
@@ -174,6 +224,13 @@ const PROGRAMS: Readonly<Record<string, string>> = {
       let n = 0;
       for (let k = 0; k < 5; k++) { const o = find(k); for (let i = 0; o !== null && i < o.size; i++) n += o.size; }
       return n;
+    }`,
+  "a numeric prefix held for one inner loop, with a different suffix each time": `export function run() {
+      let out = "";
+      for (let outer = 0; outer < 4; outer++) {
+        for (let i = 0; i < outer; i++) out += "[" + outer + ":" + i + "]";
+      }
+      return +(out === "[1:0][2:0][2:1][3:0][3:1][3:2]");
     }`,
   "a string that grows": `export function run() {
       let s = "ab", n = 0;
