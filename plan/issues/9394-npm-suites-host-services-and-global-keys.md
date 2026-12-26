@@ -48,7 +48,8 @@ The suites' clock, timers and page came to main with #9596 first; its embedder i
 | `manifest.ts`, `native-realm-arrays.ts` | which operations list string keys is said once (`STRING_KEY_LISTS`), also for another realm's global object (#8781) |
 | `builtin-method-algorithms.ts`, `dynamic-copy-properties.ts` | copying asks whether a key is an enumerable own one, and no longer builds a descriptor object per key |
 
-Acceptance: the lists of the global object's string keys equal Node's.
+Acceptance: the lists of the global object's string keys equal Node's (`tests/issue-9011-global-own-names.test.ts`,
+`tests/issue-7609-global-object-for-in.test.ts`).
 
 ## Result
 
