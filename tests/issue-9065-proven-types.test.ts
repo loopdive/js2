@@ -9,6 +9,7 @@ import { provenTypes } from "../src/ir/functions/proven-types.js";
 import { ts } from "../src/ts-api.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { buildNumberProgram, expectedNumber, numberProgramSource } from "./helpers/number-programs.js";
+import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 
 type Files = Readonly<Record<string, string>>;
@@ -306,6 +307,32 @@ describe("across modules", () => {
       "main.js": "import { f } from './a.js'; export * from './a.js'; f(2);",
     };
     expect(proven(files)).toEqual([]);
+  });
+
+  describe("(#9644) a function that nobody calls, whose calls are compiled too", () => {
+    const APPEND = "function append(list, value) { list[list.length] = value; return value; }";
+    const source = (unused: string, used: string) => `${APPEND}
+      function unused(list) { return append(list, ${unused}); }
+      const list = [], box = { n: 3 }; append(list, ${used}); globalThis.answer = list; export {};`;
+
+    it.each([
+      ["'x'", "3"],
+      ["true", "3"],
+      ["undefined", "box.n"],
+      ["{}", "'x'"],
+      ["list.length", "'x'"],
+    ])("passes %s, the others %s", (unused, used) => {
+      expect(proven({ "main.js": source(unused, used) })).toEqual([]);
+    });
+
+    it("passes a literal of the type that the others pass", () => {
+      expect(proven({ "main.js": source("4", "box.n") })).toEqual(["append(list, value number) number"]);
+      expect(proven({ "main.js": source("'y'", "'x'") })).toEqual(["append(list, value string) string"]);
+    });
+
+    it("compiles in a library, which keeps it", { timeout: 120_000 }, async () => {
+      await expect(compileRealmLibrary(source("'x'", "3"))).resolves.toBeInstanceOf(Uint8Array);
+    });
   });
 
   it("the entry's own exports stay as the host calls them", () => {
