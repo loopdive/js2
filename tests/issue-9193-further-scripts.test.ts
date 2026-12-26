@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9193) The declarations of a further Script that the test host runs in the realm of the program (§16.1.7).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { captureNativeStdout } from "../scripts/test262-native-drain.mjs";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -9,7 +10,11 @@ import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { preparedLines, prints, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
-const HOST = `var $262 = { evalScript: function (text) { return __js2wasm_global_script_eval(text); } };
+// Of the shape of the harness's own (`scripts/test262-fyi-runtime.js`), whose method falls back to an `eval` (#9532).
+const HARNESS_HOST = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8");
+const HOST = `var $262 = { evalScript: function (text) {
+  try { return __js2wasm_global_script_eval(text); } catch (e) { if (e instanceof ReferenceError) return eval(text); throw e; }
+} };
 function error(f) { try { f(); return "none"; } catch (e) { return e.constructor.name; } }
 `;
 
@@ -104,10 +109,21 @@ describe("#9193 a further Script", () => {
     ["it is no statement of the program", `function f() { $262.evalScript("let a = 1;"); } f(); print(a);`],
     ["another Script declares the name", `$262.evalScript("var a;"); print(1); $262.evalScript("let a;");`],
     ["an earlier Script names it", `$262.evalScript("print(typeof a);"); $262.evalScript("let a;");`],
+    ["an eval of another text may name it", `var t = ["a"][0]; $262.evalScript("let a;"); print(eval(t));`],
     ["a block function has the name of a binding", `let f = 1; $262.evalScript("{ function f() {} }");`],
   ])("ends the program where %s", { timeout: 60_000 }, async (_title, source) => {
     await expect(preparedLines(HOST + source)).rejects.toThrow();
   });
+
+  it(
+    "passes over the eval of the harness's own object, not over its other names (#9532)",
+    { timeout: 60_000 },
+    async () => {
+      const run = (name: string) => `$262.evalScript("let ${name} = 1;"); print(${name});`;
+      await prints(`${HARNESS_HOST}\n${run("a")}`, ["1"]);
+      await expect(preparedLines(`${HARNESS_HOST}\n${run("structuredClone")}`)).rejects.toThrow();
+    },
+  );
 
   const strictExports = async (script: string, after = "") => {
     const source = `"use strict"; ${HOST} $262.evalScript(${JSON.stringify(script)}); ${after}`;
@@ -115,25 +131,35 @@ describe("#9193 a further Script", () => {
     return instantiatePreparedArtifact(result).instance.exports as { __module_init: () => void };
   };
 
-  it("runs in a strict program where its functions cannot tell the mode", { timeout: 60_000 }, async () => {
-    const exports = await strictExports(
+  it.each([
+    [
+      "functions that cannot tell the mode",
       "function f(a) { function g() { return a + 1; } return g(); } var h = function () { return f(2); };",
-      "console.log(`${typeof f} ${f(1)} ${h()}`);",
-    );
-    exports.__module_init();
-    const lines: string[] = [];
-    captureNativeStdout(exports, (line: string) => lines.push(line));
-    expect(lines).toEqual(["function 2 3"]);
-  });
+      "[typeof f, f(1), h()]",
+      "function,2,3",
+    ],
+    ["`this` of a function", "function f() { return this === undefined; }", "f()", "false"],
+    ["`arguments` of a function", "function f(a) { arguments[0] = 2; return a; }", "f(1)", "2"],
+    ["a function in a block", "function f() { { function b() {} } return typeof b; }", "f()", "function"],
+    ["the own `caller` of a function", "function f() {}", `f.hasOwnProperty("caller")`, "true"],
+    ["a refused store", "var o = Object.freeze({ x: 1 }); o.x = 2;", "o.x", "1"],
+  ])(
+    "runs as sloppy code in a strict program: %s (#9532)",
+    { timeout: 60_000 },
+    async (_title, script, value, line) => {
+      const exports = await strictExports(script, `console.log(\`\${${value}}\`);`);
+      exports.__module_init();
+      const lines: string[] = [];
+      captureNativeStdout(exports, (text: string) => lines.push(text));
+      expect(lines).toEqual([line]);
+    },
+  );
 
   it.each([
-    ["this", "let a = function () { return this; };", ""],
-    ["arguments", "function a(b) { arguments[0] = 2; return b; }", ""],
-    ["eval", `function a() { eval("var b"); return b; }`, ""],
-    ["a function in a block", "function a() { { function b() {} } return typeof b; }", ""],
-    ["its caller", "function a() {}", `a.hasOwnProperty("caller");`],
-  ])("ends a strict program where a function of it uses %s", { timeout: 60_000 }, async (_title, script, after) => {
-    const { __module_init: run } = await strictExports(script, after);
+    ["this", "let a = function () { return this; };"],
+    ["eval", `function a() { eval("var b"); return b; }`],
+  ])("ends a strict program where a function of it uses %s", { timeout: 60_000 }, async (_title, script) => {
+    const { __module_init: run } = await strictExports(script);
     expect(run).toThrow();
   });
 });

@@ -97,6 +97,26 @@ describe("#9466 a loop that runs in one call", () => {
     for (const n of [passes, 10, passes]) expect(run!(n)).toBe(expected(n));
     expect(memory.buffer.byteLength).toBeLessThan(120 * MEGABYTE);
   });
+
+  /** Each pass takes twice the memory of the last one, so the second collection finds the block in the middle. */
+  it("makes no new object in a free block of the time before", async () => {
+    const source = `
+      let last = [];
+      function D(a, b) { this.a = a; this.b = b; }
+      function sum(d) { return d.a + d.b; }
+      function step(i) {
+        var d = new D(i, 1);
+        last = new Array(1 << i % 22).fill(i);
+        return sum(d) + last[last.length - 1];
+      }
+      function run(n) {
+        let total = 0;
+        for (let i = 0; i < n; i++) total = (total * 3 + step(i)) % 1000003;
+        return total;
+      }`;
+    const { run } = await compiledForLinearMemory(`${source}\nexport { run };`, ["run"]);
+    expect(run!(66)).toBe((new Function(`${source} return run;`)() as (n: number) => number)(66));
+  });
 });
 
 describe("#9466 a loop that runs while the page calls the program", () => {

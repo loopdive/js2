@@ -632,6 +632,26 @@ const VERDICTS = {
     why: "Writes a resizable vector's logical length.",
     evidence: [{ file: NODES, quote: "Update the logical length of an already-allocated vector." }],
   },
+  "memory.load": {
+    verdict: "neutral",
+    why: "A read from an address that the program computed itself. JavaScript has no addresses; C has.",
+    evidence: [{ file: NODES, quote: "behind `address` (i32) in the memory that the program addresses itself" }],
+  },
+  "memory.store": {
+    verdict: "neutral",
+    why: "The store that belongs to `memory.load`.",
+    evidence: [{ file: NODES, quote: "Store a number there, of which a narrow place keeps the low bits" }],
+  },
+  "memory.bulk": {
+    verdict: "neutral",
+    why: "Copies or fills a stretch of the same memory, as `memmove` and `memset` of C do.",
+    evidence: [{ file: NODES, quote: "On a stretch of `length` bytes (all i32)" }],
+  },
+  "memory.grow": {
+    verdict: "neutral",
+    why: "More of the same memory, for the allocator that the program brings along.",
+    evidence: [{ file: NODES, quote: "of 64 KiB, and answer the number there was before" }],
+  },
   "buffer.get": {
     verdict: "neutral",
     why: "A planned in-bounds load of a number at an i32 index into memory that the program allocates once. The surrounding IR compares the index with the length and answers a missing element.",
@@ -641,6 +661,13 @@ const VERDICTS = {
     verdict: "neutral",
     why: "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
     evidence: [{ file: NODES, quote: "Store an i32, of which a packed element keeps the low bits" }],
+  },
+  "buffer.matches": {
+    verdict: "neutral",
+    why: "Counts how many of the next int32 elements, which all lie in the buffer, are in an ordered relation to an i32. The surrounding IR proves that they do and that the loop asks for nothing else.",
+    evidence: [
+      { file: NODES, quote: "How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`" },
+    ],
   },
   "vec.new_fixed": {
     verdict: "neutral",

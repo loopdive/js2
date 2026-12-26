@@ -1,10 +1,10 @@
 ---
 id: 3451
 title: "Test262: compile and statically link reusable Wasm harness objects in both lanes"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-19
-updated: 2026-09-17
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -982,3 +982,7 @@ Still open after the flip: the ≥ 99 % audit agreement box (98.15 % at the
 flip; residual in #6492/#6491/#6482 plus the 15-row trap residual), the
 ≤ 170 s shard-wall box, and the scheduled `test262-honest-audit` has not yet
 had its first run.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-17. The open points above are unchanged.

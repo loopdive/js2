@@ -117,10 +117,33 @@ The bridge keeps its table of values in globals, so each such program counts as 
   Without the counter it traps. The tests of the bridge, the page, the timers and WASI pass with a collector that runs
   before almost every call; the two that fail (#8932, #9300) fail on main as well.
 
+After the merge of PR 9356 (bb68c2e119, 2026-12-25), which brings the lists of free blocks (#9205) and the caches (#9469):
+
+- A program that keeps nothing begins each call without free blocks. They lay in memory that had gone with the last call, so
+  a new record could share its place with a new array. A test fails without that.
+- The lists need no care in `__collect`: a region begins right behind it and empties them.
+- The collector empties caches, as the end of a region does, so they keep nothing alive. A test fails without that.
+- The parity script (782 the same, 23 refused, 0 different), Acorn's corpus (23 of 23), also with a collection for every
+  256 KB, and the tests of #8381, #8513, #8531, #9024, #9183, #9352 and #9469 pass. One test of #9205 wants less than 100 MB
+  and gets 125 MB; it fails on PR 9356 alone, too (112 MB, since PR 9336). Times and sizes above are from before this merge.
+
+A second review with fresh context (2026-12-25) wrote random programs with weak maps, iterators, views and more, which agree
+with JavaScript also with a collection before almost every call. It found, now fixed and tested: with more than 1 GB in use
+the next collection came only after 2 GB, where none can run any more, and a program with a variable `__calls_waiting` did not
+compile.
+
+Since #9543 a module exports readers for what it throws, and their parameter is a reference. JavaScript only hands the value back,
+so such a module still counts as one with a numeric interface. The entries of the readers collect nothing, because the
+collector does not know that value; a test fails without that. Where no call can throw, the readers do not count as code
+that keeps something.
+
 ## Limits, and what comes next
 
+- One call that takes the heap above 2 GB ends the collections for good, even if it keeps little: the copies have no room.
+- If the page's import throws, which it does only on a full stack or for an error it cannot describe, the call counts as
+  waiting forever and nothing is collected any more. The program then runs as without a collector.
+- An embedder's clock must not call the program (`host-time.ts`).
 - Nothing is collected inside of a call. A call that never ends needs the same for the passes of a loop.
 - The heap needs room for a copy of all it holds, so nothing is collected above 2 GB. The addresses a program
   takes reach about five times what is in use (1.5 GB for 300 MB), less when that is much; 900 MB in use work.
-- #9205 brings lists of free blocks: `__collect` has to empty them once both are on main.
 - An exception leaves the memory of its call to the collector, or to the next call where there is none.

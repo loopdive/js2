@@ -107,3 +107,12 @@ and for one shape of the variables that move.
 - The tests of #8513, #8531, #8917, #8920, #8980, #9168, #9195, #9257, #9298, #9314, #9352, #9441 and this issue pass, also
   with a collector that runs after a few bytes. Three expectations of #9024 and this issue on limits and memory do not hold
   in that setting, and #9183 tests the waiting times that it takes away.
+
+## After the merge of PR 9356 and the changes to #9441 (2026-12-26)
+
+- `pass` empties the lists of free blocks (#9205) behind a collection: a block in them may lie where the heap has ended
+  since, and a new record there would share its place with the next array. A test traps without that.
+- The limit before a call also stays below 1.9 GB (`LAST_LIMIT`), because that collection copies everything in use.
+- The parity script (782 the same, 23 refused, 0 different), Acorn's corpus (23 of 23) and the tests of #8381, #8513, #8531,
+  #9024, #9181, #9183, #9205, #9352, #9441, #9469, #9543 and this issue pass. With a collector that runs all the time, what
+  fails checks waiting times, limits or run time, as before. Sizes and times above are from before this merge.

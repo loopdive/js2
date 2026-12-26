@@ -11,6 +11,12 @@ import { withRoom } from "./memory-image.js";
 import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
 import { holdsAddress } from "./value-code.js";
 
+/** Where a block holds a reference, and whether that is a whole `JSValue`. */
+interface Reference {
+  readonly offset: number;
+  readonly isValue: boolean;
+}
+
 export class LiveHeap {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
@@ -19,6 +25,7 @@ export class LiveHeap {
   /** The new address of every copied object. */
   readonly #moved = new Map<number, number>();
   readonly #typeOfNumber: ReadonlyMap<number, number>;
+  readonly #references = new Map<number, readonly Reference[]>();
   #copy: DataView<ArrayBuffer>;
   #end: number;
 
@@ -49,21 +56,28 @@ export class LiveHeap {
       const type = this.#type(this.#copy, address);
       const size = this.#size(this.#copy, address, type);
       if (this.#types.definition(type).kind === "struct")
-        for (const { type: field, place } of this.#layouts.record(type).references)
-          this.#follow(address + place.offset, this.#types.isValue(field));
-      else this.#followElements(address, size, type);
+        for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
+      else this.#elements(address, size, type);
       at = align(address + size, 8);
     }
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
   }
 
-  #followElements(address: number, size: number, type: number): void {
+  #elements(address: number, size: number, type: number): void {
     const { element } = this.#types.sequence(type);
     if (!this.#types.isReference(element)) return;
     const { elements, elementSize } = this.#layouts.sequence(type);
     const isValue = this.#types.isValue(element);
-    for (let offset = elements.offset; offset < size; offset += elementSize) this.#follow(address + offset, isValue);
+    for (let at = address + elements.offset; at < address + size; at += elementSize) this.#reference(at, type, isValue);
   }
+
+  /** An object of `type` holds a reference at `at`. A cache begins without it. */
+  #reference(at: number, type: number, isValue: boolean): void {
+    if (this.#types.role(type) !== "cache") this.#follow(at, isValue);
+    else if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
+    else this.#copy.setInt32(at, 0, true);
+  }
+
   /** Copy what the reference at `at` leads to. That may replace the copy by a larger one. */
   #follow(at: number, isValue: boolean): void {
     if (isValue) {
@@ -103,5 +117,15 @@ export class LiveHeap {
     if (this.#types.definition(type).kind === "struct") return this.#layouts.record(type).size;
     const { elements, elementSize, length } = this.#layouts.sequence(type);
     return elements.offset + (memory.getInt32(address + length.offset, true) & JS_STRING_LENGTH_MASK) * elementSize;
+  }
+  #fields(type: number): readonly Reference[] {
+    let references = this.#references.get(type);
+    if (!references) {
+      references = this.#layouts
+        .references(type)
+        .map(({ type: field, at }) => ({ offset: at.offset, isValue: this.#types.isValue(field) }));
+      this.#references.set(type, references);
+    }
+    return references;
   }
 }

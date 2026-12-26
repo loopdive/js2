@@ -34,7 +34,7 @@ import {
   vectorOf,
 } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A thenable job's kind: no settled state, so no reaction job's. */
 const THENABLE = PROMISE_STATE.pending;

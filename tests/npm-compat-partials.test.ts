@@ -38,6 +38,25 @@ describe("npm-compat partial aggregation", () => {
     expect(result.perfHistory.runs).toHaveLength(1);
   });
 
+  it("adds no second history point for a row that the other lane has published (#9578)", () => {
+    const measured = (name: string, measuredAt: string) => {
+      const report = partial([name]);
+      return { ...report, packages: [{ ...report.packages[0], measuredAt }] };
+    };
+    const slow = measured("react", "2026-08-22T00:00:00.000Z");
+    const options = { expectedNames: ["acorn", "react"], sourceRevision: "source", allowStaleFallback: true };
+    const first = mergeNpmCompatPartials([slow], { ...options, generatedAt: "2026-08-22T01:00:00.000Z" });
+    const published = { ...options, existingPackages: first.summary.packages, existingHistory: first.perfHistory };
+
+    const repeated = mergeNpmCompatPartials([slow], { ...published, generatedAt: "2026-08-22T02:00:00.000Z" });
+    expect(repeated.perfHistory.runs).toHaveLength(1);
+
+    const fast = measured("acorn", "2026-08-22T00:30:00.000Z");
+    const second = mergeNpmCompatPartials([slow, fast], { ...published, generatedAt: "2026-08-22T02:00:00.000Z" });
+    expect(second.perfHistory.runs).toHaveLength(2);
+    expect(second.summary.refresh.freshCount).toBe(2);
+  });
+
   it("rebuilds the ES-edition rollup, which the sharded path would otherwise drop (#5279)", () => {
     // The partial report carries a trimmed `summaryMeta`, and this merge builds
     // the shipped summary itself — so a rollup added only to the single-process
@@ -337,6 +356,9 @@ describe("npm-compat refresh matrix wiring", () => {
     expect(refresh).toContain("needs.resolve.outputs.promotion_pr == ''");
 
     expect(promote).toContain("actions/download-artifact@v7");
+    // (#9578) Whichever lane promotes first carries every report of the run.
+    expect(promote).toContain("pattern: npm-compat-partial-*");
+    expect(refresh).not.toContain("partial_pattern");
     expect(promote).toContain("continue-on-error: true");
     expect(promote).toContain("scripts/merge-npm-compat-partials.mjs");
   });

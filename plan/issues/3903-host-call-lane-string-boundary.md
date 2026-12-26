@@ -1,10 +1,11 @@
 ---
 id: 3903
 title: "perf: the host-call lane pays 24-1,700× the gc-native lane on every string benchmark — per-call host-boundary cost, not per-character cost"
-status: in-progress
+status: wont-fix
+completed: 2026-12-25
 assignee: senior-developer
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -585,3 +586,7 @@ quote ~19×. Same ~3.5× overstatement factor against the published 109×, and t
 residual difference is expected — #3898 measured the **un-fixed** runtime
 (§4's changes live only in this worktree), so their number should be, and is,
 worse than mine. The two measurements agree.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

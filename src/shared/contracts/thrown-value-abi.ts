@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The exports by which JavaScript reads what a module threw. */
+/**
+ * The exports by which JavaScript reads what a module threw. It has to do so before it calls the module again: on linear
+ * memory the next call can move the value or give its memory back.
+ */
 export const THROWN_VALUE_EXPORTS = {
   tag: "__exn_tag",
   kind: "__exn_render_kind",
   unit: "__exn_render_char",
 } as const;
+
+/** (#9181) Whether the export `name` only serves to read what the module threw, so that one without a `throw` lacks it. */
+export const readsThrownValue = (name: string): boolean => Object.values<string>(THROWN_VALUE_EXPORTS).includes(name);
 
 /**
  * What `__exn_render_kind(payload, slot)` writes to the buffer that `__exn_render_char` reads; it answers the length,

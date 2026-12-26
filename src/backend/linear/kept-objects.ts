@@ -5,6 +5,7 @@
 // host can call writes a reference into a global, or into an object of a type that can be there before a call. What such
 // a call allocates dies with it, and nobody has to look for what is still in use.
 
+import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
@@ -32,9 +33,20 @@ export function keepsObjects(
   const stays = ({ into, creates }: Store): boolean =>
     into === undefined || (!creates && old.some((type) => types.isSubtype(type, into)));
   const reaching = calls.reaching(stores.flatMap((each, index) => (each.some(stays) ? [index] : [])));
-  return program.exports.some(
-    ({ desc }) => desc.kind === "func" && reaching.has(physicalFunctionIndex(program, desc.index)),
-  );
+  const reachedBy = (functions: ReadonlySet<number>, exports: typeof program.exports): boolean =>
+    exports.some(({ desc }) => desc.kind === "func" && functions.has(physicalFunctionIndex(program, desc.index)));
+  // Where no call throws, nothing calls the readers of what one threw.
+  const calledOnly = program.exports.filter(({ name }) => !readsThrownValue(name));
+  const throwing = calls.reaching(program.functions.flatMap(({ body }, index) => (hasThrow(body) ? [index] : [])));
+  return reachedBy(reaching, reachedBy(throwing, calledOnly) ? program.exports : calledOnly);
+}
+
+function hasThrow(code: readonly NeutralInstr[]): boolean {
+  let found = false;
+  walkInstructionDag(code, (instr) => {
+    found ||= instr.op === "throw";
+  });
+  return found;
 }
 
 function storesIn(

@@ -22,6 +22,7 @@ import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-l
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
+import type { WeakRecords } from "./weak-records.js";
 
 type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
@@ -29,6 +30,11 @@ type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 const LEAST_GROWTH = 1 << 23;
 /** A loop's limit may stay as high as this, however small the heap is: up to there is always room for the copies. */
 const SAFE_LIMIT = 1 << 30;
+/**
+ * The next collection before a call comes before this address where it can: it copies all that is in use, for which the
+ * 4 GB have no room from 2 GB on, and the calls until then need some, too.
+ */
+const LAST_LIMIT = 0x78000000;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
 const MOVED = 0;
 
@@ -81,6 +87,7 @@ export class Collector {
   readonly #roots: readonly Variable[];
   readonly #blocks: TypeSwitch;
   readonly #static: Pick<StaticImage, "start" | "end">;
+  readonly #caches: WeakRecords;
   /** Those that the program needs: none where nothing collects. */
   readonly #variables = new Map<HeapVariable, number>();
 
@@ -91,6 +98,7 @@ export class Collector {
     allocator: BumpAllocator,
     globals: readonly ModuleVariable[],
     image: Pick<StaticImage, "start" | "end">,
+    caches: WeakRecords,
   ) {
     this.#sink = sink;
     this.#types = types;
@@ -101,6 +109,7 @@ export class Collector {
       .map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
     this.#blocks = new TypeSwitch(types);
     this.#static = image;
+    this.#caches = caches;
   }
 
   #variable(name: HeapVariable): number {
@@ -191,7 +200,13 @@ export class Collector {
 
   #collect(from: Instr[], live: readonly Variable[], limit: HeapVariable): Instr[] {
     const move = when([...this.#moveVariables(live), call(this.#end())]);
-    return [...from, call(this.#begin()), move, this.#nextLimit(), this.#write(limit)];
+    return [
+      ...from,
+      call(this.#begin()),
+      move,
+      limit === "callLimit" ? this.#nextCallLimit() : this.#nextLimit(),
+      this.#write(limit),
+    ];
   }
   #moveVariables(variables: readonly Variable[]): Instr[] {
     return variables.flatMap(({ type, read, write }) => [read, ...this.#moved(type), write]);
@@ -236,6 +251,17 @@ export class Collector {
       ...[get(growth), get(room), get(growth), get(room), op("i32.lt_u"), op("select"), top, op("i32.add")],
     ];
     return call(this.#sink.helper("__next_limit", [], [I32], [I32, I32], body));
+  }
+
+  /** `[] -> [address]`: the same before {@link LAST_LIMIT}, but a little room is left in any case. */
+  #nextCallLimit(): Instr {
+    const [next, last] = [0, 1];
+    const body = (): Instr[] => [
+      ...[this.#allocator.top, i32(LEAST_GROWTH), op("i32.add"), tee(last)],
+      ...[i32(LAST_LIMIT), get(last), i32(LAST_LIMIT), op("i32.gt_u"), op("select"), set(last)],
+      ...[this.#nextLimit(), tee(next), get(last), get(next), get(last), op("i32.lt_u"), op("select")],
+    ];
+    return call(this.#sink.helper("__next_call_limit", [], [I32], [I32, I32], body));
   }
 
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */
@@ -294,14 +320,15 @@ export class Collector {
     const type = [get(address), ...load(HEADER_TYPE)];
     return [...type, when(this.#blocks.on(type, codeOf))];
   }
-  /** `[] -> []`: the references of the block of `type` in `address` move. */
+  /** `[] -> []`: the references of the block of `type` in `address` move. A cache loses them. */
   #references(type: number, address: number): Instr[] {
     if (this.#types.definition(type).kind === "array") return this.#elements(type, address);
+    if (this.#types.role(type) === "cache") return this.#caches.empty(type, address);
     return this.#layouts
-      .record(type)
-      .references.flatMap(({ type: field, place }) => [
-        ...[get(address), get(address), ...load(place)],
-        ...[...this.#moved(field), ...store(place)],
+      .references(type)
+      .flatMap(({ type: field, at }) => [
+        ...[get(address), get(address), ...load(at)],
+        ...[...this.#moved(field), ...store(at)],
       ]);
   }
   #elements(type: number, address: number): Instr[] {

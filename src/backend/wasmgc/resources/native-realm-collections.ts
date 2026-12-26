@@ -10,7 +10,9 @@ import { builtinFailure } from "../../../runtime/wasmgc/values/builtin-function-
 import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildKeyHashDefinition, type KeyHashOperands } from "../../../runtime/wasmgc/values/key-hash-body.js";
 import {
+  buildCollectionAfter,
   buildCollectionClear,
+  buildCollectionCompact,
   buildCollectionCreate,
   buildCollectionEntry,
   buildCollectionFind,
@@ -69,12 +71,15 @@ export function reserveNativeRealmCollections(
     { name: "index", type: { kind: "ref_null", typeIdx: index.typeIndex }, mutable: true },
     { name: "filled", type: I32, mutable: true },
     { name: "whole", type: I32, mutable: true },
+    { name: "dropped", type: I32, mutable: true },
+    { name: "places", type: { kind: "ref_null", typeIdx: index.typeIndex }, mutable: true },
   ]);
   const keyHash = tx.reserveFunction(`${key}:key-hash`, "__realm_key_hash", { params: [EXT, I32], results: [I32] });
   const indexAdd = tx.reserveFunction(`${key}:index-add`, "__realm_collection_index_add", {
     params: [EXT, I32, I32],
     results: [I32],
   });
+  const compact = tx.reserveFunction(`${key}:compact`, "__realm_collection_compact", { params: [EXT], results: [] });
   const identities = tx.reserveGlobal(`${key}:identities`, `${key}:identities`, I32, true);
   const getters = sized.map(({ name }) => ({
     name,
@@ -85,12 +90,13 @@ export function reserveNativeRealmCollections(
     index,
     keyHash,
     indexAdd,
+    compact,
     types: Object.freeze([index, carrier]),
     globals: Object.freeze([identities]),
     algorithms: Object.freeze(
       Object.fromEntries(getters.map(({ name, token }) => [collectionSizeGetterId(name), token])),
     ),
-    functions: Object.freeze([...getters.map(({ token }) => token), keyHash, indexAdd]),
+    functions: Object.freeze([...getters.map(({ token }) => token), keyHash, indexAdd, compact]),
     fill(kernel: BuiltinFunctionBodyOperands, hashed: Omit<KeyHashOperands, "identityField" | "identities">): void {
       tx.fillGlobal(identities, [{ op: "i32.const", value: 0 }]);
       tx.fillFunction(
@@ -103,16 +109,9 @@ export function reserveNativeRealmCollections(
       );
       const collectionTypeIdx = tx.physicalIndex(carrier);
       const { firstSlot, vectorTypeIdx, vectorArrayTypeIdx } = kernel;
-      tx.fillFunction(
-        indexAdd,
-        buildCollectionIndexAdd({
-          collectionTypeIdx,
-          firstSlot,
-          vectorTypeIdx,
-          vectorArrayTypeIdx,
-          indexTypeIdx: index.typeIndex,
-        }),
-      );
+      const layout = { collectionTypeIdx, firstSlot, vectorTypeIdx, vectorArrayTypeIdx, indexTypeIdx: index.typeIndex };
+      tx.fillFunction(indexAdd, buildCollectionIndexAdd(layout));
+      tx.fillFunction(compact, buildCollectionCompact(layout));
       for (const { name, token } of getters)
         tx.fillFunction(
           token,
@@ -131,7 +130,7 @@ export type NativeRealmCollections = ReturnType<typeof reserveNativeRealmCollect
 /** What the storage rows read of the source objects' dependencies. */
 export interface CollectionStorageDependencies {
   /** Where the realm stores keyed collections. */
-  readonly collections?: Pick<NativeRealmCollections, "carrier" | "index" | "keyHash" | "indexAdd">;
+  readonly collections?: Pick<NativeRealmCollections, "carrier" | "index" | "keyHash" | "indexAdd" | "compact">;
   readonly layouts: NativeObjectLayoutReservations;
   readonly kernel: NativeBuiltinFunctionReservations;
 }
@@ -147,6 +146,7 @@ function storageOperands(
     indexTypeIdx: collections.index.typeIndex,
     keyHash: collections.keyHash.handle,
     indexAdd: collections.indexAdd.handle,
+    compact: collections.compact.handle,
     firstSlot: d.firstSlot,
     objectTypeIdx: layouts.object.typeIndex,
     mapTypeIdx: layouts.propMap.typeIndex,
@@ -192,6 +192,11 @@ export const COLLECTION_STORAGE_ROWS = {
     signature: { params: [EXT, F64], results: [F64] },
     body: (dependencies: CollectionStorageDependencies, tx: PhysicalModuleReservations) =>
       buildCollectionNext(storageOperands(dependencies, tx)),
+  },
+  "js.object.collection-after": {
+    signature: { params: [EXT, F64], results: [F64] },
+    body: (dependencies: CollectionStorageDependencies, tx: PhysicalModuleReservations) =>
+      buildCollectionAfter(storageOperands(dependencies, tx)),
   },
   "js.object.collection-entry": {
     signature: { params: [EXT, F64, I32], results: [EXT] },

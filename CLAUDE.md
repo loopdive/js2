@@ -288,6 +288,9 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - **Agents never enqueue and never re-enqueue.** The server-side
   `auto-enqueue.yml` enqueues every eligible PR: not draft, no `hold` label,
   mergeable, and **zero failing checks, required or not**.
+- **Labels for a PR that must not be overtaken** (docs/ci-policy.md, §3): `priority`
+  keeps PRs that conflict with it out of the queue while it is open;
+  `queue-check` runs the queue's checks on a draft or held PR before it is queued.
 - **Verify the PR is eligible before you stand down**
   (`gh pr view <N> --json mergeStateStatus,isDraft,labels`): `CLEAN` → done.
   `UNSTABLE` → re-run the failed job. `BEHIND`/`DIRTY` → merge upstream `main`
@@ -416,6 +419,8 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--standalone` — shorthand for `--target standalone` (the default): pure WasmGC, no JS host, no WASI
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
 - `--wit` — generate WIT interface file for Component Model
+- `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in; implies the IR path (#9190)
+- `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs; implies the IR path (#9262)
 - `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend
 
 `nativeStrings` (WasmGC i16 arrays instead of `wasm:js-string`) is a compile
