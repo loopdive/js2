@@ -28,8 +28,8 @@ import {
 
 const SLOW = 180_000;
 // (#8903) Every String.prototype method has its algorithm, (#9167) and a primitive's `constructor` is read; a BigInt's
-// `toLocaleString` still needs its prototype.
-const LOCALE_STRING = "member read 'toLocaleString' of a bigint needs BigInt.prototype's properties";
+// `__proto__` still needs its prototype.
+const PROTO = "member read '__proto__' of a bigint needs BigInt.prototype's properties";
 const WRAPPER_PROTOTYPE = "Object.getPrototypeOf of a number: the realm lacks its wrapper prototype";
 
 /** `source` compiled through the strict Prepared entry and run to its trap: the site row the trap left, and the trap. */
@@ -52,11 +52,10 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "the smallest program: the global names the bigint arm's site and its reason",
     async () => {
-      const source =
-        "function g(v){ return v.toLocaleString(); } g({ toLocaleString: function(){ return 1; } }); g(1n);";
-      await abortsAtRunTime(source, runnerOptions(), LOCALE_STRING);
+      const source = "function g(v){ return v.__proto__; } g({}); g(1n);";
+      await abortsAtRunTime(source, runnerOptions(), PROTO);
       const { sites, error, row, frames } = await trapSite(source);
-      expect(row).toEqual({ name: "g", detail: LOCALE_STRING });
+      expect(row).toEqual({ name: "g", detail: PROTO });
       expect(sites).toContain(row);
       expect(frames.slice(0, 2)).toEqual(["__js_value_unsupported_at", "g"]);
       // The census's rule: the site row wins over an abort body named by the innermost frame.
@@ -112,8 +111,7 @@ describe("#7486 — a run-time abort names its site", () => {
     "without the record the abort stays nullary: no site global, no export",
     async () => {
       await yieldToRpc();
-      const source =
-        "function g(v){ return v.toLocaleString(); } g({ toLocaleString: function(){ return 1; } }); g(1n);";
+      const source = "function g(v){ return v.__proto__; } g({}); g(1n);";
       const plain = await compile(source, runnerOptions(), undefined, "refuse");
       const exports = WebAssembly.Module.exports(new WebAssembly.Module(plain.binary)).map((row) => row.name);
       expect(exports).not.toContain("__js_value_unsupported_site");

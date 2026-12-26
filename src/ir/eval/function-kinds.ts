@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The kinds of functions that have a constructor (§20.2.1, §27.3, §27.4, §27.7). */
 
+import { functionSourceText } from "../../shared/contracts/function-source-text.js";
 import type { ts } from "../../ts-api.js";
 import { hasAsyncModifier } from "../async/promise-delay.js";
 
@@ -25,3 +26,7 @@ const KEYWORDS = new Map(
 
 /** The keyword of the functions that the constructor `name` makes. */
 export const keywordOfName = (name: string): FunctionKeyword | undefined => KEYWORDS.get(name);
+
+/** The text that a function made of `texts` answers (§20.2.1.1.1 step 17). */
+export const sourceTextOfTexts = (texts: readonly string[], keyword: FunctionKeyword): string =>
+  functionSourceText("anonymous", texts.slice(0, -1).join(","), texts.at(-1) ?? "", keyword);

@@ -14,6 +14,7 @@ import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
+import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { guessParameters } from "../passes/guess-parameters.js";
@@ -135,10 +136,12 @@ export function optimizePreparedIrProgramIr(
     },
     allocations,
   );
+  // (#9722) A function that emulates `undefined` is falsy, so a truth test tells nothing of the kind.
+  const truthTells = !mono.module.functions.some(makesUndefinedEmulation);
   const foldTests = (functions: readonly IrFunction[]) =>
-    specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native");
+    truthTells ? specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native") : functions;
   const guessed =
-    nativeNumbers && guessesParameters
+    nativeNumbers && guessesParameters && truthTells
       ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
       : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];

@@ -82,3 +82,18 @@ export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   result,
   resultType: CARRIER,
 });
+
+/** `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result. */
+export const withSense = (
+  fresh: () => IrValueId,
+  instr: IrInstr,
+  negate: boolean,
+  positive: (result: IrValueId) => IrInstr[],
+): IrInstr[] => {
+  if (!negate) return positive(instr.result!);
+  const value = fresh();
+  return [
+    ...positive(value),
+    { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
+  ];
+};
