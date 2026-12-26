@@ -26,7 +26,7 @@ export function unrollAndJam(fn: IrFunction): IrFunction {
   const slots = [...(fn.slots ?? [])];
   const grouped = groupIterations(fn, (loop, facts, fresh) => {
     const nest = jammableNest(loop, COPIES, facts);
-    return nest && jam(loop, nest, slots, fresh);
+    return nest && [jam(loop, nest, slots, fresh), loop];
   });
   return grouped === fn ? fn : { ...grouped, slots };
 }

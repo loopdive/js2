@@ -85,10 +85,7 @@ export function optimizePreparedIrProgramIr(
   if (!optimizes)
     return finishOptimization(
       { ...input, derivedUnits: [...input.derivedUnits] },
-      withCheckedUnions({
-        ...input.ir,
-        functions: input.ir.functions.map(validate),
-      }),
+      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
       allocations,
       controls,
     );
@@ -126,11 +123,7 @@ export function optimizePreparedIrProgramIr(
     if (!owner)
       throw new PreparedIrProgramInvariantError("invalid-prepared-data", `${record.id} has no original owner`);
     derivedOwners.set(record.id, owner);
-    derivedUnits.push({
-      ...record,
-      sourceId: owner.location.sourceId,
-      terminalOwnerId: owner.unitId,
-    });
+    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   };
   for (const [unitId, record] of mono.cloneUnitProvenance) {
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))

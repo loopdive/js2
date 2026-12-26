@@ -3,7 +3,7 @@
  * (#8394) An `i32` value as `constant + Σ factor · term`. Everything is computed modulo 2^32, as `i32` arithmetic is, so
  * the form is exact whether or not the arithmetic wraps.
  */
-import type { IrConst, IrValueId } from "../core/nodes.js";
+import type { IrConst, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import type { IrDefinitions } from "./value-ranges.js";
 import type { SlotDef, SlotSsa } from "./slot-ssa.js";
 
@@ -28,7 +28,8 @@ type Operation = "+" | "-" | "*";
 const WORDS: Readonly<Record<string, Operation>> = { "i32.add": "+", "i32.sub": "-", "i32.mul": "*" };
 const NUMBERS: Readonly<Record<string, Operation>> = { "f64.add": "+", "f64.sub": "-", "f64.mul": "*" };
 /** Between a word and the same integer as a number. */
-const CONVERSIONS: ReadonlySet<string> = new Set(["f64.convert_i32_s", "i32.trunc_sat_f64_s"]);
+export const isConversion = ({ op }: IrInstrUnary): boolean =>
+  op === "f64.convert_i32_s" || op === "i32.trunc_sat_f64_s";
 
 /** The integer that a constant is; an f64 only where `seesNumbers`. */
 export function integerIn(constant: IrConst, seesNumbers = false): number | undefined {
@@ -73,7 +74,7 @@ export function formsOf<Form, Term>(
       const seen = ssa.reaching.get(value);
       if (seen?.kind === "write") return formOf(seen.write.value, depth + 1);
     }
-    if (seesNumbers && def?.kind === "unary" && CONVERSIONS.has(def.op)) return formOf(def.rand, depth + 1);
+    if (seesNumbers && def?.kind === "unary" && isConversion(def)) return formOf(def.rand, depth + 1);
     const operation = def?.kind === "binary" ? (WORDS[def.op] ?? (seesNumbers && NUMBERS[def.op])) : undefined;
     if (def?.kind === "binary" && operation) {
       const lhs = formOf(def.lhs, depth + 1);
@@ -116,8 +117,5 @@ export function addScaled(base: Affine, other: Affine, factor: number): Affine {
     if (sum === 0) terms.delete(term);
     else terms.set(term, sum);
   }
-  return {
-    constant: (base.constant + Math.imul(other.constant, factor)) | 0,
-    terms,
-  };
+  return { constant: (base.constant + Math.imul(other.constant, factor)) | 0, terms };
 }

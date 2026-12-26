@@ -192,6 +192,7 @@
         "src/ir/analysis/independent-passes.ts",
         "src/ir/analysis/product-sums.ts",
         "src/ir/analysis/touched-regions.ts",
+        "src/ir/analysis/side-by-side-passes.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
         "src/ir/analysis/element-dependence.ts",

@@ -7,7 +7,7 @@ import type { IrValueId } from "../core/nodes.js";
 import type { FormArithmetic } from "./affine-index.js";
 
 interface Product {
-  /** Not zero. */
+  /** Not zero, but in {@link MAGNITUDES}. */
   readonly factor: number;
   /** In ascending order; none for a constant. */
   readonly values: readonly IrValueId[];
@@ -23,6 +23,8 @@ const MAX_PRODUCTS = 32;
 interface FactorArithmetic {
   readonly times: (lhs: number, rhs: number) => number;
   readonly fit: (total: number) => number | undefined;
+  /** Whether zero stays: a product with it is NaN where the other value has no end. */
+  readonly keepsZeros?: true;
 }
 
 const WORD_FACTORS: FactorArithmetic = { times: Math.imul, fit: (total) => total | 0 };
@@ -31,13 +33,13 @@ const EXACT_FACTORS: FactorArithmetic = {
   fit: (total) => (Math.abs(total) < 2 ** 31 ? total : undefined),
 };
 
-function sumOf(products: Iterable<Product>, { fit }: FactorArithmetic): ProductSum | undefined {
+function sumOf(products: Iterable<Product>, { fit, keepsZeros }: FactorArithmetic): ProductSum | undefined {
   const sum = new Map<string, Product>();
   for (const { factor, values } of products) {
     const key = values.join("*");
     const total = fit((sum.get(key)?.factor ?? 0) + factor);
     if (total === undefined) return undefined;
-    if (total === 0) sum.delete(key);
+    if (total === 0 && !keepsZeros) sum.delete(key);
     else sum.set(key, { factor: total, values });
   }
   return sum;
@@ -69,16 +71,18 @@ function sumsWith(factors: FactorArithmetic): FormArithmetic<ProductSum, IrValue
 /** Of i32 arithmetic, modulo 2^32. */
 export const WORD_SUMS = sumsWith(WORD_FACTORS);
 const EXACT_SUMS = sumsWith(EXACT_FACTORS);
+const MAGNITUDE_SUMS = sumsWith({ ...EXACT_FACTORS, keepsZeros: true });
 /** Of i32 and f64 arithmetic on integers, right where the magnitude stays below 2^31. */
 export const NUMBER_SUMS: FormArithmetic<ProductSum, IrValueId> = { ...EXACT_SUMS, seesNumbers: true };
 /**
  * What no result on the way to a value exceeds, where no variable is negative: the sum with every product added. A
- * larger one on the way can only have been multiplied by zero.
+ * larger one on the way can only have been multiplied by zero, whose product stays and names its variables.
  */
 export const MAGNITUDES: FormArithmetic<ProductSum, IrValueId> = {
-  ...NUMBER_SUMS,
-  constant: (value) => EXACT_SUMS.constant(Math.abs(value)),
-  addScaled: (base, other, scale) => EXACT_SUMS.addScaled(base, other, Math.abs(scale)),
+  ...MAGNITUDE_SUMS,
+  seesNumbers: true,
+  constant: (value) => MAGNITUDE_SUMS.constant(Math.abs(value)),
+  addScaled: (base, other, scale) => MAGNITUDE_SUMS.addScaled(base, other, Math.abs(scale)),
 };
 
 /** `sum + offset`. */
@@ -95,6 +99,13 @@ export function splitBy(sum: ProductSum, value: IrValueId): { slope: ProductSum;
   }));
   if (slope.some(({ values }, index) => values.length + 1 < withValue[index]!.values.length)) return undefined;
   return { slope: sumOf(slope, WORD_FACTORS)!, rest: sumOf(without, WORD_FACTORS)! };
+}
+
+/** The number that a sum without variables is. */
+export function constantIn(sum: ProductSum): number | undefined {
+  const [first, ...others] = sum.values();
+  if (!first) return 0;
+  return first.values.length === 0 && others.length === 0 ? first.factor : undefined;
 }
 
 /** The same text for equal sums. */

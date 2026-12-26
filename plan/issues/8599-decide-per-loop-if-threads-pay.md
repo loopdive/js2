@@ -128,8 +128,9 @@ when compiling, and behind the check the loop may run in lanes, on threads or bo
 | May the passes run in any order | `src/ir/analysis/independent-passes.ts` |
 | Check at the entry: whole numbers, inside the arrays, no overlap | `src/ir/passes/entry-check.ts` |
 | Behind the check: i32 indexes, no bounds tests | `src/ir/passes/word-indexes.ts` |
-| Passes of the outer loop side by side in `f64x2` | `src/ir/passes/widen-passes.ts` |
-| Part and launch functions, estimate of the work | `src/ir/passes/share-loops.ts` |
+| May the passes run in lanes, and the loops that do | `src/ir/analysis/side-by-side-passes.ts`, `src/ir/passes/widen-passes.ts` |
+| Part and launch functions | `src/ir/passes/loop-functions.ts` |
+| Which loops, and the call in their place | `src/ir/passes/share-loops.ts` |
 | Host functions and shared memory of the module | `src/runtime/platform/shared-loops.ts`, `host-functions.ts` |
 
 It is an option (`shareLoops`), for linear memory without WASI and not for libraries. The host starts the threads and
@@ -141,3 +142,12 @@ two users of host functions (WASI and this) share one module.
 
 Acceptance: same bits as the ordinary program for generated programs; a program without the option is the same byte for
 byte.
+
+## Review (2026-12-26)
+
+A reviewer with fresh context found five programs with wrong results and one that did not compile, all only with
+`shareLoops`; each has a test now: the counter used as a number in lanes, an array store in the head of the outer loop
+(two), `Infinity * 0` in an index, a counter that starts at -0, and a step beyond an i32. Also taken over: loops with few
+passes known when compiling stay whole, the lanes have one table and one walk with `widen-loops.ts`, the decision about
+lanes is in `analysis/`, the functions of a loop are made in a file of their own, and the limit 2^30 exists once.
+Not taken over: one table for the operators on words and on numbers, since each table maps to something else.

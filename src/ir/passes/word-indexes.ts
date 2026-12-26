@@ -8,6 +8,7 @@
  *
  * The number stays for whatever else uses it, and goes with the dead code where nothing does.
  */
+import { MAX_CHECKED_BOUND } from "../analysis/counter-bounds.js";
 import type { IndependentPasses } from "../analysis/independent-passes.js";
 import type { IrDefinitions } from "../analysis/value-ranges.js";
 import {
@@ -21,7 +22,6 @@ import {
 } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 import { I32, type NewValues } from "./new-values.js";
-import { GREATEST_END } from "./entry-check.js";
 import { renameDirectOperands } from "./inline-small.js";
 
 const WORD_ARITHMETIC: ReadonlyMap<string, IrBinop> = new Map<string, IrBinop>([
@@ -172,7 +172,7 @@ class WordIndexes {
   /** Whether the test asks what the check has asked for all passes. */
   private isPassedTest({ op, lhs, rhs }: IrInstrBinary): boolean {
     if (op === "f64.le") return this.isLimited(lhs) && this.isLimit(rhs);
-    if (op === "f64.eq") return (this.isTruncated(lhs, rhs) || this.isTruncated(rhs, lhs)) && this.numbers.has(rhs);
+    if (op === "f64.eq") return this.isIndexTruncated(lhs, rhs) || this.isIndexTruncated(rhs, lhs);
     const length = op === "i32.lt_u" ? this.defs.get(rhs) : undefined;
     return length?.kind === "vec.len" && this.arrays.get(lhs)?.has(length.vec) === true;
   }
@@ -185,11 +185,11 @@ class WordIndexes {
 
   private isLimit(value: IrValueId): boolean {
     const def = this.defs.get(value);
-    return def?.kind === "const" && def.value.kind === "f64" && def.value.value >= GREATEST_END;
+    return def?.kind === "const" && def.value.kind === "f64" && def.value.value >= MAX_CHECKED_BOUND;
   }
 
-  private isTruncated(value: IrValueId, number: IrValueId): boolean {
+  private isIndexTruncated(value: IrValueId, number: IrValueId): boolean {
     const def = this.defs.get(value);
-    return def?.kind === "unary" && def.op === "f64.trunc" && def.rand === number;
+    return def?.kind === "unary" && def.op === "f64.trunc" && def.rand === number && this.numbers.has(number);
   }
 }

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The legacy lowering of a `for` loop in two copies; `ir/control-flow/checked-counter-loop.ts` has the rule (#3760). */
 import { counterCheckOf, type NameKind } from "../../ir/analysis/counter-loop-copies.js";
-import { MAX_CHECKED_BOUND, NOTHING_CHECKED, type CheckedBounds } from "../../ir/analysis/loop-counter.js";
+import { MAX_CHECKED_BOUND } from "../../ir/analysis/counter-bounds.js";
+import { NOTHING_CHECKED, type CheckedBounds } from "../../ir/analysis/loop-counter.js";
 import type { Instr } from "../../ir/types.js";
 import type { ts } from "../../ts-api.js";
 import { popBody, pushBody } from "../context/bodies.js";

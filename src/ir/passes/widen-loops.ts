@@ -10,30 +10,16 @@
  */
 import { type Lanes, sideBySideLoop, type SideBySideLoop } from "../analysis/side-by-side-loop.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import { irVal } from "../core/types.js";
-import type { IrBinop, IrFunction, IrInstr, IrInstrForLoop, IrType, IrValueId } from "../nodes.js";
+import type { IrFunction, IrInstr, IrInstrForLoop, IrType, IrValueId } from "../nodes.js";
+import { F64_LANES, V128 } from "./f64-lanes.js";
 import { renameDirectOperands } from "./inline-small.js";
 import { groupIterations, groupLoop, IterationCopy } from "./iteration-groups.js";
-
-const V128 = irVal({ kind: "v128" });
-
-const F64_LANES: Lanes = {
-  element: irVal({ kind: "f64" }),
-  count: 2,
-  operators: new Map<string, IrBinop>([
-    ["f64.add", "f64x2.add"],
-    ["f64.sub", "f64x2.sub"],
-    ["f64.mul", "f64x2.mul"],
-    ["f64.div", "f64x2.div"],
-  ]),
-  splat: "f64x2.splat",
-};
 
 export function widenLoops(fn: IrFunction): IrFunction {
   let types: ReadonlyMap<IrValueId, IrType> | undefined;
   return groupIterations(fn, (loop, facts, fresh) => {
     const found = sideBySideLoop(loop, F64_LANES, facts, (types ??= irValueTypes(fn)));
-    return found && widen(loop, found, F64_LANES, fresh);
+    return found && [widen(loop, found, F64_LANES, fresh), loop];
   });
 }
 

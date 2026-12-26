@@ -31,6 +31,8 @@ export interface Lanes {
   readonly count: number;
   /** For each operator on two numbers the one on two groups of them. */
   readonly operators: ReadonlyMap<string, IrBinop>;
+  /** The same for one number, by the operator or the intrinsic that computes it. */
+  readonly functions: ReadonlyMap<string, IrUnop>;
   /** Puts one number into every lane. */
   readonly splat: IrUnop;
 }

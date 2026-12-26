@@ -13,7 +13,7 @@ import { compileMulti } from "../src/index.js";
 import { THREAD_SHARING } from "../src/ir/passes/contracts/loop-sharing.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 
-type Run = (which: number, n: number) => number;
+type Run = (which: number, n: number, x?: number) => number;
 
 const PARAMETERS = "a: Float64Array, b: Float64Array, c: Float64Array, n: number, x: number";
 /** `which` 1 passes one array for two of them. The hash tells apart every number, the two zeros and NaN. */
@@ -153,6 +153,43 @@ const EXAMPLES: Readonly<Record<string, Example>> = {
     divided: [false, false],
     lanes: false,
   },
+  "the counter as a number": {
+    body: "for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) c[i * n + j] = j * 1.5 + i;",
+    size: SQUARE,
+    n: 203,
+    divided: [true, true],
+    lanes: false,
+  },
+  "steps of three": {
+    body: "for (let i = 1; i < n; i += 3) c[i] = a[i]! * 2 + b[i - 1]!;",
+    n: 60_001,
+    divided: [true, false],
+    lanes: false,
+  },
+  "a store in the update": {
+    body: "for (let i = 0; i < n; c[i + 9] = 77, i++) a[i] = b[i]! + i * 3;",
+    n: 60_001,
+    divided: [false, false],
+    lanes: false,
+  },
+  "a store in the condition": {
+    body: "for (let i = 0; i < ((c[i] = c[i - 1]! + 1), n); i++) a[i] = b[i]! * 2;",
+    n: 60_001,
+    divided: [false, false],
+    lanes: false,
+  },
+  "a step that no i32 is": {
+    body: "for (let i = 0; i < n; i += 2147483648) c[i] = 1;",
+    n: 9,
+    divided: [false, false],
+    lanes: false,
+  },
+  "few passes, known when compiling": {
+    body: "for (let i = 0; i < 3; i++) c[i] = a[i]! * 2;",
+    n: 9,
+    divided: [false, false],
+    lanes: false,
+  },
   "a sum over all passes": {
     body: "let s = 0; for (let i = 0; i < n; i++) s += a[i]! * b[i]!; c[0] = s;",
     n: 60_001,
@@ -175,6 +212,30 @@ describe("#8599 loops that a host divides", () => {
     }
     for (const few of [0, 1, 7.5]) expect(exports.run!(0, few)).toBe(engine(0, few));
     expect(usesLanes(binary)).toBe(lanes);
+  });
+
+  // `Infinity * 0` is no index, and 1 / -0 is not 1 / 0.
+  it.each([
+    ["c[i] = a[i + x * 0]! + 1", "0", Infinity],
+    ["c[i + x * 0] = 1", "0", Infinity],
+    ["c[i] = 1 / i + a[i]!", "x", -0],
+    ["c[i] = 1 / i + a[i]!", "-0", 1],
+    ["c[i] = 1 / i + a[i]!", "x * 0", -1],
+    ["c[i] = 1 / i + a[i]!", "0 * x", Infinity],
+  ])("%s from %s on, where x is %d", async (store, first, x) => {
+    const source = `
+function kernel(a: Float64Array, c: Float64Array, n: number, x: number): void {
+  for (let i = ${first}; i < n; i++) ${store};
+}
+export function run(at: number, n: number, x: number): number {
+  const a = new Float64Array(n), c = new Float64Array(n);
+  for (let i = 0; i < n; i++) a[i] = i % 7;
+  kernel(a, c, n, x);
+  return c[at]!;
+}`;
+    const { exports } = runBackwards(await build(source, true));
+    const engine = await inEngine(source);
+    for (const at of [0, 1, 2, 70_000]) expect(exports.run!(at, 70_001, x)).toBe(engine(at, 70_001, x));
   });
 
   it("asks nobody without the option", async () => {

@@ -5,6 +5,8 @@ import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/
 
 export const I32_MIN = -2147483648;
 export const I32_MAX = 2147483647;
+/** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
+export const MAX_CHECKED_BOUND = 2 ** 30;
 
 /** How a loop condition relates the counter (on the left) to its bound. */
 export type CounterRelation = Exclude<NumberRelation, "eq" | "ne">;

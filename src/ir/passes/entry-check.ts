@@ -6,6 +6,7 @@
  * It computes with f64, which has no overflow. A sum without negative products only ever rounds to a value on the same
  * side of a limit up to 2^53; of any other sum, the check demands that its products are exact.
  */
+import { MAX_CHECKED_BOUND } from "../analysis/counter-bounds.js";
 import type { IndependentPasses, PassCounter } from "../analysis/independent-passes.js";
 import type { ProductSum } from "../analysis/product-sums.js";
 import type { ArrayPlace, Region } from "../analysis/touched-regions.js";
@@ -19,12 +20,10 @@ interface Interval {
   readonly greatest: IrValueId;
 }
 
-type Arithmetic = "f64.add" | "f64.sub" | "f64.mul" | "f64.div";
+type Arithmetic = "f64.copysign" | "f64.add" | "f64.sub" | "f64.mul" | "f64.div";
 type Comparison = "f64.le" | "f64.ge" | "f64.eq";
 
 const INT32_END = 2 ** 31;
-/** The limit in the tests of `number-loops.ts`, which nobody needs behind this one. */
-export const GREATEST_END = 2 ** 30;
 const MEMORY_END = 2 ** 32;
 const GREATEST_EXACT = 2 ** 52;
 
@@ -140,7 +139,7 @@ class EntryCode {
     this.demand("f64.ge", first.least, this.constant(0));
     this.demand("f64.le", first.greatest, this.constant(INT32_END - 1));
     this.demand("f64.ge", end.least, this.constant(0));
-    this.demand("f64.le", end.greatest, this.constant(Math.min(GREATEST_END, INT32_END - counter.step)));
+    this.demand("f64.le", end.greatest, this.constant(Math.min(MAX_CHECKED_BOUND, INT32_END - counter.step)));
     return { first, end };
   }
 
@@ -265,16 +264,20 @@ class EntryCode {
     const known = this.intervals.get(value);
     if (known) return known;
     const number = this.numberIn(value);
-    this.demand("f64.ge", number, this.constant(0));
     this.intervals.set(value, exactly(number));
     return exactly(number);
   }
 
-  /** Demands that a number is an integer. */
+  /** Demands an integer without a sign: a counter that starts at -0 divides 1 by it. */
   private numberIn(value: IrValueId): IrValueId {
     const { added, loop, code } = this;
-    if (asVal(this.types.get(value)!)?.kind !== "f64")
-      return added.number({ kind: "unary", op: "f64.convert_i32_s", rand: value }, loop, code);
+    if (asVal(this.types.get(value)!)?.kind !== "f64") {
+      const number = added.number({ kind: "unary", op: "f64.convert_i32_s", rand: value }, loop, code);
+      this.demand("f64.ge", number, this.constant(0));
+      return number;
+    }
+    const one = this.constant(1);
+    this.demand("f64.eq", this.calculate("f64.copysign", one, value), one);
     this.demand("f64.eq", value, added.number({ kind: "unary", op: "f64.trunc", rand: value }, loop, code));
     return value;
   }

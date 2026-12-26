@@ -23,10 +23,10 @@ import { renameDirectOperands } from "./inline-small.js";
 
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
 
-/** Puts the loop that `groupOf` answers, if any, in front of each `for.loop`, outer loops first. */
+/** Puts the loops that `groupsOf` answers, if any, in the place of each `for.loop`, outer loops first. */
 export function groupIterations(
   fn: IrFunction,
-  groupOf: (loop: IrInstrForLoop, facts: SlotFacts, fresh: () => IrValueId) => IrInstrForLoop | undefined,
+  groupsOf: (loop: IrInstrForLoop, facts: SlotFacts, fresh: () => IrValueId) => readonly IrInstrForLoop[] | undefined,
 ): IrFunction {
   let hasLoop = false;
   forEachInstr(fn, ({ kind }) => {
@@ -40,8 +40,8 @@ export function groupIterations(
 
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
-      const group = instr.kind === "for.loop" ? groupOf(instr, facts, fresh) : undefined;
-      return group ? [group, instr] : mapNestedBuffers(instr, rewrite);
+      const groups = instr.kind === "for.loop" ? groupsOf(instr, facts, fresh) : undefined;
+      return groups ?? mapNestedBuffers(instr, rewrite);
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs);

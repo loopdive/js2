@@ -10,7 +10,8 @@
  * again, and a loop stays whole around one that needs a check of its own.
  */
 import { counterCheckOf, type CheckedName, type NameKind } from "../analysis/counter-loop-copies.js";
-import { MAX_CHECKED_BOUND, NOTHING_CHECKED, type CheckedBounds } from "../analysis/loop-counter.js";
+import { MAX_CHECKED_BOUND } from "../analysis/counter-bounds.js";
+import { NOTHING_CHECKED, type CheckedBounds } from "../analysis/loop-counter.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { IrVecLowering } from "../backend/handles.js";
 import type { IrFunctionBuilder } from "../builder.js";

@@ -8,10 +8,7 @@ import { connectStubs, type HostStub, openModule, START_UP } from "../host-funct
 
 export interface AddressedProgram {
   readonly hosts: readonly HostStub[];
-  readonly segments: readonly {
-    readonly offset: number;
-    readonly bytes: Uint8Array;
-  }[];
+  readonly segments: readonly { readonly offset: number; readonly bytes: Uint8Array }[];
 }
 
 /** `program` belongs to its command afterwards. */
