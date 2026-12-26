@@ -48,7 +48,7 @@ import {
   type SearchWindow,
   searchWindow,
 } from "./program-flow.js";
-import { inSet, type UnitSet } from "./unit-set.js";
+import { inSet, onlyUnit, type UnitSet } from "./unit-set.js";
 
 /** `(data, offset, length, start, sticky, captures) -> i32`: whether the pattern matches, its captures in the array. */
 export function buildDirectMatcherBody(
@@ -91,14 +91,18 @@ export function buildDirectMatcherBody(
 
   const first = firstUnits(steps, 0);
   const { unitAt } = frame;
-  const lastTry = matchesOnlyAtStart(steps) ? c(1) : get(STICKY);
+  const anchored = matchesOnlyAtStart(steps);
+  const lastTry = anchored ? c(1) : get(STICKY);
   const window = searchWindow(steps);
   const none = ret(c(0));
   const accepts = (accepted: UnitSet, place: X): X => [...set(unit, unitAt(place)), ...inSet(accepted, unit)];
-  /** On by one unit, or answer that there is none. Inside a window that may hold a match, `at` is its last unit. */
+  // Only scan after the first failed comparison. A sticky or anchored search
+  // stops there, and a multi-unit window already has its own skip distance.
+  const wanted = !window && !anchored ? onlyUnit(first) : undefined;
   const onByOne: X = [
     ...if_(lastTry, none),
     ...inc(from),
+    ...(wanted !== undefined ? frame.seekUnit(from, wanted) : []),
     ...(window ? if_(ge(get(at), get(from)), br("units")) : []),
     ...br("seek"),
   ];
