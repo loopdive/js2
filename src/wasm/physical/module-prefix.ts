@@ -138,9 +138,7 @@ export class HeldResources {
     if (!this.has(token)) return false;
     if (contentDigest(content) !== this.#digests.get(token))
       throw new Error(`image holds another body of ${token.key}`);
-    if (preparedValidationEnabled()) return false;
-    this.#settled.add(token.object);
-    return true;
+    return this.settlesUnmade(token);
   }
 
   /** {@link settles} for a content that no program can change, so that nobody has to make it. The self-checks do. */
