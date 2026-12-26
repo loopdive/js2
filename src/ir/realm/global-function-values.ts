@@ -51,10 +51,9 @@ export function detachedGlobalFunctions(
     ts.forEachChild(node, visit);
   };
   // A realm library's call means the built-in whatever the program writes, so it asks for nothing here.
-  const own = ownSources(sourceFiles);
-  own.forEach(visit);
-  // (#9560, #9567) No property holds what a realm library or a module declares.
-  const scripts = own.filter((file) => !isModuleSourceFile(file));
+  ownSources(sourceFiles).forEach(visit);
+  // (#9567) No property holds a module's own names, a realm library's included.
+  const scripts = sourceFiles.filter((file) => !isModuleSourceFile(file));
   const declared = new Set(scripts.flatMap((file) => scriptGlobalDeclarations(file).names));
   const names = [...GLOBAL_FUNCTION_IDS.keys()];
   return {
