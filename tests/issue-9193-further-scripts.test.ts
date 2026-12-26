@@ -166,13 +166,11 @@ describe("#9193 a further Script", () => {
     await expect(preparedLines(HOST + source)).rejects.toThrow();
   });
 
-  it(
-    "passes over the eval of the harness's own object, not over its other names (#9532)",
+  it.each(["a", "structuredClone"])(
+    "passes over the eval of the harness's own object, for a text that declares %s (#9532)",
     { timeout: 60_000 },
-    async () => {
-      const run = (name: string) => `$262.evalScript("let ${name} = 1;"); print(${name});`;
-      await prints(`${HARNESS_HOST}\n${run("a")}`, ["1"]);
-      await expect(preparedLines(`${HARNESS_HOST}\n${run("structuredClone")}`)).rejects.toThrow();
+    async (name) => {
+      await prints(`${HARNESS_HOST}\n$262.evalScript("let ${name} = 1;"); print(${name});`, ["1"]);
     },
   );
 

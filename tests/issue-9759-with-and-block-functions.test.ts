@@ -25,6 +25,12 @@ const programs: Record<string, string> = {
     "var out = ''; { out += f(); l0: l: function f() { return 3; } } out += f(); switch (1) { case 1: out += g(); case 2: l: function g() { return 5; } }" +
     " function k() { l: function i() { return 7; } return i(); } out += k() + String(k);" +
     " function t(s) { try { eval(s); } catch (e) { out += e.name; } } t('{ h(); l: function h() {} }'); t('if (1) l: function h() {}');",
+  "an object literal of a with in a program with a constructor":
+    "function C(m) { this.message = m; } var out = ''; with ({ y: { z: 1 }, x: 1, [Symbol.unscopables]: { x: true } })" +
+    " (() => { out += y.z; try { x; } catch (e) { out += e.name; } })(); out += new C(2).message;",
+  "a labelled function in the text of an eval in sloppy and in strict code":
+    "var out = ''; function t(s) { eval(s); try { eval('\"use strict\";' + s); } catch (e) { out += e.name; } }" +
+    ` t('eval("h(); l: function h() { out += 1; }")');`,
   "an eval whose text is an eval": `var out = ""; function t(s) { return eval(s); } out += t('eval("h(); function h() { out += 1; } 5")');`,
   "an eval whose text is an eval and an error":
     `var out = "", r = 0; try { out += eval('eval("5") )'); } catch (e) { out += e.name; }` +
