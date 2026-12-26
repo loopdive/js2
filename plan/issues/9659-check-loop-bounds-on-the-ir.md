@@ -44,7 +44,7 @@ copies are worth having, and the decision can move.
    pipeline keeps the front end's copies. A function that suspends never had any.
 
 `guarded-number-loops.ts` copies loops too, for another question (are the variables Numbers?), and rewrites them on the
-way. Both count instructions with `sizeOf`, now beside `countInstrs`, and fork allocation sites with `forkAllocInInstr`.
+way. Both count instructions with `sizeOf`, now beside `countInstrs`. Its copier cannot be shared: `src/ir/program/` may not import `src/ir/passes/`.
 
 ### Acceptance
 
