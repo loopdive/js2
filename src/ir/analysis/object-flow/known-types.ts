@@ -18,7 +18,9 @@ import { indexSources, isBinding, isFunction, type Solved } from "./source-index
 
 export interface KnownTypes {
   readonly flow: ProgramFlow;
-  readonly sources: Iterable<ts.SourceFile>;
+  readonly sources: ReadonlySet<ts.SourceFile>;
+  /** Whether the analysis has seen the code at `node`: not in a library that the compiler adds to the program (#8635). */
+  covers(node: ts.Node): boolean;
   /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
   declared(node: Solved): Known;
@@ -57,6 +59,20 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => true, source, checker, assumptions)!;
+
+/**
+ * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
+ * module 620,000 in two seconds.
+ */
+const MOST_CALLS_IN_A_FILE = 2_000_000;
+
+/** The same; undefined where that takes too long. */
+export const knownTypesInTime = (
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  assumptions: Assumptions,
+): KnownTypes | undefined =>
+  knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS_IN_A_FILE });
 
 /**
  * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
@@ -144,6 +160,7 @@ export function knownTypesWhile(
   return {
     flow,
     sources: modules.sources,
+    covers: (node) => modules.sources.has(node.getSourceFile()),
     expression: (node) => evaluation.valueHere(node),
     declared: (node) => {
       const declared = (): Known | undefined => {

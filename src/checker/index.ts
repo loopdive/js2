@@ -17,6 +17,7 @@ import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
+import { type FindTypes, flowChecker } from "./flow-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
@@ -276,11 +277,9 @@ const ES_BASE_LIB_NAMES = [
   // the checker types these methods' results as boolean/string (else `X === y`
   // on an `any` result silently picks reference equality).
   "lib.es2024.string.d.ts",
-  // ESNext — Set methods (union, intersection, difference, etc.)
+  // ESNext — Set methods, DisposableStack and AsyncDisposableStack (#1036), Float16Array (#9762)
   "lib.esnext.collection.d.ts",
-  // ESNext — DisposableStack / AsyncDisposableStack (#1036)
   "lib.esnext.disposable.d.ts",
-  // ES2025 — Float16Array
   "lib.esnext.float16.d.ts",
 ];
 
@@ -406,6 +405,7 @@ export interface AnalyzeOptions {
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
   ) => readonly ProvenDeclaration[];
+  findTypes?: FindTypes; // (#9554) The flow that types a graph's JavaScript files instead of the checker.
   /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
   typesAreHints?: boolean;
   /**
@@ -1306,7 +1306,7 @@ export function analyzeMultiSource(
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(programTypeChecker(declared)),
+    checker: traceTs5Checker(flowChecker(programTypeChecker(declared), entrySourceFile, analyzeOptions?.findTypes)),
     program: declared,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],

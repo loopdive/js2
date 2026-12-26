@@ -10,6 +10,8 @@
  * the name of the method that iterates the object where it has one.
  */
 const PROPERTIES: Readonly<Record<string, string>> = {
+  // What the iterators of the language inherit from, which has no path. Those of `Iterator.from` and its helpers have `return`.
+  "%Iterator%.prototype": "next return:get @",
   "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float16Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
   AggregateError: "prototype",
   "AggregateError.prototype": "name:string message:string",
