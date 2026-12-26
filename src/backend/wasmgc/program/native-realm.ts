@@ -38,11 +38,7 @@ import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../r
 import { reserveNativeRealmPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveRealmRegExps } from "./native-realm-regexps.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,

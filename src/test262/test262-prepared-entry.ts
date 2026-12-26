@@ -58,7 +58,7 @@ import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
 import { programPerformanceReport } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
-import { guardedSourceAnalysis, standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
+import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import {
   type CompileBackend,
   type CompileTarget,
@@ -88,6 +88,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** (#8635) The sources are a library, or a program on one. */
+  readonly sharesRealm?: true;
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
   /** The run-time checks that miss, so that their slow paths run. */
@@ -648,7 +650,12 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone && (options.guardKeys ? guardedSourceAnalysis : standaloneSourceAnalysis)(scriptGoal)),
+        ...(standalone &&
+          standaloneSourceAnalysis({
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+          })),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,

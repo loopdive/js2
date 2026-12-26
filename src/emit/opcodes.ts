@@ -73,6 +73,7 @@ export const OP = {
   i32_shr_s: 0x75,
   i32_shr_u: 0x76,
   i32_clz: 0x67,
+  i32_ctz: 0x68,
   f64_eq: 0x61,
   f64_ne: 0x62,
   f64_lt: 0x63,
