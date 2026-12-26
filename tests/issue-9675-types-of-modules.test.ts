@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { standaloneSourceAnalysis } from "../src/compiler/prepared-source-analysis.js";
-import { compileMulti } from "../src/index.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 
 const LIBRARY = `
@@ -18,6 +18,14 @@ const MAIN = `import { Box, each, largest } from "./lib.js";
   let sum = 0;
   export function run() { each([3, 4], (n) => { sum += n; }); return sum + largest([new Box(1, 2), new Box(3, 4)]); }`;
 
+/** (#9700) Whoever loads this has other iterators. */
+const REPLACES = 'Array.prototype[Symbol.iterator] = function* () { yield "own"; };';
+const ADDS = `export function last(list) { let last = 0; for (const x of list) last = x; return last; }
+  export function add(a, b) { return a + b; }`;
+const ADDING = `import { add, last } from "./lib.js";
+  export function run() { return +(add(last([1, 2]), "").length); }`;
+
+const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
 const typesIn = (files: Record<string, string>): string[] => {
   const { sourceFiles } = analyzeMultiSource(files, "main.js", undefined, {
     allowJs: true,
@@ -48,16 +56,23 @@ describe("#9675: the types of a program of several modules", () => {
     expect(typesIn({ "lib.js": LIBRARY, "main.js": main })).not.toContain("b: NumberKeyword");
   });
 
-  it.each(["standalone", "linear"] as const)("answers as before on %s", async (target) => {
-    const files = { "./lib.js": LIBRARY, "./main.js": MAIN };
-    const result = await compileMulti(files, "./main.js", {
-      ir: true,
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      target,
-    });
+  it("trusts no built-in that another module replaces", () => {
+    const typeOfSum = (main: string) => typesIn({ "lib.js": ADDS, "main.js": main }).filter((each) => /^a:/.test(each));
+    expect(typeOfSum(ADDING)).toEqual(["a: NumberKeyword"]);
+    expect(typeOfSum(`${ADDING} ${REPLACES}`)).toEqual([]);
+  });
+
+  it.each([
+    ["standalone", "answers as before", LIBRARY, MAIN, 31],
+    ["linear", "answers as before", LIBRARY, MAIN, 31],
+    ["standalone", "runs the iterator of the program", ADDS, `${ADDING} ${REPLACES}`, 3],
+    ["linear", "runs the iterator of the program", ADDS, `${ADDING} ${REPLACES}`, 3],
+  ] as const)("%s %s", async (target, _, library, main, answer) => {
+    const files = { "./lib.js": library, "./main.js": main };
+    const options = { allowJs: true, skipSemanticDiagnostics: true, target, wholeProgram } as const;
+    const result = await compileMulti(files, "./main.js", options);
     expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(31);
+    expect((instance.exports.run as () => number)()).toBe(answer);
   });
 });

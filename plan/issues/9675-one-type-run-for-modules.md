@@ -64,3 +64,8 @@ brings the answer into the form for any value (tests/issue-9520-python-uses-type
 The step limit of #9445 (200,000 followed calls) now also holds for the run before the final checker when a program has
 several modules. A run that gave up is remembered, so the sealed classes do not start the same analysis again. A program
 of one file is still analysed to the end, as before.
+
+## Replaced built-ins (#9700)
+
+Contains #9700: with one run for all modules, a module that replaces the array iterator or `Math` would otherwise
+spoil the types of the others. `tests/issue-9675-types-of-modules.test.ts` has a program for it.

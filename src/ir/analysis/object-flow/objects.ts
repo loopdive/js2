@@ -308,10 +308,14 @@ export class AbstractObject {
 
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
-    const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
+    return this.stores(name) || this.isFixed(name) || this.shape.inherent?.(name) !== undefined;
+  }
+
+  /** Whether something was stored in the object itself that can be found under `name`. */
+  stores(name: string): boolean {
     const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
     const others = unspelled.some(({ types, open }) => types.size > 0 || open !== undefined);
-    return isStored || others || this.shape.inherent?.(name) !== undefined;
+    return others || this.#properties.get(name) !== undefined || this.#hasAccessor(name);
   }
 
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
