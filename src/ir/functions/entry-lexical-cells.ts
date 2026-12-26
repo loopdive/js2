@@ -33,6 +33,13 @@ export type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
 export const isCell = (binding: ScopeBinding): binding is CellBinding =>
   binding.kind === "local" && binding.type.kind === "boxed";
 
+/** A new cell with the value `first`. */
+export const dynamicCell = (first: IrValueId, builder: IrFunctionBuilder): CellBinding => ({
+  kind: "local",
+  value: builder.emitRefCellNew(first, irDynamic()),
+  type: { kind: "boxed", inner: irDynamic() },
+});
+
 /** Bind the entry lexicals of the list `statements` stand in, before a function of the list is made. */
 export function bindEntryLexicals(statements: readonly ts.Statement[], cx: CaptureCellContext & LaneContext): void {
   const list = lexicalListOf(statements[0]);
@@ -51,9 +58,7 @@ export function bindUninitialized(
   { builder, scope }: Pick<CaptureCellContext, "builder" | "scope">,
 ): CellBinding {
   const binding: CellBinding = {
-    kind: "local",
-    value: builder.emitRefCellNew(builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic()),
-    type: { kind: "boxed", inner: irDynamic() },
+    ...dynamicCell(builder.emitDynUndefined(JS_TAG_IDS.Undefined), builder),
     ...(checked ? { entry: { initialized: builder.emitRefCellNew(flag(0, builder), BOOLEAN) } } : {}),
   };
   scope.set(name, binding);

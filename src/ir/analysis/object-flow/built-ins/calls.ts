@@ -3,7 +3,7 @@
 // (#8869) How the tables describe a function of the language, and what several of them share.
 import type ts from "typescript";
 import type { BuiltIns } from "../built-ins.js";
-import { From, isPrimitive, join, type Known, objectsOf, only, open, openPart, UNDEFINED } from "../known.js";
+import { From, isPrimitive, join, type Known, NONE, objectsOf, only, open, openPart, UNDEFINED } from "../known.js";
 import { argument, type Arguments, INDEX } from "../objects.js";
 
 export interface Call {
@@ -21,12 +21,22 @@ export const PROMISE = "Promise<any>";
 export const first = ({ args }: Call): Known => argument(args, 0);
 
 /** What the array, Map or Set that a method runs on holds. */
-export const elementsOf = ({ self, at, in: { machine } }: Call): Known => machine.elements(self, at);
+export const elementsOf = ({ self, at, in: { machine, missing } }: Call): Known =>
+  join(machine.elements(self, at), objectsOf(self).some(({ isTypedArray }) => isTypedArray) ? missing : NONE);
 export const element = (call: Call): Known => join(elementsOf(call), UNDEFINED);
 
 /** Puts `added` into the array, Map or Set that a method runs on. */
-export function insert({ self, in: { machine } }: Call, added: Known): void {
-  for (const { elements } of machine.outside.changed(self, INDEX)) elements.add(added);
+export function insert({ self, at, in: { machine } }: Call, added: Known): void {
+  for (const object of machine.outside.changed(self, INDEX)) {
+    if (object.isTypedArray) machine.convert(added, "store in a typed array", at);
+    object.insert(added);
+  }
+}
+
+/** What functions that take an iterable, or else an object like an array, find in the value. */
+export function listedIn({ at, in: { machine } }: Call, value: Known): Known {
+  machine.read(value, "length", at);
+  return join(machine.iterate(value, at), machine.elements(value, at));
 }
 
 /** ToObject of a value. */

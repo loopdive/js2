@@ -197,3 +197,4 @@ examples/native-messaging/node-fs.wasm
 tests/dogfood/.react-upstream-packages/
 .ir-measurement-download/
 .ir-measurements-known.json
+vitest-blob/

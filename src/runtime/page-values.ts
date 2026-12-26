@@ -33,23 +33,26 @@ function hasMethod(holder: Holder, member: string): boolean {
 export const takesValue = (holder: Holder, member: string): boolean =>
   STORES.has(tagOf(holder)) || (member in holder && !hasMethod(holder, member));
 
-const ERRORS = new Set(["Error", "DOMException"]);
-const BYTES = new Set(["ArrayBuffer", "Uint8Array"]);
+const isBytes = (tag: string): boolean => tag === "ArrayBuffer" || tag === "Uint8Array";
 
-export const isError = (value: Holder): boolean => ERRORS.has(tagOf(value));
+/** Copy the bytes before the page can change them. A transferred buffer throws here. */
+export function bytesOf(value: Holder, tag = tagOf(value)): { b: ArrayBuffer | Uint8Array } | null {
+  if (!isBytes(tag)) return null;
+  const bytes = value as ArrayBuffer | Uint8Array;
+  // An overridden slice can distinguish no arguments from an explicit zero.
+  return { b: ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0) };
+}
 
-export const isBytes = (value: Holder): value is ArrayBuffer | Uint8Array => BYTES.has(tagOf(value));
-
-/** Whether the page moved the bytes elsewhere, as a transfer to a worker does. */
-export const isGivenAway = (bytes: ArrayBuffer | Uint8Array): boolean =>
-  ((ArrayBuffer.isView(bytes) ? bytes.buffer : bytes) as ArrayBuffer & { readonly detached: boolean }).detached;
-
-/** The bytes as they are now. Throws where the page gave them away. */
-export const copyOfBytes = (bytes: ArrayBuffer | Uint8Array): ArrayBuffer | Uint8Array =>
-  ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0);
+/** What the program has of bytes after the page had them: nothing when the page moved them, as to a worker. */
+export function bytesAfter(value: Holder): { b: ArrayBuffer | Uint8Array } | false | null {
+  const tag = tagOf(value);
+  if (!isBytes(tag)) return null;
+  const { detached } = (ArrayBuffer.isView(value) ? value.buffer : value) as { readonly detached?: boolean };
+  return !detached && bytesOf(value, tag);
+}
 
 /** The page's own iterators, such as a "Headers Iterator", are none of its classes. */
-export const isIterator = (value: Holder): boolean => tagOf(value).endsWith(" Iterator");
+export const isIterator = (tag: string): boolean => tag.endsWith(" Iterator");
 
 /** The key of the member that the program calls `member`. */
 export const keyOf = (member: string): string =>
@@ -58,4 +61,4 @@ export const keyOf = (member: string): string =>
 /** The key of what converts an object: `toString`, `valueOf` or `Symbol.toPrimitive`. */
 export const conversionKey = (name: string): string | symbol => (name === "toPrimitive" ? Symbol.toPrimitive : name);
 
-export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
+export const isPageList = (tag: string): boolean => LISTS.has(tag);

@@ -15,7 +15,7 @@ import {
   OBJECT_PROTOTYPE_KEYS,
   objectPrototypeConversion,
 } from "../src/ir/program/builtin-prototype-keys.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -159,12 +159,10 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
 // (#7354 F2) A method call is a Get and a call through its value; without a function value it is always the
 // TypeError (tests/issue-7354-f2-calls-through-values).
 it(
-  "ends G45: a method call in a program without a function value at the run-time abort by name",
+  "answers G45: a method call in a program without a function value (#9803)",
   () =>
-    abortsAtRunTime(
-      "function f(v){ return v.m(); } try { f({}); } catch (e) {}",
-      runnerOptions(),
-      "js.closure.call:0 in a program that creates no function value",
+    agreesWithNode(
+      "function f(v){ return v.m(); } var out = 'none'; try { f({}); } catch (e) { out = String(e instanceof TypeError); }",
     ),
   180_000,
 );

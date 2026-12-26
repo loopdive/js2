@@ -57,11 +57,9 @@ const PROGRAM = `
     return [back.join(), new Uint8Array(page.echo(sent.buffer)).join(), page.echo(sent.buffer).byteLength].join(" ");
   }
   export function givenAway() {
-    try {
-      indexedDB.deleteDatabase(new Uint8Array(3));
-    } catch (error) {
-      return error.name + ", " + page.echo("after");
-    }
+    const bytes = new Uint8Array(3);
+    indexedDB.deleteDatabase(bytes);
+    return bytes.length + ", " + page.echo("after");
   }
   export function big() {
     try {
@@ -129,8 +127,8 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
     expect(api.big!()).toBe("TypeError, after");
   });
 
-  it("throws in the program when the page gave the bytes away", () => {
-    expect(api.givenAway!()).toBe("TypeError, after");
+  it("leaves the program no bytes when the page gave them away", () => {
+    expect(api.givenAway!()).toBe("0, after");
   });
 
   describe("without bytes", () => {
