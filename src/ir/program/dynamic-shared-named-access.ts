@@ -5,7 +5,7 @@
  * ordinary object. A site holds every kind its receiver may have, and a call each built-in's algorithm, which was
  * most of a large bundle's code. `objects/shared-names.ts` says from how many uses of a name on.
  */
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall, realmConstructorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -34,7 +34,7 @@ export const sharedNamedCall = (
   { access, name, arity = 0 }: NamedAccess,
   args: readonly IrValueId[],
   result: IrValueId,
-): IrInstr => sharedCall(instr, `__ir_named_${access}:${arity}:${name}`, args, result, CARRIER);
+): IrInstrCall => sharedCall(instr, `__ir_named_${access}:${arity}:${name}`, args, result, CARRIER);
 
 /** The access whose shared function the helper `symbol` names, if it names one. */
 export function namedAccessOfHelper(symbol: string): Required<NamedAccess> | undefined {

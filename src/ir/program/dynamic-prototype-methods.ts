@@ -876,8 +876,13 @@ export function dynamicPrototypeMethodCall(
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
   const arity = instr.args.length - 2;
-  if (name !== undefined && sharesMethod(b.program, name))
-    return [sharedNamedCall(instr, { access: "call", name, arity }, instr.args, instr.result!)];
+  if (name !== undefined && sharesMethod(b.program, name)) {
+    const shared = sharedNamedCall(instr, { access: "call", name, arity }, instr.args, instr.result!);
+    // Only the call site knows its source candidates. Keep the shared function as the miss path.
+    return guardSourceEntries && instr.prototypeMethod
+      ? [{ ...shared, prototypeMethod: instr.prototypeMethod, sharedMethodArity: arity }]
+      : [shared];
+  }
   const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
   return methodCallByName(b, instr, name, definitions, guardSourceEntries, creation);
 }
