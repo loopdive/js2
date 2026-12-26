@@ -12,6 +12,7 @@ import type { KnownTypes } from "./known-types.js";
 import { join, type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { type Binding, isBinding, isFunction } from "./source-index.js";
+import { instancesOf, isObjectPrototype, isPlainBelow } from "./sealed-layouts.js";
 import { codeAround } from "./start-up.js";
 
 const { SyntaxKind } = api;
@@ -45,10 +46,16 @@ const HARMLESS_USES: ReadonlySet<ts.SyntaxKind> = new Set([
   SyntaxKind.ForStatement,
 ]);
 
-/** Which of the `instances`, all with a sealed layout (`sealed-layouts.ts`), are temporary. */
-export function temporaries(known: KnownTypes, instances: Iterable<AbstractObject>): ReadonlySet<AbstractObject> {
+/** What its properties can run is known: every prototype is, and code outside the program changes none of them. */
+const isKnownThroughout = (instance: AbstractObject): boolean =>
+  !instance.isHandedOut &&
+  isPlainBelow(instance) &&
+  [...instance.chain()].every((each) => !each.prototypes.open && (!each.isHandedOut || isObjectPrototype(each)));
+
+/** Which of the instances that the constructors of the program make are temporary. */
+export function temporaries(known: KnownTypes): ReadonlySet<AbstractObject> {
   const { flow } = known;
-  const found = new Set([...instances].filter((instance) => !instance.isHandedOut));
+  const found = new Set(instancesOf(flow).filter(isKnownThroughout));
   const keep = (values: Known): void => {
     for (const object of objectsOf(values)) found.delete(object);
   };

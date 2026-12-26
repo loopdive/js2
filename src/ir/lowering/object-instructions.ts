@@ -15,6 +15,7 @@ type ObjectInstr = Extract<
       | "object.new"
       | "object.get"
       | "object.set"
+      | "object.temporary"
       | "fnctor.new"
       | "fnctor.get"
       | "class.new"
@@ -134,6 +135,10 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       emitter.emitFieldSet(obj, instr.name, out);
       return;
     }
+    case "object.temporary":
+      emitValue(instr.value, out);
+      emitter.pushRaw(out, { op: "object.temporary" }); // pushraw-ok(#9568): a mark, only made for the linear backend
+      return;
     // Slice 4 (#1169d): class ops.
     case "class.new": {
       const record = resolver.resolveClassRecord?.(instr.shape);

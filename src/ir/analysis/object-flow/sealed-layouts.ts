@@ -49,8 +49,6 @@ export interface SealedLayouts {
   readonly all: readonly (SealedLayout | Refusal)[];
   /** The same, by what stands for the instances of a constructor, and that of each plain object literal. */
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
-  /** What stands for the instances that have a layout. */
-  readonly sealed: readonly AbstractObject[];
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   /** The one function of the file that a call of `value` runs: no class, which only throws. */
@@ -59,13 +57,13 @@ export interface SealedLayouts {
   typeOfValue(value: Known): FieldType;
 }
 
-/** Objects that the language makes with more than a prototype and properties. */
-const isPlainBelow = (object: AbstractObject): boolean =>
+/** The language makes some objects with more than a prototype and properties. The object neither is nor inherits from one. */
+export const isPlainBelow = (object: AbstractObject): boolean =>
   [...object.chain()].every(
     (above) => !above.code && !above.isIterable && (!above.isBuiltIn || isObjectPrototype(above)),
   );
 
-const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
+export const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
 
 /** What the object can have itself: a store does not create a property where it always finds an accessor above. */
 export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
@@ -178,7 +176,6 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   return {
     all: instances.map((instance) => layouts.get(instance)!),
     ofInstance: layouts,
-    sealed: instances.filter((instance) => layout(instance) !== undefined),
     target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
     functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),
@@ -207,7 +204,8 @@ export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside
   };
 }
 
-const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
+/** What the constructors of the program make, one for each kind. */
+export const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter((object) => flow.madeWith(object, "instance") === object);
 
 /** The objects of literals that name their properties and give each a value, once. */

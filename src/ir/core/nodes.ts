@@ -760,6 +760,15 @@ export interface IrInstrObjectSet extends IrInstrBase {
   readonly newValue: IrValueId;
 }
 
+/**
+ * (#9568) Nothing reaches the object that `value` is any more when the function that runs this ends, so a backend that
+ * manages memory itself can use its block again. It need not be an object. Void result.
+ */
+export interface IrInstrObjectTemporary extends IrInstrBase {
+  readonly kind: "object.temporary";
+  readonly value: IrValueId;
+}
+
 // ---------------------------------------------------------------------------
 // Closure + ref-cell operations (#1169c — IR Phase 4 Slice 3)
 // ---------------------------------------------------------------------------
@@ -1886,6 +1895,7 @@ export type IrInstr =
   | IrInstrObjectNew
   | IrInstrObjectGet
   | IrInstrObjectSet
+  | IrInstrObjectTemporary
   | IrInstrClosureNew
   | IrInstrClosureCap
   | IrInstrClosureCall

@@ -78,6 +78,7 @@ export type {
   IrInstrObjectNew,
   IrInstrObjectGet,
   IrInstrObjectSet,
+  IrInstrObjectTemporary,
   IrInstrClosureNew,
   IrInstrClosureCap,
   IrInstrClosureCall,

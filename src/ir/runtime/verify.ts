@@ -1795,6 +1795,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   // transform). The mid-end cannot derive the expected type to compare against.
   "raw.wasm": { skip: "resolver-typed: opaque backend op sequence; only stackDelta is mid-end-visible" },
   "object.get": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
+  "object.temporary": { skip: "carrier-opaque: a mark; its backend tests at run time what the value is (#9568)" },
   "object.set": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
   "closure.cap": { skip: "resolver-typed: capture slot type comes from the closure signature at lowering" },
   "closure.call": { skip: "resolver-typed: callee signature is resolved from the closure value at lowering" },

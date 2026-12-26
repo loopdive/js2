@@ -593,6 +593,7 @@ function implicitSupportRequirement(
     case "object.new":
     case "object.get":
     case "object.set":
+    case "object.temporary":
       return hasPreparedSupport
         ? null
         : `${instr.kind} resolves an object layout without an explicit symbolic type ref`;

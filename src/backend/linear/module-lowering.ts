@@ -131,7 +131,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
-    const free = new FreeRecords(this, program.functions);
+    const free = new FreeRecords(this, this.types, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
     this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image, this.#caches);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
@@ -141,7 +141,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       program,
       this.types,
       // What the host calls while a function runs may keep objects behind those of the function.
-      nested ? new Set() : tidyFunctions(program, this.types, calls),
+      nested ? new Set() : tidyFunctions(program, this.types, calls, free),
     );
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
