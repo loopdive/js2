@@ -456,7 +456,7 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
-export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const BIGINT_PROTOTYPE_METHODS = ["toLocaleString", "toString", "valueOf"] as const;
 export const BIGINT_STATICS = ["asIntN", "asUintN"] as const;
 /** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
 export const SYMBOL_ID = "%Symbol%";
