@@ -18,11 +18,19 @@ interface CommandHost extends Pick<WASIOptions, "args" | "env" | "preopens"> {
 }
 
 /** What the command writes on each stream, and its exit status. */
-export async function runWasiCommand(source: string, { stdin = "", use, compile: how, ...options }: CommandHost = {}) {
+export async function runWasiCommand(source: string, { compile: how, ...host }: CommandHost = {}) {
   // The compiler never waits, and a worker that never does either cannot report to vitest.
   await setImmediate();
   const result = await compile(source, { target: "wasi", ir: true, ...how });
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+  return runWasiModule(result.binary, host);
+}
+
+/** {@link runWasiCommand} of a compiled command. */
+export async function runWasiModule(
+  binary: Uint8Array,
+  { stdin = "", use, ...options }: Omit<CommandHost, "compile"> = {},
+) {
   const folder = mkdtempSync(join(tmpdir(), "js2-wasi-"));
   try {
     const [input, ...outputs] = ["in", "out", "err"].map((name) => join(folder, name));
@@ -31,7 +39,7 @@ export async function runWasiCommand(source: string, { stdin = "", use, compile:
     const [descriptor, stdout, stderr] = open;
     const wasi = new WASI({ version: "preview1", returnOnExit: true, stdin: descriptor, stdout, stderr, ...options });
     const instance = await WebAssembly.instantiate(
-      new WebAssembly.Module(result.binary as BufferSource),
+      new WebAssembly.Module(binary as BufferSource),
       wasi.getImportObject() as WebAssembly.Imports,
     );
     if (use) wasi.finalizeBindings(instance);

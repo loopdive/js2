@@ -10,6 +10,9 @@ import {
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { NANOSECONDS } from "./host-time.js";
 
+/** The module that a WASI host provides its functions in. */
+export const WASI = "wasi_snapshot_preview1";
+
 /** The calls that a reader of the output sees the effect of, or that may wait for one: the text so far goes first. */
 const AFTER_OUTPUT: ReadonlySet<SystemHostCall> = new Set(["fd_read", "fd_write", "poll_oneoff"]);
 

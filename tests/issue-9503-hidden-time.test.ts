@@ -263,6 +263,18 @@ it.each(Object.keys(COMMANDS))(
   SLOW,
 );
 
+it(
+  "allows secure random numbers, which tell no time",
+  async () => {
+    const { module } = await build(
+      "export function f(): number { return crypto.getRandomValues(new Uint8Array(4)).length + Date.now(); }",
+      { target: "standalone" },
+    );
+    expect(importsOf(module).sort()).toEqual(["__date_now", "__random_bits"]);
+  },
+  SLOW,
+);
+
 it("leaves a program without clocks closed", async () => {
   const { module } = await build("export function f(a: number): number { return a + 1; }", {});
   expect(importsOf(module)).toEqual([]);

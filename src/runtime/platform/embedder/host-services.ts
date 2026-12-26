@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, the copies of
- * strings, and (#9257) when to enter it again. A program that asks for one imports it; any other program stays closed.
+ * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, random
+ * bits, the copies of strings, and (#9257) when to enter it again. A program that asks for one imports it; any other
+ * program stays closed.
  */
 import {
   AGENT_NOW,
@@ -12,6 +13,7 @@ import {
   EMBEDDER_MONOTONIC_CLOCK,
   EMBEDDER_WAKE,
 } from "../../../shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM, HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { RUN_JOBS, VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
 import {
@@ -68,6 +70,7 @@ const MONOTONIC_CLOCK: Host = {
   provenance: EMBEDDER_MONOTONIC_CLOCK,
 };
 const PAGE: Host = { ...EMBEDDER_PAGE, params: [F64], results: [F64], provenance: EMBEDDER_PAGE };
+const RANDOM: Host = { ...EMBEDDER_RANDOM, params: [], results: [F64], provenance: EMBEDDER_RANDOM };
 const WAKE: Host = { ...EMBEDDER_WAKE, params: [F64], results: [], provenance: EMBEDDER_WAKE };
 
 const bodyOnly = (...body: Instr[]) => ({ locals: [], body });
@@ -165,6 +168,11 @@ const OTHER_SERVICES: readonly Service[] = [
     contract: PAGE_EXCHANGE,
     hosts: () => [PAGE],
     code: ([exchange]) => bodyOnly(localGet(0), { op: "call", funcIdx: exchange! }),
+  },
+  {
+    contract: HOST_RANDOM,
+    hosts: () => [RANDOM],
+    code: ([random]) => bodyOnly({ op: "call", funcIdx: random! }),
   },
   {
     contract: FILL_UNITS,
