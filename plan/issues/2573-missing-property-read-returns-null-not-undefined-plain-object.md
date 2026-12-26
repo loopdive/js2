@@ -1,7 +1,9 @@
 ---
 id: 2573
 title: "Reading a missing property on a plain `{}` object returns null, not undefined"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 created: 2026-06-21
 priority: medium
@@ -263,3 +265,7 @@ paths a change-set-local LOC allowance rather than changing the shared budget
 baseline. The branch was merged with current upstream `main`; focused and
 exact semantic evidence above remains the acceptance proof, and PR #5033 stays
 draft until the refreshed quality and regression jobs pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `8eb5f10f89` (2026-08-27); 8 of the 8 test262 files it names pass in the standalone baseline of 2026-12-25.

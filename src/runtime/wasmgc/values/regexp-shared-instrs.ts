@@ -4,10 +4,22 @@
  * ({@link regExpFlagSet}) and AdvanceStringIndex ({@link advanceStringIndexInstrs}, which the codegen exec, split and
  * replace protocols import).
  */
-import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { i32Const as int, localGet as get } from "./emit-idioms.js";
-import { RE_FIELD_FLAGS } from "./regexp-carrier-layouts.js";
+import {
+  RE_FIELD_CLASS_TABLE,
+  RE_FIELD_FLAGS,
+  RE_FIELD_NGROUPS,
+  RE_FIELD_NSCRATCH,
+  RE_FIELD_PROG,
+} from "./regexp-carrier-layouts.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  flatStringField,
+} from "./string-layouts.js";
 
 const I32 = { kind: "i32" } as const;
 
@@ -20,6 +32,56 @@ export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number)
     { op: "i32.and" },
     int(0),
     { op: "i32.ne" },
+  ];
+}
+
+const matcherField = (regexp: number, carrier: TypeHandle, field: number): NeutralInstr[] => [
+  get(regexp),
+  { op: "record.get", type: carrier, field },
+];
+
+/** The length of the VM's capture array: two slots per group and the progress-guard scratch slots. */
+export function regExpSlotCount(regexp: number, carrier: TypeHandle): NeutralInstr[] {
+  return [
+    ...matcherField(regexp, carrier, RE_FIELD_NGROUPS),
+    int(2),
+    { op: "i32.mul" },
+    ...matcherField(regexp, carrier, RE_FIELD_NSCRATCH),
+    { op: "i32.add" },
+  ];
+}
+
+export interface RegExpSearchOperands {
+  /** The locals of the matcher and of the flat subject. */
+  readonly regexp: number;
+  readonly subject: number;
+  readonly carrier: TypeHandle;
+  readonly flatString: TypeHandle;
+  readonly search: FuncHandle;
+}
+
+/**
+ * `[] → [i32]`: whether the VM finds the matcher in the subject from `start` on, or there alone with `sticky`; the match
+ * is then in `captures`, whose length the local `slots` holds.
+ */
+export function regExpSearchCall(
+  { regexp, subject, carrier, flatString, search }: RegExpSearchOperands,
+  slots: number,
+  start: readonly NeutralInstr[],
+  sticky: readonly NeutralInstr[],
+  captures: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return [
+    ...matcherField(regexp, carrier, RE_FIELD_PROG),
+    ...matcherField(regexp, carrier, RE_FIELD_CLASS_TABLE),
+    get(slots),
+    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_DATA),
+    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_OFF),
+    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_LEN),
+    ...start,
+    ...sticky,
+    ...captures,
+    { op: "call", funcIdx: search },
   ];
 }
 

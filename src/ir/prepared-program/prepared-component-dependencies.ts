@@ -669,17 +669,20 @@ function implicitSupportRequirement(
     case "async.return":
     case "async.throw":
       return `${instr.kind} resolves async runtime support without explicit symbolic refs`;
+    case "intrinsic":
+      return instr.provider ? null : `${instr.kind} has no provider from the frozen runtime manifest`;
     case "const":
     case "call":
-    case "intrinsic":
-      return instr.kind === "intrinsic" && !instr.provider
-        ? `${instr.kind} has no provider from the frozen runtime manifest`
-        : null;
     case "global.get":
     case "global.set":
+    case "buffer.value":
     case "buffer.get":
     case "buffer.set":
     case "buffer.matches":
+    case "memory.load":
+    case "memory.store":
+    case "memory.bulk":
+    case "memory.grow":
     case "unary":
     case "select":
     case "if":

@@ -1,10 +1,10 @@
 ---
 id: 7372
 title: "Prepared IR path: script-scope mechanisms (nested var, block functions, undeclared globals, delete)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-19
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -671,3 +671,7 @@ and the fresh-identity and deferred-capture controls (six pairs).
   `let x; var x;` is an early error the entry refuses first, so the check was removed as unreachable.
 - Ordinary-pipeline bytes, base vs head: 220 files (the 160 above + 60 ES modules flagged `module` that contain
   `var`, compiled as `test.mjs`) × default and standalone: identical (440 compiles).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-08. The open points above are unchanged.

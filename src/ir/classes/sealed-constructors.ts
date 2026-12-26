@@ -11,7 +11,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { codeOf, hasPlainBody, isNothing } from "./sealed-callables.js";
+import { codeOf, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
 /** A constructor function whose instances are structs. */
 export interface SealedConstructor {
@@ -115,14 +115,6 @@ function isPlainClass(maker: AbstractObject, known: KnownTypes, receivesObject: 
   if (classHeritage(node) === undefined) return true;
   const parent = parentOf(maker);
   return parent !== undefined && isPlainClass(parent, known, receivesObject);
-}
-
-/** The class of the file that another one has as its parent for good. */
-export function parentOf(maker: AbstractObject | undefined): AbstractObject | undefined {
-  const { types, open } = maker?.prototypes ?? {};
-  const [parent, ...others] = types ?? [];
-  const isClass = !open && others.length === 0 && typeof parent === "object" && parent.code?.isClass === true;
-  return isClass ? parent : undefined;
 }
 
 /** Whether every object of the constructor inherits from the same one. */

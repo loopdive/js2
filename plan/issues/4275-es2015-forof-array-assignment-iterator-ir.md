@@ -1,10 +1,10 @@
 ---
 id: 4275
 title: "ES2015 IR: evaluate for-of ArrayAssignmentPattern with the iterator protocol (45 files)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-09
-updated: 2026-08-09
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -366,3 +366,7 @@ cleanup, `tests/issue-1347.test.ts` for throw-wins precedence, and
       slices; Slice D freezes its 45-file list before claiming it.
 - [ ] Generator-wrapper files remain owned by the generator programme rather
       than being counted as failures of this slice.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-09. The open points above are unchanged.

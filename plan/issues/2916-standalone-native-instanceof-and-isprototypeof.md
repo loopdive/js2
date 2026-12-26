@@ -1,9 +1,9 @@
 ---
 id: 2916
 title: "[SUBSTRATE][ARCH] Standalone native instanceof operator + isPrototypeOf residual (~31 leaky-PASS conversions)"
-status: in-progress
+status: ready
 assignee: ttraenkler/claude-es5-standalone
-updated: 2026-08-15
+updated: 2026-12-25
 loc-budget-allow:
   - src/codegen/expressions/identifiers.ts
 sprint: current
@@ -1119,3 +1119,7 @@ before-run happens turns out to depend less on discipline than on its price at
 the moment you face it: the 11-file directory A/B got run because it was cheap,
 the 59-file one got skipped because it was a corpus compile and the baseline was
 sitting right there claiming to already know the answer.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-15. The open points above are unchanged.

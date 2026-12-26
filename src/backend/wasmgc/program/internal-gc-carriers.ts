@@ -22,6 +22,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
+import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
@@ -74,7 +75,10 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
           outlineRelationalMissArms(
             specializeNumberRegions(
               mod,
-              outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+              keepSmallIntegers(
+                mod,
+                outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+              ),
               onProject,
             ),
             registeredI31Difference(mod.types),
@@ -111,10 +115,9 @@ function booleanTests(mod: ClosedProjection) {
 }
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
- * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
- * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
- * instructions and sharing between nested bodies.
+ * An internal, unexported exception tag cannot be supplied to Exception.getArg outside the module.
+ * What keeps the original model says `closedScalarInterface`. Preserve producer-owned instructions
+ * and sharing between nested bodies.
  */
 export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const boundary = closedScalarInterface(mod);

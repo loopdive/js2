@@ -15,6 +15,8 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9423]
 related: [9110, 9133, 9150, 9165, 9173, 9178, 9205, 9224, 9277, 9305, 9309, 9320, 9373, 9383]
+import-cycles-allow:
+  - frontend->ir: 52 # 2026-12-25 (#9445): 45 on main with the Python import (#9504), 7 more by the C frontend (#9535), whose own grant counts from before
 ---
 
 # #9445: speed trains 2 and 3
@@ -106,3 +108,16 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
   helpers as the records of more than 999 fields, and a region forgets its weak caches before its free records.
 - **#9478, #9414 and #9476**: `keyPathReaches` of #9478 is in `unmodelled-keys.ts` now. #9414 and #9469 both added the role `cache`; it is
   one role with both rules. #9414 knew arrays only: of a record it empties the references and leaves the numbers.
+- **#9504 with #9424**: Python modules are read after `ses` is provided, and both rules for the types of a JavaScript form apply.
+- **#9535 with #9373**: the operators of numbers with a width are rows of `NUMBER_OPERATORS` too, made from
+  `machine-operators.ts`; `runtime/operator-kinds.ts` said the same a second time and is gone. An operator that both had stands
+  in `machine-operators.ts` alone, with its folding in `fold-machine-operators.ts`.
+- **#9205 with #9471**: a function object is made at the first read and stays, and with it the memory of the first call from the
+  host, once. The memory test starts with a small call.
+- **#9472 (typed arrays in module variables) with 9225**: both ways to read a module variable meet in `lowerPassedBuffer`. Its answer
+  is compared with `undefined`: the first value of a function has the id 0.
+- **#9545 (legacy statics of %RegExp%)**: on main plus #9545 alone, Acorn on linear memory grew with every parse the host called for
+  (32 MB, then 96 MB after 14). A realm that holds a static remembers the text of its last match, and Acorn counted as one because
+  it makes patterns, has a field `input` and spells the text `constructor`. A name read of `this` alone counts now only where the
+  source hands %RegExp% on, and a second selector of %RegExp% tells the realm that the source reads none of the statics.
+  `issue-9445-parser-gives-memory-back` holds that. `issue-3518-native-realm-requirements` and `issue-8157` know the new getters.

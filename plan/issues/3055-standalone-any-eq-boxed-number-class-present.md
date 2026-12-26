@@ -1,8 +1,9 @@
 ---
 id: 3055
 title: "Standalone `any === any` on boxed numbers returns equal-for-unequal when an object-runtime/class is present"
-status: ready
-updated: 2026-07-17
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 model: fable
 fable_role: spec
 sprint: current
@@ -160,3 +161,7 @@ floor gate will (correctly) read that as a regression and auto-park the PR. The
 PR is opened with `hold` + `do-not-merge` and MUST be coordinated with the #3056
 re-baseline under human decision. Measured floor-drop magnitude is reported on
 the PR.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `f739a428f3` (2026-07-06).

@@ -1,9 +1,9 @@
 ---
 id: 7758
 title: "Main-red: o2 ProgramObjects fields (#7761, #7762); 3518 native-getter fixtures red since #7382/#7519"
-status: in-progress
+status: ready
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -48,3 +48,7 @@ Two causes, by first-parent bisect from the file's birth (#6205, 45ce4a8e2):
 
 The fixtures prove the native getter-result ABI on a typed getter read that the source no longer produces. Choosing
 a new premise is a #3518 design call, not test drift.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-05. The open points above are unchanged.

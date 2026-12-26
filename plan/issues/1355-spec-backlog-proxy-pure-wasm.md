@@ -1,10 +1,10 @@
 ---
 id: 1355
 title: "spec backlog: Proxy implementation beyond JS-host fallback (235 test262 fails)"
-status: in-progress
+status: ready
 assignee: ttraenkler/sdev-proxy
 created: 2026-05-08
-updated: 2026-07-04
+updated: 2026-12-25
 priority: top
 feasibility: hard
 reasoning_effort: high
@@ -532,3 +532,7 @@ standalone construct + dynamic-new dispatch = **K2** (FABLE); revocable
 invariants + descriptor-attribute bits (G) = **P5**; host apply/construct
 keystone = **K1** (== 2623-A, see #2618). The receiver-classification
 ladder + front-guard mechanism is ratified in #3031 Part 0.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-04. The open points above are unchanged.
