@@ -18,6 +18,9 @@ const UNARY = /^(i32|i64|f32|f64)\.(?:clz|ctz|popcnt|sqrt|abs|neg|floor|ceil|tru
 const COMPARISON = /^(i32|i64|f32|f64)\.(?:eq|ne|lt|le|gt|ge)(?:_[su])?$/;
 const BINARY = /^(i32|i64|f32|f64)\.(?:add|sub|mul|div|rem|and|or|xor|shl|shr|rotl|rotr|min|max|copysign)(?:_[su])?$/;
 const LANES = /^f64x2\.(?:add|sub|mul|div)$/;
+const I32: ValType = { kind: "i32" };
+const LOAD = /^(i32|i64|f32|f64)\.load/;
+const STORE = /^(i32|i64|f32|f64)\.store/;
 const known = new Map<string, NumericSignature | undefined>();
 
 function read(op: string): NumericSignature | undefined {
@@ -44,4 +47,15 @@ export const isScalar = ({ kind }: ValType): boolean => SCALARS.has(kind);
 export function numericSignature(op: string): NumericSignature | undefined {
   if (!known.has(op)) known.set(op, read(op));
   return known.get(op);
+}
+
+/** The operands and the result of an instruction on memory, or `undefined` for any other instruction. */
+export function memorySignature(
+  op: string,
+): { readonly params: readonly ValType[]; readonly result?: ValType } | undefined {
+  const [address, value] = [I32, (LOAD.exec(op) ?? STORE.exec(op))?.[1] as Scalar | undefined];
+  if (value)
+    return LOAD.test(op) ? { params: [address], result: { kind: value } } : { params: [address, { kind: value }] };
+  if (op === "memory.copy" || op === "memory.fill") return { params: [address, address, address] };
+  return op === "memory.grow" ? { params: [address], result: I32 } : undefined;
 }

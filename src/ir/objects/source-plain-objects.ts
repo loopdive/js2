@@ -72,6 +72,7 @@ import {
   BUILTIN_RUNG_NAMES,
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
+  GLOBALS_HELD_UNSTORED,
   HELD_GLOBALS,
   HELD_OBJECT_STATICS,
   isGatedIteratorName,
@@ -520,6 +521,8 @@ export interface ProgramLane {
   readonly inPlaceFunctions?: (holdsBigInts: boolean) => (fn: ts.Node) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
   readonly globalNames?: "all" | ReadonlySet<string>;
+  /** (#9654) The built-ins the global object stores by name (`GlobalNamesByKey.stored`). */
+  readonly storedGlobals?: ReadonlySet<string>;
   readonly mayReadRoot?: (name: MemberKey) => boolean;
   readonly moduleNamespaces?: boolean;
   /** (#9021) Code that is not supported throws an Error. */
@@ -774,7 +777,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { globalNames = NO_NAMES, ...lane }: ProgramLane = {},
+  { globalNames = NO_NAMES, storedGlobals = NO_NAMES, ...lane }: ProgramLane = {},
 ): ProgramObjects {
   const readsGlobal = (name: string): boolean => globalNames === "all" || globalNames.has(name);
   let present = readsDeclarationValue;
@@ -951,7 +954,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
+  reserveGlobalNames(readsGlobal, storedGlobals, realmFamilies, wrappers, methodValues);
   const passed = handsOnConstructor ? spelledConstructors(sourceFiles, ({ family }) => realmFamilies.has(family)) : [];
   for (const { name } of [...globalConstructors, ...passed]) methodValues.add(name);
   iterates ||= passed.some(iteratesArgument);
@@ -1043,7 +1046,7 @@ export function programObjects(
     }),
     ...entryFacts(identifiers, realmFamilies, lane),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
-    ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
+    ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions: functions || functionValues.length > 0,
@@ -1279,6 +1282,15 @@ const memberName = (access: MemberAccess): string | undefined => {
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 };
 
+/** `ProgramObjects.symbolKeys`: (#8323) the conversion of an object reads @@toPrimitive (§7.1.1), which a Date has. */
+function symbolKeyFacts(
+  spelled: ReadonlySet<WellKnownSymbolName>,
+  convertsDates: boolean,
+): Pick<ProgramObjects, "symbolKeys"> {
+  const symbolKeys = convertsDates ? new Set([...spelled, "toPrimitive" as const]) : spelled;
+  return symbolKeys.size > 0 ? { symbolKeys } : {};
+}
+
 /** The member of the identifier `Symbol` that `node` reads by its name. */
 const symbolMember = (node: ts.Node): string | undefined => {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
@@ -1343,14 +1355,20 @@ function spelledConstructors(
   return constructors.filter(({ name }) => spelled.has(name));
 }
 
-/** (#8551) What a program holds that may read each built-in `readsGlobal` answers for from the global object. */
+/**
+ * (#8551) What a program holds that may read each built-in `readsGlobal` answers for from the global object, and (#9654)
+ * for each it stores there: the realm holds the same ones (`heldFamilies`).
+ */
 function reserveGlobalNames(
   readsGlobal: (name: string) => boolean,
+  stored: ReadonlySet<string>,
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<PrimitiveObjectConstructor>,
   methodValues: Set<string>,
 ): void {
-  for (const { name, family } of HELD_GLOBALS.values()) if (family && readsGlobal(name)) realmFamilies.add(family);
+  const read = GLOBALS_HELD_UNSTORED.filter(({ name }) => readsGlobal(name));
+  for (const { family } of [...read, ...[...stored].map((name) => HELD_GLOBALS.get(name)!)])
+    if (family) realmFamilies.add(family);
   for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
     if (!readsGlobal(wrapper)) continue;
     wrappers.add(wrapper);

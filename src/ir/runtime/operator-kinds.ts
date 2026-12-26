@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Which kind of Wasm value the operators of `unary` and `binary` take and answer, for the verifier. */
-import type { ValType } from "../../wasm/model/instructions.js";
+/** Which kinds of number the operators take and give, for the type rules of the verifier. */
+import { machineOperator } from "../core/machine-operators.js";
 import type { IrBinop, IrUnop } from "../core/nodes.js";
+import type { ValType } from "../../wasm/model/instructions.js";
 
 /** The Wasm scalar kind an `IrBinop` produces, or null if not a fixed scalar. */
 export function binopResultKind(op: IrBinop): ValType["kind"] | null {
+  const machine = machineOperator(op);
+  if (machine) return machine.result;
   // f64 arithmetic → f64; every comparison / logical / i32 op → i32.
   switch (op) {
     case "f64.add":
@@ -50,6 +53,8 @@ export function binopResultKind(op: IrBinop): ValType["kind"] | null {
  * fast path, so we don't constrain it).
  */
 export function binopOperandKind(op: IrBinop): ValType["kind"] | null {
+  const machine = machineOperator(op);
+  if (machine) return machine.operands;
   if (op.startsWith("f64.")) return "f64";
   if (op.startsWith("i32.")) return "i32";
   if (op.startsWith("i64.")) return "i64";
@@ -60,6 +65,8 @@ export function binopOperandKind(op: IrBinop): ValType["kind"] | null {
 
 /** The Wasm scalar kind an `IrUnop` produces, or null if not a fixed scalar. */
 export function unopResultKind(op: IrUnop): ValType["kind"] | null {
+  const machine = machineOperator(op);
+  if (machine) return machine.result;
   switch (op) {
     case "f64.neg":
     case "f64.reinterpret_i64":
@@ -87,6 +94,8 @@ export function unopResultKind(op: IrUnop): ValType["kind"] | null {
 
 /** Expected operand kind for an `IrUnop`, or null if unconstrained. */
 export function unopOperandKind(op: IrUnop): ValType["kind"] | null {
+  const machine = machineOperator(op);
+  if (machine) return machine.operands;
   switch (op) {
     case "f64.neg":
     case "f64x2.splat":

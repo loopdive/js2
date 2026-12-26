@@ -60,6 +60,7 @@ import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
+import { memoryOperandMismatches } from "./verify-memory.js";
 import { describeKind, elementAccessMismatches } from "./element-access-verification.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
@@ -1713,6 +1714,10 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "buffer.value": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
+  "memory.load": "checked",
+  "memory.store": "checked",
+  "memory.bulk": "checked",
+  "memory.grow": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -2747,6 +2752,14 @@ function verifyInstrTypeRules(
       case "buffer.get":
       case "buffer.set": {
         for (const message of elementAccessMismatches(instr, typeOf))
+          errors.push({ message, func: func.name, block: blockId });
+        break;
+      }
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow": {
+        for (const message of memoryOperandMismatches(instr, (value) => valKindOf(typeOf, value)))
           errors.push({ message, func: func.name, block: blockId });
         break;
       }

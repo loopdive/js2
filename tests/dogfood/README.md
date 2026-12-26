@@ -390,9 +390,8 @@ npx tsx tests/dogfood/eslint-harness.mjs --json
 DOGFOOD_ESLINT=1 pnpm test -- tests/dogfood/eslint.test.ts
 ```
 
-`DOGFOOD_ESLINT_TIMEOUT_MS` can override the default 180-second compile budget
-for focused diagnostics. A timeout remains a failed compile result. It is never
-relabelled as validation or runtime success.
+A timeout remains a failed compile result. It is never relabelled as validation
+or runtime success.
 
 The package-entry harness reports compile/validate separately. Once that
 frontier is green, the companion workload is attempted automatically by the

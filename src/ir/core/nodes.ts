@@ -16,6 +16,8 @@
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
+import type { MachineBinop, MachineUnop } from "./machine-operators.js";
+import type { MemoryAccess, MemoryAlias } from "./memory-access.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -398,7 +400,9 @@ export type IrBinop =
   | "js.shr_s"
   | "js.shr_u"
   // (#9151) Whether two references to structs are the same one, or both null.
-  | "ref.eq";
+  | "ref.eq"
+  // Of languages whose numbers have a width.
+  | MachineBinop;
 
 /**
  * Typed unary primitive. `f64.neg` negates a number. `i32.eqz` implements
@@ -447,7 +451,8 @@ export type IrUnop =
   // valid for `ref` / `ref_null` / externref / funcref operands; the IR
   // type carrier on `IrInstrUnary.rand` must be a `val`-kind IrType
   // wrapping one of those.
-  | "ref.is_null";
+  | "ref.is_null"
+  | MachineUnop;
 
 export interface IrInstrBinary extends IrInstrBase {
   readonly kind: "binary";
@@ -622,6 +627,8 @@ export interface IrInstrStringConst extends IrInstrBase {
   readonly kind: "string.const";
   /** Raw JS string; the lowerer treats `value.length` as UTF-16 code units. */
   readonly value: string;
+  /** (#9555) `value` is an error's message and may name a source line: no pass over one function may read it. */
+  readonly message?: true;
   /**
    * Exact immutable storage selected during final program preparation.
    *
@@ -1183,6 +1190,46 @@ export interface IrInstrBufferSet extends IrInstrBase {
   readonly buffer: IrNumberBuffer;
   readonly index: IrValueId;
   readonly newValue: IrValueId;
+}
+
+/**
+ * Read what lies `offset` bytes behind `address` (i32) in the memory that the program addresses itself. An address
+ * outside of the memory is a fault of the program. It traps, maybe before what the program did last.
+ */
+export interface IrInstrMemoryLoad extends IrInstrBase {
+  readonly kind: "memory.load";
+  readonly access: MemoryAccess;
+  readonly alias: MemoryAlias;
+  readonly address: IrValueId;
+  readonly offset: number;
+}
+
+/** Store a number there, of which a narrow place keeps the low bits. */
+export interface IrInstrMemoryStore extends IrInstrBase {
+  readonly kind: "memory.store";
+  readonly access: MemoryAccess;
+  readonly alias: MemoryAlias;
+  readonly address: IrValueId;
+  readonly offset: number;
+  readonly newValue: IrValueId;
+}
+
+/**
+ * On a stretch of `length` bytes (all i32): `copy` from address `source`, also where the two overlap; `fill` with the low
+ * byte of `source`.
+ */
+export interface IrInstrMemoryBulk extends IrInstrBase {
+  readonly kind: "memory.bulk";
+  readonly operation: "copy" | "fill";
+  readonly address: IrValueId;
+  readonly source: IrValueId;
+  readonly length: IrValueId;
+}
+
+/** Add `pages` (i32) of 64 KiB, and answer the number there was before, or -1 where there is no more memory. */
+export interface IrInstrMemoryGrow extends IrInstrBase {
+  readonly kind: "memory.grow";
+  readonly pages: IrValueId;
 }
 
 /** (#9472) The vector whose elements are the buffer's: always the same one. */
@@ -1864,6 +1911,10 @@ export type IrInstr =
   | IrInstrBufferGet
   | IrInstrBufferValue
   | IrInstrBufferSet
+  | IrInstrMemoryLoad
+  | IrInstrMemoryStore
+  | IrInstrMemoryBulk
+  | IrInstrMemoryGrow
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
   | IrInstrCoerceFromExternref
@@ -1906,6 +1957,7 @@ export type IrInstr =
   | IrInstrAwait
   | IrInstrAsyncReturn
   | IrInstrAsyncThrow;
+export type IrMemoryInstr = Extract<IrInstr, { kind: `memory.${string}` }>;
 
 // ---------------------------------------------------------------------------
 // Slot definitions (#1169e — IR Phase 4 Slice 6)
