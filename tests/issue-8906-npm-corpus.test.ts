@@ -4,9 +4,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { packageNames } from "../scripts/npm-corpus/program.mts";
+import { readRows } from "../scripts/ir-census/pool.mts";
+import { corpusCalls, packageNames } from "../scripts/npm-corpus/program.mts";
 import {
   lostCalls,
+  lostPrograms,
   newWrongAnswers,
   publishedPackages,
   renderSummary,
@@ -21,6 +23,19 @@ const refused: Row = {
   calls: [{ call: "p()", ok: false }],
 };
 const lost: Row = { file: "d", status: "timeout", error: "census timeout" };
+
+it("#9679 the merge queue compiles the guarded packages, each with its calls of the corpus", () => {
+  const guarded = readRows<Row>("scripts/npm-corpus/guard.jsonl");
+  expect(guarded.length).toBeGreaterThan(0);
+  for (const { file, compileMs, refusal, calls } of guarded) {
+    expect(compileMs, file).toBeGreaterThan(0);
+    expect(refusal, file).toBeUndefined();
+    expect(calls!.map(({ call }) => call)).toEqual(corpusCalls(file));
+  }
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  expect(ci).toContain('{"lane":"npm","measures":"scripts/npm-corpus scripts/ir-census"}');
+  expect(ci).toMatch(/matrix\.lane == 'npm'.*\n(?: +#.*\n)* +run: \|\n.*install\.mjs\n +pnpm run check:npm\n/);
+});
 
 describe("#8906 npm corpus", () => {
   it("pins every package it calls and calls every package it pins", () => {
@@ -55,6 +70,14 @@ describe("#8906 npm corpus", () => {
     const before: Row[] = [right, { file: "b", calls: [{ call: "p(2)", ok: true }] }, { ...right, file: "e" }];
     expect(lostCalls(before, [right, wrong])).toEqual(["b: p(2)"]);
   });
+
+  it("lists a package that another run compiled, and why it has no program now", () => {
+    const before = ["b", "c", "d", "e"].map((file): Row => ({ file, calls: [{ call: "p()", ok: false }] }));
+    const reasons = ['c: refused: identifier "x" is not in scope', "d: timeout: census timeout"];
+    expect(lostPrograms(before, [wrong, refused, lost])).toEqual(reasons);
+    expect(lostPrograms([refused, lost], [refused, lost])).toEqual([]);
+  });
+
   it("lists a wrong answer that another run did not give, however the call ended there", () => {
     const stopped: Row = { file: "b", calls: [{ call: "p(2)", ok: false, stopped: "aborted" }] };
     expect(newWrongAnswers([stopped], [right, wrong])).toEqual(["b: p(2)"]);

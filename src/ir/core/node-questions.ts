@@ -6,7 +6,9 @@ import {
   type IrBranch,
   type IrFunction,
   type IrInstr,
+  type IrInstrBinary,
   type IrInstrIf,
+  type IrInstrIfStmt,
   type IrTerminator,
 } from "./nodes.js";
 import type { IrType } from "./types.js";
@@ -50,3 +52,9 @@ export const isPlainCarrier = (t: IrType | null | undefined) =>
 /** A pass can append to an arm. A labeled exit must stay the last instruction of its own. */
 export const endsInLabeledExit = (i: IrInstrIf) =>
   i.then.at(-1)?.kind === "br.label" || i.else.at(-1)?.kind === "br.label";
+
+export const isBranch = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
+  instr.kind === "if" || instr.kind === "if.stmt";
+
+export const isComparison = (instr: IrInstr): instr is IrInstrBinary =>
+  instr.kind === "binary" && /\.(eq|ne|[lg][te])(_[su])?$/.test(instr.op);

@@ -2,15 +2,15 @@
 //
 // #8843 — the argument `locales` that every constructor and function of Intl takes.
 import { isObject } from "../shared/get-option.js";
-import { getSlots, typeError } from "../shared/intrinsics.js";
+import { append, getSlots, typeError } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
 import { min, truncate } from "../shared/mathematical.js";
-import { append, hasProperty, toObject } from "./intrinsics.js";
+import { hasProperty, toObject } from "./intrinsics.js";
 import { localeIdToString, parseLocaleId } from "./locale-id.js";
 import { localeSlots } from "./slots.js";
 
 /** ToLength. */
-function toLength(value: unknown): number {
+export function toLength(value: unknown): number {
   const length = +(value as number);
   return length >= 1 ? truncate(min(length, 9007199254740991)) : 0;
 }

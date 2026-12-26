@@ -128,11 +128,13 @@ describe("#6723 D2 — a linked standalone body sees the harness bindings", () =
   it("every retry of a linked row carries the linked descriptor", () => {
     const shared = readFileSync(join(import.meta.dirname, "test262-shared.ts"), "utf8");
     const retries = shared.split("runRetrySerial(() =>").slice(1);
-    expect(retries.length).toBeGreaterThanOrEqual(2);
+    expect(retries.length).toBeGreaterThanOrEqual(1);
     for (const retry of retries) {
       const call = retry.slice(0, retry.indexOf("RETRY_TIMEOUT_MS"));
-      expect(call).toContain("...linkedHarnessOpts");
+      expect(call).toContain("workerOptions(");
     }
+    const options = shared.slice(shared.indexOf("const workerOptions ="));
+    expect(options.slice(0, options.indexOf("});"))).toContain("...linkedHarnessOpts");
   });
 });
 

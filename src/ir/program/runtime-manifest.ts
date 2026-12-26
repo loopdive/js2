@@ -17,7 +17,7 @@ import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { classifyIrFailure, IrInvariantError } from "../../shared/contracts/ir-preparation-errors.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { locatedFailure, preparedIrProgramOwners } from "./owner.js";
 import { preparedIrReadonlyMap } from "./data.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
@@ -169,14 +169,14 @@ export function prepareWholeProgramRuntimeManifest(
       if (!requestOwners.has(feature)) requestOwners.set(feature, fn.unitId);
     };
     features.forEach(note);
-    forEachBodyInstruction(fn, (instr) => {
-      if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id]) note(INTRINSIC_DEFINITIONS[instr.id].feature);
-      if (instr.kind === "call" || instr.kind === "closure.new") {
-        const declaration = callableOf(instr.kind === "call" ? instr.target : instr.liftedFunc);
-        if (declaration) note(declaration.feature);
-        numberFormatDemand ||= declaration?.feature === NUMBER_TO_STRING_RUNTIME_FEATURE;
-      }
-    });
+    const contents = functionContents(fn);
+    for (const { id } of contents.ofKind("intrinsic"))
+      if (INTRINSIC_DEFINITIONS[id]) note(INTRINSIC_DEFINITIONS[id].feature);
+    for (const { ref } of contents.callables) {
+      const declaration = callableOf(ref);
+      if (declaration) note(declaration.feature);
+      numberFormatDemand ||= declaration?.feature === NUMBER_TO_STRING_RUNTIME_FEATURE;
+    }
   }
   for (const unitId of input.demands.keys()) {
     if (!sourceLocationsByUnit.has(unitId))

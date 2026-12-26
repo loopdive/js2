@@ -37,7 +37,7 @@ export function buildSharedPropertyReadBase(
   shape.terminate({ kind: "return", values: [receiver] });
   const fn = shape.finish();
   const admitted = admittedKinds(program);
-  const known = knownKinds(fn, irValueTypes(fn), new Map(), admitted);
+  const known = knownKinds(fn, irValueTypes(fn), new Map(), program);
   const b = {
     ...chainBuilders(fn, allocations, known, admitted, () => undefined),
     carrier: CARRIER,

@@ -133,12 +133,15 @@ const HELD_BY_LOADER: ReadonlySet<string> = new Set(["internal/bootstrap/realm",
 /** By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. */
 const NOT_BESIDE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/process/task_queues", ["timers"]],
-  ["internal/url", ["url", "internal/blob", "internal/fs/utils", "internal/socketaddress", "internal/worker"]],
+  ["internal/url", ["url", "internal/fs/utils", "internal/socketaddress", "internal/worker"]],
 ]);
 
-/** By module, a specifier that it computes and what that always is: no other process started a js2 program. */
+/** By module, an expression with a `require` and what that always is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
+  // No other process started it.
   ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
+  // `process.argv0` is "node" (`runtime/process.js`), and `path` has 1,700 lines.
+  ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
 ]);
 
 /** Node's `lib/` and js2's part of Node, each file read once. */

@@ -40,7 +40,7 @@ import {
   type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
-import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import { getNamedOf, objectOperation, sharedObjectOperation } from "./dynamic-object-operations.js";
 import {
   callbackCall,
   realmCall,
@@ -51,7 +51,8 @@ import {
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeys } from "./dynamic-proxy-own-keys.js";
-import { invariant } from "./proxy-target-checks.js";
+import { byLink } from "./prototype-chain-links.js";
+import { invariant, targetOf } from "./proxy-target-checks.js";
 
 /** The kinds of a trap that GetMethod reads as none. */
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
@@ -116,36 +117,18 @@ export interface InternalMethod {
   readonly forward: (target: IrValueId) => Arm;
   /**
    * (#8596) Where the method looks at the prototype: its steps on an object whose prototype is a proxy or a function
-   * (`proxy-realm-bodies.ts`), by the object that holds its own properties and its prototype.
+   * (`proxy-realm-bodies.ts`), by the object that holds its own properties and its prototype. (#9401) `own` may be the
+   * object itself, so its realm operations must not go on to the prototype. Any other method is `forward` on `own`.
    */
   readonly linked?: (own: IrValueId, prototype: IrValueId) => Arm;
 }
 
-/** `linked` of the prototype of `proxy` where it is an object with a link (`prototype-chain-links.ts`), else `unlinked`. */
-export function byLink(
-  b: ObjectStaticBuilders,
-  proxy: IrValueId,
-  linked: (prototype: IrValueId) => Arm,
-  unlinked: Arm,
-  resultType: IrType,
-): Arm {
-  return (r) => {
-    const [link, none] = [b.fresh(), b.fresh()];
-    b.kinds.learn(link, ["proxy", "function"]);
-    return [
-      realmCall("js.object.proxy-link", [proxy], link),
-      { kind: "unary", op: "ref.is_null", rand: link, result: none, resultType: BOOLEAN },
-      b.branch(none, unlinked, linked(link), r, resultType),
-    ];
-  };
-}
-
-/** `held` where `own` (an object without a prototype) holds `key`, else `inherited`. */
+/** `held` where `own` itself holds `key`, else `inherited`. */
 const ownOr =
   (b: ObjectStaticBuilders, own: IrValueId, key: IrValueId, held: Arm, inherited: Arm, resultType: IrType): Arm =>
   (r) => {
     const has = b.fresh();
-    return [realmCall("js.object.has", [own, key], has), b.branch(has, held, inherited, r, resultType)];
+    return [...b.selectorCall("js.object.has-own", [own, key], 0, has), b.branch(has, held, inherited, r, resultType)];
   };
 
 /** A {@link forwardingWalk}: its instructions, the object it reached and the slots of the trap it found and of its handler. */
@@ -183,12 +166,12 @@ export function unlessRevoked(
  * §10.5.1-10.5.11 steps 1-7 over a chain of proxies: from `proxy`, a proxy whose handler's trap `name`
  * (GetMethod(handler, trap)) is `undefined` or `null` forwards to its target (steps 6-7: the target's own internal
  * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, at a
- * target that is no proxy, or (`linked`) at an object with a link: `reached`.
+ * target that is no proxy, or at an object with a link: `reached`.
  */
 function forwardingWalk(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  { trap: name, linked }: InternalMethod,
+  { trap: name }: InternalMethod,
   proxy: IrValueId,
 ): ForwardingWalk {
   const objects = objectKinds(b.admitted);
@@ -224,15 +207,13 @@ function forwardingWalk(
       ...b.kindTest(instr, "proxy", visited.value, is, BOOLEAN),
       b.branch(
         is,
-        linked === undefined
-          ? (s) => forwards(visited.value, s)
-          : byLink(
-              b,
-              visited.value,
-              () => (s) => [booleanConst(false, s)],
-              (s) => forwards(visited.value, s),
-              BOOLEAN,
-            ),
+        byLink(
+          b,
+          visited.value,
+          () => (s) => [booleanConst(false, s)],
+          (s) => forwards(visited.value, s),
+          BOOLEAN,
+        ),
         (s) => [booleanConst(false, s)],
         proceed,
         BOOLEAN,
@@ -297,15 +278,14 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
         b.branch(callable.cond, call, notCallable, r, resultType),
       ];
     };
-  const { linked } = method;
+  const { linked = method.forward } = method;
   const atProxy = (reached: IrValueId): Arm => {
-    if (linked === undefined) return trapped(reached);
     const onLinked =
       (prototype: IrValueId): Arm =>
       (r) => {
         const own = b.fresh();
         b.kinds.learn(own, ["object"]);
-        return [realmCall("js.object.proxy-target", [reached], own), ...linked(own, prototype)(r)];
+        return [...targetOf(reached)(own), ...linked(own, prototype)(r)];
       };
     return byLink(b, reached, onLinked, trapped(reached), resultType);
   };
@@ -491,9 +471,25 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
+/** The [[Get]] of a target that is no proxy: the member read of a key known only at run time. */
+export const forwardedGet =
+  (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, receiver: IrValueId, guarded: boolean) =>
+  (target: IrValueId): Arm =>
+  (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, guarded, mode: { kind: "read", receiver } }, r);
+
+/** The [[Set]] of a target that is no proxy, a Boolean. */
+export const forwardedSet =
+  (b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, value: IrValueId, receiver: IrValueId, guarded: boolean) =>
+  (target: IrValueId): Arm =>
+  (r) => {
+    const mode = { kind: "write", value, failure: "answer", receiver } as const;
+    return computedMemberAccess(b.memberAccess, { instr, recv: target, key, guarded, mode }, r);
+  };
+
 /**
- * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy, by default
- * the member read of a key known only at run time.
+ * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy.
+ * (#9190) A `guarded` key finds what the program stored, and what a trap answers, for the program wrote the trap.
  */
 export const proxyGet = (
   b: ObjectStaticBuilders,
@@ -501,8 +497,8 @@ export const proxyGet = (
   proxy: IrValueId,
   key: IrValueId,
   receiver: IrValueId,
-  forward: (target: IrValueId) => Arm = (target) => (r) =>
-    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+  guarded = false,
+  forward = forwardedGet(b, instr, key, receiver, guarded),
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "get",
@@ -531,8 +527,8 @@ export const proxyGet = (
         b,
         own,
         key,
-        (r) => [realmCall("js.object.get", [own, key, receiver], r)],
-        (r) => [objectOperation(b, "get", [prototype, key, receiver], r)],
+        guarded ? forward(own) : (r) => [realmCall("js.object.get", [own, key, receiver], r)],
+        (r) => [sharedObjectOperation(guarded ? "get-stored" : "get", [prototype, key, receiver], r)],
         CARRIER,
       ),
   });
@@ -545,6 +541,7 @@ export const proxySet = (
   key: IrValueId,
   value: IrValueId,
   receiver: IrValueId,
+  guarded = false,
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "set",
@@ -567,13 +564,9 @@ export const proxySet = (
           ),
         r,
       ),
-    forward: (target) => (r) =>
-      computedMemberAccess(
-        b.memberAccess,
-        { instr, recv: target, key, mode: { kind: "write", value, failure: "answer", receiver } },
-        r,
-      ),
-    linked: (own, prototype) => setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)]),
+    forward: forwardedSet(b, instr, key, value, receiver, guarded),
+    linked: (own, prototype) =>
+      setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)], guarded ? "set-stored" : "set"),
   });
 
 /** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
@@ -598,17 +591,20 @@ export const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrVa
 /** The access `mode` of a site on its proxy receiver under the property key `key`. */
 function proxyAccess(
   b: ObjectStaticBuilders,
-  { instr, recv: proxy, mode }: MemberSite,
+  { instr, recv: proxy, guarded, mode }: MemberSite,
   key: IrValueId,
   throwTypeError: ThrowTypeError,
 ): Arm {
-  if (mode.kind === "read") return (r) => [objectOperation(b, "get", [proxy, key, mode.receiver ?? proxy], r)];
+  if (mode.kind === "read")
+    return (r) => [sharedObjectOperation(guarded ? "get-stored" : "get", [proxy, key, mode.receiver ?? proxy], r)];
   if (mode.kind === "delete") {
     const remove: Arm = (r) => [objectOperation(b, "delete", [proxy, key], r)];
     const deleted: Arm = (r) => [booleanConst(true, r)];
     return mode.strict ? unlessFalsish(b, "deleteProperty", throwTypeError, remove, deleted, BOOLEAN) : remove;
   }
-  const set: Arm = (r) => [objectOperation(b, "set", [proxy, key, mode.value, mode.receiver ?? proxy], r)];
+  const set: Arm = (r) => [
+    sharedObjectOperation(guarded ? "set-stored" : "set", [proxy, key, mode.value, mode.receiver ?? proxy], r),
+  ];
   // PutValue's answer is unread; its `false` is strict code's TypeError.
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   if (mode.failure === "answer") return set;
@@ -949,7 +945,7 @@ const setPrototypeOf: ObjectTrapMethods["setPrototypeOf"] = (b, instr, [proto]) 
       result,
     ),
   forward: (target) => ordinarySetPrototype(b, instr, target, proto),
-  // The link is immutable: a change is the abort, also one refused as a cycle.
+  // The realm changes no such link: a change is the abort, also one refused as a cycle.
   linked: (own, prototype) => (r) => {
     const same = b.fresh();
     const change: Arm = (s) => byExtensibility(b, own, unsupportedChange(b, instr), (t) => [booleanConst(false, t)], s);

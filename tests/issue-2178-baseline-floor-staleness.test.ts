@@ -141,6 +141,7 @@ describe("per-lane test262 path gating (merge_group single-lane runs)", () => {
       "vitest.config.ts",
       "tests/test262-runner.ts",
       "tests/test262-shared.ts",
+      "tests/test262-recorder.ts",
       "tests/test262-chunk1.test.ts",
       "scripts/test262-worker.mjs",
       ".github/workflows/test262-legacy-shards.yml",

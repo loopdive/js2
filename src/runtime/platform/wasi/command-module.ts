@@ -8,19 +8,26 @@
  * trap or an endless loop leaves behind is not handed over. An exported function that is called first starts the program.
  */
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
-import { SYSTEM_CONTRACTS, systemContract, type SystemHostCall } from "../../../shared/contracts/system-calls.js";
+import {
+  SHARED_MEMORY_COPIES,
+  SYSTEM_CONTRACTS,
+  type SharedMemoryCopy,
+  hostModule,
+  systemContract,
+} from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
+import { HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
   START_UP,
   defineFunction,
   contractPosition,
+  forwardedCall,
   importHostFunctions,
   openModule,
   position,
@@ -28,12 +35,13 @@ import {
 } from "../host-functions.js";
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
-import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
-import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies } from "./system-calls.js";
+import { hostRandomBody } from "./host-random.js";
+import { StillTime } from "../still-time.js";
+import { agentNowBody, agentWaitBody, clockNowBody, hostTime, stillWait } from "./host-time.js";
+import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies, WASI } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 
-const WASI = "wasi_snapshot_preview1";
 /** What a closed program exports for whoever runs it, besides its start-up: the text it keeps. */
 const PREPARE = "__stdout_prepare";
 const CHAR = "__stdout_char";
@@ -43,6 +51,7 @@ const TEXT = ["__stdout_acc", "__stdout_flat"];
 /** What a WASI host looks for. */
 const START = "_start";
 const MEMORY = "memory";
+const PAGE_BYTES = 0x10000;
 /** The status of a command that ends by an exception. */
 const FAILED = 1;
 const I32: ValType = { kind: "i32" };
@@ -66,10 +75,10 @@ export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): nu
 }
 
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
-export function toWasiCommand<M extends PhysicalModuleStorage>(program: M): M {
+export function toWasiCommand<M extends PhysicalModuleStorage>(program: M, hidesTime: boolean): M {
   const module = openModule(program);
-  if (!module.memories.length) module.memories = [{ min: 1 }];
-  new CommandModule(module).build();
+  if (!module.memories.length) module.memories = [{ min: Math.ceil(hostAreaEnd(module) / PAGE_BYTES) }];
+  new CommandModule(module, hidesTime).build();
   return module;
 }
 
@@ -83,12 +92,16 @@ class CommandModule {
   readonly #hostFlush: number | undefined;
   readonly #hostExit: number | undefined;
   readonly #hostStatus: number | undefined;
+  readonly #hostRandom: number | undefined;
   readonly #randomState: number | undefined;
   readonly #prints: boolean;
   /** What the program's one exception tag carries; absent where nothing throws. */
   readonly #thrown: ValType[] | undefined;
 
-  constructor(module: PhysicalModuleStorage) {
+  constructor(
+    module: PhysicalModuleStorage,
+    private readonly hidesTime: boolean,
+  ) {
     if (module.imports.length || module.startFuncIdx !== undefined)
       throw new Error("wasi command: the program must be closed and export its start-up");
     const taken = module.exports.find(({ name }) => name === START || name === MEMORY);
@@ -103,8 +116,9 @@ class CommandModule {
       this.#hostFlush,
       this.#hostExit,
       this.#hostStatus,
-    ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS].map((contract) =>
-      contractPosition(module, contract),
+      this.#hostRandom,
+    ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM].map(
+      (contract) => contractPosition(module, contract),
     );
     this.#randomState = position(globals, MATH_RANDOM_STATE);
     this.#prints = this.#exported(PREPARE) !== undefined;
@@ -119,14 +133,18 @@ class CommandModule {
     const writeBytes = this.#prints || this.#thrown ? this.#writeBytes(call) : undefined;
     const flush = this.#prints ? this.#flush(writeBytes!) : undefined;
     const flushed: Instr[] = flush === undefined ? [] : [i32Const(STREAM.output), { op: "call", funcIdx: flush }];
-    this.#connectHost(call, flush, flushed);
+    const time = this.hidesTime && this.#asksTime ? new StillTime(module, hostTime(call("clock_time_get"))) : undefined;
+    this.#connectTime(call, flushed, time);
+    this.#connectHost(call, flush, flushed, time);
     const reported = this.#thrown && this.#reported(call, writeBytes!, this.#thrown);
-    const start = this.#start(this.#seedRandom(call));
+    const start = this.#start([...this.#seedRandom(call), ...(time?.begin() ?? [])]);
+    // The clock first: the first call starts the program, whose work it must not show.
+    const before = [...(time?.called() ?? []), ...start];
     const command = [...start, ...this.#endWithStatus(call, flushed)];
     const own = module.exports.filter(({ name }) => !CLOSED_EXPORTS.includes(name));
     module.exports = [
       { name: MEMORY, desc: { kind: "memory", index: 0 } },
-      ...own.map((entry) => (entry.desc.kind === "func" ? this.#flushing(entry, flushed, { before: start }) : entry)),
+      ...own.map((entry) => (entry.desc.kind === "func" ? this.#flushing(entry, flushed, { before }) : entry)),
       this.#flushing(
         { name: START, desc: { kind: "func", index: this.#define(START, NOTHING, { locals: [], body: command }) } },
         flushed,
@@ -135,15 +153,15 @@ class CommandModule {
     ];
   }
 
-  /** Starts the program, but for the second time. */
-  #start(seedRandom: Instr[]): Instr[] {
+  /** Starts the program behind `first`, but for the second time. */
+  #start(first: Instr[]): Instr[] {
     const startUp = this.#exported(START_UP)?.desc.index;
     if (startUp === undefined) return [];
     const started = this.#module.globals.push({ name: "__started", type: I32, mutable: true, init: [i32Const(0)] }) - 1;
     const once: Instr[] = [
       i32Const(1),
       { op: "global.set", index: started },
-      ...seedRandom,
+      ...first,
       { op: "call", funcIdx: startUp },
     ];
     const start = this.#define("__start_once", NOTHING, {
@@ -181,14 +199,22 @@ class CommandModule {
     return this.#module.exports.find((entry) => entry.name === name && entry.desc.kind === "func");
   }
 
+  get #waits(): boolean {
+    return (this.#agentWait ?? this.#agentRest) !== undefined;
+  }
+
+  get #asksTime(): boolean {
+    return this.#waits || (this.#agentNow ?? this.#clockNow) !== undefined;
+  }
+
   /** Imports the calls the program needs, in front of its own functions, and answers where each is. */
   #importHostCalls(): (name: HostCall) => FuncHandle {
-    const [waits, throws] = [(this.#agentWait ?? this.#agentRest) !== undefined, this.#thrown !== undefined];
+    const [waits, throws] = [this.#waits, this.#thrown !== undefined];
     const needed: Partial<Record<HostCall, boolean>> = {
       fd_write: this.#prints || throws,
       poll_oneoff: this.#prints || throws || waits,
-      clock_time_get: waits || this.#agentNow !== undefined || this.#clockNow !== undefined,
-      random_get: this.#randomState !== undefined,
+      clock_time_get: this.#asksTime,
+      random_get: (this.#randomState ?? this.#hostRandom) !== undefined,
       proc_exit: throws || (this.#hostExit ?? this.#hostStatus) !== undefined,
     };
     const asked = new Set<HostCall>(
@@ -197,21 +223,35 @@ class CommandModule {
     const calls = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name] || asked.has(name));
     importHostFunctions(
       this.#module,
-      calls.map((name) => ({ module: WASI, name, ...HOST_CALLS[name] })),
+      calls.map((name) => ({ module: hostModule(name), name, ...HOST_CALLS[name] })),
     );
     return (name) => calls.indexOf(name);
   }
 
-  /** Gives the program's functions that ask the host its answers. */
-  #connectHost(call: (name: HostCall) => FuncHandle, flush: FuncHandle | undefined, flushed: Instr[]): void {
+  /** Gives the program's functions that ask for the time the host's, or `time` where that stands still. */
+  #connectTime(call: (name: HostCall) => FuncHandle, flushed: Instr[], time: StillTime | undefined): void {
     const [clockTimeGet, pollOneoff] = [call("clock_time_get"), call("poll_oneoff")];
     const module = this.#module;
-    replaceBody(module, this.#clockNow, { locals: [], body: clockNowBody(clockTimeGet) });
-    replaceBody(module, this.#agentNow, { locals: [], body: agentNowBody(clockTimeGet) });
-    for (const wait of [this.#agentWait, this.#agentRest])
-      replaceBody(module, wait, agentWaitBody({ clockTimeGet, pollOneoff }, flushed));
-    for (const [contract, body] of systemBodies(call, flushed))
+    replaceBody(module, this.#clockNow, time?.clockNow() ?? { locals: [], body: clockNowBody(clockTimeGet) });
+    replaceBody(module, this.#agentNow, time?.agentNow() ?? { locals: [], body: agentNowBody(clockTimeGet) });
+    for (const wait of [this.#agentWait, this.#agentRest]) {
+      const code = time ? stillWait(time, pollOneoff, flushed) : agentWaitBody({ clockTimeGet, pollOneoff }, flushed);
+      replaceBody(module, wait, code);
+    }
+  }
+
+  /** Gives the program's functions that ask the host for anything else its answers. */
+  #connectHost(
+    call: (name: HostCall) => FuncHandle,
+    flush: FuncHandle | undefined,
+    flushed: Instr[],
+    time: StillTime | undefined,
+  ): void {
+    const module = this.#module;
+    replaceBody(module, this.#hostRandom, { locals: [], body: hostRandomBody(call("random_get")) });
+    for (const [contract, body] of systemBodies(call, flushed, time?.passBy()))
       replaceBody(module, contractPosition(module, contract), { locals: [], body });
+    this.#connectCopies();
     // Who hands text over has printed some, so there is a flush.
     replaceBody(module, this.#hostFlush, {
       locals: [],
@@ -232,6 +272,17 @@ class CommandModule {
         { op: "unreachable" },
       ],
     });
+  }
+
+  /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
+  #connectCopies(): void {
+    const { types, functions } = this.#module;
+    for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
+      const at = contractPosition(this.#module, name);
+      if (at === undefined) continue;
+      const [data] = (types[functions[at]!.typeIdx] as FuncTypeDef).params;
+      replaceBody(this.#module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear")[copy]);
+    }
   }
 
   /** `[] -> []`: `Math.random` starts from the host's entropy; the generator's state is never zero. */
@@ -319,26 +370,16 @@ class CommandModule {
    * `onThrow` has what it threw.
    */
   #flushing(
-    { name, desc }: WasmExport,
+    entry: WasmExport,
     flushed: Instr[],
     { before = [], onThrow }: { before?: Instr[]; onThrow?: Instr[] },
   ): WasmExport {
-    if (flushed.length === 0 && before.length === 0 && onThrow === undefined) return { name, desc };
-    const { types, functions, imports } = this.#module;
-    const callee = functions[physicalFunctionIndex(this.#module, desc.index) - imports.length]!;
-    const { params, results } = types[callee.typeIdx] as FuncTypeDef;
-    const body: Instr[] = [
-      ...before,
-      ...params.map((_, index): Instr => ({ op: "local.get", index })),
-      { op: "call", funcIdx: desc.index },
-      ...flushed,
-      { op: "return" },
-    ];
+    if (flushed.length === 0 && before.length === 0 && onThrow === undefined) return entry;
+    const { signature, call } = forwardedCall(this.#module, entry);
+    const body: Instr[] = [...before, ...call, ...flushed, { op: "return" }];
     const guarded = this.#catching(body, [...flushed, ...(onThrow ?? [{ op: "throw", tagIdx: 0 } as const])]);
-    return {
-      name,
-      desc: { kind: "func", index: this.#define(name, { params, results }, { locals: [], body: guarded }) },
-    };
+    const index = this.#define(entry.name, signature, { locals: [], body: guarded });
+    return { name: entry.name, desc: { kind: "func", index } };
   }
 
   #define(

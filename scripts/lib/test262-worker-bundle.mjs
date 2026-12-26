@@ -3,7 +3,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { inlineRealmLibraries } from "./inline-realm-libraries.mjs";
 
 /** How esbuild makes a script of the package from one of `scripts/`. */
 export const PACKAGE_SCRIPT = {
@@ -57,7 +56,7 @@ export async function bundleTest262Worker(outfile) {
     entryPoints: ["scripts/test262-worker.mjs"],
     outfile,
     ...PACKAGE_SCRIPT,
-    plugins: [packageImports, inlineRealmLibraries],
+    plugins: [packageImports],
     metafile: true,
   });
   assertNoBundledCompiler(Object.keys(metafile.inputs), outfile);

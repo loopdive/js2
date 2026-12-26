@@ -25,7 +25,6 @@ import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.js";
 import { endTdz } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
-import { BOOLEAN } from "../program/dynamic-value-types.js";
 import type { CaptureCellContext, LaneContext } from "../functions/closure-captures.js";
 import { bindUninitialized, initializeCell, initializeEntryLexical } from "../functions/entry-lexical-cells.js";
 import { namesItselfEarly } from "./class-binding-reads.js";
@@ -38,9 +37,8 @@ import {
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
+import { type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";

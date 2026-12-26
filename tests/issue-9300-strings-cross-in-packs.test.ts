@@ -126,9 +126,9 @@ describe.each(["standalone", "linear"] as const)("#9300 strings across the bound
   });
 });
 
-it("#9300 leaves a program's own function of such a name alone", async () => {
-  const source = `function __js2b_unit_at(a: number, b: number) { return a + b; }
-export function f(a: number, b: number): number { return __js2b_unit_at(a, b); }`;
+it.each(["unit_at", "run_realm_jobs"])("#9300 leaves a program's own function __js2b_%s alone", async (name) => {
+  const source = `function __js2b_${name}(a: number, b: number) { return a + b; }
+export function f(a: number, b: number): number { return __js2b_${name}(a, b); }`;
   const result = await compile(source, { fileName: "program.ts", target: "standalone" });
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});

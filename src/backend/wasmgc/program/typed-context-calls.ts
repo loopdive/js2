@@ -100,15 +100,19 @@ export function planTypedContextCall(
     return;
 
   const arm = (ops: NeutralInstr[]) => {
-    if (ops.length !== 6) return;
-    const [value, allocationTest, raw, codeTest, both, select] = ops;
+    // The projected dispatcher can test only the immutable code pointer.
+    // Our fast path still checks the carrier before loading that pointer.
+    let allocation = carrier;
+    if (ops.length === 6) {
+      const [value, test, , , both] = ops;
+      if (!isGet(value, saveCallee.index) || test?.op !== "object.is" || both?.op !== "i32.and") return;
+      allocation = test.type;
+    } else if (ops.length !== 3) return;
+    const [raw, codeTest, select] = ops.length === 3 ? ops : [ops[2], ops[3], ops[5]];
     if (
-      !isGet(value, saveCallee.index) ||
-      allocationTest?.op !== "object.is" ||
       !isGet(raw, saveCode.index) ||
       codeTest?.op !== "object.is" ||
       codeTest.nullable ||
-      both?.op !== "i32.and" ||
       select?.op !== "if" ||
       select.blockType.kind !== "val" ||
       select.blockType.type.kind !== "anyref"
@@ -162,7 +166,7 @@ export function planTypedContextCall(
           pure = false;
       }
     });
-    if (pure) return { carrier: allocationTest.type, type, next: select.else };
+    if (pure) return { carrier: allocation, type, next: select.else };
   };
   const first = arm(fn.body.slice(11));
   if (!first) return;

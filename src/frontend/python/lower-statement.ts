@@ -8,30 +8,37 @@ import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { elementAt, joined, lengthOf, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
+import { EXCEPTIONS } from "./exceptions.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
-import type { Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
-import { targetOf, targetType } from "./targets.js";
+import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
+import { isForeignField, targetOf, targetType } from "./targets.js";
 import { textOf } from "./texts.js";
+import { nameOf } from "./typed-subset.js";
 import { F64, I32, isList } from "./types.js";
 
-/** The exceptions whose message is the text they are raised with. */
-const EXCEPTIONS: ReadonlySet<string> = new Set(
-  "ArithmeticError AssertionError AttributeError Exception IndexError NotImplementedError OverflowError RuntimeError TypeError ValueError ZeroDivisionError".split(
-    " ",
-  ),
-);
 /**
  * Nothing can catch an exception yet, so each one ends the program, and the last thing in its output is the text of what
  * was raised, then this mark and the length of the text.
  */
 export const RAISED_MARK = "\0";
 
+const NESTED_IMPORT = "an import inside of another statement is not supported";
+
 /** `nested`: the statement stands inside another one, and what it assigns may not reach what follows. */
 type Lower<K extends Statement["kind"]> = (body: PythonBody, statement: StatementOf<K>, nested: boolean) => void;
 
+const unsupported =
+  (what: string) =>
+  (_: PythonBody, at: Node): never =>
+    refuse(`${what} is not supported`, at);
+
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
+  assert: unsupported("'assert'"),
+  with: unsupported("'with'"),
+  delete: unsupported("'del'"),
+  declaration: unsupported("a declaration without a value"),
   function: (body, at, nested) => {
     if (body.owner || nested) refuse("a function inside of another statement is not supported", at);
     requireSignature(body, at);
@@ -40,12 +47,20 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   class: (body, at, nested) => {
     if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
     requireMembers(body, at);
-    for (const { name } of at.methods) body.bind(methodName(at.name, name));
-    body.bind(at.name);
+    bindClass(body, at);
+  },
+  from: (body, at, nested) => {
+    if (body.owner || nested) refuse(NESTED_IMPORT, at);
+    for (const { local } of at.names) {
+      const definition = body.module.definition(local)!;
+      if (definition.kind === "class") bindClass(body, definition);
+      else body.bind(local);
+    }
   },
   import: (body, at, nested) => {
-    if (body.owner || nested) refuse("an import inside of another statement is not supported", at);
+    if (body.owner || nested) refuse(NESTED_IMPORT, at);
     if (!Object.hasOwn(LIBRARY, at.module)) refuse(`the module '${at.module}' is not supported`, at);
+    if (at.local) refuse("'as' behind the name of a module is not supported", at);
     body.bind(at.module);
   },
   global: (body, at) => {
@@ -57,9 +72,12 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     if (value.kind === "call") lowerCall(body, value);
     else lowerExpression(body, value);
   },
-  assign: (body, { target, annotation, value }, nested) => {
+  assign: (body, { target, annotation, value, also }, nested) => {
+    if (also) refuse("an assignment to several targets is not supported", target);
     const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
-    const lowered = known ? lowerAs(body, value, known, "the value") : lowerExpression(body, value);
+    const lowered = known
+      ? lowerAs(body, value, known, "the value", isForeignField(body, target))
+      : lowerExpression(body, value);
     targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);
@@ -126,9 +144,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, { error }) => {
+  raise: (body, { error, isWhole }) => {
     const { builder } = body;
-    const raised = raisedError(body, error);
+    const raised = raisedError(body, error, isWhole);
     const { raise } = body.module;
     if (raise) raise(builder, raised.name, raised.message.id);
     const thrown = raise ? raised.message : reported(body, raised, error);
@@ -147,6 +165,11 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     body.bound = undefined;
   },
 };
+
+function bindClass(body: PythonBody, { name, methods }: ClassDefinition): void {
+  for (const method of methods) body.bind(methodName(name, method.name));
+  body.bind(name);
+}
 
 /** Translate `statements` up to the first that control does not get to. */
 export function lowerStatements(body: PythonBody, statements: readonly Statement[], nested: boolean): void {
@@ -187,8 +210,9 @@ function counted(
   { target, body: statements, position }: StatementOf<"for">,
   counting: Counting,
 ): void {
+  const name = nameOf(target);
   const { builder } = body;
-  const slot = builder.declareSlot(`${target}$count`, { kind: counting.kind });
+  const slot = builder.declareSlot(`${name}$count`, { kind: counting.kind });
   builder.emitSlotWrite(slot, counting.start);
   let condValue!: IrValueId;
   const cond = builder.collectBodyInstrs(() => {
@@ -196,7 +220,7 @@ function counted(
   });
   loop(body, body.bound, (loopLabel) => {
     const code = builder.collectBodyInstrs(() => {
-      body.assign(target, counting.value(builder.emitSlotRead(slot)), { position }, true);
+      body.assign(name, counting.value(builder.emitSlotRead(slot)), { position }, true);
       lowerStatements(body, statements, true);
     });
     const update = builder.collectBodyInstrs(() =>
@@ -251,9 +275,9 @@ interface RaisedError {
   readonly constant?: string;
 }
 
-function raisedError(body: PythonBody, error: Expression): RaisedError {
+function raisedError(body: PythonBody, error: Expression, isWhole = false): RaisedError {
   const [callee, args, keywords] = error.kind === "call" ? [error.callee, error.args, error.keywords] : [error, [], []];
-  if (callee.kind !== "name" || !EXCEPTIONS.has(callee.name) || isOwnName(body, callee.name))
+  if (callee.kind !== "name" || !(isWhole || EXCEPTIONS.has(callee.name)) || isOwnName(body, callee.name))
     return refuse("only a built-in exception can be raised", error);
   if (args.length > 1 || keywords.length) refuse("an exception takes one text", error);
   const { name } = callee;

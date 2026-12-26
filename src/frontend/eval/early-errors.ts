@@ -6,7 +6,7 @@
  * the responsibility of eval-inline's conservative dynamic-eval fallback.
  */
 import { ts } from "../typescript.js";
-import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isImportMeta, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import { containsArguments, isLabelName, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { privateNameDeclaration, refersToPrivateName } from "../../shared/private-names.js";
@@ -259,17 +259,8 @@ function evalNodeHasStrictScope(node: ts.Node): boolean {
   for (let current: ts.Node | undefined = node; current && !ts.isSourceFile(current); current = current.parent) {
     if (ts.isClassDeclaration(current) || ts.isClassExpression(current)) return true;
     if (isFunctionLikeWithParameters(current) && current.body && ts.isBlock(current.body)) {
-      if (hasUseStrictDirective(current.body.statements)) return true;
+      if (hasUseStrictPrologue(current.body.statements)) return true;
     }
-  }
-  return false;
-}
-
-function hasUseStrictDirective(statements: readonly ts.Statement[]): boolean {
-  for (const statement of statements) {
-    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) return false;
-    // §11.2.2 matches the RAW token — see src/shared/use-strict-directive.ts.
-    if (isUseStrictDirectiveExpression(statement.expression)) return true;
   }
   return false;
 }

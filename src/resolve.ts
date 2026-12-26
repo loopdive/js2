@@ -311,6 +311,12 @@ export class ModuleResolver {
     }
   }
 
+  /** What a `require` in an ES module or a TypeScript file loads; only for a package do conditions tell it from an import. */
+  resolveRequireInModule(specifier: string, containingFile: string): string | null {
+    const inPackage = getBarePackageName(specifier) && this.resolveRequire(specifier, containingFile);
+    return inPackage || this.resolve(specifier, containingFile);
+  }
+
   /** The `type` of the package `filePath` belongs to, which tells Node how to load its `.js` files. */
   packageType(filePath: string): string | undefined {
     const type = this.packageScope(filePath)?.manifest?.type;

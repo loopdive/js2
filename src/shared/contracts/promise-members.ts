@@ -132,3 +132,9 @@ export const PROMISE_STATE = Object.freeze({ pending: 0, fulfilled: 1, rejected:
  * `unhandledRejection` needs it. A name no program binds.
  */
 export const TRACK_REJECTIONS_ENTRY = "__js2wasm_track_rejections";
+
+/**
+ * (#9540) js2's own function that sets the async context of the running code and answers the one before: Node's
+ * `AsyncLocalStorage` needs it. A job runs in the context that its `then` or `await` ran in. A name no program binds.
+ */
+export const ASYNC_CONTEXT_ENTRY = "__js2wasm_async_context";

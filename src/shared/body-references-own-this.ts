@@ -182,10 +182,11 @@ function isStaticMemberObject(use: ts.Expression, globalAliases: ReadonlySet<str
   );
 }
 
-/** Whether any call-time parameter initializer reads this function's receiver. */
+/** Whether the call-time code of a parameter, its default or (#9666) its pattern, reads this function's receiver. */
 export function parametersReferenceOwnThis(parameters: readonly ts.ParameterDeclaration[]): boolean {
-  return parameters.some((parameter) =>
-    parameter.initializer === undefined ? false : bodyReferencesOwnThis(parameter.initializer),
+  return parameters.some(
+    ({ name, initializer }) =>
+      bodyReferencesOwnThis(name) || (initializer !== undefined && bodyReferencesOwnThis(initializer)),
   );
 }
 

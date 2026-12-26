@@ -67,7 +67,8 @@ const factsOf = (
   isOnlyScript: ownSources(sourceFiles).length === 1 && !sourceFiles.some(isModuleSourceFile),
   isValidScript: (text) => {
     const source = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-    return !sourceEarlyErrors(source, options).some(({ severity }) => severity !== "warning");
+    const asScript = { ...options, scriptGoal: true, inferModuleStrictArguments: false };
+    return !sourceEarlyErrors(source, asScript).some(({ severity }) => severity !== "warning");
   },
   runsScript,
   isHostsEval,

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../program/native-string-value-demands.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
 import type { NativeInvocationRequirements } from "../program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../program/native-realm-requirements.js";
@@ -270,7 +271,7 @@ export function bindRealmReads(
 ): (call: IrInstrCall) => readonly NeutralInstr[] | undefined {
   const reads = new Map<IrInstrCall, readonly NeutralInstr[]>();
   for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
-    const call = realm?.access.demands.occurrences[occurrence]?.instruction;
+    const call = realm && occurrenceAt(realm.access.demands, occurrence)?.instruction;
     if (call?.kind !== "call") {
       throw new PreparedIrProgramInvariantError(
         "emission-failed",

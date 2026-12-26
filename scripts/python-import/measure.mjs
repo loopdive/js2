@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { measureStart } from "../../website/public/shared/measure.js";
+
 const demo = resolve(import.meta.dirname, "../../website/public/demos/python-import");
-const { measureBuild, measureStart } = await import(join(demo, "builds.js"));
+const { measureBuild } = await import(join(demo, "builds.js"));
 
 async function startPyodide(folder) {
   const { loadPyodide } = await import(pathToFileURL(join(folder, "pyodide.mjs")).href);

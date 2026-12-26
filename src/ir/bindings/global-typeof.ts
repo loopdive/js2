@@ -11,13 +11,14 @@ import { realmIntrinsicTypeof } from "../functions/function-object-lowering.js";
 import type { IrType } from "../nodes.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "../realm/ambient-typeof.js";
 import { createRealmEntryTypeof } from "../realm/realm-entry.js";
+import { undefinedEmulationTypeof } from "../realm/undefined-emulation-entry.js";
 import { absentGlobalTypeof, classifyIdentifierRead, type IdentifierReadContext } from "./identifier-read.js";
 
 type TypeofTag = "object" | "function" | "undefined";
 
 /**
- * The constant `typeof` of a built-in global: a bare name (#7106 S1b), or (#8754) `globalThis.Map`; (#8781) of the
- * host's realm entry.
+ * The constant `typeof` of a built-in global: a bare name (#7106 S1b), or (#8754) `globalThis.Map`; (#8781, #9722) of
+ * the host's private entries.
  */
 export function globalTypeofTag<Binding>(
   operand: ts.Expression,
@@ -31,7 +32,7 @@ export function globalTypeofTag<Binding>(
 function identifierTypeofTag<Binding>(id: ts.Identifier, cx: IdentifierReadContext<Binding>): TypeofTag | undefined {
   if (cx.scope.get(id.text) !== undefined) return undefined;
   if (cx.resolver?.unboundGlobalName?.(id) !== undefined) {
-    const entry = createRealmEntryTypeof(id);
+    const entry = createRealmEntryTypeof(id) ?? undefinedEmulationTypeof(id);
     if (entry !== undefined) return entry;
   }
   if (cx.resolver?.isolatedSymbolBinding?.(id) === true) return "function";

@@ -2,6 +2,7 @@
 import * as path from "path";
 import type { CompileOptions } from "./index.js";
 import { usesIrPath } from "./ir-option/default-path.js";
+import { SES_PACKAGE } from "./shared/contracts/ses-package.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { resolveCjsLoaderGraph } from "./resolve/cjs-loader-graph.js";
 
@@ -16,11 +17,13 @@ export function resolveProject(entryFile: string, requested: CompileOptions | un
   const isJs = /\.[cm]?js$/.test(logicalEntry);
   const options = isJs && !requested?.allowJs ? { ...requested, allowJs: true } : requested;
 
-  const resolver = new ModuleResolver(path.dirname(logicalEntry), options);
+  const onIrPath = usesIrPath(options);
+  const externals = [...(options?.externals ?? []), SES_PACKAGE];
+  const resolver = new ModuleResolver(path.dirname(logicalEntry), onIrPath ? { ...options, externals } : options);
   const resolvedEntry = resolver.canonicalize(logicalEntry);
   const rootDir = path.dirname(resolvedEntry);
   // Only `resolveAllImports` narrows a barrel to what its consumer reads.
-  const loadsLikeNode = usesIrPath(options) && !resolver.consumerDrivenBarrels;
+  const loadsLikeNode = onIrPath && !resolver.consumerDrivenBarrels;
   const { files, fileKeys, projectResolutions } = loadsLikeNode
     ? resolveCjsLoaderGraph(resolvedEntry, rootDir, resolver, true)
     : keyedProjectGraph(resolveAllImports(resolvedEntry, resolver), rootDir, resolver);

@@ -9,6 +9,7 @@ import { HOST_CALL_PARAMETERS } from "../shared/contracts/system-calls.js";
 export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
   ...Object.entries(HOST_CALL_PARAMETERS),
   ["clock_time_get", ["i32", "i64", "i32"]],
+  ["fd_seek", ["i32", "i64", "i32", "i32"]],
   ["proc_exit", ["i32"]],
   ["random_get", ["i32", "i32"]],
   ["sched_yield", []],
@@ -74,6 +75,13 @@ static u32 wasi_vector(const memory *m, u32 fd, u32 list, u32 count, u32 done_at
 }
 u32 js2_fd_write(const memory *m, u32 fd, u32 list, u32 count, u32 done) { return wasi_vector(m, fd, list, count, done, 1); }
 u32 js2_fd_read(const memory *m, u32 fd, u32 list, u32 count, u32 done) { return wasi_vector(m, fd, list, count, done, 0); }
+u32 js2_fd_seek(const memory *m, u32 fd, u64 offset, u32 from, u32 at) {
+  if (from > 2) return WASI_INVAL;
+  off_t reached = lseek((int)fd, (off_t)offset, from == 0 ? SEEK_SET : from == 1 ? SEEK_CUR : SEEK_END);
+  if (reached < 0) return wasi_error();
+  store_u64(wasi_at(m, at, 8), (u64)reached);
+  return WASI_OK;
+}
 u32 js2_fd_close(const memory *m, u32 fd) { (void)m; return close((int)fd) ? wasi_error() : WASI_OK; }
 /*
  * Files. A program may open what its user may: the granted directories are the root, 3, and the current one, 4. They

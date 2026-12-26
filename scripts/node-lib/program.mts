@@ -14,9 +14,10 @@ import {
 
 /**
  * js2's own functions that its part of Node calls (`private-entries.ts`), for a run of the program in Node, which only
- * loads it: no value has an internal slot, no job waits, and nobody hears of a rejection.
+ * loads it: no value has an internal slot, no job waits, no frame is set, and nobody hears of a rejection.
  */
 const OWN_FUNCTIONS = {
+  __js2wasm_async_context: (): undefined => undefined,
   __js2wasm_has_slot: (): boolean => false,
   __js2wasm_run_jobs: (): void => {},
   __js2wasm_slot: (): undefined => undefined,

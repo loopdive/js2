@@ -105,7 +105,10 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const used = reads.filter(({ name }) => !ts.isTypeOfExpression(name.parent));
   // What js2 has itself needs no page, but where there is one its functions take only the page's objects.
   const lacking = used.filter(({ name }) => !LIBRARY_GLOBALS.has(name.text));
-  if (globals.size === 0 || !(forPage || lacking.some(({ name }) => globals.has(name.text) && !isGuarded(name)))) {
+  if (
+    globals.size === 0 ||
+    !(forPage || lacking.some(({ name }) => globals.has(name.text) && !isGuarded(name, checker)))
+  ) {
     const [first] = lacking;
     if (globals.size > 0 && first) {
       const message =

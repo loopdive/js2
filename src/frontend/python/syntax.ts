@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The syntax tree of the part of Python that this frontend compiles. */
+/**
+ * Python's syntax tree. The staged translation (`staged/`) takes all of it; the typed one refuses what it has no types
+ * for (`typed-subset.ts`).
+ */
 import type { PythonPosition } from "./diagnostics.js";
 
-export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**";
+export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@";
 export type NumberComparison = "==" | "!=" | "<" | "<=" | ">" | ">=";
-export type ComparisonOperator = NumberComparison | "is" | "is not";
+export type ComparisonOperator = NumberComparison | "is" | "is not" | "in" | "not in";
 
 export interface Node {
   readonly position: PythonPosition;
@@ -18,7 +21,36 @@ export type Expression = Node &
     | { readonly kind: "none" }
     | { readonly kind: "str"; readonly value: string }
     | { readonly kind: "name"; readonly name: string }
+    | { readonly kind: "ellipsis" }
     | { readonly kind: "list"; readonly elements: readonly Expression[] }
+    | { readonly kind: "tuple"; readonly elements: readonly Expression[] }
+    | { readonly kind: "set"; readonly elements: readonly Expression[] }
+    /** An entry without a key is `**value`. */
+    | { readonly kind: "dict"; readonly entries: readonly DictEntry[] }
+    /** `*value` among the elements of a list or the arguments of a call. */
+    | { readonly kind: "starred"; readonly value: Expression }
+    | {
+        readonly kind: "slice";
+        readonly start: Expression | undefined;
+        readonly stop: Expression | undefined;
+        readonly step: Expression | undefined;
+      }
+    | {
+        readonly kind: "comprehension";
+        readonly result: "list" | "set" | "generator" | "dict";
+        /** Of a dict. */
+        readonly key: Expression | undefined;
+        readonly element: Expression;
+        readonly clauses: readonly ComprehensionClause[];
+      }
+    | { readonly kind: "lambda"; readonly parameters: readonly Parameter[]; readonly body: Expression }
+    /** `{value!r:spec}` in an f-string, with a conversion or a format. */
+    | {
+        readonly kind: "formatted";
+        readonly value: Expression;
+        readonly conversion: string | undefined;
+        readonly spec: Expression;
+      }
     /** The texts and values of an f-string, in order. */
     | { readonly kind: "format"; readonly parts: readonly Expression[] }
     | { readonly kind: "negate"; readonly operand: Expression }
@@ -65,12 +97,21 @@ export type Expression = Node &
         readonly kind: "call";
         readonly callee: Expression;
         readonly args: readonly Expression[];
-        readonly keywords: readonly {
-          readonly name: string;
-          readonly value: Expression;
-        }[];
+        /** Without a name: `**value`. */
+        readonly keywords: readonly { readonly name: string | undefined; readonly value: Expression }[];
       }
   );
+
+export interface DictEntry {
+  readonly key: Expression | undefined;
+  readonly value: Expression;
+}
+
+export interface ComprehensionClause {
+  readonly target: Expression;
+  readonly iterable: Expression;
+  readonly conditions: readonly Expression[];
+}
 
 export type ExpressionOf<K extends Expression["kind"]> = Extract<Expression, { readonly kind: K }>;
 
@@ -90,24 +131,58 @@ export interface Declaration extends Node {
   readonly annotation: Annotation;
 }
 
-export interface Parameter extends Declaration {
-  /** A constant, which can be evaluated at each call instead of once. */
+export interface Parameter extends Node {
+  readonly name: string;
+  /** Every parameter that the typed translation takes has one. */
+  readonly annotation: Annotation | undefined;
   readonly standard: Expression | undefined;
+  /** `*name` or `**name`. */
+  readonly rest?: "*" | "**";
+}
+
+/** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */
+export interface Foreign {
+  /** The expression of the other language that stands for a call with these arguments. */
+  readonly use: (args: readonly string[]) => string;
+  /** What a message calls its result. */
+  readonly result: string;
 }
 
 export interface FunctionDefinition extends Node {
   readonly kind: "function";
+  /** Its code is no Python, and `body` is empty. A kernel is C code of the frontend itself. */
+  readonly foreign?: Foreign | "kernel";
   readonly name: string;
   readonly parameters: readonly Parameter[];
   readonly returns: Annotation | undefined;
+  readonly decorators?: readonly Expression[];
   readonly body: readonly Statement[];
 }
 
 export interface ClassDefinition extends Node {
   readonly kind: "class";
+  /** Its instances are objects of another language. The methods `get x` and `set x` stand for its field `x`. */
+  readonly isForeign?: boolean;
   readonly name: string;
   readonly fields: readonly Declaration[];
   readonly methods: readonly FunctionDefinition[];
+  readonly decorators?: readonly Expression[];
+  readonly bases?: readonly Expression[];
+  /** All of its code, in order. */
+  readonly body?: readonly Statement[];
+}
+
+export type Definition = FunctionDefinition | ClassDefinition;
+
+/** `from module import name as local` */
+export interface ImportedNames extends Node {
+  readonly kind: "from";
+  /** With the dots in front. */
+  readonly module: string;
+  readonly names: readonly (Node & {
+    readonly name: string;
+    readonly local: string;
+  })[];
 }
 
 export type Statement =
@@ -119,9 +194,13 @@ export type Statement =
         | {
             readonly kind: "assign";
             readonly target: Expression;
+            /** `also = target = value` */
+            readonly also?: readonly Expression[];
             readonly annotation: Annotation | undefined;
             readonly value: Expression;
           }
+        /** `target: annotation` */
+        | { readonly kind: "declaration"; readonly target: Expression; readonly annotation: Annotation }
         | {
             readonly kind: "augmented";
             readonly target: Expression;
@@ -141,14 +220,28 @@ export type Statement =
           }
         | {
             readonly kind: "for";
-            readonly target: string;
+            readonly target: Expression;
             readonly iterable: Expression;
             readonly body: readonly Statement[];
           }
         | { readonly kind: "return"; readonly value: Expression | undefined }
-        | { readonly kind: "raise"; readonly error: Expression }
+        | {
+            readonly kind: "raise";
+            readonly error: Expression;
+            /** Any exception, with its text as the whole message: `KeyError` would quote it. */
+            readonly isWhole?: boolean;
+          }
         | { readonly kind: "global"; readonly names: readonly string[] }
-        | { readonly kind: "import"; readonly module: string }
+        | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
+        | {
+            readonly kind: "with";
+            readonly items: readonly { readonly context: Expression; readonly target: Expression | undefined }[];
+            readonly body: readonly Statement[];
+          }
+        | { readonly kind: "delete"; readonly targets: readonly Expression[] }
+        /** Without `local`, `import a.b` binds `a`. */
+        | { readonly kind: "import"; readonly module: string; readonly local?: string }
+        | ImportedNames
         /** `from __future__ import annotations`: no annotation is evaluated. */
         | { readonly kind: "future" }
         | { readonly kind: "break" }

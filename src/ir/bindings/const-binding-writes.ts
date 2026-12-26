@@ -15,9 +15,10 @@
 import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { collectPatternBindingNames, functionBodyBinds, importedNames } from "../analysis/ast-scope.js";
-import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
+import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,
@@ -238,7 +239,7 @@ function collectScopeWrites(scope: ts.Node): ScopeWrites {
 
 /**
  * (#9260) Whether `code`, a function or its body, writes `name` outside of `inner`: a store that `counts`, or (#6992) a
- * `var` with an initializer for a name that `code` has declared before, as its `parameters` are.
+ * `var` of its own with an initializer for a name that `code` has declared before, as its `parameters` are.
  */
 export function writtenOutside(
   inner: ts.Node,
@@ -248,8 +249,11 @@ export function writtenOutside(
   counts: (store: ts.Identifier) => boolean,
 ): boolean {
   const { targets, declarations } = scopeWrites(code);
-  const outside = (node: ts.Node): boolean => !ts.findAncestor(node, (around) => around === inner);
+  const outside = (node: ts.Node): boolean => !isDescendantOf(node, inner);
   if (targets.get(name)?.some((store) => outside(store) && storesBinding(store) && counts(store))) return true;
-  const declared = declarations.get(name)?.filter((use) => outside(use.declaration)) ?? [];
+  // (#9687) The `var` of an inner function is that function's.
+  const own = (node: ts.Node): boolean =>
+    ts.findAncestor(node, (around) => around === code || opensVarScope(around)) === code;
+  const declared = declarations.get(name)?.filter(({ declaration }) => own(declaration) && outside(declaration)) ?? [];
   return declared.slice(parameters.has(name) ? 0 : 1).some((use) => use.writes);
 }

@@ -1,7 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
-export const SHIPPED_MODULES: ReadonlySet<string> = new Set(["path", "path/posix", "path/win32", "process", "util"]);
+export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
+  "assert",
+  "assert/strict",
+  "buffer",
+  "constants",
+  "diagnostics_channel",
+  "events",
+  "path",
+  "path/posix",
+  "path/win32",
+  "process",
+  "punycode",
+  "querystring",
+  "stream",
+  "stream/promises",
+  "string_decoder",
+  "sys",
+  "url",
+  "util",
+  "util/types",
+]);
 
 /** The module that `specifier` names, or undefined when the compiler has none of Node's for it. */
 export function shippedModule(specifier: string): string | undefined {

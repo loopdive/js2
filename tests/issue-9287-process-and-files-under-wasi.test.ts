@@ -71,8 +71,8 @@ describe("#9287 process under WASI", () => {
       console.log(String(size), String(sum)); export {};`;
     const bytes = Uint8Array.from({ length: 100_000 }, (_, index) => index % 251);
     const { out } = await run(source, bytes);
-    // The chunks hold 0x8000 bytes, and the last one the rest.
-    expect(out).toBe(`100000 ${[0x7fff, 0xffff, 0x17fff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
+    // A chunk holds 0x10000 bytes, and the last one the rest.
+    expect(out).toBe(`100000 ${[0xffff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
   });
 
   it("has the members beside an assignment in JavaScript, which the checker takes for the declaration", async () => {

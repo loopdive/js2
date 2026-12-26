@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — a whole tag: `unicode_bcp47_locale_id` of UTS 35, read and brought into its canonical form at once.
+import { positionOf } from "../shared/intrinsics.js";
 import { isDigit, isLetter, toLowercase } from "../shared/ascii.js";
-import { positionOf } from "./intrinsics.js";
 import { type LanguageId, isLanguage, languageIdToString, takeLanguageId } from "./language-id.js";
 import { FIELD_ALIASES } from "./locale-data.js";
 import {
@@ -19,7 +19,7 @@ import {
   withFields,
   withoutHyphen,
 } from "./subtags.js";
-import { lookup } from "./table.js";
+import { lookup } from "../shared/table.js";
 
 /** A tag in canonical form. */
 export interface LocaleId {

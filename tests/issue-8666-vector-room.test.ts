@@ -158,6 +158,7 @@ function roomsIn(source: string) {
     sourceFiles: [file],
     oracle,
     solved: leastFixpointOfQuestions(),
+    calls: () => new Map(),
     carries: () => false,
     otherWrites: (variable) => preparedOtherWrites(checker, variable),
     isHoisted: (declaration) => isHoistedVar(declaration, checker),

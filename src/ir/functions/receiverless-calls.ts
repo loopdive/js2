@@ -12,9 +12,14 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { answeringOperands } from "../analysis/carrier-expression.js";
 
 const isCall = (node: ts.Node): node is ts.CallExpression | ts.NewExpression =>
   ts.isCallExpression(node) || ts.isNewExpression(node);
+
+/** What `node` calls: the callee of a call, or (#9730) the tag of a template. */
+const calledExpression = (node: ts.Node): ts.Expression | undefined =>
+  ts.isCallExpression(node) ? node.expression : ts.isTaggedTemplateExpression(node) ? node.tag : undefined;
 
 /** The declarations of the binding `value` names. */
 function declarationsOf(checker: ts.TypeChecker, value: ts.Expression): readonly ts.Node[] {
@@ -34,14 +39,20 @@ function collect(files: readonly ts.SourceFile[], found: (node: ts.Node) => read
 }
 
 /**
- * The declarations of the bindings that some call in `files` calls by name; an import's are its target's. (#9229) Where
+ * The declarations of the bindings that some call in `files` calls by name, and the functions it calls at once; an
+ * import's are its target's. (#9229) Where
  * one is a catch parameter (`catch (e) { e(); }`), also those of the names some `throw` names, and a thrown function.
  */
 export function declarationsCalledByName(
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
 ): ReadonlySet<ts.Node> {
-  const called = collect(files, (node) => (ts.isCallExpression(node) ? declarationsOf(checker, node.expression) : []));
+  const called = collect(files, (node) => {
+    const callee = calledExpression(node);
+    return (callee ? answeringOperands(callee) : []).flatMap((value) =>
+      ts.isFunctionExpression(value) ? [value] : declarationsOf(checker, value),
+    );
+  });
   if (![...called].some((declaration) => !ts.isSourceFile(declaration) && ts.isCatchClause(declaration.parent)))
     return called;
   const thrown = collect(files, (node) => {
@@ -51,6 +62,25 @@ export function declarationsCalledByName(
   });
   return new Set([...called, ...thrown]);
 }
+
+/**
+ * (#9730) Whether some call in `files` takes the function off its object first, so that a method runs without a
+ * receiver: `(0, o.f)()`, `(c ? o.f : g)()`, `(g = o.f)()`. Which method it is, only the run knows.
+ */
+export function callsDetachedMethods(files: readonly ts.SourceFile[]): boolean {
+  const visit = (node: ts.Node): boolean => {
+    const callee = calledExpression(node);
+    return (callee !== undefined && detachesMember(callee)) || ts.forEachChild(node, visit) === true;
+  };
+  return files.some(visit);
+}
+
+const detachesMember = (callee: ts.Expression): boolean => {
+  const called = skipOuterExpressions(callee);
+  return answeringOperands(called).some(
+    (value) => value !== called && (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)),
+  );
+};
 
 /**
  * (#9214) The declarations of the bindings that some call in `files` passes as an argument: whoever receives the value
@@ -66,7 +96,7 @@ function bindingDeclarations(checker: ts.TypeChecker, name: ts.Identifier): read
 }
 
 /**
- * Whether a call without a receiver may reach `fn`: at once, as an argument of a call, or by a binding of `calledByName`
+ * Whether a call without a receiver may reach `fn`: as an argument of a call, at once or by a binding of `calledByName`
  * (its own, or that of a variable it is stored into).
  */
 export function isCalledWithoutReceiver(
@@ -78,7 +108,7 @@ export function isCalledWithoutReceiver(
   if (!ts.isFunctionExpression(fn)) return false;
   const value = outermostParenthesized(fn);
   const { parent } = value;
-  if (isCall(parent)) return ts.isCallExpression(parent) || parent.expression !== value;
+  if (isCall(parent)) return parent.expression !== value;
   if (ts.isVariableDeclaration(parent)) return calledByName.has(parent);
   return (
     ts.isBinaryExpression(parent) &&

@@ -65,6 +65,11 @@
 
 ### Fixed: wrong results
 
+- `console.log` of a program without WASI shows its text on the console of the JavaScript that
+  runs it: at the start, after each call of an export, and after timers and page events. It showed
+  nothing. This needs `wrapExports`, `wrapCompiledExports`, the generated `.imports.js`, or
+  `result.importObject.__setInstance(instance)`. The option `print` of `wrapExports` receives the
+  lines instead.
 - On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
   time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is

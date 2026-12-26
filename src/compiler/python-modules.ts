@@ -6,11 +6,7 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import type { CompileResult } from "../index.js";
 import { failResult } from "./output.js";
-
-interface ProgramFiles {
-  readonly files: Readonly<Record<string, string>>;
-  readonly resolutions?: ProjectModuleResolutions;
-}
+import { isPythonFile, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
 interface PythonFailure {
@@ -26,7 +22,6 @@ interface WithPythonModules<Program> {
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
 }
 
-export const isPythonFile = (name: string): boolean => name.endsWith(".py");
 /** `import "./stats.py"` finds the module under this name, as every import finds a file by its name without the type. */
 const facadeName = (name: string): string => (isPythonFile(name) ? `${name}.ts` : name);
 
@@ -36,9 +31,10 @@ export async function withPythonModules<Program extends ProgramFiles>(
 ): Promise<WithPythonModules<Program>> {
   const names = Object.keys(program.files).filter(isPythonFile);
   if (names.length === 0) return { program, failures: [] };
-  const [{ importedPython }, { PythonCompileError }] = await Promise.all([
+  const [{ importedPython }, { PythonCompileError }, { importedFile }] = await Promise.all([
     import("../frontend/python/imported/join.js"),
     import("../frontend/python/diagnostics.js"),
+    import("./python-typescript.js"),
   ]);
   const files = { ...program.files };
   const failures: PythonFailure[] = [];
@@ -50,7 +46,7 @@ export async function withPythonModules<Program extends ProgramFiles>(
       continue;
     }
     try {
-      const module = importedPython(files[file]!);
+      const module = importedPython(files[file]!, (statement) => importedFile(statement, file, program));
       delete files[file];
       files[facadeName(file)] = module.facade;
       modules.push({ fileName: normalizeMultiFileName(facadeName(file)).replace(/ts$/, "js"), module });

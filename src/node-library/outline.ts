@@ -50,6 +50,8 @@ export interface FileOutline {
   readonly byWord: ReadonlyMap<string, readonly Unit[]>;
   /** By an exported member: the statement or the element that makes it, or both of a getter and a setter. */
   readonly exports: ReadonlyMap<string, readonly Unit[]>;
+  /** The members that are the exports themselves: `EventEmitter.EventEmitter = EventEmitter` in `events`. */
+  readonly itself: ReadonlySet<string>;
 }
 
 /** Calls that only change their first argument, and do nothing where that is not used. */
@@ -87,6 +89,7 @@ class Outliner {
   readonly byName = new Map<string, Unit[]>();
   readonly byWord = new Map<string, Unit[]>();
   readonly exports = new Map<string, Unit[]>();
+  readonly itself = new Set<string>();
   /** The top-level names whose value is an object of the file's own ({@link isNewObject}). */
   private readonly ownObjects = new Set<string>();
 
@@ -175,6 +178,7 @@ class Outliner {
     if (expression && isAssignment(expression) && isModuleExports(expression.left)) {
       const { right } = expression;
       if (ts.isObjectLiteralExpression(right) && this.exportedObject(statement, right)) return;
+      if (ts.isIdentifier(right)) this.membersThatAre(right.text).forEach((member) => this.itself.add(member));
     }
     const unit = this.unit(statement, [statement]);
     const code = expression && this.errorCode(expression);
@@ -202,6 +206,16 @@ class Outliner {
       Outliner.file(this.exports, name.text, unit);
     }
     return true;
+  }
+
+  /** The members that the file gives the value `name` and that are `name` itself. */
+  private membersThatAre(name: string): string[] {
+    const isName = (value: ts.Expression) => ts.isIdentifier(value) && value.text === name;
+    return this.source.statements.flatMap((statement) => {
+      const value = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+      if (!value || !isAssignment(value) || !isName(value.right)) return [];
+      return ts.isPropertyAccessExpression(value.left) && isName(value.left.expression) ? [value.left.name.text] : [];
+    });
   }
 
   /** `module.exports.x` and `exports.x`. */

@@ -6,6 +6,5 @@ import { openCacheDirectory } from "./cli-cache-directory.js";
 import type { FunctionStore } from "./ir/function-objects/function-stage.js";
 
 export function openFunctionStore(cacheDir: string, commandLine?: string): FunctionStore {
-  const { read, write } = openCacheDirectory(cacheDir, "functions", commandLine);
-  return { read: (question) => read(question)?.toString("utf8"), write };
+  return openCacheDirectory(cacheDir, "functions", commandLine);
 }

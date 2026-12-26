@@ -39,6 +39,8 @@ function property(call: Call, key: Key, self?: Known): Known {
 }
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
+  // A getter of the descriptor runs.
+  for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.store(target, key, machine.stored(descriptor, "value", at));
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();

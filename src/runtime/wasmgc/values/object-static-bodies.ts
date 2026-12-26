@@ -5,7 +5,7 @@
  * primitive, the run-time abort for a kind the kernel does not serve) and taken ToPropertyKey, in the specification's
  * order; these bodies continue from there over the Property Descriptor record (`descriptor-record-bodies.ts`).
  */
-import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { argumentVectorEach, argumentVectorElement } from "./argument-vector-bodies.js";
 import {
@@ -21,7 +21,10 @@ import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-obje
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import {
   abortAtPartialReceivers,
+  DESCRIBED_KEYS_LOCALS,
+  describedKeys,
   eachOwnKey,
+  type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -91,7 +94,7 @@ export const buildDefineElementDataDefinition = (d: ObjectStaticOperands): Sourc
  * records wait in an argument vector, five entries each (key, value, getter, setter, the word as an i31).
  */
 export function buildDescriptorsDefineDefinition(
-  d: ObjectStaticOperands,
+  d: ObjectStaticOperands & GlobalObjectNameOperands,
   toPropertyDescriptor: FuncHandle,
 ): SourceObjectDefinition {
   const [keys, list, index, key, field] = [2, 3, 4, 5, 6];
@@ -137,17 +140,19 @@ export function buildDescriptorsDefineDefinition(
     set(word),
     ...definePropertyOrThrow(d, [get(0)], [get(key)], record.slots),
   ];
+  const own: LocalDef[] = [
+    ...["keys", "list"].map((name) => ({ name, type: EXTERNREF })),
+    { name: "index", type: { kind: "i32" } },
+    ...["key", "field"].map((name) => ({ name, type: EXTERNREF })),
+    ...record.locals,
+  ];
+  const walk = { keys, index, key, word };
   return {
-    locals: [
-      ...["keys", "list"].map((name) => ({ name, type: EXTERNREF })),
-      { name: "index", type: { kind: "i32" } },
-      ...["key", "field"].map((name) => ({ name, type: EXTERNREF })),
-      ...record.locals,
-    ],
+    locals: [...own, ...(d.globalObject ? DESCRIBED_KEYS_LOCALS : [])],
     body: [
       call(d.newVector),
       set(list),
-      ...eachOwnKey(d, [get(1)], { keys, index, key, word }, collect),
+      ...eachOwnKey(d, [get(1)], walk, collect, describedKeys(d, [get(1)], walk, 2 + own.length)),
       ...argumentVectorEach(d, [get(list)], index, 5, apply),
     ],
   };
@@ -225,7 +230,11 @@ interface OwnKeyCompleteness {
   readonly partialReceivers: readonly PartialOwnKeyReceiver[];
 }
 
-type IntegrityOperands = OwnKeyWalkOperands & OwnKeyCompleteness;
+type IntegrityOperands = OwnKeyWalkOperands &
+  OwnKeyCompleteness & {
+    /** (#9262) Where the program freezes the built-ins: whether the object is one of them (`isFrozenBuiltIn`). */
+    readonly isFrozenBuiltIn?: readonly NeutralInstr[];
+  };
 
 const INTEGRITY_OBJECT = 0;
 const INTEGRITY_FROZEN = 1;
@@ -251,6 +260,12 @@ const attributesAboveLevel = (): NeutralInstr[] => [
   { op: "i32.and" },
 ];
 
+/** A frozen built-in has every level, also where the realm does not know all of its own keys. */
+const returnAtFrozenBuiltIn = ({ isFrozenBuiltIn }: IntegrityOperands): NeutralInstr[] =>
+  isFrozenBuiltIn
+    ? [...isFrozenBuiltIn, { op: "if", blockType: { kind: "empty" }, then: [n(1), { op: "return" }] }]
+    : [];
+
 /** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
 export function buildTestIntegrityDefinition(
   d: IntegrityOperands & { readonly isExtensible: FuncHandle },
@@ -260,6 +275,7 @@ export function buildTestIntegrityDefinition(
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
+      ...returnAtFrozenBuiltIn(d),
       ...object,
       call(d.isExtensible),
       returnFalse,
@@ -309,6 +325,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
+      ...returnAtFrozenBuiltIn(d),
       ...abortAtPartialReceivers(d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),

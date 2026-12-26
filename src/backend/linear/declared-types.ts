@@ -96,6 +96,10 @@ export class DeclaredTypes {
   objects(): readonly number[] {
     return [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
   }
+  /** One type for each number that a block can have. */
+  byNumber(): ReadonlyMap<number, number> {
+    return new Map(this.objects().map((type) => [this.range(type).first, type]));
+  }
   definition(type: number): Definition {
     return this.#definitions[type]!;
   }
@@ -187,10 +191,10 @@ export class DeclaredTypes {
       case "i64":
       case "f32":
       case "f64":
+      case "v128":
         return type;
       case "i8":
       case "i16":
-      case "v128":
         return fail(`a value of type ${type.kind} is not supported`);
       default:
         return this.isValue(type) ? I64 : I32;

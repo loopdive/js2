@@ -79,6 +79,8 @@ function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => b
 
 export const CONSOLE_LIBRARY: RealmLibrary = { name: "console", globals: [], members: CONSOLE_METHODS };
 
+const METHODS = CONSOLE_METHODS.map((name) => `console.${name}`);
+
 const libraryText = (parts: readonly string[]): string =>
   `${[CONSOLE_INSPECTION, ...parts, CONSOLE_OUTPUT].join("")}export {};\n`;
 
@@ -94,5 +96,5 @@ export function consoleLibrary(ast: MultiTypedAST): SourceSupply | undefined {
   const sources = ownSources(ast.sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
   if (!mayPrintObjects(sources, ast.checker)) return undefined;
   const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
-  return { library: CONSOLE_LIBRARY, kind: "source", text: libraryText(parts) };
+  return { library: CONSOLE_LIBRARY, kind: "source", text: libraryText(parts), inner: METHODS };
 }

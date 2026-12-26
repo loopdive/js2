@@ -163,23 +163,33 @@ function fixture() {
   return mod;
 }
 
-it("calls matching closure code with the original receiver and argument", () => {
-  for (const optimized of [false, true]) {
-    const mod = fixture();
-    if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
-    // Count actual entries, including mismatched carriers that use the dispatcher.
-    mod.functions[0]!.body.unshift(
-      { op: "global.get", index: 1 },
-      n(1),
-      { op: "i32.add" },
-      { op: "global.set", index: 1 },
-    );
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
-    const probe = exports.probe as (kind: number) => number;
-    expect([0, 1, 2, 3, 4].map(probe)).toEqual([-35, -35, -1, -1, -2]);
-    expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 2 : 4);
-  }
-});
+it.each(["carrier and code", "code only"])(
+  "calls matching closure code with the original receiver and argument (%s)",
+  (guard) => {
+    for (const optimized of [false, true]) {
+      const mod = fixture();
+      if (guard === "code only") {
+        const body = mod.functions[0]!.body;
+        const branch = body.at(-1);
+        if (branch?.op !== "if" || !branch.else) throw new Error("Missing broad arm");
+        const broad = branch.else;
+        body.splice(11, 6, broad[2]!, broad[3]!, broad[5]!);
+      }
+      if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
+      // Count actual entries, including mismatched carriers that use the dispatcher.
+      mod.functions[0]!.body.unshift(
+        { op: "global.get", index: 1 },
+        n(1),
+        { op: "i32.add" },
+        { op: "global.set", index: 1 },
+      );
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
+      const probe = exports.probe as (kind: number) => number;
+      expect([0, 1, 2, 3, 4].map(probe)).toEqual([-35, -35, -1, -1, -2]);
+      expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 2 : 4);
+    }
+  },
+);
 
 it("rejects observable dispatcher setup and an unproven builtin identity", () => {
   const mod = fixture();

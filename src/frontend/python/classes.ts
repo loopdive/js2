@@ -66,12 +66,18 @@ export class InstanceType extends ReferenceType {
     return this.fields.keys();
   }
 
+  /** Its instances only hold the object of another language that they stand for. */
+  get isForeign(): boolean {
+    return this.definition.isForeign === true;
+  }
+
   knows(field: string): boolean {
     return this.fields.has(field);
   }
 
   /** The type of a field as far as it is known now. */
   field(name: string): ValueType | undefined {
+    if (this.isForeign) return this.accessor("get", name)?.returns as ValueType | undefined;
     if (!this.knows(name)) this.module.layOut(this);
     return this.fields.get(name);
   }
@@ -105,6 +111,11 @@ export class InstanceType extends ReferenceType {
 
   method(name: string): PythonFunction | undefined {
     return this.module.function(methodName(this.definition.name, name));
+  }
+
+  /** What reads or writes a field of a foreign class. */
+  accessor(kind: "get" | "set", field: string): PythonFunction | undefined {
+    return this.method(`${kind} ${field}`);
   }
 
   override toString(): string {

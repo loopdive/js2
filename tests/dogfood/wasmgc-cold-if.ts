@@ -6,6 +6,8 @@
  * node --import tsx tests/dogfood/wasmgc-cold-if.ts --branch-profile training.wasm profile.json
  * node --import tsx tests/dogfood/wasmgc-cold-if.ts --external-cold-profile raw.wasm profile.json
  * node --import tsx tests/dogfood/wasmgc-cold-if.ts --external-branch-profile optimized.wasm profile.json [--inline-hot] [--typed-branches] [--outline-cold]
+ * The external modes accept either the corpus driver or the standalone benchmark
+ * compiled with preserveNames. Both get only the pinned external sources.
  * Only the training module can be instantiated. Counts guide layout, never semantics.
  */
 import assert from "node:assert/strict";
@@ -138,24 +140,47 @@ function probe(index: number, calls: boolean, memory: number) {
 }
 
 type Run = (exports: WebAssembly.Exports) => void;
-export function recordIfEdges(training: Uint8Array, workloads: readonly Run[], initialize?: Run): EdgeRow[] {
+type Initialization = Run | "start";
+const counters = "__training_if_counts";
+
+function collectLanes(mod: WebAssembly.Module, workloads: readonly Run[], count: number, initialize?: Run) {
+  const lanes: BigUint64Array[] = [];
+  for (const run of workloads) {
+    const e = new WebAssembly.Instance(mod).exports;
+    initialize?.(e);
+    const values = new BigUint64Array((e[counters] as WebAssembly.Memory).buffer, 0, count * 2);
+    for (let pass = 0; pass < 2; pass++) {
+      // First lane includes initialization. Only the second starts warm.
+      if (pass) values.fill(0n);
+      run(e);
+      lanes.push(values.slice());
+    }
+  }
+  return lanes;
+}
+
+export function recordIfEdges(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization): EdgeRow[] {
   return recordEdges(training, inspectWasmCode(training, false), workloads, initialize);
 }
 function recordEdges(
   training: Uint8Array,
   { parts, functions }: ReturnType<typeof inspectWasmCode>,
   workloads: readonly Run[],
-  initialize?: Run,
+  initialize?: Initialization,
   instrument: (i: number, memory: number) => Uint8Array = (i, memory) => probe(i, false, memory),
 ): EdgeRow[] {
   assert(workloads.length >= 2);
-  assert(!parts.some((p) => p.id === 8), "training requires no start function");
+  // Only a caller that explicitly requested automatic initialization can run a start.
+  assert.equal(
+    parts.some((p) => p.id === 8),
+    initialize === "start",
+    "unexpected training initialization mode",
+  );
   // inspectWasmCode rejects imports. Appending a definition keeps every
   // existing load, store, memory.grow and data segment on its original heap.
   const existing = parts.find((p) => p.id === 5);
   const defs = existing && new Reader(existing.payload);
   const memory = defs?.u32() ?? 0;
-  const counters = "__training_if_counts";
   let count = 0;
   const bodies = functions.map(({ body, offsets }) => {
     let pos = 0;
@@ -183,18 +208,7 @@ function recordEdges(
   const mod = new WebAssembly.Module(
     cat(training.subarray(0, 8), ...parts.map((p) => cat(Buffer.of(p.id), blob(p.payload)))),
   );
-  const lanes: BigUint64Array[] = [];
-  for (const run of workloads) {
-    const e = new WebAssembly.Instance(mod).exports;
-    initialize?.(e);
-    const values = new BigUint64Array((e[counters] as WebAssembly.Memory).buffer, 0, count * 2);
-    for (let pass = 0; pass < 2; pass++) {
-      // First lane includes initialization. Only the second starts warm.
-      if (pass) values.fill(0n);
-      run(e);
-      lanes.push(values.slice());
-    }
-  }
+  const lanes = collectLanes(mod, workloads, count, initialize === "start" ? undefined : initialize);
   let at = 0;
   return functions
     .filter((f) => f.offsets.length)
@@ -211,7 +225,7 @@ function recordEdges(
 
 // A call profile guides copying only. Recompute branch directions and
 // cold masks on the expanded training module so inserted arms stay aligned.
-function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Run) {
+function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization) {
   const code = inspectWasmCode(training, false);
   for (const f of code.functions) {
     f.offsets = f.refs.filter((r) => r.kind === "func" && f.body[r.offset - 1] === 0x10).map((r) => r.offset - 1);
@@ -247,7 +261,7 @@ function direction(edge: Edge) {
 
 // Re-read the same local above the original operand. Training leaves it
 // intact for the real test, including the output of a preceding local.tee.
-function trainBranches(training: Uint8Array, workloads: readonly Run[], initialize?: Run) {
+function trainBranches(training: Uint8Array, workloads: readonly Run[], initialize?: Initialization) {
   const code = inspectWasmCode(training, false);
   const candidates: { hint: TypedBranch; local: number }[] = [];
   for (const f of code.functions) f.offsets = [];
@@ -284,7 +298,7 @@ function trainBranches(training: Uint8Array, workloads: readonly Run[], initiali
 export function recordBranchProfile(
   training: Uint8Array,
   workloads: readonly Run[],
-  initialize?: Run,
+  initialize?: Initialization,
   outlineCold = false,
   inlineHot = false,
   trainTypes = false,
@@ -300,6 +314,7 @@ export function recordBranchProfile(
   const rows = new Map(recordEdges(training, source, workloads, initialize).map((row) => [row.j, row.edges]));
   const functions = new Map<string, WasmBranchProfile["functions"][number]>();
   for (const { j, name, opcodes, body, offsets } of source.functions) {
+    if (!name) continue;
     const key = JSON.stringify([name, opcodes]);
     const edges = rows.get(j) ?? [];
     // Keep an ambiguous training identity as a veto, including for partial matches.
@@ -325,7 +340,7 @@ export function withBranchHints(
   training: Uint8Array,
   evaluation: Uint8Array,
   workloads: readonly Run[],
-  initialize?: Run,
+  initialize?: Initialization,
 ) {
   const { binary, hints, functions } = applyWasmBranchProfile(
     withoutBranchHints(evaluation),
@@ -344,14 +359,15 @@ const externalAcornInputs = [
 export function externalAcornWorkloads(
   readInput: (file: string) => Uint8Array = (file) =>
     readFileSync(new URL("../../node_modules/" + file, import.meta.url)),
+  entry: "parseSelf" | "parseSource" = "parseSelf",
 ): Run[] {
   return externalAcornInputs.map(([file, digest, bodyCount]) => {
     const bytes = readInput(file);
     assert.equal(sha(bytes), digest, `training input digest differs for ${file}`);
     const source = Buffer.from(bytes).toString("utf8");
     return (exports) => {
-      const parse = exports.parseSelf;
-      assert(typeof parse === "function", "missing runtime parseSelf export");
+      const parse = exports[entry];
+      assert(typeof parse === "function", `missing runtime ${entry} export`);
       loadRuntimeInput(exports, source);
       assert.equal(parse(), bodyCount, `training input body count differs for ${file}`);
     };
@@ -369,10 +385,15 @@ export function recordExternalAcornProfile(
   inlineHot = false,
   trainTypes = false,
 ) {
-  const workloads = externalAcornWorkloads();
+  // The standalone benchmark starts at instantiation. The corpus driver uses an explicit initializer.
+  const standalone = WebAssembly.Module.exports(new WebAssembly.Module(Uint8Array.from(training))).some(
+    (entry) => entry.kind === "function" && entry.name === "parseSource",
+  );
+  const init = standalone ? "start" : initialize;
+  const workloads = externalAcornWorkloads(undefined, standalone ? "parseSource" : "parseSelf");
   return kind === "cold"
-    ? coldRegionProfile(training, training, recordIfEdges(training, workloads, initialize))
-    : recordBranchProfile(training, workloads, initialize, outlineCold, inlineHot, trainTypes);
+    ? coldRegionProfile(training, training, recordIfEdges(training, workloads, init))
+    : recordBranchProfile(training, workloads, init, outlineCold, inlineHot, trainTypes);
 }
 
 function main(args: string[]) {

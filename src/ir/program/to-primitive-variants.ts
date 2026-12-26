@@ -22,7 +22,7 @@ import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
 import { SHARED_ELEMENT_OPERATION } from "./typed-array-element-keys.js";
 import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
 import { SHARED_ITERATION } from "./dynamic-shared-iteration.js";
-import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
+import { SHARED_MEMBER_ACCESS, SHARED_NAMED_WRITE } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64, STRING } from "./dynamic-value-types.js";
 import type { SharedFunction } from "./shared-function-family.js";
@@ -181,7 +181,10 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
     },
   ],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
-  [CONSTRUCT_LIST_HELPER, { name: "__construct_list", parameters: ["target", "args", "newTarget"] }],
+  [
+    CONSTRUCT_LIST_HELPER,
+    { name: "__construct_list", parameters: ["target", "args", "newTarget"], realmOfParameter: 0 },
+  ],
   [ITERABLE_LIST_HELPER, { name: "__iterable_list", parameters: VALUE }],
   [BIND_THIS_HELPER, { name: "__bind_this", parameters: VALUE }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: OPERANDS }],
@@ -195,6 +198,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ...SHARED_OBJECT_OPERATION.functions,
   ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,
+  ...SHARED_NAMED_WRITE.functions,
   ...SHARED_COLLECTION_FILL.functions,
   ...SHARED_ITERATION.functions,
 ]);

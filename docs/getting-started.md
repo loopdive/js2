@@ -106,8 +106,8 @@ console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace',
 
 The loader needs `@loopdive/js2` installed in the project
 (`npm install @loopdive/js2`). Values are copied, so a change on one side does
-not show on the other, and functions can't be passed. This is new after version
-0.71.0.
+not show on the other, and functions can't be passed. The loader also shows on the
+console what the program prints with `console.log`. This is new after version 0.71.0.
 
 ## 5. Compile a complete program
 

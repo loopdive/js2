@@ -228,8 +228,8 @@ if (!Object.isFrozen(array)) throw 2;`;
     SLOW,
   );
   it(
-    "does not freeze a partially materialized realm intrinsic",
-    () => aborts('Object.freeze(Array.prototype); var out = "";'),
+    "(#9249) freezes a partially materialized realm intrinsic",
+    () => agrees("Object.freeze(Array.prototype); var out = String(Object.isExtensible(Array.prototype));"),
     SLOW,
   );
   it(
@@ -367,8 +367,8 @@ var out = String(native.test(String(c))) + String("" + c === String(c));`),
   );
 
   it(
-    "aborts a computed key off Object",
-    async () => aborts('var k = "define" + "Property";\nvar out = typeof Object[k];'),
+    "answers a computed key off Object",
+    async () => agrees('var k = "define" + "Property";\nvar out = typeof Object[k];'),
     SLOW,
   );
 
