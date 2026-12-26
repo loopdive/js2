@@ -21,23 +21,24 @@ int __webgpu_read(void *to, const void *from, int size);
 
 static const char SHADERS[] = ${JSON.stringify(SHADERS)};
 
-/* The first element says whether a shader met an index outside of its tensor. */
-#define FIRST 16
-static char *webgpu_next;
+/*
+ * Where the memory for the next tensor begins: at a multiple of 16 bytes, from where kernels can take four elements at
+ * once. The first element says whether a shader met an index outside of its tensor.
+ */
+static unsigned webgpu_next = 16;
+static int webgpu_started;
 
+static void end_at(unsigned address) { webgpu_next = (address + 15) / 16 * 16; }
+void *webgpu_mark(void) { return (void *)webgpu_next; }
 void *webgpu_allocate(int count) {
-  if (webgpu_next == NULL) {
-    __webgpu_start(SHADERS);
-    webgpu_next = (char *)FIRST;
-  }
-  /* Kernels can take four elements at once from there. */
-  char *made = (char *)(((unsigned)webgpu_next + 15) / 16 * 16);
-  webgpu_next = made + count * 4;
-  __webgpu_reserve(webgpu_next);
+  if (!webgpu_started) __webgpu_start(SHADERS);
+  webgpu_started = 1;
+  void *made = webgpu_mark();
+  end_at(webgpu_next + count * 4);
+  __webgpu_reserve((char *)webgpu_next);
   return made;
 }
-void *webgpu_mark(void) { return webgpu_allocate(0); }
-void webgpu_reset(void *to) { webgpu_next = to; }
+void webgpu_reset(void *to) { end_at((unsigned)to); }
 void webgpu_upload(void *to, const void *from, int count) { __webgpu_write(to, from, count * 4); }
 /* 0 if a shader met an index outside of its tensor. */
 int webgpu_download(void *to, const void *from, int count) {

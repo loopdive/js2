@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** An evaluated Python program with the kernels it calls, as one typed IR program. */
+import type { HostStub } from "../../../shared/contracts/host-stub.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { createIrSourceId } from "../../../shared/contracts/identity-values.js";
-import type { DataSegment, HostStub } from "../../addressed-module.js";
+import type { DataSegment } from "../../addressed-module.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "../../program-input.js";
 import { PythonCode } from "../code.js";
 import { functionOf, MODULE_INIT, startOf } from "../program.js";

@@ -20,10 +20,11 @@ const COPY_TO = 0x08;
 const MAP_READ = 0x01;
 const IN_COMPUTE = 4;
 
-/** A device that can hold as much as the processor allows; undefined where there is none. */
+/** A device that can hold as much as the processor allows; undefined where programs with kernels for it cannot run. */
 export async function webgpuDevice(
   gpu: { requestAdapter(options?: object): Promise<unknown> } | undefined,
 ): Promise<GPUDevice | undefined> {
+  if (!Suspending) return undefined;
   const adapter = (await gpu?.requestAdapter({ powerPreference: "high-performance" })) as
     | { readonly limits: Record<string, number>; requestDevice(options: object): Promise<GPUDevice> }
     | null
@@ -33,15 +34,15 @@ export async function webgpuDevice(
   return adapter.requestDevice({ requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
 }
 
-/** JavaScript Promise Integration, which TypeScript does not know yet. */
+/** JavaScript Promise Integration, which TypeScript does not know yet, and older browsers do not have. */
 const { Suspending, promising } = WebAssembly as unknown as {
-  readonly Suspending: new (call: (...args: never[]) => Promise<number>) => WebAssembly.ImportValue;
+  readonly Suspending?: new (call: (...args: never[]) => Promise<number>) => WebAssembly.ImportValue;
   promising(call: () => unknown): () => Promise<void>;
 };
 
 /** The imports of a program that uses `host`. It has to be started with `waitingCall`, because it waits in `read`. */
 export const kernelImports = (host: WebgpuKernelHost): WebAssembly.Imports => ({
-  [WEBGPU_KERNEL_HOST]: { ...host, read: new Suspending(host.read) },
+  [WEBGPU_KERNEL_HOST]: { ...host, read: new Suspending!(host.read) },
 });
 export const waitingCall = promising;
 

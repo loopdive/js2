@@ -2,6 +2,7 @@
 /** (#8920) What every environment needs to answer a finished closed program's questions with functions of the host. */
 import { commitDefinedFuncOrdinal, inLiveShiftRange, mintDefinedFunc } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
+import type { HostStub } from "../../shared/contracts/host-stub.js";
 import type { FuncHandle, Instr, ValType } from "../../wasm/model/instructions.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
@@ -127,13 +128,6 @@ export function replaceBody(
   code: Pick<WasmFunction, "locals" | "body">,
 ): void {
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
-}
-
-/** A function of the program that stands for the one of the host `host` from the module `from`. */
-export interface HostStub {
-  readonly name: string;
-  readonly host: string;
-  readonly from: string;
 }
 
 /** Imports the host's functions into a module without imports, and makes each stub call its own. */

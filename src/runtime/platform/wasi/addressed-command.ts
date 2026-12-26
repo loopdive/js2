@@ -3,8 +3,9 @@
  * A program that addresses its memory itself, as a WASI command: its memory gets its first contents, the host's
  * functions take the place of the stubs that stand for them, and its start-up becomes `_start`.
  */
+import type { HostStub } from "../../../shared/contracts/host-stub.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { connectHosts, type HostStub, openModule, START_UP } from "../host-functions.js";
+import { connectHosts, openModule, START_UP } from "../host-functions.js";
 
 export interface AddressedProgram {
   readonly hosts: readonly HostStub[];
