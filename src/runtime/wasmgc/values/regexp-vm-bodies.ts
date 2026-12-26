@@ -39,14 +39,15 @@ import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   type RegExpRunOperands,
-  advance1,
   anchorArm,
   anyArm,
+  charArm,
+  choiceUnitArm,
   backrefArm,
   classArm,
   clearArm,
   cpClassArm,
-  foldCh,
+  foldedCharArm,
   frameField,
   lookaroundArm,
   readProg,
@@ -358,77 +359,37 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
   return if_(miss, [...inc(STEPS), ...set(FAILED, c(1))], ordinary);
 }
 
-/** Each opcode advances PC, fails the attempt or returns a match. */
-function dispatch(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+// A branch does not consume input. Only read the subject when the
+// preferred path starts with an instruction we can execute here.
+function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  if (operands.deferBacktrackFrames === false) return [];
+  const jump = () => set(PC, get(A));
+  const next = readProg(operands.i32ArrayTypeIdx, 0, A);
+  // Opcodes 0 through CLASS consume exactly one unit on success. Leave
+  // the last available step to SPLIT itself and let the loop handle exhaustion.
+  const fuse = andThen(lt(get(STEPS), get(BUDGET)), lt(tee(OP, next), c(ReOp.CLASS + 1)));
+  const remember = [...spillChoice(operands), ...set(PENDING_PC, get(B)), ...set(PENDING_SP, get(TMPI))];
   return [
-    // if op == CHAR
-    { op: "local.get", index: OP },
-    { op: "i32.const", value: ReOp.CHAR },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // matched = inb && ch==a
-        { op: "local.get", index: INB },
-        { op: "local.get", index: CH },
-        { op: "local.get", index: A },
-        { op: "i32.eq" },
-        { op: "i32.and" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: advance1(),
-          else: [
-            { op: "i32.const", value: 1 },
-            { op: "local.set", index: FAILED },
-          ],
-        },
-      ],
-      else: [
-        // if op == CHARI
-        { op: "local.get", index: OP },
-        { op: "i32.const", value: ReOp.CHARI },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            // fold ch (A-Z -> a-z) then compare to a
-            { op: "local.get", index: INB },
-            { op: "local.get", index: CH },
-            ...foldCh(),
-            { op: "local.get", index: A },
-            { op: "i32.eq" },
-            { op: "i32.and" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: advance1(),
-              else: [
-                { op: "i32.const", value: 1 },
-                { op: "local.set", index: FAILED },
-              ],
-            },
-          ],
-          else: dispatchTail(operands),
-        },
-      ],
-    },
+    ...if_(eq(get(OP), c(ReOp.JMP)), [...jump(), { op: "br", depth: 1 }]),
+    ...if_(eq(get(OP), c(ReOp.SPLIT)), [
+      ...jump(),
+      ...set(TMPI, get(SP)),
+      ...if_(fuse, [...inc(STEPS), ...currentUnit(operands), ...choiceUnitArm(operands)]),
+      // A miss goes straight to the second path. The earlier pending
+      // choice and all captures are still valid, even in lookbehind.
+      ...if_(get(FAILED), set(PC, get(B)), remember),
+      { op: "br", depth: 1 },
+    ]),
   ];
 }
 
-function splitArm(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const save =
-    operands.deferBacktrackFrames === false
-      ? saveAlternative(operands, B, SP)
-      : [...set(PENDING_PC, get(B)), ...set(PENDING_SP, get(SP))];
-  return [...save, ...set(PC, get(A))];
+const pendingChoice = () => ge(get(PENDING_PC), c(0));
+
+function spillChoice(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  return if_(pendingChoice(), saveAlternative(operands, PENDING_PC, PENDING_SP));
 }
 
-// A new choice replaces the pending target. SAVE, CLEAR and recursive
-// assertions can change captures. No other instruction overwrites either.
-const SPILL_OPS = (1 << ReOp.SPLIT) | (1 << ReOp.SAVE) | (1 << ReOp.CLEAR) | (1 << ReOp.LOOKAROUND);
+const SPILL_OPS = (1 << ReOp.SAVE) | (1 << ReOp.CLEAR) | (1 << ReOp.LOOKAROUND);
 
 function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { frameTypeIdx: type, frameArrayTypeIdx, stackPoolGlobalIdx } = operands;
@@ -455,7 +416,6 @@ function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 function backtracking(operands: Readonly<RegExpRunOperands>) {
   const pop = popFrame(operands);
   if (operands.deferBacktrackFrames === false) return { init: [], spill: [], resume: pop };
-  const pending = () => ge(get(PENDING_PC), c(0));
   const clear = () => set(PENDING_PC, c(-1));
   // Only the newest choice needs a copy. Until it is popped, older
   // choices either own a snapshot or share the values it will restore.
@@ -463,158 +423,47 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
   const changesState = or(ne(get(OP), c(ReOp.LOOKAROUND)), eqz(and(get(B), c(LOOKAROUND_READ_ONLY))));
   return {
     init: clear(),
-    spill: if_(andThen(candidate, changesState), [
-      ...if_(pending(), [...saveAlternative(operands, PENDING_PC, PENDING_SP), ...clear()]),
-      ...if_(ne(get(OP), c(ReOp.SPLIT)), protectCaptures(operands)),
-    ]),
-    resume: if_(pending(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
+    spill: if_(andThen(candidate, changesState), [...spillChoice(operands), ...clear(), ...protectCaptures(operands)]),
+    resume: if_(pendingChoice(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
   };
 }
 
-/** The rest of the chain after CHAR/CHARI, split out so that arm stays readable. */
-function dispatchTail(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+/** Each opcode advances PC, fails the attempt or returns a match. */
+function dispatch(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { stackPoolGlobalIdx } = operands;
-  return [
-    // ANY: a = dotAll flag
-    { op: "local.get", index: OP },
-    { op: "i32.const", value: ReOp.ANY },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: anyArm(),
-      else: [
-        { op: "local.get", index: OP },
-        { op: "i32.const", value: ReOp.CLASS },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: classArm(operands),
-          else: [
-            { op: "local.get", index: OP },
-            { op: "i32.const", value: ReOp.CPCLASS },
-            { op: "i32.eq" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: cpClassArm(operands),
-              else: [
-                { op: "local.get", index: OP },
-                { op: "i32.const", value: ReOp.SPLIT },
-                { op: "i32.eq" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: splitArm(operands),
-                  else: [
-                    { op: "local.get", index: OP },
-                    { op: "i32.const", value: ReOp.JMP },
-                    { op: "i32.eq" },
-                    {
-                      op: "if",
-                      blockType: { kind: "empty" },
-                      then: [
-                        { op: "local.get", index: A },
-                        { op: "local.set", index: PC },
-                      ],
-                      else: [
-                        { op: "local.get", index: OP },
-                        { op: "i32.const", value: ReOp.SAVE },
-                        { op: "i32.eq" },
-                        {
-                          op: "if",
-                          blockType: { kind: "empty" },
-                          then: saveArm(operands),
-                          else: [
-                            { op: "local.get", index: OP },
-                            { op: "i32.const", value: ReOp.BOL },
-                            { op: "i32.eq" },
-                            {
-                              op: "if",
-                              blockType: { kind: "empty" },
-                              then: anchorArm(operands, /*eol*/ false),
-                              else: [
-                                { op: "local.get", index: OP },
-                                { op: "i32.const", value: ReOp.EOL },
-                                { op: "i32.eq" },
-                                {
-                                  op: "if",
-                                  blockType: { kind: "empty" },
-                                  then: anchorArm(operands, /*eol*/ true),
-                                  else: [
-                                    { op: "local.get", index: OP },
-                                    { op: "i32.const", value: ReOp.WBOUND },
-                                    { op: "i32.eq" },
-                                    {
-                                      op: "if",
-                                      blockType: { kind: "empty" },
-                                      then: wboundArm(operands),
-                                      else: [
-                                        { op: "local.get", index: OP },
-                                        { op: "i32.const", value: ReOp.BACKREF },
-                                        { op: "i32.eq" },
-                                        {
-                                          op: "if",
-                                          blockType: { kind: "empty" },
-                                          then: backrefArm(operands),
-                                          else: [
-                                            { op: "local.get", index: OP },
-                                            { op: "i32.const", value: ReOp.LOOKAROUND },
-                                            { op: "i32.eq" },
-                                            {
-                                              op: "if",
-                                              blockType: { kind: "empty" },
-                                              then: lookaroundArm(operands),
-                                              else: [
-                                                { op: "local.get", index: OP },
-                                                { op: "i32.const", value: ReOp.PROGRESS },
-                                                { op: "i32.eq" },
-                                                {
-                                                  op: "if",
-                                                  blockType: { kind: "empty" },
-                                                  then: progressArm(operands),
-                                                  else: [
-                                                    { op: "local.get", index: OP },
-                                                    { op: "i32.const", value: ReOp.CLEAR },
-                                                    { op: "i32.eq" },
-                                                    {
-                                                      op: "if",
-                                                      blockType: { kind: "empty" },
-                                                      then: clearArm(operands),
-                                                      // op == MATCH (the only remaining op): return 1
-                                                      else: [
-                                                        { op: "local.get", index: STACK },
-                                                        { op: "global.set", index: stackPoolGlobalIdx }, // (#3673 r22) pool check-in
-                                                        { op: "i32.const", value: 1 },
-                                                        { op: "return" },
-                                                      ],
-                                                    },
-                                                  ],
-                                                },
-                                              ],
-                                            },
-                                          ],
-                                        },
-                                      ],
-                                    },
-                                  ],
-                                },
-                              ],
-                            },
-                          ],
-                        },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
+  const arm = (op: ReOp, body: NeutralInstr[]) => (rest: NeutralInstr[]) => if_(eq(get(OP), c(op)), body, rest);
+  const arms = [
+    arm(ReOp.CHAR, charArm()),
+    arm(ReOp.CHARI, foldedCharArm()),
+    arm(ReOp.ANY, anyArm()),
+    arm(ReOp.CLASS, classArm(operands)),
+    arm(ReOp.CPCLASS, cpClassArm(operands)),
   ];
+  if (operands.deferBacktrackFrames === false) {
+    // The legacy emitter keeps its original instruction order.
+    arms.push(
+      arm(ReOp.SPLIT, [...saveAlternative(operands, B, SP), ...set(PC, get(A))]),
+      arm(ReOp.JMP, set(PC, get(A))),
+    );
+  }
+  arms.push(
+    arm(ReOp.SAVE, saveArm(operands)),
+    arm(ReOp.BOL, anchorArm(operands, false)),
+    arm(ReOp.EOL, anchorArm(operands, true)),
+    arm(ReOp.WBOUND, wboundArm(operands)),
+    arm(ReOp.BACKREF, backrefArm(operands)),
+    arm(ReOp.LOOKAROUND, lookaroundArm(operands)),
+    arm(ReOp.PROGRESS, progressArm(operands)),
+    arm(ReOp.CLEAR, clearArm(operands)),
+  );
+  // MATCH checks the stack back into the pool and returns success.
+  const match: NeutralInstr[] = [
+    ...get(STACK),
+    { op: "global.set", index: stackPoolGlobalIdx },
+    ...c(1),
+    { op: "return" },
+  ];
+  return arms.reduceRight((rest, wrap) => wrap(rest), match);
 }
 
 /**
@@ -712,6 +561,7 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
         ...readProg(i32Arr, 2),
         { op: "local.set", index: B },
         // dispatch (sets PC/SP/CAPS/FAILED or returns 1 on MATCH)
+        ...branchStep(operands),
         ...currentUnit(operands),
         ...executeStep(operands, alternatives.spill),
         ...if_(get(FAILED), alternatives.resume),

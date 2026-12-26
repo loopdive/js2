@@ -25,6 +25,7 @@ import {
   inc,
   lt,
   mul,
+  ne,
   or,
   sel,
   set,
@@ -240,7 +241,7 @@ export function restoreCaps(operands: Operands, slots: NeutralInstr[] | "saved" 
   return slots === "saved" ? copy : if_(needsSnapshot(slots), copy);
 }
 
-export function foldCh(): NeutralInstr[] {
+function foldCh(): NeutralInstr[] {
   // stack: ch ; produce fold(ch)
   // fold = (ch>=0x41 && ch<=0x5a) ? ch+0x20 : ch
   return [
@@ -261,57 +262,31 @@ export function foldCh(): NeutralInstr[] {
   ];
 }
 
-export function anyArm(): NeutralInstr[] {
-  // matched = inb && (a!=0 || !isLineTerminator(ch))
-  return [
-    { op: "local.get", index: INB },
-    // (a != 0) | (!isLineTerm(ch))
-    { op: "local.get", index: A },
-    { op: "i32.const", value: 0 },
-    { op: "i32.ne" },
-    ...isLineTerm(CH),
-    { op: "i32.eqz" },
-    { op: "i32.or" },
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: advance1(),
-      else: [
-        { op: "i32.const", value: 1 },
-        { op: "local.set", index: FAILED },
-      ],
-    },
-  ];
-}
+// A single code unit uses the same predicate on its own and immediately
+// after a split. The class helper must never see the end sentinel.
+const charMatches = (a: NeutralInstr[]) => and(get(INB), eq(get(CH), a));
+const anyMatches = (a: NeutralInstr[]) => and(get(INB), or(ne(a, c(0)), eqz(isLineTerm(CH))));
+const classMatches = (operands: Operands, a: NeutralInstr[], b: NeutralInstr[]) =>
+  andThen(get(INB), call(operands.classMatchFuncIdx, get(CTAB), a, get(CH), b));
+const consumeUnit = (matches: NeutralInstr[]) => if_(matches, advance1(), set(FAILED, c(1)));
 
-export function classArm(operands: Operands): NeutralInstr[] {
-  const { classMatchFuncIdx: classMatchIdx } = operands;
-  // matched = inb && class_match(ctab, a, ch, b)
-  return [
-    { op: "local.get", index: INB },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: CTAB },
-        { op: "local.get", index: A },
-        { op: "local.get", index: CH },
-        { op: "local.get", index: B },
-        { op: "call", funcIdx: classMatchIdx },
-      ],
-      else: [{ op: "i32.const", value: 0 }],
-    },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: advance1(),
-      else: [
-        { op: "i32.const", value: 1 },
-        { op: "local.set", index: FAILED },
-      ],
-    },
-  ];
+export const charArm = () => consumeUnit(charMatches(get(A)));
+export const foldedCharArm = () => consumeUnit(and(get(INB), eq([...get(CH), ...foldCh()], get(A))));
+export const anyArm = () => consumeUnit(anyMatches(get(A)));
+export const classArm = (operands: Operands) => consumeUnit(classMatches(operands, get(A), get(B)));
+
+/** OP is the first opcode of the preferred path. A and B still hold
+ * the split targets, so read that opcode's operands relative to A. */
+export function choiceUnitArm(operands: Operands): NeutralInstr[] {
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
+  return consumeUnit(
+    sel(
+      I32,
+      eq(get(OP), c(ReOp.CLASS)),
+      classMatches(operands, word(1), word(2)),
+      sel(I32, eq(get(OP), c(ReOp.CHAR)), charMatches(word(1)), anyMatches(word(1))),
+    ),
+  );
 }
 
 /** Whether (an i32) the code unit in `local` is in `lo..hi`. */
@@ -486,7 +461,7 @@ export function cpClassArm(operands: Operands): NeutralInstr[] {
   ];
 }
 
-export function advance1(): NeutralInstr[] {
+function advance1(): NeutralInstr[] {
   // sp += dir (#1911 — backwards in lookbehind sub-programs); pc++
   return [
     { op: "local.get", index: SP },

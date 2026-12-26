@@ -56,6 +56,19 @@ check("^(a+)(a)(a)(a)(a)(a)b$", "a".repeat(145) + "b", "y");
 check("^(a+)b|^(a+)$", "a".repeat(145), "g");
 check("(?<=x(a+))b|b", "yaab", "g");
 check("(?<=x(a+))b|b", "xaab", "g");
+// #9891 The first arm consumes a unit, then fails. Backtracking needs
+// the position before that unit. An immediate miss must keep older choices.
+check("^(?:[ab]x|a)(b)$", "ab", "y");
+check("^(?:.x|a)(b)$", "ab", "g");
+check("^(?:a(?:[bc]|.)d|a)$", "a", "y");
+check("^(?:a(?:[^x]|.)d|a)(x)$", "ax", "g");
+check("^(?:a(?:[bc]|.)d|a)(.)$", "a\n", "s");
+check("^(?:.(b)|\n(b))$", "\nb", "y");
+check("^(?:.(b)|\n(b))$", "\nb", "sy");
+check("(?<=(a)(?:x[ab]|b))c", "abc", "g");
+check("(?<=(a)(?:x.|b))c", "abc", "g");
+check("^(?:[ab]?)*?b$", "ab", "g");
+check("^(?:[ab]+)(b)$", "a".repeat(145) + "b", "y");
 // #9785 A read-only body may backtrack without copying any surrounding capture.
 check("^(a)(?=b(?:d|c)|bb)(b)c\\1", "abca", "g");
 check("^(a)(?!b(?:d|e)|bb)(b)c\\1", "abca", "g");
@@ -79,15 +92,21 @@ describe("#9736 #9745 capture storage across pending alternatives and pooled sta
   }
 });
 
-it("#9793 counts both SAVE and the failed CHAR at the step limit", () => {
+it.each(["a", "[ab]", "."])("#9793 #9891 charges the split, %s and the failed capture at the step limit", (unit) => {
   // 3 setup + 7463 * 182 loop steps + 3 failed repeat + 7464 * 2
   // exits = 1,373,200 steps, exactly the budget. A second ^ adds one.
   // The lookahead excludes linear retry. The test VM traps at the cap.
-  const pattern = String.raw`^(?=a)(?:a(?:\B){179})*(b)`;
-  const programs = nativeRegExpSearches([pattern, "^" + pattern].map((pattern) => ({ pattern, flags: "" })));
-  const text = "a".repeat(7464);
-  expect(programs.map((program) => program.search("interpreter", { text, sticky: true }))).toEqual([
-    "no match",
-    "unreachable",
-  ]);
+  const pattern = String.raw`^(?=a)(?:${unit}(?:\B){179})*(b)`;
+  const texts = ["a".repeat(7464)];
+  // With a final z, CHAR or CLASS fails one step earlier than the
+  // boundary assertion. One extra anchor brings it back to the cap.
+  if (unit !== ".") texts.push("a".repeat(7463) + "z");
+  const programs = nativeRegExpSearches(["", "^", "^^"].map((prefix) => ({ pattern: prefix + pattern, flags: "" })));
+  for (const [index, text] of texts.entries()) {
+    const pair = programs.slice(index, index + 2);
+    expect(pair.map((program) => program.search("interpreter", { text, sticky: true }))).toEqual([
+      "no match",
+      "unreachable",
+    ]);
+  }
 });
