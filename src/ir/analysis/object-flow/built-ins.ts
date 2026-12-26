@@ -5,6 +5,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import {
+  ARRAY,
   From,
   BOOLEAN,
   isNumber,
@@ -33,7 +34,6 @@ import {
   type Code,
   INDEX,
   type Key,
-  type Shape,
   SYMBOL,
 } from "./objects.js";
 import { GLOBAL_OBJECT } from "./audit.js";
@@ -135,7 +135,7 @@ export class BuiltIns {
 
   #arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
     const array = this.machine.objectAt(at, role, {
-      name: "any[]",
+      name: ARRAY,
       prototype: this.prototype("Array"),
       isIterable: true,
     });
@@ -222,7 +222,7 @@ export class BuiltIns {
     const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
     const above = path === "Object.prototype" ? NONE : this.prototype(inheritsCall ? "Function" : "Object");
     return this.machine.objectAt(path, "built-in", {
-      name: isFunction ? "Function" : path === "Array.prototype" ? "any[]" : OBJECT,
+      name: isFunction ? "Function" : path === "Array.prototype" ? ARRAY : OBJECT,
       prototype: above,
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
@@ -332,7 +332,6 @@ export class BuiltIns {
     }
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
     this.#convert(path, self, args, at);
-    if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     // The callbacks of a promise run later.
     const { clock } = this.machine;
     return clock.at(
@@ -371,6 +370,7 @@ export class BuiltIns {
   #result(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { machine } = this;
+    if (path.startsWith("RegExp.prototype.")) machine.store(self, "lastIndex", NUMBER);
     const row = this.#rows.get(path);
     const makesAnother = MAKES_ANOTHER.test(path);
     const maker = makesAnother ? this.#maker(path, self, at) : NONE;

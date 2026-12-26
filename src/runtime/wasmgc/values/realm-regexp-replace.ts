@@ -15,7 +15,7 @@
 import { REGEXP_GLOBAL_ANSWER } from "../../../shared/contracts/regexp-global-answer.js";
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
 import type { LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
   i32Const as int,

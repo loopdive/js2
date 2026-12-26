@@ -148,8 +148,7 @@ otherwise a removed call leaves a fact too wide and the bytes differ.
 ## Steps
 
 1. #9376: running numbers and positions leave the stored functions.
-2. Error messages that say their own line (about 85 functions of Acorn) take the
-   place from a field instead of spelling it in the text.
+2. #9555: error messages that say their own line are numbered as well.
 3. The final passes mark the constants that are places in `$ReceiverFields` or
    site numbers, so that a link step can set them.
 4. Function summaries (their own issue), then look-up over them.

@@ -17,6 +17,7 @@ import {
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
@@ -25,7 +26,8 @@ import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
-import { isPythonFile, withPythonModules } from "../compiler/python-modules.js";
+import { withPythonModules } from "../compiler/python-modules.js";
+import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
@@ -177,6 +179,16 @@ function programLacks(
 const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
   sourceFiles.some(({ isDeclarationFile, text }) => !isDeclarationFile && word.test(text));
 
+/** By these names Node's library asks js2 to run something later (`bindings/timers.js`, `bindings/task_queue.js`). */
+const NODE_RUNS_LATER = /\bglobalThis\.setTimeout\b|\bwaitAsync\b/;
+
+/** Whether the program may leave its host something to run later. */
+const mayRunLater = ({ sourceFiles }: MultiTypedAST): boolean =>
+  sourceFiles.some(
+    ({ fileName, isDeclarationFile, text }) =>
+      !isDeclarationFile && (isNodeLibraryFile(fileName) ? NODE_RUNS_LATER : RUNS_LATER).test(text),
+  );
+
 /** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
 function addBridge(
   program: JavaScriptProgram,
@@ -321,7 +333,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const javaScript = system ? joinSystem(plain, system) : plain;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   if (page) joinPage(javaScript, page);
-  const runsLater = names(ast, RUNS_LATER);
+  const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
   const hasBridgeEntry = page !== undefined || (hasFunctions && ts.isExternalModule(ast.entryFile));

@@ -77,13 +77,12 @@ const REALM_ARRAYS: Record<string, string> = {
 
 describeVectorPrograms("#8537 number vector callbacks", VECTORS, REALM_ARRAYS);
 
-// JavaScript throws here. Such a read is a closure's: once a closure can do it, these programs keep the realm array.
 it.each(["standalone", "linear"] as const)(
-  "leaves a let declared behind the call to a closure on %s",
+  "throws for a let that is declared behind the call to a closure on %s",
   async (target) => {
-    const source = program(`${filled(5)} let s = 0; a.forEach((x) => { s += x + k; }); let k = 7; return s + k;`);
-    await expect(runAll(source, ["run"], target)).rejects.toThrow(
-      `run__closure_0 reads "k", a local of its enclosing function declared after`,
-    );
+    const callback =
+      "try { a.forEach((x) => { s += x + k; }); } catch (e) { s = e instanceof ReferenceError ? 40 : 50; }";
+    const source = program(`${filled(5)} let s = 0; ${callback} let k = 7; return s + k;`);
+    expect((await runAll(source, ["run"], target)).values).toEqual([47]);
   },
 );

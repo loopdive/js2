@@ -9,7 +9,8 @@
 //            REFRESH_INTERVAL_MS ago or longer: dispatch an IR-only full measurement (compiler_path_measurement, no promotion)
 //   none     nothing is due. A failed attempt counts as one, so a real failure cannot loop.
 //
-// It does so for each lane of LANES: WasmGC, and once a day linear memory (#9211).
+// It does so for each lane of LANES: WasmGC, and once a day linear memory (#9211). One lane measures at a time: two
+// full runs would only take the runners from each other (#9667).
 //
 // Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set)
 import { realpathSync } from "node:fs";
@@ -38,6 +39,8 @@ export const LANES = {
 /** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read: more than a day's. */
 const FULL_EVENTS = { workflow_dispatch: 30, schedule: 2 };
 
+const isInFlight = (run) => run.status !== "completed";
+
 /**
  * The next step, from plain data.
  * @param {object} state
@@ -52,7 +55,7 @@ const FULL_EVENTS = { workflow_dispatch: 30, schedule: 2 };
  * @returns {{action:"wait"|"measure"|"deploy"|"none", reason:string}}
  */
 export function decide({ intervalMs, tip, now, runs, deploys, unchangedSince }) {
-  const inFlight = runs.find((run) => run.status !== "completed");
+  const inFlight = runs.find(isInFlight);
   if (inFlight) return { action: "wait", reason: `run ${inFlight.id} (${inFlight.event}) is still in flight` };
   const attempts = runs.filter((run) => run.producer !== "absent");
   const measured = attempts.find((run) => run.producer === "success");
@@ -117,8 +120,13 @@ export function refresh({ repository, gh = ghWithRetry, log = console.log }) {
   const steps = {};
   const dispatch = (workflow, ...inputs) =>
     gh(["workflow", "run", workflow, "--repo", repository, "--ref", "main", ...inputs]);
-  for (const { lane, ...state } of readStates({ repository, gh })) {
-    const step = decide(state);
+  const states = readStates({ repository, gh });
+  let isMeasuring = states.some(({ runs }) => runs.some(isInFlight));
+  for (const { lane, ...state } of states) {
+    const due = decide(state);
+    const step =
+      due.action === "measure" && isMeasuring ? { action: "wait", reason: "another lane is measuring" } : due;
+    isMeasuring ||= step.action === "measure";
     log(`${lane}: ${step.action}: ${step.reason}`);
     if (step.action === "measure")
       dispatch(MEASUREMENT_WORKFLOW, "-f", "compiler_path_measurement=true", ...LANES[lane].inputs);
