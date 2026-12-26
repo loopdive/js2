@@ -14,8 +14,8 @@ export interface Constructor {
   /** (#9765) What a typed array holds. */
   readonly element?: Known;
   /**
-   * (#9849) One object of the analysis stands for all that it makes. They hold nothing that sets them apart, and a file
-   * that puts hundreds of them into one variable would have each of its uses looked up in each of them.
+   * (#9849) One object of the analysis stands for all that it makes: a use of a variable is looked up in each object that
+   * it can be, and files put hundreds of these into one. What code stores in one of them then counts for all.
    */
   readonly isOneForAll?: boolean;
   /** Runs on the new object. */

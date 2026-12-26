@@ -119,7 +119,6 @@ export class BuiltIns {
       Object.entries(table),
     ),
   );
-  readonly #objects = new Map<string, AbstractObject>();
   /** (#9765) The buffers that views are made on. */
   readonly buffers: Cell;
   /** What a method finds in a typed array whose buffer another function has shortened: undefined, where one can. */
@@ -286,11 +285,7 @@ export class BuiltIns {
 
   /** The built-in object at `path`, such as `Array.prototype`. */
   #object(path: string): AbstractObject {
-    const known = this.#objects.get(path);
-    if (known) return known;
-    const object = this.#create(path);
-    this.#objects.set(path, object);
-    return object;
+    return this.machine.madeAt(path, "built-in") ?? this.#create(path);
   }
 
   #create(path: string): AbstractObject {

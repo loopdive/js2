@@ -188,3 +188,9 @@ large.setInt8(0, 3); small.name = "s"; large.name = 4; large.buffer.mark = true;
 Object.setPrototypeOf(small, { kind: "own", getInt8() { return "none"; } });
 const out = [before, small.name, large.name, named.name, named.first(), small.kind, large.kind, small.getInt8(0), large.getInt8(0),
   small.buffer, large.buffer.mark, small instanceof DataView, new ArrayBuffer(2).mark];
+//// typed-buffer-with-then
+const quick = new ArrayBuffer(1), plain = new ArrayBuffer(8), odd = { then: {} }; quick.then = (settle) => settle(1);
+const make = (isQuick) => { const made = { v: 1 }; if (isQuick) made.then = (settle) => settle("s"); return made; };
+const thenable = make(true), other = make(false);
+const run = async () => [await quick, await plain, await odd, await thenable, await other];
+const out = []; run().then(([a, b, c, d, e]) => { out.push(a, b, c, d, e); });
