@@ -67,6 +67,8 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
 
 export class Outside {
   readonly anything: Known;
+  /** The arguments that the host gives a function of the entry. */
+  readonly #fromHost: Known;
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
@@ -89,6 +91,7 @@ export class Outside {
     private readonly source: ts.SourceFile,
   ) {
     this.anything = fromOutside(source);
+    this.#fromHost = flow.audit?.fresh(this.anything, source) ?? this.anything;
     this.#given = flow.cell();
     this.#anyHandedOut = new AbstractObject(
       { at: "outside", site: "outside", isOnlyOne: () => false },
@@ -235,7 +238,7 @@ export class Outside {
       this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
     });
     runEach(this.#exported, ({ code }) =>
-      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
+      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.#fromHost }, this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
   }
@@ -261,6 +264,7 @@ export class Outside {
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;
     const result = code.call(join(self, holders ?? any), args, this.source);
+    if (typeof origin.at !== "string") this.flow.audit?.handOver(result, origin.at);
     this.handOut(result, self);
     this.giveAway(result);
   }

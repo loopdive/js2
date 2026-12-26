@@ -32,7 +32,7 @@ export type Finding = { readonly at: tsTypes.Node } & (
 );
 
 /** Methods that change the object they run on, but have no row in a table that says so. */
-export const CHANGES_ITS_OBJECT =
+const CHANGES_ITS_OBJECT =
   /^(__define[GS]etter__|add|clear|copyWithin|delete|fill|pop|push|reverse|set\w*|shift|sort|splice|unshift)$/;
 
 /** Modules that run a text as code. */
@@ -55,6 +55,11 @@ export class Audit {
   /** Whether an open value still lists the objects that code outside the file has. */
   readonly tracksObjects: boolean = false;
 
+  /** No value arrives any more. True if the audit draws conclusions from that, which the analysis then follows. */
+  settle(): boolean {
+    return false;
+  }
+
   /** No code can change the object. */
   isFrozen(_object: AbstractObject): boolean {
     return false;
@@ -65,8 +70,19 @@ export class Audit {
     return value;
   }
 
-  /** The built-in function at `path` runs. */
+  /** Nobody but the code at `at` has the value. */
+  fresh(value: Known, _at: tsTypes.Node): Known {
+    return value;
+  }
+
+  /** The built-in function at `path` runs, or `new` on it. */
   running(_path: string, _self: Known, _args: Arguments, _at: tsTypes.Node): void {}
+
+  /** The code takes the values one by one, which an iterator remembers. */
+  iterating(_values: Known, _at: tsTypes.Node): void {}
+
+  /** The code reads the property, which can be another view of the same memory. */
+  reading(_of: Known, _key: Key, _at: tsTypes.Node): void {}
 
   /** What the property `key` of an unknown object is. */
   propertyOf({ open: unknown }: Known, key: Key): Known {

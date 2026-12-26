@@ -31,14 +31,18 @@ Target structure:
 - `src/ir/analysis/object-flow/box-audit.ts`: a kind of `Audit`. The audit already hears of every store, so no second
   list of what changes an object is needed. It reports changes of objects that no owner makes.
 - `src/isolate/merged/`: `crossings.ts` (arguments and results of calls between boxes), `handover.ts` (the maker is done
-  with the object), `insert-copies.ts` and `copy.ts` (the sources with copies), `namespaces.ts` (what the analysis does not
+  with the object), `default-names.ts` (names for default exports), `insert-copies.ts` and `copy.ts` (the sources with copies), `namespaces.ts` (what the analysis does not
   follow), `index.ts` (decides, and checks the result with a second analysis).
-- The analysis gets three hooks in `Audit` (`seen`, `running`, `isFrozen`), and nothing changes without an audit.
+- `Audit` gets hooks for what the analysis sees (`seen`, `fresh`, `running`, `iterating`, `reading`, `settle`), and
+  nothing changes without an audit.
+- Unknown counts as a change: a value without a known origin belongs to all boxes, and a function of the language is
+  harmless only if a list says so.
 
 Acceptance:
 
 - A change that no copy or handover covers is an error with file and line.
 - The page's merged build keeps the price at 20 without a slower sum.
+- One module for each concern, no second list of stores, and no hook that a program without boxes pays for.
 - Emitted code of programs that do not use it is byte-identical.
 
 ## Result

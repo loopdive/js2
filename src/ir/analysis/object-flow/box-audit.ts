@@ -1,17 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9655) Where the code of one box changes an object of another. A box is a group of files, such as a package. An
+// (#9655) Where the code of one box may change an object of another. A box is a group of files, such as a package. An
 // object belongs to the box that makes it and to those of its classes. A value without known objects, such as a typed
-// array, carries a bit for every box whose code had it: a box that finds another bit there changes what may be foreign.
-import type ts from "typescript";
-import { Audit, CHANGES_ITS_OBJECT, GLOBAL_OBJECT } from "./audit.js";
-import { BOXES, join, type Known, objectsOf } from "./known.js";
-import { type AbstractObject, type Arguments, argumentsFrom, type Key } from "./objects.js";
+// array, carries a bit for every box whose code had it, and all bits where nothing says whose it is. What the analysis
+// does not follow, and each function of the language that is not listed here as harmless, counts as a change.
+import type tsTypes from "typescript";
+import { ts } from "../../../ts-api.js";
+import { Audit, GLOBAL_OBJECT } from "./audit.js";
+import { isEngineMethod } from "./engine-properties.js";
+import { BOXES, FIRST_BOX, From, join, type Known, NONE, objectsOf, open } from "./known.js";
+import { type AbstractObject, ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
 import { reachable } from "./provenance.js";
 
-/** What a box changes and did not make. */
+/** What a box may change and did not make. */
 export interface ForeignChange {
-  readonly at: ts.Node;
+  readonly at: tsTypes.Node;
   readonly objects: Set<AbstractObject>;
   /** The boxes that had what is changed, where its objects are not known. */
   boxes: number;
@@ -19,18 +22,48 @@ export interface ForeignChange {
   isHidden: boolean;
 }
 
-/** Of the functions of the language without a row in the tables, these change what they get besides `this`. */
-const CHANGES_ARGUMENTS = /^Atomics\.|\.(encodeInto|getRandomValues)$/;
+const MOST_BOXES = 31 - FIRST_BOX;
 
-const FIRST = 7;
-export const MOST_BOXES = 31 - FIRST;
+const words = (text: string): ReadonlySet<string> => new Set(text.trim().split(/\s+/));
+
+/** Methods that change neither what they run on nor their arguments, whatever object of the language has them. */
+const READING = words(`
+  at charAt charCodeAt codePointAt concat endsWith entries every filter find findIndex findLast findLastIndex flat
+  flatMap forEach get getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime
+  getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth
+  getUTCSeconds has hasOwnProperty includes indexOf isPrototypeOf isWellFormed join keys lastIndexOf localeCompare map
+  normalize padEnd padStart propertyIsEnumerable reduce reduceRight repeat slice some startsWith substr substring
+  subarray toExponential toFixed toISOString toJSON toLocaleDateString toLocaleLowerCase toLocaleString
+  toLocaleTimeString toLocaleUpperCase toLowerCase toPrecision toReversed toSorted toSpliced toString toUpperCase
+  toWellFormed trim trimEnd trimStart valueOf values with
+`);
+/** Methods that change what they run on and only keep their arguments. */
+const FILLING = words("add clear copyWithin delete fill pop push reverse set shift sort splice unshift");
+/** The other functions that change nothing, and those whose tables in `built-ins/` store what they change. */
+const HARMLESS = [
+  /^(new )?(Array|Boolean|Date|Map|Number|Promise|RegExp|Set|String|Symbol|WeakMap|WeakRef|WeakSet|\w*Error)$/,
+  /^(BigInt|parseFloat|parseInt|isFinite|isNaN|structuredClone|(en|de)codeURI(Component)?|new Object|queueMicrotask)$/,
+  /^(set|clear)(Timeout|Interval|Immediate)$/,
+  /^(BigInt|Function\.prototype|JSON|Math|Number|Object|Object\.prototype|Promise|Promise\.prototype|Reflect|Symbol)\./,
+  /^(console|performance)\./,
+  /^(Array\.(isArray|of)|ArrayBuffer\.isView|Date\.\w+|String\.\w+|Symbol\.prototype\.\w+|Error\.prototype\.\w+)$/,
+  /^(TextEncoder\.prototype\.encode|TextDecoder\.prototype\.decode|new Text(En|De)coder)$/,
+  /^(Array|Map|Set|String)\.prototype\.@@symbol$/,
+];
+/** A spread or a loop takes the values out of these. */
+const ITERATOR = /^(Async)?Generator$|^Iterator</;
 
 export class BoxAudit extends Audit {
   override readonly tracksObjects = true;
-  readonly #changes = new Map<ts.Node, ForeignChange>();
+  #isSettled = false;
+  readonly #changes = new Map<tsTypes.Node, ForeignChange>();
   readonly #bits = new Map<string, number>();
+  /** Calls whose result can hold what any box has thrown. */
+  readonly #settling = new Set<tsTypes.Node>();
+  /** Calls of methods that the language gives a value whose objects are not known. */
+  readonly #methods = new Set<tsTypes.Node>();
 
-  constructor(private readonly boxOf: (node: ts.Node) => string) {
+  constructor(private readonly boxOf: (node: tsTypes.Node) => string) {
     super(true);
   }
 
@@ -38,20 +71,116 @@ export class BoxAudit extends Audit {
     return [...this.#changes.values()];
   }
 
-  bitOf(node: ts.Node): number {
+  bitOf(node: tsTypes.Node): number {
     const box = this.boxOf(node);
     if (!this.#bits.has(box)) {
       if (this.#bits.size === MOST_BOXES) throw new Error(`A program can have ${MOST_BOXES} boxes in one memory`);
-      this.#bits.set(box, 1 << (FIRST + this.#bits.size));
+      this.#bits.set(box, 1 << (FIRST_BOX + this.#bits.size));
     }
     return this.#bits.get(box)!;
   }
 
   /** The boxes that may change the object; none for one that no code of the program makes. */
   ownersOf(object: AbstractObject): number {
-    let owners = 0;
-    for (const { origin } of object.chain()) if (typeof origin.at !== "string") owners |= this.bitOf(origin.at);
-    return owners;
+    return [...object.chain()].reduce((owners, { madeBy }) => (madeBy ? owners | this.bitOf(madeBy) : owners), 0);
+  }
+
+  override settle(): boolean {
+    const isFirst = !this.#isSettled;
+    this.#isSettled = true;
+    return isFirst;
+  }
+
+  /** The program is compiled with `freezeBuiltIns`. */
+  override isFrozen({ isBuiltIn, origin }: AbstractObject): boolean {
+    return isBuiltIn && origin.at !== GLOBAL_OBJECT;
+  }
+
+  override seen(node: tsTypes.Node, value: Known): Known {
+    // The code runs, and the analysis does not follow where its value comes from.
+    if (this.#isSettled && value.types.size === 0 && !value.open && ts.isExpression(node))
+      return withBoxes(open("value that does not arrive", node), BOXES);
+    const from = value.open?.from ?? 0;
+    if (!value.open || from & BOXES || from & (From.host | From.loader)) return this.fresh(value, node);
+    return withBoxes(value, BOXES);
+  }
+
+  override fresh(value: Known, at: tsTypes.Node): Known {
+    return withBoxes(value, this.bitOf(at));
+  }
+
+  // ── Changes ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  override change(changed: Known, _key: Key | undefined, at: tsTypes.Node): void {
+    this.#changeAs(this.bitOf(at), changed, at);
+  }
+
+  /** The code of the boxes `own` changes the values at a place that may belong to another one. */
+  #changeAs(own: number, changed: Known, at: tsTypes.Node): void {
+    const isForeign = (object: AbstractObject): boolean => {
+      const owners = object.isBuiltIn ? 0 : this.ownersOf(object);
+      return owners !== 0 && (owners & own) === 0;
+    };
+    const objects = objectsOf(changed).filter(isForeign);
+    const boxes = (changed.open?.from ?? 0) & BOXES & ~own;
+    if (objects.length === 0 && boxes === 0) return;
+    const change = this.#changeAt(at);
+    for (const object of objects) change.objects.add(object);
+    change.boxes |= boxes;
+    change.isHidden ||= own !== this.bitOf(at);
+  }
+
+  #changeAt(at: tsTypes.Node): ForeignChange {
+    if (!this.#changes.has(at)) this.#changes.set(at, { at, objects: new Set(), boxes: 0, isHidden: false });
+    return this.#changes.get(at)!;
+  }
+
+  override handOver(values: Known, at: tsTypes.Node): void {
+    this.change(reachable(values), undefined, at);
+  }
+
+  override running(path: string, self: Known, args: Arguments, at: tsTypes.Node): void {
+    if (path === "Promise.allSettled") this.#settling.add(at);
+    const method = /\.prototype\.(\w+)$/.exec(path)?.[1] ?? "";
+    if (READING.has(method) || HARMLESS.some((harmless) => harmless.test(path))) return;
+    if (!path.startsWith("new ")) this.change(self, undefined, at);
+    if (!FILLING.has(method)) this.handOver(argumentsFrom(args, 0), at);
+  }
+
+  override reportMethod(self: Known, key: Key, at: tsTypes.Node): void {
+    const isOfLanguage = typeof key === "string" && isEngineMethod(key) && !(self.open!.from & NOT_DATA);
+    if (isOfLanguage) this.#methods.add(at);
+    if (!isOfLanguage || !READING.has(key)) this.change({ types: NONE.types, open: self.open }, key, at);
+  }
+
+  override iterating({ types, open }: Known, at: tsTypes.Node): void {
+    const iterators = objectsOf({ types }).filter(({ name }) => ITERATOR.test(name));
+    if (iterators.length > 0 || open) this.change({ types: new Set(iterators), open }, undefined, at);
+  }
+
+  /** `buffer` gives another view of the memory of a typed array, and a key that is not spelled may be that. */
+  override reading({ open }: Known, key: Key, at: tsTypes.Node): void {
+    if (open && (key === "buffer" || key === ANY)) this.change({ types: NONE.types, open }, key, at);
+  }
+
+  // ── What unknown functions give ─────────────────────────────────────────────────────────────────────────────────
+
+  /** `running` has seen to what the function changes. */
+  protected override passToBuiltIn(): void {}
+
+  override madeOf(given: Known, at: tsTypes.Node, run: Parameters<Audit["madeOf"]>[2]): number {
+    const boxes = this.#settling.has(at) ? BOXES : this.#from(given) | this.bitOf(at);
+    return super.madeOf(given, at, run) | boxes;
+  }
+
+  override reportCall(callee: Known, self: Known, args: Arguments, at: tsTypes.Node): Known {
+    const given = this.#pass(callee, args, at, self);
+    return withBoxes(super.reportCall(callee, self, args, at), this.#from(join(callee, given)));
+  }
+
+  override reportNew(callee: Known, args: Arguments, at: tsTypes.Node): Known {
+    const given = this.#pass(callee, args, at);
+    return withBoxes(super.reportNew(callee, args, at), this.#from(join(callee, given)));
   }
 
   /** The boxes that the values, or what they hold, come from. */
@@ -60,78 +189,21 @@ export class BoxAudit extends Audit {
     return objectsOf(held).reduce((boxes, each) => boxes | this.ownersOf(each), (held.open?.from ?? 0) & BOXES);
   }
 
-  /** What an unknown function makes of the values can be one of them. */
-  #mixed(result: Known, ...values: readonly Known[]): Known {
-    const from = this.#from(join(...values));
-    return result.open ? { ...result, open: { ...result.open, from: result.open.from | from } } : result;
-  }
-
-  /** The program is compiled with `freezeBuiltIns`. */
-  override isFrozen({ isBuiltIn, origin }: AbstractObject): boolean {
-    return isBuiltIn && origin.at !== GLOBAL_OBJECT;
-  }
-
-  override seen(node: ts.Node, value: Known): Known {
-    return value.open ? { ...value, open: { ...value.open, from: value.open.from | this.bitOf(node) } } : value;
-  }
-
-  override change(changed: Known, _key: Key | undefined, at: ts.Node): void {
-    this.#changeAs(this.bitOf(at), changed, at);
-  }
-
-  /** The code of the boxes `own` changes the values at a place that may belong to another one. */
-  #changeAs(own: number, changed: Known, at: ts.Node): void {
-    const isForeign = (object: AbstractObject): boolean => {
-      const owners = object.isBuiltIn ? 0 : this.ownersOf(object);
-      return owners !== 0 && (owners & own) === 0;
-    };
-    const objects = objectsOf(changed).filter(isForeign);
-    const boxes = (changed.open?.from ?? 0) & BOXES & ~own;
-    if (objects.length === 0 && boxes === 0) return;
-    if (!this.#changes.has(at)) this.#changes.set(at, { at, objects: new Set(), boxes: 0, isHidden: false });
-    const change = this.#changes.get(at)!;
-    for (const object of objects) change.objects.add(object);
-    change.boxes |= boxes;
-    change.isHidden ||= own !== this.bitOf(at);
-  }
-
-  override running(path: string, self: Known, args: Arguments, at: ts.Node): void {
-    this.reportMethod(self, path.slice(path.lastIndexOf(".") + 1), at);
-    if (CHANGES_ARGUMENTS.test(path)) this.handOver(argumentsFrom(args, 0), at);
-  }
-
-  override reportMethod(self: Known, key: Key, at: ts.Node): void {
-    if (typeof key !== "string" || CHANGES_ITS_OBJECT.test(key)) this.change(self, key, at);
-  }
-
-  override handOver(values: Known, at: ts.Node): void {
-    this.change(reachable(values), undefined, at);
-  }
-
-  /** `running` has seen to the few built-in functions that change something. */
-  protected override passToBuiltIn(): void {}
-
-  override madeOf(given: Known, at: ts.Node, run: Parameters<Audit["madeOf"]>[2]): number {
-    return super.madeOf(given, at, run) | this.#from(given);
-  }
-
-  override reportCall(callee: Known, self: Known, args: Arguments, at: ts.Node): Known {
-    const given = this.#pass(callee, args, at, self);
-    return this.#mixed(super.reportCall(callee, self, args, at), callee, given);
-  }
-
-  override reportNew(callee: Known, args: Arguments, at: ts.Node): Known {
-    const given = this.#pass(callee, args, at);
-    return this.#mixed(super.reportNew(callee, args, at), callee, given);
-  }
-
   /** An unknown function may change what it gets. */
-  #pass(callee: Known, args: Arguments, at: ts.Node, ...self: readonly Known[]): Known {
+  #pass(callee: Known, args: Arguments, at: tsTypes.Node, ...self: readonly Known[]): Known {
     const given = join(...self, argumentsFrom(args, 0));
     this.handOver(given, at);
     // The code of another box, by a name that the analysis does not follow.
     const others = (callee.open?.from ?? 0) & BOXES & ~this.bitOf(at);
-    if (others !== 0) this.#changeAs(others, reachable(given), at);
+    if (others !== 0 && !this.#methods.has(at)) this.#changeAs(others, reachable(given), at);
     return given;
   }
 }
+
+/** Where a value comes from that can have methods of the program, by the names of those of the language. */
+const NOT_DATA = From.host | From.loader | From.code;
+
+const withBoxes = ({ types, open }: Known, boxes: number): Known => ({
+  types,
+  open: open && { ...open, from: open.from | boxes },
+});

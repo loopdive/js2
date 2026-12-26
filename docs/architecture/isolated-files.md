@@ -104,13 +104,23 @@ costs nothing and objects are shared. It works on the sources, before they are c
 An example, where `describe` of the package sets `order.price`: the app reads the price afterwards, so
 `describe(order)` becomes `describe(copy(order))`.
 
-The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`), which reports
-every store, deletion and changing method of the language. An object belongs to the box that makes it and to the boxes of
-its classes. A value without known objects, such as a typed array, belongs to every box whose code had it. After the
-copies are in, the analysis runs again: what is still changed by another box is an error. So a mistake in choosing the
-places to copy costs an error, and not the separation. A mistake in the analysis or the compiler does cost it, unlike
-with boxes that have a memory each.
+The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`). An object
+belongs to the box that makes it and to the boxes of its classes. A value without known objects, such as a typed array,
+belongs to every box whose code had it, and to all boxes where the analysis does not follow where it comes from. A
+function of the language counts as changing what it gets, unless a list says that it does not. So what the analysis does
+not know leads to a copy or an error. After the copies are in, the analysis runs again: what is still changed by another
+box is an error.
 
-Limits: at most 24 boxes. A namespace (`import * as name`) cannot go to another box, and a function that another box
-gives to a built-in, as in `list.forEach(describe)`, gets no copies. The box that made an object may still change it, and
-those that read it see that.
+What it does not protect against: a mistake in the analysis, in the rule for handing over (`handover.ts`), in the list of
+harmless functions, or in the compiler. Boxes with a memory each do not depend on any of these.
+
+Limits:
+
+- A copy holds plain data: numbers, strings, booleans, bigints, arrays, plain objects and typed arrays. A function, an
+  instance of a class or a Map is an error at compile time where the program shows it, and otherwise a `TypeError` when
+  the copy is made. So are an object without a prototype and one with properties under symbols.
+- An error where the analysis does not follow a value that a box changes: through a proxy, a reviver or replacer of JSON,
+  `yield*`, a function reached through a namespace (`import * as name`), or a function of the other box that is called by
+  one of the language, as in `list.forEach(describe)`. A namespace cannot go to another box.
+- The box that made an object may still change it, and those that read it see that.
+- At most 24 boxes.

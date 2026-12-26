@@ -197,6 +197,13 @@ const METHODS: ReadonlySet<string> = new Set([
 /** Whether a prototype of the language has a function of this name. */
 export const isEngineMethod = (name: string): boolean => METHODS.has(name);
 
+/** Whether a typed array, or its prototype, has the function from the class they share, which has no name. */
+export function isTypedArrayMethod(path: string, name: string): boolean {
+  if (/^\w+[0-9]\w*Array$/.test(path)) return name === "from" || name === "of";
+  const isPrototype = /^\w+[0-9]\w*Array\.prototype$/.test(path);
+  return isPrototype && (/^(set|subarray)$/.test(name) || engineProperty("Array.prototype", name) === "object");
+}
+
 /** The name of the method that iterates the object: empty where it has none, undefined without any symbol. */
 export const engineIterator = (path: string): string | undefined =>
   listedAt(path)

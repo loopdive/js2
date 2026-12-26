@@ -88,6 +88,8 @@ describe("#9655 objects between boxes in one memory", () => {
     ]);
   });
 
+  const changed = "changes an object of another box";
+
   describe("copies what its maker uses again", () => {
     const copied = (text = "o"): Expected => ({ copies: [text] });
     cases([
@@ -140,12 +142,6 @@ describe("#9655 objects between boxes in one memory", () => {
         copied(),
       ],
       [
-        "through a proxy",
-        "export function change(o) { new Proxy(o, {}).x = 1; }",
-        APP("const o = { x: 3 }; change(o); return o.x;"),
-        copied(),
-      ],
-      [
         "frozen",
         "export function change(o) { Object.freeze(o); }",
         APP("const o = { x: 3 }; change(o); return o.x;"),
@@ -194,17 +190,36 @@ describe("#9655 objects between boxes in one memory", () => {
         copied(),
       ));
 
-    it("through a namespace inside the package", () =>
+    it.each([
+      ["a function", "export default (o) => { o.x = 1; };"],
+      ["a function of another file", 'export { default } from "./other.js";', "export default (o) => { o.x = 1; };"],
+    ])("of a default export: %s", (_, pkg, other = "export {};") =>
       check(
         {
-          "pkg/util.js": CHANGES,
-          "pkg/index.js": 'import * as util from "./util.js"; export function go(o) { util.change(o); }',
+          "pkg/index.js": pkg,
+          "pkg/other.js": other,
           "app.js":
-            'import { go } from "./pkg/index.js"; export function f() { const o = { x: 1 }; go(o); return o.x; }',
+            'import change from "./pkg/index.js"; export function f() { const o = { x: 3 }; change(o); return o.x; }',
         },
         copied(),
         { boxOf: (file) => file.split("/")[0]! },
-      ));
+      ),
+    );
+
+    cases([
+      [
+        "while an iterator over it lives",
+        "export function change(o) { o[0] = 7; }",
+        APP("const o = [3]; const it = o.values(); change(o); return it.next().value;"),
+        copied(),
+      ],
+      [
+        "in a chain that may stop",
+        "const kept = { list: [] }; export function change() { return kept; }",
+        APP("change?.().list.push(1); const l = change?.().list; l.push(1); return change().list;"),
+        changed,
+      ],
+    ]);
 
     it("but not if copies are refused", () =>
       check(
@@ -215,7 +230,6 @@ describe("#9655 objects between boxes in one memory", () => {
   });
 
   describe("refuses what it can neither share nor copy", () => {
-    const changed = "changes an object of another box";
     cases([
       [
         "an object with a method",
@@ -254,7 +268,61 @@ describe("#9655 objects between boxes in one memory", () => {
         "the name of the copying function",
         CHANGES,
         APP("const js2\\u0024copy0 = 1; return js2$copy0;"),
-        "is a name that this step needs",
+        "uses a name that starts with js2$",
+      ],
+    ]);
+
+    const read = "const o = { x: 3 }; change(o); return o.x;";
+    const bytes = "const o = new Uint8Array([3]); change(o); return o[0];";
+    cases([
+      ["a change through a proxy", "export function change(o) { new Proxy(o, {}).x = 1; }", APP(read), changed],
+      [
+        "what a trap of a proxy gives",
+        "export function change(o) { new Proxy({}, { get() { return o; } }).z.x = 7; }",
+        APP(read),
+        changed,
+      ],
+      [
+        "what a reviver gives",
+        "export function change(o) { JSON.parse('[1]', (k, v) => (k === '0' ? o : v))[0].x = 7; }",
+        APP(read),
+        changed,
+      ],
+      [
+        "what a replacer sees",
+        "export function change(o) { JSON.stringify([1], function (k, v) { this.x = 7; return o; }); }",
+        APP(read),
+        changed,
+      ],
+      [
+        "a result of yield*",
+        "function* h(o) { return o; } function* g(o) { (yield* h(o)).x = 7; } export function change(o) { g(o).next(); }",
+        APP(read),
+        changed,
+      ],
+      [
+        "an array that a view takes the memory of",
+        "class V extends Uint8Array {} export function change(o) { new V(o.buffer)[0] = 7; }",
+        APP(bytes),
+        changed,
+      ],
+      [
+        "a method taken from a typed array",
+        "export function change(o) { Uint8Array.prototype.fill.call(o, 7); }",
+        APP(bytes),
+        { copies: ["o"] },
+      ],
+      [
+        "a global that both use",
+        "export function change() { shared.x = 7; }",
+        APP("const o = { x: 3 }; globalThis.shared = o; change(); return o.x;"),
+        changed,
+      ],
+      [
+        "what a settled promise holds",
+        "export async function change(o) { (await Promise.allSettled([Promise.reject(o)]))[0].reason.x = 7; }",
+        APP(read),
+        changed,
       ],
     ]);
 

@@ -212,7 +212,8 @@ export class Names {
     if (!this.isCompiled || symbol !== undefined) {
       return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
     }
-    return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
+    const own = flow.audit?.tracksObjects ? flow.builtIns.globalObject(at) : NONE;
+    return flow.stored(join(flow.outside.anyObject, own, flow.builtIns.prototype("Object")), at.text, at);
   }
 
   isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);

@@ -35,12 +35,18 @@ export const From = {
 } as const;
 
 /** The bits of `Open.from` behind those above: which boxes of a program had the value (`box-audit.ts`). */
-export const BOXES = ~127;
+export const FIRST_BOX = 7;
+export const BOXES = -1 << FIRST_BOX;
 
-/** The first reason stays, so that a repeated join is stable. */
+const hasBox = ({ from }: Open): boolean => (from & BOXES) !== 0;
+
+/**
+ * The first reason stays, so that a repeated join is stable. A value without a box can be of any, also next to one that
+ * has some.
+ */
 export function wider(first: Open | undefined, second: Open | undefined): Open | undefined {
   if (!first || !second) return first ?? second;
-  const from = first.from | second.from;
+  const from = first.from | second.from | (hasBox(first) === hasBox(second) ? 0 : BOXES);
   return from === first.from ? first : { ...first, from };
 }
 

@@ -22,7 +22,7 @@ export interface Handover {
 export function isHandedOver(object: AbstractObject, uses: readonly TS.Expression[], handover: Handover): boolean {
   const { known, isOwn, isTaker } = handover;
   const isHeld = [...known.flow.objects()].some(
-    (each) => !(typeof each.origin.at !== "string" && isTaker(each.origin.at)) && each.held().types.has(object),
+    (each) => !(each.madeBy && isTaker(each.madeBy)) && each.held().types.has(object),
   );
   return !isHeld && uses.every((use) => isTaker(use) || (isOwn(use) && isUnderstood(use, handover)));
 }
@@ -35,20 +35,19 @@ function isUnderstood(use: TS.Expression, handover: Handover): boolean {
   }
   const isNew = ts.isObjectLiteralExpression(use) || ts.isArrayLiteralExpression(use);
   // A method such as `sort` gives the object that a name still holds.
-  if (ts.isCallExpression(use) && isStatement(use.parent)) return true;
-  if (!isNew && !(ts.isCallExpression(use) && isOwnCall(use, handover))) return false;
+  if (ts.isCallExpression(use) && isDropped(use.parent)) return true;
+  if (!isNew && !(ts.isCallExpression(use) && runsOnly(use, handover, handover.isOwn))) return false;
   const { parent } = outermost(use);
-  return isStatement(parent) || isGiven(use, handover) || (ts.isVariableDeclaration(parent) && isLocal(parent));
+  return isDropped(parent) || isGiven(use, handover) || (ts.isVariableDeclaration(parent) && isLocal(parent));
 }
 
-const isStatement = (node: TS.Node): boolean => ts.isExpressionStatement(node);
+/** `node` is the statement around a value that nothing uses. */
+const isDropped = (node: TS.Node): boolean => ts.isExpressionStatement(node);
 
-/** It calls functions of the box that made the object, and nothing else. */
-function isOwnCall({ expression }: TS.CallExpression, { known, isOwn }: Handover): boolean {
-  const callee = known.expression(expression);
-  const isOwnFunction = ({ isBuiltIn, origin: { at } }: AbstractObject): boolean =>
-    !isBuiltIn && typeof at !== "string" && isOwn(at);
-  return callee.open === undefined && objectsOf(callee).every(isOwnFunction);
+/** The call runs only functions made by code that `isRight`. */
+function runsOnly(call: TS.CallExpression, { known }: Handover, isRight: (code: TS.Node) => boolean): boolean {
+  const callee = known.expression(call.expression);
+  return callee.open === undefined && objectsOf(callee).every(({ madeBy }) => madeBy !== undefined && isRight(madeBy));
 }
 
 /** A name in a block that gets one value there. */
@@ -56,7 +55,8 @@ function isLocal(declaration: TS.Node): declaration is TS.VariableDeclaration & 
   if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
   const { parent: list } = declaration;
   const isConstant = ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0;
-  return isConstant && ts.isVariableStatement(list.parent) && !list.parent.modifiers?.length;
+  if (!isConstant || !ts.isVariableStatement(list.parent) || list.parent.modifiers?.length) return false;
+  return !ts.isCaseOrDefaultClause(list.parent.parent);
 }
 
 const outermost = (node: TS.Expression): TS.Expression =>
@@ -68,14 +68,11 @@ const isReturned = (node: TS.Expression): boolean => {
 };
 
 /** An argument of a call that runs only functions of the box that changes the object. */
-function isPassed(node: TS.Expression, { known, isTaker }: Handover): boolean {
+function isPassed(node: TS.Expression, handover: Handover): boolean {
   const argument = outermost(node);
   const { parent } = argument;
   if (!ts.isCallExpression(parent) || parent.expression === argument) return false;
-  const callee = known.expression(parent.expression);
-  const takes = ({ isBuiltIn, origin: { at } }: AbstractObject): boolean =>
-    !isBuiltIn && typeof at !== "string" && isTaker(at);
-  return callee.open === undefined && objectsOf(callee).every(takes);
+  return runsOnly(parent, handover, handover.isTaker);
 }
 
 const isGiven = (node: TS.Expression, handover: Handover): boolean => isReturned(node) || isPassed(node, handover);
@@ -92,6 +89,9 @@ function isUsedBefore(use: TS.Identifier, declaration: TS.VariableDeclaration, h
   return isBefore && (isReturned(use) || isLooked(use, handover));
 }
 
+/** Methods of the language whose result has nothing to do with the array itself, unlike an iterator over it. */
+const LEAVES_NOTHING = /^(at|concat|includes|indexOf|join|lastIndexOf|pop|push|shift|slice|splice|unshift)$/;
+
 /** The code reads or stores a property, or runs a method of the language on the object. */
 function isLooked(use: TS.Identifier, { known }: Handover): boolean {
   const { parent } = use;
@@ -101,7 +101,8 @@ function isLooked(use: TS.Identifier, { known }: Handover): boolean {
   const isCalled = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
   if (!isCalled) return true;
   const method = known.expression(parent);
-  return method.open === undefined && ownObjects(method).length === 0;
+  const isNamed = ts.isPropertyAccessExpression(parent) && LEAVES_NOTHING.test(parent.name.text);
+  return isNamed && method.open === undefined && ownObjects(method).length === 0;
 }
 
 function namesIn(block: TS.Node, declaration: TS.VariableDeclaration, { known }: Handover): TS.Identifier[] {

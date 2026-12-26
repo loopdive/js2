@@ -48,7 +48,13 @@ import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
 import { convertedBy } from "./conversions.js";
-import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
+import {
+  engineIterator,
+  engineProperties,
+  engineProperty,
+  isEngineFunction,
+  isTypedArrayMethod,
+} from "./engine-properties.js";
 import type { Machine } from "./machine.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
@@ -256,7 +262,10 @@ export class BuiltIns {
     if (owner && name === "constructor")
       return this.global(owner) ?? open("constructor without a name", this.source, From.reached | From.code);
     const kind = name === "__proto__" ? undefined : engineProperty(path, name);
-    if (kind === undefined) return undefined;
+    if (kind === undefined)
+      return this.machine.audit?.tracksObjects && isTypedArrayMethod(path, name)
+        ? this.#value(`${path}.${name}`, "object")
+        : undefined;
     return kind === "get" ? this.#getter(path, name) : this.#value(`${path}.${name}`, kind);
   }
 
@@ -288,6 +297,7 @@ export class BuiltIns {
       call,
       create: (at) => this.#make(path, made, at),
       construct: (self, args, at) => {
+        this.machine.audit?.running(`new ${path}`, NONE, args, at);
         this.#convert(path, NONE, args, at);
         const call = { self, args, at, in: this };
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));

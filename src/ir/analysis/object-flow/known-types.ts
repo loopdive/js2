@@ -110,7 +110,7 @@ export function knownTypesWhile(
   };
   // What is handed out here is called by others once the file has run, or by code that can run at any time.
   const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
-  for (let before = -1; before !== flow.growth.count; ) {
+  for (let before = -1; before !== flow.growth.count || audit?.settle(); ) {
     if (!settle(before >= 0)) return undefined;
     before = flow.growth.count;
     flow.growth.round++;

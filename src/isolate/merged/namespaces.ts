@@ -21,9 +21,9 @@ export function sharedNamespaces(
   for (const node of statements.filter(ts.isExportDeclaration)) {
     const { exportClause: names, moduleSpecifier } = node;
     if (!names) continue;
-    const isShared = ts.isNamespaceExport(names)
-      ? true
-      : !moduleSpecifier && names.elements.some(({ name, propertyName }) => own.has((propertyName ?? name).text));
+    const isShared =
+      ts.isNamespaceExport(names) ||
+      (!moduleSpecifier && names.elements.some(({ name, propertyName }) => own.has((propertyName ?? name).text)));
     if (isShared) shared.push(node);
   }
   return shared;

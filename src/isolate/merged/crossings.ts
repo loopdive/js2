@@ -28,7 +28,7 @@ export function crossingsOf(expressions: readonly TS.Expression[], known: KnownT
       held: reachable(known.expression(value)),
     });
     const passed = (call.arguments ?? []).map((each) => (ts.isSpreadElement(each) ? each.expression : each));
-    const result = ts.isCallExpression(call) ? [crossing(call, from)] : [];
+    const result = ts.isCallExpression(call) ? [crossing(chainAround(call), from)] : [];
     return [...[...others].flatMap((to) => passed.map((each) => crossing(each, to))), ...result];
   });
 }
@@ -36,9 +36,13 @@ export function crossingsOf(expressions: readonly TS.Expression[], known: KnownT
 export type BoxOf = (node: TS.Node) => string;
 
 const boxesCalled = ({ expression }: TS.CallExpression | TS.NewExpression, known: KnownTypes, boxOf: BoxOf): string[] =>
-  objectsOf(known.expression(expression)).flatMap(({ code, origin: { at } }) =>
-    code && typeof at !== "string" ? [boxOf(at)] : [],
-  );
+  objectsOf(known.expression(expression)).flatMap(({ code, madeBy }) => (code && madeBy ? [boxOf(madeBy)] : []));
+
+/** The whole of `f?.().list`: a copy of a part of it would run where the rest is left out. */
+const chainAround = (node: TS.Expression): TS.Expression =>
+  ts.isOptionalChain(node) && ts.isOptionalChain(node.parent) && node.parent.expression === node
+    ? chainAround(node.parent)
+    : node;
 
 /** Whether one of the objects crosses, or a value that is not known and that one of the `boxes` had. */
 export const carries = ({ held }: Crossing, objects: ReadonlySet<AbstractObject>, boxes: number): boolean =>
@@ -48,11 +52,9 @@ export const carries = ({ held }: Crossing, objects: ReadonlySet<AbstractObject>
 export function notCopied({ held }: Crossing): string | undefined {
   for (const object of objectsOf(held)) {
     if (object.code) return "a function";
-    const isPlain = [...object.chain()].every((each) => each === object || each.isBuiltIn || isOutside(each));
+    const isPlain = [...object.chain()].every((each) => each === object || each.isBuiltIn || !each.madeBy);
     if (!isPlain) return "an instance of a class";
     if (object.name !== OBJECT && object.name !== ARRAY) return `an object of the type ${object.name}`;
   }
   return undefined;
 }
-
-const isOutside = ({ origin: { at } }: AbstractObject): boolean => typeof at === "string";

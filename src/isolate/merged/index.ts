@@ -16,8 +16,9 @@ import { programModules } from "../../ir/analysis/object-flow/program-modules.js
 import { createModuleExports } from "../../ir/modules/module-export-resolution.js";
 import { ts } from "../../ts-api.js";
 import { type BoxOf, carries, type Crossing, crossingsOf, notCopied } from "./crossings.js";
+import { withDefaultName } from "./default-names.js";
 import { isHandedOver } from "./handover.js";
-import { copierOf, isReserved, withCopies } from "./insert-copies.js";
+import { copierOf, isCopier, withCopies } from "./insert-copies.js";
 import { sharedNamespaces } from "./namespaces.js";
 
 export interface SharedMemoryOptions {
@@ -45,18 +46,17 @@ export interface KeptApart {
 type Files = Readonly<Record<string, string>>;
 
 export function keepObjectsApart(
-  files: Files,
+  sources: Files,
   entry: string,
   { boxOf = (file) => file, refusesCopies = false }: SharedMemoryOptions = {},
 ): KeptApart {
+  const files = Object.fromEntries(Object.entries(sources).map(([file, text]) => [file, withDefaultName(file, text)]));
   const boxes = new Map<string, string>();
   const boxOfFile = (file: string): string => boxes.get(file) ?? boxOf(file);
   const program = new Program(files, entry, boxOfFile);
   const { copies, handedOver, changes } = program.decide();
-  const reserved = program.expressions.filter(isReserved);
-  if (reserved.length > 0) throw refusal(reserved, "is a name that this step needs itself");
   if (copies.length === 0 && changes.length > 0) throw refusal(changes, "changes an object of another box");
-  if (copies.length === 0) return { files: { ...files }, copies: [], handedOver: handedOver.map(placeOf) };
+  if (copies.length === 0) return { files, copies: [], handedOver: handedOver.map(placeOf) };
 
   for (const crossing of copies) {
     const reason = refusesCopies ? "an object that both boxes use" : notCopied(crossing);
@@ -80,7 +80,9 @@ class Program {
   readonly #audit: BoxAudit;
   readonly #known: KnownTypes;
   readonly #boxOf: BoxOf;
-  readonly expressions: readonly TS.Expression[];
+  readonly #expressions: readonly TS.Expression[];
+  /** Where the code has each object. */
+  #uses?: Map<AbstractObject, TS.Expression[]>;
 
   constructor(files: Files, entry: string, boxOf: (file: string) => string) {
     const options = { allowJs: true, skipSemanticDiagnostics: true };
@@ -96,15 +98,16 @@ class Program {
     if (spaces.length > 0) throw refusal(spaces, "gives a box all of a file as a namespace: name what it needs");
     const assumptions = { isCompiled: true, isScript: false, modules, guardsKeys: true, audit: this.#audit };
     this.#known = knownTypes(entryFile, checker, assumptions);
-    this.expressions = sources.flatMap(expressionsIn);
+    this.#expressions = sources.flatMap(expressionsIn);
   }
 
   decide(): Decision {
-    const crossings = crossingsOf(this.expressions, this.#known, this.#boxOf);
+    const crossings = crossingsOf(this.#expressions, this.#known, this.#boxOf);
     const copies = new Set<Crossing>();
     const handedOver: TS.Node[] = [];
     const changes: TS.Node[] = [];
-    for (const change of this.#audit.changes) {
+    // The copying function reads objects of every box, and changes none.
+    for (const change of this.#audit.changes.filter(({ at }) => !isCopier(at.getSourceFile().fileName))) {
       if (change.isHidden) {
         changes.push(change.at);
         continue;
@@ -122,9 +125,20 @@ class Program {
     return { copies: [...copies], handedOver, changes };
   }
 
+  #usesOf(object: AbstractObject): readonly TS.Expression[] {
+    if (!this.#uses) {
+      this.#uses = new Map();
+      for (const each of this.#expressions)
+        for (const used of objectsOf(this.#known.expression(each))) {
+          if (!this.#uses.has(used)) this.#uses.set(used, []);
+          this.#uses.get(used)!.push(each);
+        }
+    }
+    return this.#uses.get(object) ?? [];
+  }
+
   #isHandedOver(object: AbstractObject, box: string): boolean {
-    const uses = this.expressions.filter((each) => objectsOf(this.#known.expression(each)).includes(object));
-    return isHandedOver(object, uses, {
+    return isHandedOver(object, this.#usesOf(object), {
       known: this.#known,
       isOwn: (node) => (this.#audit.ownersOf(object) & this.#audit.bitOf(node)) !== 0,
       isTaker: (node) => this.#boxOf(node) === box,

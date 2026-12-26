@@ -318,6 +318,12 @@ export class AbstractObject {
     this.#anyHandedOut = anyHandedOut;
   }
 
+  /** The code of the program that makes it. */
+  get madeBy(): ts.Node | undefined {
+    const { at } = this.origin;
+    return typeof at === "string" ? undefined : at;
+  }
+
   /** An audit wants to know of it in an open value too. */
   get isTracked(): boolean {
     return this.progress.audit?.tracksObjects === true;

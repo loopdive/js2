@@ -188,7 +188,10 @@ export class ProgramFlow implements Machine {
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
     const found = new Cell();
     found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
+    this.audit?.reading(of, key, at);
     if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
+    if (of.open && this.audit?.tracksObjects)
+      for (const object of objectsOf(this.outside.anyObject)) object.read(key, () => NONE, found, NONE);
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
@@ -198,6 +201,7 @@ export class ProgramFlow implements Machine {
       }
       if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
       if (key === ANY && this.audit?.canLeadAway(key)) found.add(this.#above(type, at));
+      if (key === ANY && this.audit?.tracksObjects) found.add(this.#underSymbols(type, at));
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -211,6 +215,14 @@ export class ProgramFlow implements Machine {
       }
     }
     return found;
+  }
+
+  /** What the program has stored in an object under symbols, which a key that is not spelled can be too. */
+  #underSymbols(type: Type, at: ts.Node): Known {
+    const own = ownObjects(only(type)).flatMap((object) => [...object.chain()].filter(({ isBuiltIn }) => !isBuiltIn));
+    const stored = own.flatMap((object) => [...object.entries()].filter(([key]) => key === SYMBOL));
+    const read = own.map((object) => this.call(object.accessors("get"), only(type), { listed: [] }, at));
+    return join(...stored.map(([, value]) => value), ...read);
   }
 
   #above(type: Type, at: ts.Node): Known {
@@ -270,6 +282,7 @@ export class ProgramFlow implements Machine {
     const sent = { listed: delegate ? [delegate.sent] : [] };
     const { audit, outside } = this;
     const values = [openPart(value)];
+    audit?.iterating(value, at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
       if (type === "string") values.push(STRING);
