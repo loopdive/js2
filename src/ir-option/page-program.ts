@@ -4,7 +4,7 @@ import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
 import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
-import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
+import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
 import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import {
   CALLED_BY_PAGE,
@@ -66,6 +66,9 @@ const isOfWindow = (node: ts.Node): boolean =>
   ts.isIdentifier(node.expression) &&
   (node.expression.text === "window" || node.expression.text === "self");
 
+/** Whether the window has `name` from the realm. Node's `process` is no member of a page's window. */
+const isRealmGlobal = (name: string): boolean => GLOBAL_VALUE_NAMES.has(name) && !HOST_ONLY_GLOBAL_NAMES.has(name);
+
 /** The name of the member that `node` reads or writes. */
 function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undefined {
   if (ts.isPropertyAccessExpression(node)) return ts.isIdentifier(node.name) ? node.name : undefined;
@@ -102,7 +105,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
       // The name says what the member is, also where the checker does not know the object.
       const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
       if (kind) members.set(name, kind);
-      else if (GLOBAL_VALUE_NAMES.has(name) && isOfWindow(node)) realm.add(name);
+      else if (isRealmGlobal(name) && isOfWindow(node)) realm.add(name);
     }
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
     if (ts.isIdentifier(node) && isUint8(node.text)) parts.add("bytes");
