@@ -117,10 +117,31 @@ export const ARRAY_BUFFER_STATICS: readonly RealmMethod[] = [[ARRAY_BUFFER_IS_VI
  * which only a realm holding one of them serves.
  */
 export const BUFFER_TRANSFER_METHODS = Object.freeze(["transfer", "transferToFixedLength"] as const);
-export type BufferTransferMethod = (typeof BUFFER_TRANSFER_METHODS)[number];
+export type BufferTransferMethod = keyof typeof BUFFER_TRANSFER_MODE;
 export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.map(
   (name) => `%ArrayBuffer.prototype.${name}%`,
 );
+/** (#9725) How ArrayBufferCopyAndDetach makes its answer: of a fixed length, resizable as its source is, or immutable. */
+export const BUFFER_TRANSFER_MODE = Object.freeze({
+  transfer: 1,
+  transferToFixedLength: 0,
+  transferToImmutable: 2,
+} as const);
+/** (#9725) The methods of ArrayBuffer.prototype that answer an immutable buffer (ES2027). */
+export const IMMUTABLE_BUFFER_METHODS = Object.freeze(["transferToImmutable", "sliceToImmutable"] as const);
+export const IMMUTABLE_BUFFER_IDS: readonly string[] = IMMUTABLE_BUFFER_METHODS.map(
+  (name) => `%ArrayBuffer.prototype.${name}%`,
+);
+/**
+ * (#9725) The contracts only a realm that can make an immutable buffer serves: the slice into one, and whether a buffer,
+ * or the one that a view is on, is immutable.
+ */
+export const IMMUTABLE_BUFFER_CONTRACTS = Object.freeze([
+  "js.object.buffer-slice-immutable",
+  "js.object.buffer-is-immutable",
+] as const);
+export type ImmutableBufferContract = (typeof IMMUTABLE_BUFFER_CONTRACTS)[number];
+export const IMMUTABLE_BUFFER_MESSAGE = "Cannot modify an immutable ArrayBuffer";
 /**
  * (#8692) §25.1.6.5, (#8929) §25.2.5.3: the method that changes the byte length of a buffer whose length varies, which
  * a realm holds only where the program names it.
@@ -278,6 +299,7 @@ export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BIGINT_ARRAY_CONTRACTS,
   ...SHARED_BUFFER_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
+  ...IMMUTABLE_BUFFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
   ...SHARED_BUFFER_RESIZE_CONTRACTS,
 ]);
@@ -299,7 +321,7 @@ export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
  * methods (§25.1.6.2-4, §25.2.5.4-5).
  */
 export const NAMED_BUFFER_ACCESSORS = Object.freeze({
-  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable"] as const),
+  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable", "immutable"] as const),
   SharedArrayBuffer: Object.freeze(["growable", "maxByteLength"] as const),
   DataView: Object.freeze([] as const),
   TypedArray: Object.freeze([] as const),
