@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `try` with `except`, `else` and `finally`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { type Bound, meet, type PythonBody } from "./body.js";
+import type { PythonBody } from "./body.js";
 import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { asked, caught } from "./exception-values.js";
 import { handledBy } from "./exceptions.js";
 import { failureOf } from "./generic.js";
+import { type Bound, type Known, meet } from "./known.js";
+import { isOwnCode } from "./library.js";
 import { assignedNames, deletedNames } from "./names.js";
 import { throwAgain } from "./raising.js";
 import type { ExceptionHandler, Statement, StatementOf } from "./syntax.js";
@@ -19,6 +21,12 @@ export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: 
   const { cleanup, handlers, otherwise } = statement;
   body.forget(assignedNames([statement]).locals);
   if (settled(body, statement, lower)) return;
+  if (!body.module.canHandle && isOwnCode(body.module.name) && !statement.handlers.length) {
+    // Nobody sees what is left where an exception ends the program; TypeScript gets copies.
+    lower(statement.body);
+    lower(cleanup!);
+    return;
+  }
   if (!body.module.canHandle)
     refuse(
       `'try' in a ${body.module.raise ? "file that TypeScript imports" : "module of the library"} is not supported`,
@@ -41,19 +49,24 @@ function finished(
 ): void {
   const { builder, bound: before } = body;
   const deleted = deletedNames(cleanup);
+  const changed = new Set(assignedNames(cleanup).locals);
   let after: Bound;
   const code = builder.collectBodyInstrs(() =>
-    losing(body, deleted, () => {
-      handled(body, statement, lower);
-      after = without(body.bound, deleted);
-    }),
+    leaving(
+      body,
+      (known) => known.followedBy(changed).without(deleted),
+      () => {
+        handled(body, statement, lower);
+        after = body.bound?.without(deleted);
+      },
+    ),
   );
   // It also runs after an exception from any place of the code.
   body.bound = before;
   body.handled.push(undefined);
   const finallyBody = builder.collectBodyInstrs(() => lower(cleanup));
   body.handled.pop();
-  body.bound = after && body.bound && new Set([...after, ...body.bound]);
+  body.bound = body.bound && after?.followedBy(changed, body.bound);
   builder.emitTry({ body: code, finallyBody });
 }
 
@@ -147,22 +160,19 @@ function handle(body: PythonBody, handler: ExceptionHandler, slot: number, lower
       );
     body.assign(name, caught(body, slot), handler, false);
   }
-  const deleted = new Set(name === undefined ? [] : [name]);
-  losing(body, deleted, () => {
+  const withoutName = (known: Known): Known => known.without(new Set(name === undefined ? [] : [name]));
+  leaving(body, withoutName, () => {
     body.handled.push(slot);
     lower(statements);
     body.handled.pop();
   });
-  body.bound = without(body.bound, deleted);
+  body.bound = body.bound && withoutName(body.bound);
 }
 
-const without = (bound: Bound, names: ReadonlySet<string>): Bound =>
-  bound && new Set([...bound].filter((each) => !names.has(each)));
-
-/** Run `lower` for code that loses `names` on every way out, also at a `break`. */
-function losing(body: PythonBody, names: ReadonlySet<string>, lower: () => void): void {
+/** Run `lower` for code on whose every way out, also at a `break`, other code runs that leaves `known` as `after` says. */
+function leaving(body: PythonBody, after: (known: Known) => Known, lower: () => void): void {
   const breaks = body.loops.at(-1)?.breaks ?? [];
   const known = breaks.length;
   lower();
-  breaks.splice(known, breaks.length, ...breaks.slice(known).map((bound) => without(bound, names)));
+  breaks.splice(known, breaks.length, ...breaks.slice(known).map((bound) => bound && after(bound)));
 }

@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Beyond every hash, which has 32 bits. */
+const GONE = 2 ** 40;
+
 /**
  * Dictionaries, written in Python without types (`generic.ts`). The parts of one (`_parts`): the keys and the values in the
  * order in which they came, the hash of each key, a table of places in these lists plus 1, open addressed, and two
- * numbers: how many entries there are, and behind which place none is left. An entry that is gone has the hash 2 ** 40.
+ * numbers (`STATE` in `dictionaries.ts`): how many entries there are, and behind which place none is left. An entry that is gone has the hash `GONE`.
  */
 export const DICTIONARIES = `
 def _find(d, key, hash):
@@ -29,7 +32,7 @@ def _tidy(d):
     keys, values, hashes, table, state = _parts(d)
     live = 0
     for place in range(len(keys)):
-        if hashes[place] != 1099511627776:
+        if hashes[place] != ${GONE}:
             if live != place:
                 keys[live] = keys[place]
                 values[live] = values[place]
@@ -76,7 +79,7 @@ def _contains(d, key):
 
 def _remove(d, place):
     keys, values, hashes, table, state = _parts(d)
-    hashes[place] = 1099511627776
+    hashes[place] = ${GONE}
     state[0] -= 1
 
 def _delete(d, key):
@@ -105,7 +108,7 @@ def popitem(d):
     if state[0] == 0:
         raise KeyError("popitem(): dictionary is empty")
     place = state[1] - 1
-    while hashes[place] == 1099511627776:
+    while hashes[place] == ${GONE}:
         place -= 1
     _remove(d, place)
     state[1] = place
@@ -138,33 +141,35 @@ def clear(d):
     state[0] = 0
     state[1] = 0
 
-def _places(d):
+def _places(d, count, step):
     keys, values, hashes, table, state = _parts(d)
-    count = state[0]
-    place = 0
+    place = 0 if step > 0 else len(keys) - 1
     while True:
         if state[0] != count:
             raise RuntimeError("dictionary changed size during iteration")
-        while place < len(keys) and hashes[place] == 1099511627776:
-            place += 1
-        if place >= len(keys):
+        while 0 <= place < len(keys) and hashes[place] == ${GONE}:
+            place += step
+        if not 0 <= place < len(keys):
             return
         yield place
-        place += 1
+        place += step
 
-def _keys(d):
-    keys = _parts(d)[0]
-    for place in _places(d):
-        yield keys[place]
+def _keys(d, step):
+    return _each(_parts(d)[0], _places(d, len(d), step))
 
-def _values(d):
-    values = _parts(d)[1]
-    for place in _places(d):
-        yield values[place]
+def _values(d, step):
+    return _each(_parts(d)[1], _places(d, len(d), step))
 
-def _items(d):
+def _each(items, places):
+    for place in places:
+        yield items[place]
+
+def _items(d, step):
     keys, values, hashes, table, state = _parts(d)
-    for place in _places(d):
+    return _pairs(keys, values, _places(d, len(d), step))
+
+def _pairs(keys, values, places):
+    for place in places:
         yield keys[place], values[place]
 
 def _equal(left, right):

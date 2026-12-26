@@ -6,15 +6,18 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf } from "./numbers.js";
-import { boxed, isOptional } from "./optionals.js";
+import { boxed, isOptional, isOptionalValue, mapped, nothing } from "./optionals.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, type ValueType } from "./types.js";
+import { EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, unique, type ValueType } from "./types.js";
 
 const FIELDS = [
   { name: "arm", type: I32 },
   { name: "number", type: F64 },
   { name: "reference", type: EXTERNREF },
 ];
+
+/** The same in whatever order the types are written. */
+const keyOfUnion = (arms: readonly ValueType[]): string => arms.map(keyOf).sort().join(" | ");
 
 export class UnionType extends ReferenceType {
   readonly irType: StructTypes["irType"];
@@ -32,7 +35,7 @@ export class UnionType extends ReferenceType {
   }
 
   override get key(): string {
-    return this.arms.map(keyOf).join(" | ");
+    return keyOfUnion(this.arms);
   }
 
   override toString(): string {
@@ -53,11 +56,16 @@ export class UnionTypes {
   of(types: readonly ValueType[]): ValueType {
     const arms = [...new Set(types.flatMap((type) => (isUnion(type) ? type.arms : [type])))];
     if (arms.length === 1) return arms[0]!;
-    const key = arms.map(keyOf).sort().join(" | ");
-    const found = this.known.get(key) ?? new UnionType(arms, this.classId());
-    this.known.set(key, found);
-    return found;
+    return unique(this.known, keyOfUnion(arms), () => new UnionType(arms, this.classId()));
   }
+}
+
+/** Whether a value of `type` can be each value of the type `given`. */
+function canHold(type: ValueType, given: ValueType): boolean {
+  if (type === given) return true;
+  if (isOptional(type))
+    return canHold(type.element, isOptional(given) && given.nothing === type.nothing ? given.element : given);
+  return isUnion(type) && (isUnion(given) ? given.arms : [given]).every((arm) => type.arms.includes(arm));
 }
 
 /** `value`, whose type is one of the union's, as a value of the union. */
@@ -73,14 +81,19 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
   return { type, id, isNot: type.arms.filter((each) => each !== value.type).map(keyOf) };
 }
 
-/** `value` as a value of `type`, if that is a type of several of which its own is one, or can be None. */
+/** `value` as a value of `type`, if that has room for each value of its own type; else as it is. */
 export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
   if (value.type === type) return value;
+  if (!canHold(type, value.type)) return value;
   if (isOptional(type)) {
-    const inside = adapted(body, value, type.element);
-    return inside.type === type.element ? boxed(body, type, inside) : value;
+    if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
+    const missing = (): IrValueId => nothing(body, type).id;
+    return mapped(body, value, type, (inside) => boxed(body, type, adapted(body, inside, type.element)).id, missing);
   }
-  return isUnion(type) && type.arms.includes(value.type) ? united(body, type, value) : value;
+  const wide = type as UnionType;
+  return isUnionValue(value)
+    ? eachArm(body, value, wide, (inside) => united(body, wide, inside).id)
+    : united(body, wide, value);
 }
 
 /** The value in `value`, which is surely of the type `arm`. */

@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Loops over the values of a range, a list, a text or an iterator. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
+import type { PythonBody, PythonValue } from "./body.js";
 import { elementAt, withinLength } from "./containers.js";
 import { dictIterator } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
+import { type Bound, meet } from "./known.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
@@ -18,7 +19,7 @@ export function forEach(body: PythonBody, iterable: Expression, visit: Visit): v
   const range = callOf(body, iterable, "range");
   const [turned] = callOf(body, iterable, "reversed")?.args ?? [];
   const falling = turned && callOf(body, turned, "range");
-  if (range || falling) forRange(body, (range ?? falling)!, !range, visit);
+  if (range || (falling && falling.args.length < 3)) forRange(body, (range ?? falling)!, !range, visit);
   else forValues(body, body.value(iterable), iterable, visit);
 }
 
@@ -28,6 +29,7 @@ function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit)
   if (isIteratorValue(values)) {
     whileLoop(
       body,
+      body.bound,
       () => advance(body, values).id,
       () => visit(current(body, values)),
     );
@@ -57,14 +59,14 @@ function loop(
   body.bound = breaks.reduce(meet, after);
 }
 
-/** `isEndless`: only a `break` ends the loop. */
-export function whileLoop(body: PythonBody, condition: () => IrValueId, lower: () => void, isEndless = false): void {
+/** `after`: what is known where the condition ends the loop; undefined if only a `break` does. */
+export function whileLoop(body: PythonBody, after: Bound, condition: () => IrValueId, lower: () => void): void {
   const { builder } = body;
   let condValue!: IrValueId;
   const cond = builder.collectBodyInstrs(() => {
     condValue = condition();
   });
-  loop(body, isEndless ? undefined : body.bound, (loopLabel) =>
+  loop(body, after, (loopLabel) =>
     builder.emitWhileLoop({ cond, condValue, body: builder.collectBodyInstrs(lower), loopLabel }),
   );
 }
@@ -126,7 +128,6 @@ function forRange(body: PythonBody, call: ExpressionOf<"call">, isReversed: bool
   const { builder } = body;
   let [start, stop, step] = rangeArguments(body, call);
   if (isReversed) {
-    if (call.args[2]) refuse("reversed() of a range with a step is not supported", call);
     // Without a check: one beyond the exact integers is still an exact number, and the loop does not give it.
     const before = (value: PythonValue): PythonValue => {
       const { min, max } = rangeOf(value);

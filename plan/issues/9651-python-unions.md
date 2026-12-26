@@ -42,3 +42,8 @@ Acceptance: programs print what CPython prints on both backends or are refused w
 ## Not in this issue
 
 - `object` and `Any`, whose types are not listed; arithmetic on `int | float`; dictionaries.
+
+## Review (2026-12-26)
+
+See 9634 and 9642. For unions: a value is converted on every assignment, also `u += 1` and unpacking; `int | str` fits into `int | str | None`; code
+that no type can reach is not translated.

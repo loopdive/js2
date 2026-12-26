@@ -2,12 +2,14 @@
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
-import { meet, type PythonBody, type PythonValue } from "./body.js";
+import type { PythonBody, PythonValue } from "./body.js";
+import { meet } from "./known.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { constantOf, decided } from "./generic.js";
 import { guarded } from "./handlers.js";
+import { isOwnCode } from "./library.js";
 import { iteratorOf, lowerIterable } from "./iteration.js";
 import { advance, current } from "./iterators.js";
 import { forEach, whileLoop } from "./loops.js";
@@ -123,14 +125,15 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   while: (body, statement) => {
     const { condition, body: statements } = statement;
     body.forget(assignedNames([statement]).locals);
+    const isEndless = condition.kind === "bool" && condition.value;
     whileLoop(
       body,
+      isEndless ? undefined : body.bound?.learning(factsWhere(body, condition, false)),
       () => conditionOf(body, statement, statements),
       () => {
         body.learn(factsWhere(body, condition, true));
         lowerStatements(body, statements, true);
       },
-      condition.kind === "bool" && condition.value,
     );
   },
   for: (body, statement) => {
@@ -148,6 +151,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     const iterator = suspension.held(() => iteratorOf(body, lowerIterable(body, iterable), iterable));
     whileLoop(
       body,
+      body.bound,
       () => suspension.condition(statements, () => advance(body, iterator()).id),
       () => {
         suspension.unlessReturning(() => store(body, target, current(body, iterator()), false));
@@ -180,7 +184,12 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, statement) => raise(body, statement),
+  raise: (body, statement) => {
+    const { error } = statement;
+    const isEnd = error?.kind === "name" && error.name === "StopIteration" && isOwnCode(body.module.name);
+    if (isEnd) body.suspension!.pause();
+    else raise(body, statement);
+  },
   try: (body, statement) => guarded(body, statement, (nested) => lowerStatements(body, nested, true)),
   break: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'break' outside loop", at);

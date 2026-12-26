@@ -10,11 +10,11 @@ import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
-import { isOwnCode, ITERABLES_MODULE } from "./library.js";
+import { isOwnCode } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { valuesOf } from "./names.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
-import { keyOf, type ValueType } from "./types.js";
+import { keyOf, ReferenceType, type ValueType } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
 export type Constant =
@@ -32,9 +32,10 @@ export interface GenericFunction {
 type Argument = PythonValue | Constant;
 export type ArgumentType = ValueType | Constant;
 
-export const isConstant = (type: ArgumentType): type is Constant => typeof type === "object" && "kind" in type;
+export const isConstant = (type: ArgumentType): type is Constant =>
+  typeof type === "object" && !(type instanceof ReferenceType);
 
-const nameOf = (constant: Constant): string =>
+const constantName = (constant: Constant): string =>
   constant.kind === "none"
     ? "None"
     : constant.kind === "sentinel"
@@ -42,7 +43,7 @@ const nameOf = (constant: Constant): string =>
       : `${constant.module.name}.${constant.name}`;
 
 /** The same text for the same function. */
-export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? nameOf(type) : keyOf(type));
+export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? constantName(type) : keyOf(type));
 
 /** Undefined: the call returns None. */
 export function callGeneric(
@@ -50,12 +51,16 @@ export function callGeneric(
   { module, definition }: GenericFunction,
   at: ExpressionOf<"call">,
   lower: (expression: Expression) => PythonValue,
+  /** What the function gets for the argument `value` of the parameter `index`, once all are evaluated. */
+  given: (value: PythonValue, index: number) => PythonValue = (value) => value,
 ): PythonValue | undefined {
   const { name, parameters } = definition;
   // A default that is a name would be looked up in the program.
   if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
-  const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower));
+  const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
+    "id" in arg ? given(arg, index) : arg,
+  );
   const types = args.map((arg) => ("id" in arg ? arg.type : arg));
   const values = args.filter((arg) => "id" in arg);
   return called(body, { module, definition }, types, values, at);
@@ -87,7 +92,7 @@ function called(
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {
     if (!(error instanceof PythonCompileError)) throw error;
-    const args = types.map((type) => (isConstant(type) ? nameOf(type) : `${type}`)).join(", ");
+    const args = types.map((type) => (isConstant(type) ? constantName(type) : `${type}`)).join(", ");
     const origin = isOwnCode(module.name) ? "" : ` of the module ${module.name}`;
     return refuse(`${definition.name}(${args})${origin}: ${error.detail}`, at);
   }
@@ -146,25 +151,31 @@ export function decided(body: PythonBody, condition: Expression): boolean | unde
     return left === (condition.kind === "and") ? decided(body, condition.right) : left;
   }
   if (condition.kind === "call")
-    return body.module.name === ITERABLES_MODULE ? givesFloat(body, condition) : decidedTest(body, condition);
+    return isOwnCode(body.module.name) ? decidedByType(body, condition) : decidedTest(body, condition);
   if (!body.owner?.constants || condition.kind !== "comparison" || condition.operators.length > 1) return undefined;
   const [operator] = condition.operators;
   const [left, right] = condition.operands;
   if ((operator !== "is" && operator !== "is not") || left!.kind !== "name") return undefined;
-  const isNone = right!.kind === "ellipsis" ? isMissing(body, left!.name) : body.isNone(left!.name);
+  const isNone = right!.kind === "ellipsis" ? hasDefault(body, left!.name) : body.isNone(left!.name);
   if (right!.kind !== "ellipsis" && right!.kind !== "none") return undefined;
   return isNone === undefined ? undefined : isNone === (operator === "is");
 }
 
 /** Whether the parameter `name` has its default `...`. */
-function isMissing(body: PythonBody, name: string): boolean {
+function hasDefault(body: PythonBody, name: string): boolean {
   const constant = body.constants.get(name);
   return constant?.kind === "sentinel" && constant.name === "...";
 }
 
-/** `_gives_float(name)` in `iterables.ts`; undefined for another call. */
-function givesFloat(body: PythonBody, { callee, args: [of] }: ExpressionOf<"call">): boolean | undefined {
-  if (callee.kind !== "name" || callee.name !== "_gives_float" || of?.kind !== "name") return undefined;
-  const type = body.typeOf(of.name);
-  return type !== undefined && elementOf(type) === "float";
+/** The questions about the values of an iterable that the code in `iterables.ts` can ask. */
+const QUESTIONS: Readonly<Record<string, (element: ValueType | undefined) => boolean>> = {
+  _gives_float: (element) => element === "float",
+  /** Whether their comparison can run code of the program. */
+  _have_code: (element) => element !== undefined && typeof element !== "string",
+};
+
+/** The answer to `_question(name)`; undefined for another call. */
+function decidedByType(body: PythonBody, { callee, args: [of] }: ExpressionOf<"call">): boolean | undefined {
+  if (callee.kind !== "name" || !Object.hasOwn(QUESTIONS, callee.name) || of?.kind !== "name") return undefined;
+  return QUESTIONS[callee.name]!(elementOf(body.typeOf(of.name)!));
 }

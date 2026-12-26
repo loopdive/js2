@@ -16,7 +16,11 @@ def _range(start, stop, step):
         yield start
         start += step
 
-def reversed(sequence):
+def _reversed_range(start, stop, step):
+    count = (stop - start + step - (1 if step > 0 else -1)) // step
+    return _range(start + (count - 1) * step, start - step, -step) if count > 0 else _range(0, 0, 1)
+
+def _reverse(sequence):
     return _reversed(sequence, len(sequence) - 1)
 
 def _reversed(sequence, place):
@@ -29,31 +33,32 @@ def enumerate(iterable, start=0):
         yield start, each
         start += 1
 
+# As in Python, the ends of zip and map are for now: whoever asks again gets what there is by then.
 def _zip1(first):
     for one in first:
         yield (one,)
 
 def _zip2(first, second):
-    others = iter(second)
-    for one in first:
-        if not _advance(others):
-            return
-        yield one, _current(others)
+    while True:
+        if not _advance(first) or not _advance(second):
+            raise StopIteration
+        yield _current(first), _current(second)
 
 def _zip3(first, second, third):
-    others = iter(third)
-    for one, two in _zip2(first, second):
-        if not _advance(others):
-            return
-        yield one, two, _current(others)
+    while True:
+        if not _advance(first) or not _advance(second) or not _advance(third):
+            raise StopIteration
+        yield _current(first), _current(second), _current(third)
 
 def _map1(function, iterable):
     for each in iterable:
         yield function(each)
 
 def _map2(function, first, second):
-    for one, two in _zip2(first, second):
-        yield function(one, two)
+    while True:
+        if not _advance(first) or not _advance(second):
+            raise StopIteration
+        yield function(_current(first), _current(second))
 
 def filter(function, iterable):
     for each in iterable:
@@ -94,41 +99,27 @@ def _float_sum(iterable, total):
     return total + lost if lost != 0.0 and abs(lost) <= 1.7976931348623157e308 else total
 
 def _least(iterable, key=None, default=...):
-    items = iter(iterable)
-    if not _advance(items):
-        if default is ...:
-            raise ValueError("min() iterable argument is empty")
-        return default
-    best = _current(items)
-    if key is None:
-        for each in items:
-            if each < best:
-                best = each
-        return best
-    best_key = key(best)
-    for each in items:
-        each_key = key(each)
-        if each_key < best_key:
-            best = each
-            best_key = each_key
-    return best
+    return _best(iterable, _is_less, "min() iterable argument is empty", key, default)
 
 def _greatest(iterable, key=None, default=...):
+    return _best(iterable, _is_greater, "max() iterable argument is empty", key, default)
+
+def _best(iterable, is_better, message, key, default):
     items = iter(iterable)
     if not _advance(items):
         if default is ...:
-            raise ValueError("max() iterable argument is empty")
+            raise ValueError(message)
         return default
     best = _current(items)
     if key is None:
         for each in items:
-            if each > best:
+            if is_better(each, best):
                 best = each
         return best
     best_key = key(best)
     for each in items:
         each_key = key(each)
-        if each_key > best_key:
+        if is_better(each_key, best_key):
             best = each
             best_key = each_key
     return best
@@ -141,19 +132,48 @@ def list(iterable):
 
 def sorted(iterable, *, key=None, reverse=False):
     items = list(iterable)
-    _sort(items, key=key, reverse=reverse)
+    _arrange(items, key, reverse)
     return items
 
 def _sort(items, *, key=None, reverse=False):
+    if key is None and not _have_code(items):
+        _arrange(items, key, reverse)
+    else:
+        _sort_apart(items, key, reverse)
+
+def _sort_apart(items, key, reverse):
+    # As in CPython, the code of the program that runs meanwhile finds an empty list. After an exception it is as before.
+    result = items[:]
+    apart = items[:] if key is None else result
+    _clear(items)
+    try:
+        _arrange(apart, key, reverse)
+        result = apart
+    finally:
+        was_changed = len(items) > 0
+        _clear(items)
+        for each in result:
+            items.append(each)
+    if was_changed:
+        raise ValueError("list modified during sort")
+
+def _clear(items):
+    while len(items) > 0:
+        items.pop()
+
+def _arrange(items, key, reverse):
+    if key is None:
+        _sort_by(items, _is_less, reverse)
+        return
+    pairs = list(_keyed(items, key))
+    _sort_by(pairs, _has_less_key, reverse)
+    for place in range(len(items)):
+        items[place] = pairs[place][1]
+
+def _sort_by(items, is_less, reverse):
     if reverse:
         items.reverse()
-    if key is None:
-        _merge_sort(items, _is_less)
-    else:
-        pairs = list(_keyed(items, key))
-        _merge_sort(pairs, _has_less_key)
-        for place in range(len(items)):
-            items[place] = pairs[place][1]
+    _merge_sort(items, is_less)
     if reverse:
         items.reverse()
 
@@ -164,6 +184,9 @@ def _keyed(iterable, key):
 def _is_less(left, right):
     return left < right
 
+def _is_greater(left, right):
+    return left > right
+
 def _has_less_key(left, right):
     return left[0] < right[0]
 
@@ -171,11 +194,13 @@ def _merge_sort(items, is_less):
     size = len(items)
     width = 8
     for start in range(0, size, width):
-        for place in range(start + 1, min(start + width, size)):
-            item = items[place]
+        for last in range(start + 1, min(start + width, size)):
+            item = items[last]
+            place = last
             while place > start and is_less(item, items[place - 1]):
-                items[place] = items[place - 1]
                 place -= 1
+            for other in range(last, place, -1):
+                items[other] = items[other - 1]
             items[place] = item
     source = items
     target = items[:]

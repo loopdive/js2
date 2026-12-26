@@ -4,7 +4,7 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { inUnion, isUnion, isUnionValue } from "./unions.js";
+import { adapted, inUnion, isUnion, isUnionValue } from "./unions.js";
 import { isOptionalValue, isOptional, NONE, unboxed } from "./optionals.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
@@ -12,8 +12,9 @@ import type { Inference } from "./inference.js";
 import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
 import type { Constant, GenericFunction } from "./generic.js";
-import type { BodyOwner, ModuleVariable, PythonFunction, PythonModule } from "./module.js";
-import { assignedNames } from "./names.js";
+import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
+import { type Bound, type Fact, Known } from "./known.js";
+import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
 import {
   F64,
@@ -43,9 +44,6 @@ export interface PythonValue {
 
 export type ListValue = PythonValue & { readonly type: ListType };
 
-/** The names that surely have a value here; none where control does not get to. */
-export type Bound = ReadonlySet<string> | undefined;
-
 export interface Loop {
   readonly label: IrLabelId;
   /** What was bound at each `break`. */
@@ -54,15 +52,9 @@ export interface Loop {
 
 /** A call from the module's own code, which runs while the module's names are being bound. */
 export interface ModuleCall extends Node {
-  readonly bound: ReadonlySet<string>;
+  readonly bound: Known;
   readonly name: string;
 }
-
-type Place = { readonly type: ValueType } & (
-  | { readonly kind: "slot"; readonly slot: number }
-  | { readonly kind: "global"; readonly ref: ModuleVariable["ref"] }
-  | { readonly kind: "value"; readonly value: PythonValue }
-);
 
 /** How expressions become values (`lower-expression.ts`), for the code that expressions need themselves. */
 export interface Lowering {
@@ -76,13 +68,8 @@ export interface Lowering {
   condition(body: PythonBody, expression: Expression): IrValueId;
 }
 
-/** Stands among the bound names for: the value of the variable `name` is not of the type `kind`. */
-export const factOf = (name: string, kind: string): string => `${name} is not ${kind}`;
-/** Stands among the bound names for: the variable `name` has a value of the type of `place`. */
-const versionOf = (name: string, { type }: Place): string => `${name}: ${type}`;
-
 export class PythonBody {
-  bound: Bound;
+  bound: Bound = Known.NOTHING;
   readonly loops: Loop[] = [];
   readonly moduleCalls: ModuleCall[] = [];
   /** The slot with the exception of each `except` around this place; undefined for a `finally`. */
@@ -97,11 +84,7 @@ export class PythonBody {
   suspension: Suspension | undefined;
   /** How many `try` with handlers are around this place. */
   guards = 0;
-  /** A variable of a function without types has a place for each type of its values. */
-  private readonly places = new Map<string, readonly Place[]>();
-  /** How often the text assigns each local variable; the module's own code has none. */
-  private readonly assignments: Map<string, number>;
-  private readonly globals: ReadonlySet<string>;
+  private readonly locals: LocalVariables;
 
   constructor(
     private readonly lowering: Lowering,
@@ -111,17 +94,10 @@ export class PythonBody {
     /** Absent: the module's own code. */
     readonly owner?: BodyOwner,
   ) {
-    const names = assignedNames(owner?.definition.body ?? []);
-    this.globals = new Set(names.globals);
-    const counts = new Map<string, number>();
-    const parameters = owner?.definition.parameters ?? [];
-    for (const name of [...parameters.map((parameter) => parameter.name), ...names.locals])
-      if (!this.globals.has(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
-    this.assignments = counts;
+    this.locals = new LocalVariables(owner);
     if (owner?.receiver && owner.definition.name === "__init__")
-      this.initialization = new Initialization(owner.receiver, parameters[0]!.name);
+      this.initialization = new Initialization(owner.receiver, owner.definition.parameters[0]!.name);
     this.constants = new Map(owner?.constants);
-    this.bound = new Set();
   }
 
   get returns(): ResultType {
@@ -138,7 +114,7 @@ export class PythonBody {
 
   /** Whether a name is a variable here, whatever else it could mean. */
   isVariable(name: string): boolean {
-    return this.assignments.has(name) || this.module.assigned.has(name);
+    return this.locals.has(name) || this.module.assigned.has(name);
   }
 
   /** Whether the program gives `name` a meaning of its own. */
@@ -160,7 +136,7 @@ export class PythonBody {
 
   /** Whether a `global` statement here says that `name` is a variable of the module. */
   isGlobal(name: string): boolean {
-    return this.globals.has(name);
+    return this.locals.isGlobal(name);
   }
 
   read(name: string, at: Node): PythonValue {
@@ -198,7 +174,7 @@ export class PythonBody {
 
   /** The local variables that surely have a value here and can change. */
   get slots(): readonly { readonly name: string; readonly type: ValueType; readonly slot: number }[] {
-    return [...this.places.keys()].flatMap((name) => {
+    return this.locals.names.flatMap((name) => {
       const place = this.placeOf(name);
       return place?.kind === "slot" && this.bound?.has(name) ? { name, type: place.type, slot: place.slot } : [];
     });
@@ -206,27 +182,17 @@ export class PythonBody {
 
   /** Lower code with variables of its own, `names`, which hide those outside. */
   withOwnNames(names: ReadonlySet<string>, lower: () => void): void {
-    const outside = [...names].map((name) => ({
-      name,
-      count: this.assignments.get(name),
-      place: this.places.get(name),
-      constant: this.constants.get(name),
-    }));
     const { bound } = this;
-    for (const name of names) {
-      this.assignments.set(name, 1);
-      this.places.delete(name);
+    const show = this.locals.hide(names);
+    const constants = [...names].flatMap((name) => {
+      const constant = this.constants.get(name);
       this.constants.delete(name);
-    }
-    this.bound = bound && new Set([...bound].filter((name) => !names.has(name)));
+      return constant ? ([[name, constant]] as const) : [];
+    });
+    this.bound = bound?.without(names);
     lower();
-    for (const { name, count, place, constant } of outside) {
-      if (count === undefined) this.assignments.delete(name);
-      else this.assignments.set(name, count);
-      if (place) this.places.set(name, place);
-      else this.places.delete(name);
-      if (constant) this.constants.set(name, constant);
-    }
+    show();
+    for (const [name, constant] of constants) this.constants.set(name, constant);
     this.bound = this.bound && bound;
   }
 
@@ -270,42 +236,42 @@ export class PythonBody {
   }
 
   /** The statement here gives `name` its meaning, if control gets to it. */
-  bind(name: string): void {
-    if (this.bound) this.bound = new Set(this.bound).add(name);
+  bind(name: string, type?: ValueType): void {
+    this.bound = this.bound?.with(name, type);
   }
 
   /** `once`: this assignment reaches every use of the name if it is the only one. */
-  assign(name: string, value: PythonValue, at: Node, once: boolean): void {
-    if (name === this.initialization?.self && this.places.has(name)) refuse(`'${name}' cannot change here`, at);
+  assign(name: string, given: PythonValue, at: Node, once: boolean): void {
+    if (name === this.initialization?.self && this.locals.placesOf(name).length)
+      refuse(`'${name}' cannot change here`, at);
     if (this.constants.has(name) && !once) refuse(`'${name}' may have a value of another type behind this`, at);
     this.constants.delete(name);
-    const place = this.placeFor(name, value, at, once);
+    const place = this.placeFor(name, given, at, once);
+    const value = adapted(this, given, place.type);
     if (place.type !== value.type)
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
-    this.forget([name]);
-    this.bind(name);
-    if (this.hasVersions) this.bind(versionOf(name, place));
-    if (value.isNot && this.changesOnlyHere(name)) this.learn(value.isNot.map((kind) => factOf(name, kind)));
+    this.bind(name, this.hasVersions ? place.type : undefined);
+    if (value.isNot && this.changesOnlyHere(name)) this.learn(value.isNot.map((isNot) => ({ name, isNot })));
     if (place.kind === "value") return;
     if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
   }
 
-  /** From here on, `facts` about variables hold (`narrowing.ts`). */
-  learn(facts: readonly string[]): void {
-    if (this.bound && facts.length) this.bound = new Set([...this.bound, ...facts]);
+  /** From here on, `facts` about variables hold (`narrowing.ts`). Control does not get to where no type is left. */
+  learn(facts: readonly Fact[]): void {
+    this.bound = this.bound?.learning(facts);
+    if (facts.some(({ name }) => !this.possibleTypes(name).length && !this.canBeNone(name))) this.bound = undefined;
   }
 
   /** Forget what the code has found out about variables that it can change before it comes back here. */
   forget(names: readonly string[]): void {
-    const isAbout = (each: string): boolean => names.some((name) => each.startsWith(factOf(name, "")));
-    if (this.bound) this.bound = new Set([...this.bound].filter((each) => !isAbout(each)));
+    this.bound = this.bound?.forgetting(new Set(names));
   }
 
   /** What `lower` answers where `facts` hold. */
-  where<T>(facts: readonly string[], lower: () => T): T {
+  where<T>(facts: readonly Fact[], lower: () => T): T {
     const { bound } = this;
-    this.learn(facts);
+    this.bound = bound?.learning(facts);
     const answer = lower();
     this.bound = bound;
     return answer;
@@ -317,7 +283,7 @@ export class PythonBody {
   }
 
   isLocal(name: string): boolean {
-    return this.assignments.has(name);
+    return this.locals.has(name);
   }
 
   /** `name` always stands for `constant` here, which is no value. */
@@ -341,15 +307,22 @@ export class PythonBody {
   /** The type of the value that the variable has here, which can be less than the variable can hold. */
   knownType(name: string): ValueType | undefined {
     const type = this.typeOf(name);
-    const present = type && isOptional(type) && this.bound?.has(factOf(name, NONE)) ? type.element : type;
-    if (!present) return undefined;
-    const [arm, ...others] = this.possibleTypes(name, present);
-    return arm && !others.length ? arm : present;
+    const [only, ...others] = this.possibleTypes(name);
+    if (this.canBeNone(name)) return type;
+    return only && !others.length ? only : type && isOptional(type) ? type.element : type;
   }
 
-  /** The types that the value of the variable `name`, which is of the type `type`, can have here. */
-  possibleTypes(name: string, type: ValueType): readonly ValueType[] {
-    return isUnion(type) ? type.arms.filter((arm) => !this.bound?.has(factOf(name, keyOf(arm)))) : [type];
+  private canBeNone(name: string): boolean {
+    const type = this.typeOf(name);
+    return type !== undefined && isOptional(type) && !this.bound?.excludes(name, NONE);
+  }
+
+  /** The types that the value of the variable `name` can have here if it is not None. */
+  possibleTypes(name: string): readonly ValueType[] {
+    const type = this.typeOf(name);
+    if (!type) return [];
+    const inside = isOptional(type) ? type.element : type;
+    return isUnion(inside) ? inside.arms.filter((arm) => !this.bound?.excludes(name, keyOf(arm))) : [inside];
   }
 
   call(callee: PythonFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined {
@@ -416,9 +389,10 @@ export class PythonBody {
   }
 
   private placeOf(name: string): Place | undefined {
-    if (this.assignments.has(name)) {
-      const places = this.places.get(name);
-      return places?.find((place) => this.bound?.has(versionOf(name, place))) ?? places?.at(-1);
+    if (this.locals.has(name)) {
+      const places = this.locals.placesOf(name);
+      const known = this.bound?.typeOf(name);
+      return places.find(({ type }) => type === known) ?? places.at(-1);
     }
     const variable = this.module.variable(name);
     return variable && { kind: "global", ...variable };
@@ -433,8 +407,7 @@ export class PythonBody {
     const place = this.placeOf(name);
     if (!place) return this.declare(name, value, at, once);
     if (place.type === value.type || !this.canChangeType(name)) return place;
-    if (this.bound) this.bound = new Set([...this.bound].filter((each) => each !== versionOf(name, place)));
-    return this.places.get(name)!.find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
+    return this.locals.placesOf(name).find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
   }
 
   private declareSlot(name: string, storage: IrType): number {
@@ -448,27 +421,22 @@ export class PythonBody {
 
   private declare(name: string, value: PythonValue, at: Node, once: boolean): Place {
     const { type } = value;
-    if (!this.assignments.has(name)) {
+    if (!this.locals.has(name)) {
       if (this.owner) refuse(`the module does not assign the global variable '${name}'`, at);
       return { kind: "global", ...this.module.defineVariable(name, type, at) };
     }
     const place: Place =
-      once && this.assignments.get(name) === 1
+      once && this.locals.isAssignedOnce(name)
         ? { kind: "value", type, value }
         : {
             kind: "slot",
             type,
             slot: this.declareSlot(name, ownStorage(type)),
           };
-    this.places.set(name, [...(this.places.get(name) ?? []), place]);
+    this.locals.add(name, place);
     return place;
   }
 }
 
 /** For calls into the prelude, which no message names. */
 const NOWHERE: Node = { position: { line: 0, column: 0 } };
-
-/** What is bound where two ways meet. */
-export function meet(left: Bound, right: Bound): Bound {
-  return left && right ? new Set([...left].filter((name) => right.has(name))) : (left ?? right);
-}

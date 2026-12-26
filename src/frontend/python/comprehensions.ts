@@ -7,6 +7,7 @@ import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { forEach } from "./loops.js";
 import { namesIn } from "./names.js";
+import { factsWhere } from "./narrowing.js";
 import type { ComprehensionClause, Expression, ExpressionOf } from "./syntax.js";
 import { store } from "./targets.js";
 import { EXTERNREF, I32, irTypeOf, listOf, type ListType } from "./types.js";
@@ -90,6 +91,7 @@ function when(body: PythonBody, [condition, ...others]: readonly Expression[], l
   }
   const { builder } = body;
   const cond = body.condition(condition);
-  const then = builder.collectBodyInstrs(() => when(body, others, lower));
+  const facts = factsWhere(body, condition, true);
+  const then = builder.collectBodyInstrs(() => body.where(facts, () => when(body, others, lower)));
   builder.emitIfStmt({ cond, then, else: [] });
 }

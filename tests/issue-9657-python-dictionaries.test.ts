@@ -9,9 +9,9 @@ const D = "d: dict[str, int] = {}\n";
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {
     "d = {}": /an empty dictionary needs a type/,
-    "d = {'a': 1, 2: 1}": /a dict\[str, int\] cannot hold int for int/,
+    "d = {'a': 1, 2: 1}": /the keys of a dict\[str, int\] are not of type int/,
     "d = {[1]: 1}": /list\[int\] as the type of a key is not supported/,
-    [`${D}d[1] = 2`]: /cannot hold int for int/,
+    [`${D}d[1] = 2`]: /the keys of a dict\[str, int\] are not of type int/,
     [`${D}print(d[1])`]: /the keys of a dict\[str, int\] are not of type int/,
     [`${D}print(1 in d)`]: /'in' between int and dict\[str, int\]/,
     [`${D}print({**d})`]: /'\*\*' in a dictionary/,
@@ -19,6 +19,8 @@ it("refuses what it would not run as Python does", () => {
     [`${D}d.fromkeys("a")`]: /the method 'fromkeys'/,
     [`${D}d.update(a=1)`]: /by name|keyword/,
     [`${D}print(d < d)`]: /'<' between dict/,
+    [`${D}d["a"] = "b"`]: /the value has to be of type int, not str/,
+    [`${D}print(d.get("a", 2, 3))`]: /get\(\) takes at most 2 arguments, not 3/,
     "x = [1]\ndel x[0]": /'del' is only supported for a key of a dictionary/,
     "print({1, 2})": /sets are/,
   };

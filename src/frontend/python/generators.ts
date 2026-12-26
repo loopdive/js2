@@ -9,6 +9,7 @@ import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { asked, caught } from "./exception-values.js";
 import { fieldsOf, type IteratorValue } from "./iterators.js";
+import { isOwnCode } from "./library.js";
 import { lowerAs, lowerExpression } from "./lower-expression.js";
 import { eachStatement } from "./names.js";
 import type { ExpressionOf, Statement } from "./syntax.js";
@@ -37,6 +38,8 @@ export class Suspension {
   private readonly places: ReadonlyMap<Statement, number>;
   /** The slot with the place that the code still has to get back to; `START` once it is there. */
   private readonly place: number;
+  /** The slot with the place that this call began at. */
+  private readonly entry: number;
   private heldCount = 0;
 
   constructor(
@@ -47,18 +50,20 @@ export class Suspension {
     this.fields = fieldsOf(body, iterator);
     this.places = new Map(yieldsIn(statements).map((statement, index) => [statement, index + 1]));
     this.place = body.builder.declareSlot("$place", { kind: "i32" });
+    this.entry = body.builder.declareSlot("$entry", { kind: "i32" });
   }
 
   /** Emit the whole code of the generator, which `lower` emits up to its end. */
   run(lower: () => void): void {
-    const { body, fields, place } = this;
+    const { body, fields, place, entry } = this;
     const { builder, module } = body;
     builder.emitSlotWrite(place, fields.place());
+    builder.emitSlotWrite(entry, builder.emitSlotRead(place));
     body.rarely(this.isPlace("i32.lt_s", START), () => {
       body.rarely(this.isPlace("i32.eq", RUNNING), () => body.runPrelude("_generator_runs"));
       builder.emitEarlyReturn(truthConstant(body, false).id);
     });
-    fields.setPlace(RUNNING);
+    fields.setPlace(this.number(RUNNING));
     const whole = (): void => {
       lower();
       if (body.bound) this.end();
@@ -67,14 +72,15 @@ export class Suspension {
     else whole();
   }
 
-  /** An exception ends the iterator, and `StopIteration` does not leave a generator as such. */
+  /** An exception ends the iterator, but not one of Python itself; and `StopIteration` does not leave a generator as such. */
   private endedByException(lower: () => void): void {
     const { body, fields } = this;
     const { builder, module } = body;
     const payloadSlot = builder.declareSlot("$raised", { kind: "externref" });
     const code = builder.collectBodyInstrs(lower);
     const handling = builder.collectBodyInstrs(() => {
-      fields.setPlace(ENDED);
+      if (isOwnCode(module.name)) this.goBack();
+      else fields.setPlace(this.number(ENDED));
       const name = asked(body, caught(body, payloadSlot), "_get_name", NOWHERE).id;
       body.rarely(builder.emitStringEq(name, builder.emitStringConst("StopIteration"), false), () => {
         // The iterators of Python itself, such as that of map(), just let it through, which ends the loop over them.
@@ -86,9 +92,24 @@ export class Suspension {
     builder.emitTry({ body: code, catchClause: { payloadSlot, body: handling } });
   }
 
+  /** The next call begins where this one did. */
+  private goBack(): void {
+    this.fields.setPlace(this.body.builder.emitSlotRead(this.entry));
+  }
+
   /** Leave the code for good. */
   end(): void {
-    this.fields.setPlace(ENDED);
+    this.fields.setPlace(this.number(ENDED));
+    this.leave();
+  }
+
+  /** `raise StopIteration` in the iterators of Python itself: there is no value for now. */
+  pause(): void {
+    this.goBack();
+    this.leave();
+  }
+
+  private leave(): void {
     this.body.builder.emitEarlyReturn(truthConstant(this.body, false).id);
     this.body.bound = undefined;
   }
@@ -146,12 +167,12 @@ export class Suspension {
       const { element } = this.iterator.type;
       fields.give(element ? lowerAs(body, value, element, "the value of 'yield'") : lowerExpression(body, value));
       for (const { name, type, slot } of slots) fields.write(name, body.readSlot(type, slot));
-      fields.setPlace(this.places.get(statement)!);
+      fields.setPlace(this.number(this.places.get(statement)!));
       builder.emitEarlyReturn(truthConstant(body, true).id);
     });
     const resumed = builder.collectBodyInstrs(() => {
       for (const { name, type, slot } of slots) body.writeSlot(slot, fields.read(name, type));
-      builder.emitSlotWrite(this.place, builder.emitConst({ kind: "i32", value: START }, I32));
+      builder.emitSlotWrite(this.place, this.number(START));
     });
     builder.emitIfStmt({ cond: this.isBack, then: suspended, else: resumed });
   }
@@ -168,8 +189,11 @@ export class Suspension {
 
   private isPlace(operator: "i32.eq" | "i32.lt_s" | "i32.le_s", other: number): IrValueId {
     const { builder } = this.body;
-    const value = builder.emitConst({ kind: "i32", value: other }, I32);
-    return builder.emitBinary(operator, builder.emitSlotReadAs(this.place, I32), value, irTypeOf("bool"));
+    return builder.emitBinary(operator, builder.emitSlotReadAs(this.place, I32), this.number(other), irTypeOf("bool"));
+  }
+
+  private number(value: number): IrValueId {
+    return this.body.builder.emitConst({ kind: "i32", value }, I32);
   }
 }
 

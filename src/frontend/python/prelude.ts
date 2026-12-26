@@ -244,6 +244,8 @@ def _text_hash(text: str) -> int:
 
 def _number_hash(number: float) -> int:
     whole = _floor(number)
+    if whole == number and -2147483648.0 <= number <= 2147483647.0:
+        return _spread(_mix(whole, 0))
     high = _floor(whole / 4294967296.0)
     hash = _mix(_word(whole - high * 4294967296.0), _word(high))
     if whole != number:

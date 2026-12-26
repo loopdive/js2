@@ -18,6 +18,7 @@ import { Suspension } from "./generators.js";
 import { Inference } from "./inference.js";
 import { none, present } from "./instances.js";
 import { fieldsOf, IteratorType } from "./iterators.js";
+import { Known } from "./known.js";
 import { libraryCode } from "./library.js";
 import { LOWERING, lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
@@ -99,7 +100,7 @@ export class PythonCode implements ModuleStorage {
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */
-  private bound: ReadonlySet<string> = new Set();
+  private bound = Known.NOTHING;
   /** The code that belongs to no function. */
   private readonly moduleBodies: PythonBody[] = [];
 

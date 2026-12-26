@@ -1,34 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's strings and lists: their length, their elements, and the text of every value. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { IN_BOUNDS } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { textConstant, truthConstant } from "./constants.js";
-import { askDict, type DictValue, isDict, isDictValue, isView, setItem } from "./dictionaries.js";
+import { askDict, isDict, isDictValue, isView, keyFor, setItem, sizeOf } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
-import { isListValue } from "./lists.js";
+import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, rangeOf } from "./numbers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
-import { eachArm, isUnionValue } from "./unions.js";
+import { adapted, eachArm, isUnionValue } from "./unions.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
 import { elementStorage, F64, I32, isList, type ListType, type ValueType } from "./types.js";
 
 const i32 = (body: PythonBody, value: number): IrValueId => body.builder.emitConst({ kind: "i32", value }, I32);
-
-/** The number of entries, as an `i32`. */
-function sizeOf(body: PythonBody, dict: DictValue): IrValueId {
-  const { builder } = body;
-  const state = elementsOf(body, { ...dict, type: dict.type.parts })(4);
-  const first = builder.emitConst({ kind: "i32", value: 0 }, I32);
-  return builder.emitUnary("i32.trunc_sat_f64_s", builder.emitVecGet(state.id, first, F64, IN_BOUNDS), I32);
-}
 
 /** The length as an `i32`; undefined for a value that has none. */
 function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
@@ -72,10 +63,7 @@ function position(body: PythonBody, of: PythonValue, index: PythonValue, failure
 /** The element at a `place` that exists. */
 export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): PythonValue {
   const { builder } = body;
-  if (isListValue(of)) {
-    const { element } = of.type;
-    return body.fromStorage(element, builder.emitVecGet(of.id, place, elementStorage(element), IN_BOUNDS));
-  }
+  if (isListValue(of)) return itemAt(body, of, place);
   return {
     type: "str",
     id: partOfText(body, of.id, place, builder.emitBinary("i32.add", place, i32(body, 1), I32)),
@@ -87,8 +75,7 @@ export const indexType = (type: ValueType): ValueType | undefined => (isDict(typ
 
 export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Node): PythonValue {
   if (isDictValue(of)) {
-    requireKey(of, index, at);
-    return askDict(body, "_get", [of, index], at);
+    return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
   }
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
@@ -131,26 +118,23 @@ export function sliced(
     : body.callPrelude("_text_slice", of, start, stop);
 }
 
-export function requireKey({ type }: DictValue, key: PythonValue, at: Node): void {
-  if (key.type !== type.keyType) refuse(`the keys of a ${type} are not of type ${key.type}`, at);
-}
-
 export function storeElement(
   body: PythonBody,
   of: PythonValue,
   index: PythonValue,
-  value: PythonValue,
+  given: PythonValue,
   at: Node,
 ): void {
   if (isDictValue(of)) {
-    setItem(body, of, index, value, at);
+    setItem(body, of, index, given, at);
     return;
   }
-  if (!isList(of.type)) refuse(`a value of type ${of.type} has no elements to assign`, at);
-  const { element } = of.type;
+  const list = isListValue(of) ? of : refuse(`a value of type ${of.type} has no elements to assign`, at);
+  const { element } = list.type;
+  const value = adapted(body, given, element);
   if (element !== value.type) refuse(`a ${of.type} cannot hold a value of type ${value.type}`, at);
   const place = position(body, of, index, "_list_assignment_error", at);
-  body.builder.emitVecSet(of.id, place, body.intoStorage(value, elementStorage(element)), IN_BOUNDS);
+  setItemAt(body, list, place, value);
 }
 
 /** The loop condition and the element of `for element in of`, which sees what the body appends. */
@@ -165,8 +149,9 @@ type ListMethod = (
 ) => PythonValue | undefined;
 
 const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
-  append: (body, list, [value, ...more], at) => {
+  append: (body, list, [given, ...more], at) => {
     const { element } = list.type;
+    const value = given && adapted(body, given, element);
     if (!value || more.length || value.type !== element)
       return refuse(`append to a ${list.type} takes one ${element}`, at);
     const storage = elementStorage(element);
@@ -179,10 +164,12 @@ const LIST_METHODS: Readonly<Record<string, ListMethod>> = {
     return undefined;
   },
   insert: (body, list, args, at) => {
-    const [place, value] = args;
-    if (args.length !== 2 || place!.type !== "int" || value!.type !== list.type.element)
-      refuse(`insert into a ${list.type} takes a place and one ${list.type.element}`, at);
-    return body.call(body.prelude.function("_insert", list.type.element)!, [list, ...args], at);
+    const { element } = list.type;
+    const [place, given, ...more] = args;
+    const value = given && adapted(body, given, element);
+    if (more.length || place?.type !== "int" || value?.type !== element)
+      return refuse(`insert into a ${list.type} takes a place and one ${element}`, at);
+    return body.call(body.prelude.function("_insert", element)!, [list, place, value], at);
   },
   reverse: (body, list, args, at) => {
     if (args.length) refuse("reverse() takes no arguments", at);

@@ -2,7 +2,7 @@
 /** What a program does with iterators, beside loops: the functions of `iterables.ts`, `iter` and `next`. */
 import type { PythonBody, PythonValue } from "./body.js";
 import { comprehension, isGenerator, quantified } from "./comprehensions.js";
-import { dictIterator } from "./dictionaries.js";
+import { dictIterator, isDict, isView } from "./dictionaries.js";
 import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { callGeneric, callInstance } from "./generic.js";
@@ -12,7 +12,7 @@ import { boxed, isOptional } from "./optionals.js";
 import { ITERABLES_MODULE } from "./library.js";
 import { callOf, rangeArguments } from "./loops.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
-import { listOf, irTypeOf } from "./types.js";
+import { irTypeOf, isList, listOf } from "./types.js";
 
 const iterables = ({ module }: PythonBody) => module.library(ITERABLES_MODULE)!;
 
@@ -26,13 +26,25 @@ export function iteratorOf(body: PythonBody, value: PythonValue, at: Node): Iter
 }
 
 /** The value of `expression` for code that takes its values once: a range is an iterator here. */
-export function lowerIterable(body: PythonBody, expression: Expression): PythonValue {
+function lowerOnce(body: PythonBody, expression: Expression): PythonValue {
   const range = callOf(body, expression, "range");
-  if (!range) {
-    const value = body.value(expression);
-    return dictIterator(body, value, expression) ?? value;
-  }
-  return callInstance(body, iterables(body).generic("_range")!, rangeArguments(body, range), range)!;
+  return range ? iteratorOfRange(body, range, "_range") : body.value(expression);
+}
+
+/** The same with an iterator for a dictionary too. */
+export function lowerIterable(body: PythonBody, expression: Expression): PythonValue {
+  const value = lowerOnce(body, expression);
+  return dictIterator(body, value, expression) ?? value;
+}
+
+const iteratorOfRange = (body: PythonBody, range: ExpressionOf<"call">, name: string): PythonValue =>
+  callInstance(body, iterables(body).generic(name)!, rangeArguments(body, range), range)!;
+
+/** The value of `expression` for the code of a module of the library: a range, which no code can change, is a list there. */
+export function lowerForLibrary(body: PythonBody, expression: Expression): PythonValue {
+  const range = callOf(body, expression, "range");
+  if (!range) return body.value(expression);
+  return callInstance(body, iterables(body).generic("list")!, [iteratorOfRange(body, range, "_range")], range)!;
 }
 
 /** The names in `iterables.ts` of functions that Python writes with any number of arguments. */
@@ -81,7 +93,20 @@ const OWN: Readonly<Record<string, Call>> = {
     return iteratorOf(body, lowerIterable(body, of), of);
   },
   next: nextOf,
+  reversed: (body, at) => {
+    const [of, more] = at.args;
+    if (!of || more || at.keywords.length) return refuse("reversed takes one value", at);
+    const range = callOf(body, of, "range");
+    if (range) return iteratorOfRange(body, range, "_reversed_range");
+    const value = body.value(of);
+    if (!isList(value.type) && value.type !== "str" && !isDict(value.type) && !isView(value.type))
+      refuse(`reversed() of ${value.type} is not supported`, at);
+    return dictIterator(body, value, of, -1) ?? callInstance(body, iterables(body).generic("_reverse")!, [value], at)!;
+  },
 };
+
+/** The functions that ask their arguments for an iterator before the first value. */
+const ASKING_FIRST: ReadonlySet<string> = new Set(["filter", "map", "zip"]);
 
 /** What only the code of `iterables.ts` can call. */
 const INTERNAL: Readonly<Record<string, Call>> = {
@@ -104,8 +129,16 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
   const [first] = at.args;
   if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
     return quantified(body, first, name === "all");
-  return callGeneric(body, generic, at, (arg) =>
-    TAKING_ALL.has(name) && isGenerator(arg) ? comprehension(body, arg) : lowerIterable(body, arg),
+  const asksFirst = ASKING_FIRST.has(name);
+  return callGeneric(
+    body,
+    generic,
+    at,
+    (arg) => (TAKING_ALL.has(name) && isGenerator(arg) ? comprehension(body, arg) : lowerOnce(body, arg)),
+    (value, index) => {
+      if (asksFirst) return iteratorOf(body, value, at);
+      return (index === 0 && dictIterator(body, value, at)) || value;
+    },
   );
 }
 

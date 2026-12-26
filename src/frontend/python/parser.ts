@@ -363,7 +363,7 @@ function evaluated(value: Expression): Statement {
   const { position } = value;
   if (value.kind !== "yield" || !value.isFrom || !value.value) return { kind: "expression", value, position };
   // Nothing can be sent to a generator, so this gives one value after the other.
-  const each: Expression = { kind: "name", name: "$each", position };
+  const each: Expression = { kind: "name", name: `$each ${position.line}:${position.column}`, position };
   const given: Expression = { kind: "yield", value: each, isFrom: false, position };
   return {
     kind: "for",

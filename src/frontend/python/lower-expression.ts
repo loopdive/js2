@@ -15,11 +15,10 @@ import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
-import { iterableCall, sort } from "./iteration.js";
+import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { calculated, floatConstant, intConstant, MAX_INT, negated, numberOf } from "./numbers.js";
 import {
-  boxed,
   isNothing,
   isOptional,
   isOptionalValue,
@@ -30,7 +29,7 @@ import {
   unboxed,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
-import { isUnion, united, type UnionType } from "./unions.js";
+import { adapted, isUnion } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDict, isDictValue, lowerDict } from "./dictionaries.js";
 import { runtimeCall } from "./runtime-calls.js";
@@ -99,7 +98,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     const values = at.elements.map((each) => {
       const value = lowerExpression(body, each, element);
       element ??= value.type;
-      if (value.type !== element) refuse("the elements of a list have to be of one type", each);
+      if (value.type !== element) refuse(`a ${listOf(element)} cannot hold a value of type ${value.type}`, each);
       return value;
     });
     if (!element) return refuse("an empty list needs a type: name: list[int] = []", at);
@@ -181,30 +180,21 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
 /** `expected`: the type the context asks for, which only an empty list and None need. */
 export function lowerExpression(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue {
   const lower = LOWER[expression.kind] as Lower<Expression["kind"]>;
-  if (expected && isInstance(expected) && nothingOf(body, expression) === NONE) return none(body, expected);
-  if (expected && isUnion(expected)) return lowerInto(body, expression, expected, lower);
-  if (!expected || !isOptional(expected)) return lower(body, expression, expected);
-  if (nothingOf(body, expression) === expected.nothing) return nothing(body, expected);
-  // The parts of a condition become optional themselves.
-  if (expression.kind === "conditional") return lower(body, expression, expected);
-  const { element } = expected;
-  const value = lowerExpression(body, expression, element);
-  return value.type === element ? boxed(body, expected, value) : value;
+  // The parts of a condition become what is expected themselves.
+  if (!expected || expression.kind === "conditional") return lower(body, expression, expected);
+  const missing = nothingOf(body, expression);
+  if (missing === NONE && isInstance(expected)) return none(body, expected);
+  if (isOptional(expected) && missing === expected.nothing) return nothing(body, expected);
+  return adapted(body, lower(body, expression, typeWithin(expression, expected)), expected);
 }
 
-/** A value of a union, if `expression` gives one of its types. */
-function lowerInto(
-  body: PythonBody,
-  expression: Expression,
-  union: UnionType,
-  lower: Lower<Expression["kind"]>,
-): PythonValue {
-  if (expression.kind === "conditional") return lower(body, expression, union);
-  // An empty list or dictionary is of the only type that it can be of.
+/** The type that `expression` can have by itself in a place of the type `type`; undefined if it can be one of several. */
+function typeWithin(expression: Expression, type: ValueType): ValueType | undefined {
+  if (isOptional(type)) return typeWithin(expression, type.element);
+  if (!isUnion(type)) return type;
   const isWanted = { list: isList, dict: isDict }[expression.kind as string];
-  const [wanted, ...others] = isWanted ? union.arms.filter(isWanted) : [];
-  const value = lower(body, expression, others.length ? undefined : wanted);
-  return union.arms.includes(value.type) ? united(body, union, value) : value;
+  const [wanted, ...others] = isWanted ? type.arms.filter(isWanted) : [];
+  return others.length ? undefined : wanted;
 }
 
 /** The type of what `lower` gives, whose code is thrown away. */
@@ -313,7 +303,7 @@ function chosen(
   };
   const then = arm(whenTrue);
   const otherwise = arm(() => whenFalse(then.value.type));
-  const { type } = then.value;
+  const { type, isNot } = then.value;
   if (type !== otherwise.value.type) refuse("both values have to be of one type", at);
   const id = builder.emitIfElse({
     cond: condition,
@@ -323,7 +313,7 @@ function chosen(
     elseValue: otherwise.value.id,
     resultType: irTypeOf(type),
   });
-  return { type, id };
+  return { type, id, isNot: isNot?.filter((kind) => otherwise.value.isNot?.includes(kind)) };
 }
 
 interface Arm {
@@ -365,7 +355,7 @@ function callNamed(
   const generic = module.generic(name);
   if (generic) {
     body.useOfCallee({ module, name }, at);
-    return callGeneric(body, generic, at, (arg) => lowerExpression(body, arg));
+    return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg));
   }
   const own = module.function(name);
   if (own) return body.call(own, argumentsOf(body, at, name, own), at);
@@ -414,16 +404,19 @@ function argumentsOf(
   });
 }
 
+/** Which argument of a list's method is an element. */
+const ELEMENT_ARGUMENT: Readonly<Record<string, number>> = { append: 0, insert: 1 };
+
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
   { object, name }: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
-  const args = (expected?: ValueType): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg, expected));
+  const args = (): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg));
   if (object.kind === "name" && body.module.imports.has(object.name) && !body.isOwnName(object.name)) {
     body.useOfModule(object.name, object);
     const generic = body.module.library(object.name)?.generic(name);
-    if (generic) return callGeneric(body, generic, at, (arg) => lowerExpression(body, arg));
+    if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg));
     refuseKeywords(at);
     const library = LIBRARY[object.name] ?? {};
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
@@ -437,7 +430,11 @@ function lowerAttributeCall(
   }
   if (!isInstanceValue(receiver)) {
     refuseKeywords(at);
-    return callListMethod(body, receiver, name, args(isList(receiver.type) ? receiver.type.element : undefined), at);
+    const element = isList(receiver.type) ? receiver.type.element : undefined;
+    const given = at.args.map((arg, index) =>
+      lowerExpression(body, arg, index === ELEMENT_ARGUMENT[name] ? element : undefined),
+    );
+    return callListMethod(body, receiver, name, given, at);
   }
   const { instance, method } = methodOf(body, receiver, name, at);
   return body.call(method, [instance, ...argumentsOf(body, at, name, method, 1)], at);

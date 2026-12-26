@@ -51,6 +51,14 @@ line and the reason. Known differences:
   which for an empty heap says "index out of range" instead of "pop from empty list".
 - The code has to be valid Python; not every syntax error is reported.
 
+Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
+classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+`raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`;
+generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
+Not supported: inheritance, other special methods, class variables, properties,
+decorators, exceptions of the program's own, sets, empty tuples, closures, and everything else.
+
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that.
 
@@ -62,11 +70,15 @@ parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
 
+A value of the type `C` can always be None, whether the annotation says
+`C | None` or `C`, because Python does not check annotations either: the access
+to an attribute checks it and raises Python's `AttributeError`.
+
 ## Values that can be None
 
 `int | None` ([#9642](../../../plan/issues/9642-python-optionals.md)) is a reference to a box with the value, or null (`optionals.ts`). Where the code
 has asked (`is None`, `is not None`, `if x`, with `and`, `or`, `not`), the value is used like an `int`; anywhere else an operation on it is refused, as a
-type checker does. That holds for a variable that no other code can change, so not for a field or a variable that a function changes through
+type checker does. What is stored where such a value belongs, in a variable, a field, a list or a dictionary, becomes one there (`adapted` in `unions.ts`). That holds for a variable that no other code can change, so not for a field or a variable that a function changes through
 `global`: put it into a variable first.
 
 ## Values of several types
@@ -82,19 +94,7 @@ where the annotation says `C | int` without `None` ends the program at once.
 What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, tuples and unions of these.
 Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary of the same type, `copy`,
 `clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
-other keys than in Python; an empty literal needs a type.
-
-A value of the type `C` can always be None, whether the annotation says
-`C | None` or `C`, because Python does not check annotations either: the access
-to an attribute checks it and raises Python's `AttributeError`.
-
-Supported: `int`, `float`, `bool`, `str`, lists and dictionaries; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
-`raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
-generators, list comprehensions, slices without a step, `list.sort`, and the functions of `iterables.ts`.
-Not supported: inheritance, other special methods, class variables, properties,
-decorators, exceptions of the program's own, sets, empty tuples, closures, and everything else.
+other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
 
 ## Generators and iterators
 
@@ -113,6 +113,8 @@ or the result of another function; the text of an iterator. Known differences:
 
 - `sum` of no `float` is `0.0`, where Python gives the `int` 0.
 - The order that `sorted` gives to values without a consistent order, such as `nan`, is another one.
+- `sorted` and `sort` ask `__lt__` for other pairs than CPython, and after an exception in `__lt__` the list is as before,
+  where CPython leaves it partly sorted. A `key` that changes the list and takes that back is not noticed.
 - `close`, `send` and `throw` do not exist, so nothing ends a generator that the program does not run to its end.
 
 ## Exceptions
@@ -220,10 +222,10 @@ another name. A variable can get a value of another type outside of loops and `t
 A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.
 
-| Module   | Supported                                                      | Refused                                                        |
-| -------- | -------------------------------------------------------------- | -------------------------------------------------------------- |
-| `bisect` | all                                                            |                                                                |
-| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop` | `merge`, `nlargest`, `nsmallest`: they need values of any type |
+| Module   | Supported                                                                             | Refused                                          |
+| -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `bisect` | all                                                                                   |                                                  |
+| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
 
 ## Modules
 
@@ -231,7 +233,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 `lower-statement.ts`, `lower-expression.ts` (with `arguments.ts`, `constants.ts`, `numbers.ts`,
 `containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
-`exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `initialization.ts`, `names.ts`,
+`exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
 `module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its

@@ -45,3 +45,10 @@ Acceptance: programs print what CPython prints on both backends or are refused w
 
 - `merge` of `heapq`: it puts iterators, methods and values of several types into one list.
 - `int | None` at the border to TypeScript.
+
+## Review (2026-12-26)
+
+The independent review (see 9634) found that what the compiler knew about a variable in a `try` outlived a `finally` that assigns it, which gave wrong
+results. Fixed with a structure of its own for this knowledge (`known.ts`) in place of texts among the bound names, and `variables.ts` for the places.
+Also new: a value becomes optional wherever it is stored (`adapted`, the one conversion now), knowledge from the condition of a comprehension, from both
+arms of `a if c else b` and behind `while x is None`. Regression tests: `tests/fixtures/python/known-values.py`.

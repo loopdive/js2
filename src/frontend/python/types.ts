@@ -43,6 +43,13 @@ export const sharedStorage = (type: ValueType): IrType => (isNumeric(type) ? irT
 /** What a list holds: a bool as a number, since lists have no `i32`. */
 export const elementStorage = (type: ValueType): IrType => (type === "bool" ? F64 : sharedStorage(type));
 
+/** The type with the key `key` among `known`, which gets the one that `make` makes if there is none. */
+export function unique<T extends ReferenceType>(known: Map<string, T>, key: string, make: () => T): T {
+  let found = known.get(key);
+  if (!found) known.set(key, (found = make()));
+  return found;
+}
+
 export abstract class ReferenceType {
   abstract readonly irType: IrType;
   private listed: ListType | undefined;

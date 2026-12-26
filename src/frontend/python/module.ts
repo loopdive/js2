@@ -7,6 +7,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
+import type { Known } from "./known.js";
 import { TYPING } from "./library.js";
 import { assignedNames } from "./names.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
@@ -396,7 +397,7 @@ export class PythonModule {
   }
 
   /** The first name that calling `name` needs, by itself or through what it calls, and that `bound` lacks. */
-  unboundFor(name: string, bound: ReadonlySet<string>): string | undefined {
+  unboundFor(name: string, bound: Known): string | undefined {
     const seen = new Set([name]);
     for (const needed of seen) {
       if (!bound.has(needed)) return needed;

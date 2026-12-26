@@ -9,11 +9,6 @@ import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ImportedNames } from "../syntax.js";
-import { isIterator } from "../iterators.js";
-import { isOptional } from "../optionals.js";
-import { isUnion } from "../unions.js";
-import { isDict, isView } from "../dictionaries.js";
-import { isTuple } from "../tuples.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
 import type { Exit } from "./exits.js";
@@ -63,20 +58,13 @@ const ADOPTED = "let $adopted: any = null;";
 const UNKNOWNS = "let $some = 0;\nlet $held: any = null;";
 
 const isPublic = (name: string): boolean => !name.startsWith("_");
-/** A tuple and an exception that Python keeps have no counterpart as a value of TypeScript. */
-const staysInPython = (type: ResultType): boolean => {
-  if (type === "None") return false;
-  return isList(type)
-    ? type.element === "bool" || staysInPython(type.element)
-    : isTuple(type) ||
-        isIterator(type) ||
-        isOptional(type) ||
-        isUnion(type) ||
-        isDict(type) ||
-        isView(type) ||
-        (isInstance(type) && type.module.isPrelude);
-};
-const canCross = ({ parameters, returns }: PythonFunction): boolean => ![...parameters, returns].some(staysInPython);
+/** Whether values of `type` have a counterpart in TypeScript; an exception has none that Python can keep. */
+function canCross(type: ResultType): boolean {
+  if (typeof type === "string") return true;
+  if (isList(type)) return type.element !== "bool" && canCross(type.element);
+  return isInstance(type) && !type.module.isPrelude;
+}
+const canBeCalled = ({ parameters, returns }: PythonFunction): boolean => [...parameters, returns].every(canCross);
 const takesNone = (annotation: Annotation): boolean =>
   annotation.kind === "optional" || (annotation.kind === "quoted" && takesNone(annotation.type));
 const elementOf = (annotation: Annotation): Annotation | undefined =>
@@ -122,7 +110,7 @@ class FacadeText {
         else this.classText(name, type);
       } else if (!definition.foreign && isPublic(name) && !name.includes(".")) {
         const callee = module.function(name)!;
-        if (canCross(callee)) this.functionText(callee);
+        if (canBeCalled(callee)) this.functionText(callee);
       }
     }
     for (const exit of this.exits) this.exitText(exit);
@@ -130,7 +118,7 @@ class FacadeText {
     for (const name of module.assigned) {
       const variable = module.variable(name);
       if (!variable || !isPublic(name) || changedByFunctions.has(name) || !this.code.isBoundAfterStart(name)) continue;
-      if (staysInPython(variable.type)) continue;
+      if (!canCross(variable.type)) continue;
       const value = this.outward(variable.type, `${this.entries.variable(name)}()`);
       variables.push(`const $_${name}: ${this.typeText(variable.type, undefined)} = ${value};`);
       this.exports.push(name);
@@ -167,7 +155,7 @@ class FacadeText {
   private classText(name: string, type: InstanceType): void {
     const { entries } = this;
     const initializer = type.method("__init__");
-    const isMade = !initializer || canCross(initializer);
+    const isMade = !initializer || canBeCalled(initializer);
     const { parameters, args } =
       initializer && isMade ? this.parametersOf(initializer, name, 1) : { parameters: "", args: [] };
     const made = isMade
@@ -194,10 +182,10 @@ class FacadeText {
       if (type.knows(member) || type.method(member))
         refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
     for (const field of type.fieldNames)
-      if (isPublic(field) && !staysInPython(type.field(field)!)) members.push(...this.fieldText(type, field));
+      if (isPublic(field) && canCross(type.field(field)!)) members.push(...this.fieldText(type, field));
     for (const method of type.definition.methods) {
       if (method.name === "__str__" || method.name === "__repr__") continue;
-      if (isPublic(method.name) && canCross(type.method(method.name)!))
+      if (isPublic(method.name) && canBeCalled(type.method(method.name)!))
         members.push(this.methodText(name, type.method(method.name)!));
     }
     if (hasText) members.push(`toString(): string {\n    return ${entries.text(type)}(this.#self);\n  }`);

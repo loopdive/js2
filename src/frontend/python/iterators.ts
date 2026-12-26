@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Iterators: what a generator returns. All others are generators of `iterables.ts`. */
+import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
 import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
@@ -71,7 +72,7 @@ export function fieldsOf(body: PythonBody, { type, id }: IteratorValue) {
   const struct = structOf(builder, id, type);
   return {
     place: () => builder.emitClassGet(struct, PLACE, I32),
-    setPlace: (value: number) => builder.emitClassSet(struct, PLACE, builder.emitConst({ kind: "i32", value }, I32)),
+    setPlace: (place: IrValueId) => builder.emitClassSet(struct, PLACE, place),
     read: (name: string, of: ValueType): PythonValue =>
       body.fromStorage(of, builder.emitClassGet(struct, name, ownStorage(of))),
     write: (name: string, value: PythonValue): void => {

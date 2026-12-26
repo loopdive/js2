@@ -45,3 +45,8 @@ Acceptance: programs print what CPython prints on both backends or are refused w
 ## Not in this issue
 
 - Sets, `dict(…)`, `**` in a literal, dictionaries at the border to TypeScript, a hash that strings keep.
+
+## Review (2026-12-26)
+
+See 9634. For dictionaries: equal keys of two types (`1`, `True`, `1.0`) are one entry; an iterator remembers the size at its creation and raises again on
+every further step; views can go to functions of the library; messages of `get` with too many arguments.

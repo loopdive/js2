@@ -3,7 +3,9 @@
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { keyOf, ownStorage, ReferenceType, type ValueType } from "./types.js";
+import { keyOf, ownStorage, ReferenceType, unique, type ValueType } from "./types.js";
+
+const keyOfTuple = (elements: readonly ValueType[]): string => `tuple[${elements.map(keyOf).join()}]`;
 
 export class TupleType extends ReferenceType {
   readonly irType: StructTypes["irType"];
@@ -26,7 +28,7 @@ export class TupleType extends ReferenceType {
   }
 
   override get key(): string {
-    return `tuple[${this.elements.map(keyOf).join()}]`;
+    return keyOfTuple(this.elements);
   }
 
   override toString(): string {
@@ -38,19 +40,12 @@ export const isTuple = (type: ValueType): type is TupleType => type instanceof T
 
 /** The tuple types of a program, each of which exists once. */
 export class TupleTypes {
-  private readonly known: TupleType[] = [];
+  private readonly known = new Map<string, TupleType>();
 
   constructor(private readonly classId: () => IrClassId) {}
 
   of(elements: readonly ValueType[]): TupleType {
-    const isWanted = (type: TupleType): boolean =>
-      type.elements.length === elements.length && type.elements.every((each, index) => each === elements[index]);
-    let found = this.known.find(isWanted);
-    if (!found) {
-      found = new TupleType(elements, this.classId());
-      this.known.push(found);
-    }
-    return found;
+    return unique(this.known, keyOfTuple(elements), () => new TupleType(elements, this.classId()));
   }
 }
 

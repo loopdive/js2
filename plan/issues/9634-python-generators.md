@@ -53,3 +53,15 @@ iterators compile to the same bytes.
 - `yield` as a value, `send`, `throw`, `close`; `yield` under `finally`.
 - Parameters and variables of the type `Iterator[int]`, which could hold the iterator of any generator.
 - `nsmallest`, `nlargest` and `merge` of `heapq`: they put values of several types into one variable.
+
+## Review (2026-12-26)
+
+An independent review compared about 950 programs of 9634, 9642, 9651 and 9657 with CPython and found 25 things. Those about iterators are fixed:
+
+- `map`, `filter` and `zip` go on after an exception of the program's function and ask again after their end, as CPython's do: the iterators of
+  Python itself go back to where the call began (`Suspension.goBack`, `pause`). They ask their arguments for iterators at the call.
+- `sort` hides the list from the code of the program meanwhile, reports a change, calls `key` in the order of the list, and leaves every element in it after an exception.
+- `reversed` of a range with a step and of a dictionary, also in a generator; two `yield from` with different types.
+- `min` and `max` share their code.
+
+Regression tests: `tests/fixtures/python/iteration-rules.py`. Speed of `sorted`, `sort`, `min`, `max`, `zip` and `map` over 300,000 numbers: as before (within the noise of about 5 %).

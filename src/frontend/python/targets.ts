@@ -8,6 +8,7 @@ import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isList, type ValueType } from "./types.js";
+import { adapted } from "./unions.js";
 
 /** A target whose parts are evaluated. */
 interface Target {
@@ -40,19 +41,24 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
           write: (value) => {
             const { initialization, self } = own;
             if (!initialization.type.knows(name)) initialization.type.defineField(name, value.type, target);
-            writeField(body, self, name, value, target);
+            storeField(body, self, name, value, target);
             body.bind(initialization.keyOf(name));
           },
         };
       const object = body.value(target.object);
       return {
         read: () => readField(body, object, name, target),
-        write: (value) => writeField(body, object, name, value, target),
+        write: (value) => storeField(body, object, name, value, target),
       };
     }
     default:
       return refuse("only a name, an element or a field can be assigned", target);
   }
+}
+
+function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
+  const type = isInstance(object.type) ? object.type.field(name) : undefined;
+  writeField(body, object, name, type ? adapted(body, value, type) : value, at);
 }
 
 /** The type of what `target` holds, without evaluating it; undefined if that is not known yet. */

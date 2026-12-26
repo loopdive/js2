@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a condition tells about the types of variables: `x is not None`, `isinstance(x, int)`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { factOf, type PythonBody, type PythonValue } from "./body.js";
+import type { PythonBody, PythonValue } from "./body.js";
+import type { Fact } from "./known.js";
 import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import { isDict } from "./dictionaries.js";
@@ -15,7 +16,7 @@ import { isList, isScalar, keyOf, type ValueType } from "./types.js";
 import { eachArm, isUnion, isUnionValue } from "./unions.js";
 
 /** The facts about variables that hold where `condition` is `outcome`. */
-export function factsWhere(body: PythonBody, condition: Expression, outcome: boolean): readonly string[] {
+export function factsWhere(body: PythonBody, condition: Expression, outcome: boolean): readonly Fact[] {
   switch (condition.kind) {
     case "not":
       return factsWhere(body, condition.operand, !outcome);
@@ -47,20 +48,20 @@ const typeOfName = (body: PythonBody, expression: Expression): ValueType | undef
   expression.kind === "name" && body.changesOnlyHere(expression.name) ? body.typeOf(expression.name) : undefined;
 
 /** `missing`: what the variable is not; absent for any nothing. */
-function notNone(body: PythonBody, expression: Expression, missing?: string): readonly string[] {
+function notNone(body: PythonBody, expression: Expression, missing?: string): readonly Fact[] {
   const type = typeOfName(body, expression);
   if (!type || !isOptional(type) || (missing !== undefined && type.nothing !== missing)) return [];
-  return [factOf((expression as ExpressionOf<"name">).name, NONE)];
+  return [{ name: (expression as ExpressionOf<"name">).name, isNot: NONE }];
 }
 
-function typeFacts(body: PythonBody, condition: ExpressionOf<"call">, outcome: boolean): readonly string[] {
+function typeFacts(body: PythonBody, condition: ExpressionOf<"call">, outcome: boolean): readonly Fact[] {
   const test = typeTest(body, condition);
   const type = test && typeOfName(body, test.value);
   if (!type) return [];
   const { name } = test.value as ExpressionOf<"name">;
   const inside = isOptional(type) ? type.element : type;
   const arms = isUnion(inside) ? inside.arms.filter((arm) => test.matches(arm) !== outcome) : [];
-  return [...(isOptional(type) && outcome ? [NONE] : []), ...arms.map(keyOf)].map((kind) => factOf(name, kind));
+  return [...(isOptional(type) && outcome ? [NONE] : []), ...arms.map(keyOf)].map((isNot) => ({ name, isNot }));
 }
 
 /** A call of `isinstance`. */
@@ -115,7 +116,7 @@ export function decidedTest(body: PythonBody, condition: ExpressionOf<"call">): 
   const type = body.knownType(name);
   if (!type || isOptional(type)) return undefined;
   body.read(name, test.value);
-  const [first, ...others] = body.possibleTypes(name, type).map(test.matches);
+  const [first, ...others] = body.possibleTypes(name).map(test.matches);
   // An instance outside of a union can be None.
   if (first === undefined || others.some((other) => other !== first) || (first && isInstance(body.typeOf(name)!)))
     return undefined;

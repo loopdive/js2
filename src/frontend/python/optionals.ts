@@ -10,7 +10,7 @@ import { isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import type { Expression } from "./syntax.js";
 import { elementsOf, newTuple, type TupleType } from "./tuples.js";
-import { ReferenceType, type ValueType } from "./types.js";
+import { keyOf, ReferenceType, unique, type ValueType } from "./types.js";
 
 /** What stands for the missing value: None, or the name of the one `object()` that a function has made for it. */
 type Nothing = string;
@@ -33,7 +33,7 @@ export class OptionalType extends ReferenceType {
   }
 
   override get key(): string {
-    return `${this.box.key} | ${this.nothing}`;
+    return `${keyOf(this.element)} | ${this.nothing}`;
   }
 
   override toString(): string {
@@ -52,10 +52,7 @@ export class OptionalTypes {
   constructor(private readonly boxOf: (element: ValueType) => TupleType) {}
 
   of(element: ValueType, nothing: Nothing = NONE): OptionalType {
-    const type = new OptionalType(this.boxOf(element), nothing);
-    const found = this.known.get(type.key) ?? type;
-    this.known.set(type.key, found);
-    return found;
+    return unique(this.known, `${keyOf(element)} | ${nothing}`, () => new OptionalType(this.boxOf(element), nothing));
   }
 }
 

@@ -28,6 +28,8 @@ export function callDictMethod(
   if (!METHODS.has(name)) refuse(`the method '${name}' of ${type} is not supported`, at);
   const [key, standard] = at.args;
   const generic = body.module.library(DICTIONARIES_MODULE)!.generic(name)!;
+  const most = generic.definition.parameters.length - 1;
+  if (at.args.length > most) refuse(`${name}() takes at most ${most} arguments, not ${at.args.length}`, at);
   return callGeneric(body, generic, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return dict;
     const expected = name === "update" ? type : arg === standard ? type.value : type.keyType;
