@@ -4,54 +4,29 @@
  * programs. The module exports the program's functions of numbers. `runPython` starts one as its host.
  */
 import { emitBinary } from "../emit/binary.js";
-import { prepareNumberFormatRuntimeSupport } from "../frontend/builtins/prepare-number-format.js";
 import { RAISED_MARK } from "../frontend/python/lower-statement.js";
+import type { FindModule, SourceFile } from "../frontend/python/staged/program.js";
+import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
-import { resolveIrPreparationControlsFromEnv } from "../ir/prepared-program/program-middleend.js";
-import { prepareTypedIrProgram } from "../ir/prepared-program/program-prepare-ir.js";
 import { printedText } from "../shared/contracts/native-output.js";
-import { resolveCompileTargetProfile } from "../target-profile.js";
-import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { preparedBackendOptions } from "./ir-program-presentation.js";
-import { IrProgramDriverInvariantError } from "./ir-program-result.js";
-import { widenNonDefaultableTypes } from "./output.js";
-import { emitPreparedProgram } from "./prepared-emission.js";
-import { lowerPreparedProgram } from "./prepared-lowering.js";
-import { preparedPresentationPolicy } from "./prepared-provider-census.js";
+import { compileSourceProgram, type SourceBackend } from "./source-program.js";
 
 export interface PythonCompileOptions {
-  readonly backend: "wasmgc" | "linear";
+  readonly backend: SourceBackend;
   readonly fileName?: string;
 }
 
 /** Throws a `PythonCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */
 export function compilePython(source: string, { backend, fileName = "main.py" }: PythonCompileOptions): Uint8Array {
   const input = pythonProgram(source, fileName);
-  const policy = preparedPresentationPolicy(backend, "standalone");
-  const runtimeSupport = prepareNumberFormatRuntimeSupport(input, policy);
-  const prepared = prepareTypedIrProgram(
-    {
-      ...input,
-      allocations: input.allocations.snapshot(),
-      ...(runtimeSupport && { runtimeSupport }),
-    },
-    {
-      policy,
-      runtimePolicies: [policy],
-      controls: resolveIrPreparationControlsFromEnv(),
-      ownsFunctions: true,
-    },
-  );
-  if (prepared.kind === "invariant") throw new IrProgramDriverInvariantError(prepared);
-  if (prepared.kind === "unsupported") throw new Error(`${fileName}: ${prepared.detail}`);
-  const result = emitPreparedProgram(prepared.program, preparedBackendOptions({}, backend, "standalone"));
-  if (result.kind === "unsupported") throw new Error(`${fileName}: ${result.failure.detail}`);
-  const module = releaseOwnedFunctions(result.emission.module);
-  widenNonDefaultableTypes(module);
-  const profile = resolveCompileTargetProfile({
-    target: backend === "linear" ? "linear" : "standalone",
-  });
-  return emitBinary(lowerPreparedProgram(module, profile, {}, false, false).module);
+  return emitBinary(compileSourceProgram(input, fileName, backend));
+}
+
+/** The program is evaluated: what does not depend on its input runs now, and it can use `torch`. */
+export function compileEvaluatedPython(main: SourceFile, find: FindModule): Uint8Array {
+  const { input, segments, memorySize } = evaluatedProgram(main, find);
+  const module = compileSourceProgram(input, main.name, "wasmgc", memorySize);
+  return emitBinary({ ...module, dataSegments: [...module.dataSegments, ...segments] });
 }
 
 export interface PythonRun {

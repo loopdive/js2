@@ -11,7 +11,7 @@ import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, stripParens } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { patternLeaves } from "../bindings/binding-pattern-plan.js";
+import { bindingDeclarationList, patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { hasNoAnnotation } from "./effective-type-annotations.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
 import { runsLater } from "./shared-bindings.js";
@@ -38,8 +38,11 @@ export function lexicalListOf(statement: ts.Node | undefined): LexicalList | und
 }
 
 /** Whether the entry of its block or function body binds `declaration`. */
-export function isEntryLexical(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
-  const list = lexicalListOf(declaration.parent.parent);
+export function isEntryLexical(
+  declaration: ts.VariableDeclaration | ts.BindingElement,
+  checker: ts.TypeChecker,
+): boolean {
+  const list = lexicalListOf(bindingDeclarationList(declaration)?.parent);
   return list !== undefined && entryLexicals(list, checker).has(declaration as LexicalDeclaration);
 }
 

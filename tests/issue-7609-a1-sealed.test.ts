@@ -1,9 +1,3 @@
-// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7609 A1 — the routes by which a program reads, writes or converts the global object without naming it. The object
-// holds the Script's bindings (#8143), so each agrees with node, but for its host-defined tag, which ends at the
-// run-time abort. The twin takes the same routes on an ordinary object.
-import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 

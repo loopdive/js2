@@ -4,7 +4,7 @@ name: Test262 IR site refresh
 # at most about four hours behind main. Each run takes one cheap step
 # (scripts/test262-ir-site-refresh.mjs): wait for an in-flight measurement, redeploy Pages after
 # one, or, two hours after the last one started and if a change can move a result, dispatch an IR-only full measurement of main
-# (Test262 Sharded, compiler_path_measurement, 20 shards at a time, never promotes a baseline).
+# (Test262 Sharded, compiler_path_measurement, one full measurement at a time, never promotes a baseline).
 on:
   # A finished full measurement is the moment to deploy it. Every merge to main runs this workflow
   # too, which makes it the clock for the next measurement (#9060).

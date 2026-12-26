@@ -5,7 +5,8 @@ A second source language on the IR of the Prepared path, as a proof of concept
 `TypedIrProgramInput` (`src/ir/program/input-contracts.ts`), the point where the
 compiler stops knowing the source language, and does not load TypeScript.
 
-Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory).
+Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory,
+`-- --evaluate` for a program without types, see [below](#programs-without-types)).
 
 ## What is shared, and what is not
 
@@ -93,8 +94,62 @@ Not exported are names with `_` in front, variables that a function changes (`gl
 then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
 accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of them. The `name` of an imported function
 or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
-Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments,
-callbacks, and using TypeScript from Python.
+Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments and
+callbacks.
+
+## Using TypeScript from an imported Python file
+
+```python
+from helpers import shout, Counter
+```
+
+This takes the exported functions and classes of `helpers.ts` beside the Python file
+([#9520](../../../plan/issues/9520-python-uses-typescript.md)); `.a.b` and `a.b` mean `a/b.ts`, `..a` means `../a.ts`,
+and `as` gives another name. `src/compiler/python-typescript.ts` reads their types from the text, without
+TypeScript's checker, so parameters and results need a written type. The table above holds in this direction too, except:
+
+- `number` is `float`. An `int` or a list of `int` can stand where TypeScript wants a `number`.
+- `void` is None. A result of another type than the declared one raises a `TypeError`.
+- A class that a signature names has to be an export of the same file and imported in the same statement, and takes no
+  instance of a subclass that Python knows as another class. Python can call its public methods, read and set its public
+  fields and accessors, and make instances; `toString()` is its `str`. What the class inherits or what has a type
+  without a counterpart is not there for Python. `is` and `==` compare the objects of TypeScript.
+- A parameter whose default is a number, a string or a truth value has that default; Python cannot name the
+  other optional ones, nor rest parameters.
+- An error that TypeScript throws goes through the Python code unchanged.
+- The imported file starts before any of the Python file's own code runs, as with every `import` in JavaScript.
+
+Not supported: constants, type aliases, `T | null` for anything but a class, lists of `boolean`, default exports, re-exports, generic functions and overloads, `import helpers`, and importing
+one Python file from another.
+
+## Programs without types
+
+`staged/` ([#9550](../../../plan/issues/9550-nanogpt-evaluated-python.md)) runs a Python program at compile
+time: classes, dictionaries, strings, closures and every number that is known then. What depends on a value that
+only the run knows, such as a random number or an element of a tensor, becomes a *residual program*: a small typed
+Python program without classes, which goes through the frontend above. Example: Karpathy's nanoGPT with its
+unchanged `model.py` ends as one loop over the letters that calls kernels.
+
+| Part | Where |
+| --- | --- |
+| Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
+| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
+| `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
+| Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+
+The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
+
+- `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
+- Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
+- Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
+- An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
+  the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
+- The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- Autograd does not exist: a loss is computed, a backward pass is refused.
+- WasmGC backend only.
+
+`--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
+that only the run knows.
 
 ## Modules
 
@@ -105,5 +160,5 @@ callbacks, and using TypeScript from Python.
 `module.ts`; types: `types.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
-TypeScript side), `entries.ts` (what that side calls), `join.ts` (both in one program).
+TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).
 `src/compiler/python-program.ts` compiles and runs it.
