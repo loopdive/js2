@@ -99,6 +99,9 @@ interface Generator {
   readonly isAsync: boolean;
 }
 
+/** By mistake, `this` is the global object in a sloppy function that is called without one (`Audit.isMeant`). */
+type Role = "built-in" | "by mistake";
+
 const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : type.origin.at);
 
 export class BuiltIns {
@@ -289,7 +292,11 @@ export class BuiltIns {
   }
 
   /** The built-in object at `path`, such as `Array.prototype`. */
-  #object(path: string, role: "built-in" | "by mistake" = "built-in"): AbstractObject {
+  #object(path: string, role: Role = "built-in"): AbstractObject {
+    return this.machine.madeAt(path, role) ?? this.#create(path, role);
+  }
+
+  #create(path: string, role: Role): AbstractObject {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
     return this.machine.objectAt(path, role, {
@@ -376,8 +383,13 @@ export class BuiltIns {
 
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
-    const { makes: name, isIterable, element } = constructorAt(path)!;
-    return this.machine.objectAt(at, `new ${path}`, { name, prototype: this.prototype(path), isIterable, element });
+    const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
+    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+      name,
+      prototype: this.prototype(path),
+      isIterable,
+      element,
+    });
   }
 
   #fill({ fill }: Constructor, call: Call): Known {

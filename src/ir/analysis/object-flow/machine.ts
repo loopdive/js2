@@ -18,6 +18,8 @@ export interface Machine {
   cellAt(at: ts.Node, role: string): Cell;
   /** The object that `at` creates; one place can create several, told apart by `role`. */
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject;
+  /** The same object, once it is there. */
+  madeAt(at: ts.Node | string, role: string): AbstractObject | undefined;
   call(callee: Known, self: Known, args: Arguments, at: ts.Node): Known;
   construct(callee: Known, args: Arguments, at: ts.Node): Known;
   /** `self` is what a getter runs on, where it is not the object itself. */
