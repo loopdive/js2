@@ -24,7 +24,7 @@ export class Exits {
   add({ definition, parameters, returns, receiver }: FunctionSignature): Exit {
     const makes = definition.name === "__init__";
     const exit = {
-      ...definition.foreign!,
+      ...(definition.foreign as Foreign),
       name: `$x${this.made.length}`,
       parameters: makes ? parameters.slice(1) : parameters,
       returns: makes ? receiver! : returns,

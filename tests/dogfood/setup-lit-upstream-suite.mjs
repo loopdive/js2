@@ -87,7 +87,12 @@ export function setupLitUpstreamSuite({ force = false } = {}) {
   // The tag must carry the same versions the tarball pins name, or the tests
   // and the implementation under test are not the same lit.
   for (const entry of pin.implementation) {
-    const manifest = join(root, "packages", entry.name === "@lit/reactive-element" ? "reactive-element" : entry.name, "package.json");
+    const manifest = join(
+      root,
+      "packages",
+      entry.name === "@lit/reactive-element" ? "reactive-element" : entry.name,
+      "package.json",
+    );
     const version = JSON.parse(readFileSync(manifest, "utf-8")).version;
     if (version !== entry.version) {
       throw new Error(

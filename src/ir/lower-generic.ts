@@ -1177,6 +1177,7 @@ export function lowerIrFunctionBody<S, Slot>(
       case "buffer.value":
       case "buffer.get":
       case "buffer.set":
+      case "buffer.matches":
         emitBufferInstr(instr, bodyContext, out);
         return;
       case "memory.load":
@@ -1199,19 +1200,12 @@ export function lowerIrFunctionBody<S, Slot>(
         return;
       case "iter.next":
       case "iter.done":
-      case "iter.value": {
-        // #1620 v2: __iterator_next now returns multi-value (i32 done, externref
-        // value) and the separate __iterator_done / __iterator_value imports are
-        // gone. These standalone single-result instrs assumed a stored result
-        // object read by separate done/value calls — that model no longer exists.
-        // Only `forof.iter` (which consumes the multi-value directly) is emitted
-        // by the frontend; these are unreachable scaffolding. Fail loudly rather
-        // than resolve a removed import if a future caller emits them.
+      case "iter.value":
+        // #1620 v2: `__iterator_next` answers both at once, and only `forof.iter`, which takes both, is emitted.
         throw new Error(
           `IR lowering: '${instr.kind}' is no longer supported — __iterator_next ` +
             `returns multi-value (done, value); use forof.iter instead (#1620 v2)`,
         );
-      }
       case "iter.return":
         emitRuntimeCall("__iterator_return", instr.iter, out);
         return;

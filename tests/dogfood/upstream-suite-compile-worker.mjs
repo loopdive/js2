@@ -1,8 +1,6 @@
-import "../../scripts/lib/direct-path.mjs";
 import { performance } from "node:perf_hooks";
-import { readFileSync } from "node:fs";
 
-import { compile, compileProject } from "../../src/index.ts";
+import { compileProject } from "../../src/index.ts";
 import { emitWorkerResult, signalWorkerCompileComplete } from "./upstream-suite-worker-protocol.mjs";
 import {
   STANDALONE_COMPILE_OVERRIDES,
@@ -14,7 +12,6 @@ import {
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 
 const generatedPath = process.argv[2];
-const mode = process.argv[3] ?? "project";
 
 const emit = emitWorkerResult;
 
@@ -94,7 +91,6 @@ async function main() {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform,
-      experimentalIR: process.env.DOGFOOD_REACT_DOM_LEGACY !== "1",
       // The upstream compatibility lane only needs the binary. WAT is a
       // diagnostic artifact and can become quadratic for large generated
       // closed-dispatch functions, turning a valid compile into a watchdog
@@ -106,30 +102,11 @@ async function main() {
       // instead of inside WebAssembly.start, so a throw there is reported as a
       // module-init failure rather than an instantiation failure.
       deferTopLevelInit: true,
-      ...(process.env.DOGFOOD_PACKAGE_CACHE_DIR
-        ? {
-            packageCacheDir: process.env.DOGFOOD_PACKAGE_CACHE_DIR,
-            // A package-cache benchmark measures separate provider modules.
-            // Do not silently recompile their sources monolithically when the
-            // consumer itself has an unsupported compiler shape.
-            packageLinking: "separate",
-          }
-        : {}),
       // (#7013, #8057) The standalone lane is the only lane: same module, an
       // empty import object, and the numeric test boundary.
       ...STANDALONE_COMPILE_OVERRIDES,
     };
-    result =
-      mode === "source"
-        ? await compile(readFileSync(generatedPath, "utf8"), {
-            fileName: generatedPath,
-            skipSemanticDiagnostics: true,
-            experimentalIR: process.env.DOGFOOD_REACT_DOM_LEGACY !== "1",
-            sourceMap: true,
-            platform,
-            deferTopLevelInit: true,
-          })
-        : await compileProject(generatedPath, projectOptions);
+    result = await compileProject(generatedPath, projectOptions);
   } catch (error) {
     emit({
       compile: {
@@ -176,21 +153,6 @@ async function main() {
         linkPlan: result.linkPlan ?? null,
         errors: [],
         validationError: errorText(error),
-      },
-      wasm: null,
-    });
-    return;
-  }
-
-  if (mode === "source") {
-    emit({
-      compile: {
-        success: true,
-        validates: true,
-        durationMs,
-        binaryBytes: result.binary.length,
-        linkPlan: result.linkPlan ?? null,
-        errors: [],
       },
       wasm: null,
     });

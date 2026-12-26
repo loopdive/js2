@@ -63,7 +63,7 @@ export class NewValues {
     return this.number({ kind: "const", value: { kind: "f64", value } }, user, out);
   }
 
-  private define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {
+  define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {
     const result = this.next();
     out.push({ ...computation, result, resultType, site } as IrInstr);
     return result;

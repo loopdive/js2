@@ -517,6 +517,22 @@ const TAGGED_FAMILIES = [
   ...DISPOSABLE_STACK_FAMILIES,
 ] as const;
 
+/** Whether `object` is Date.prototype or inherits it: a Date does, unless its prototype was changed. */
+const inheritsDatePrototype = (b: ChainBuilders, object: IrValueId, result: IrValueId): IrInstr[] => {
+  const [prototype, isPrototype] = [b.fresh(), b.fresh()];
+  return [
+    ...b.realmIntrinsic(DATE_PROTOTYPE_ID, prototype),
+    realmCall("js.object.same-value", [object, prototype], isPrototype),
+    b.branch(
+      isPrototype,
+      (r) => [booleanConst(true, r)],
+      (r) => [realmCall("js.object.inherits", [object, prototype], r)],
+      result,
+      BOOLEAN,
+    ),
+  ];
+};
+
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
@@ -563,14 +579,6 @@ export function conversionBuilders(
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
     return tagged ? tag : undefined;
   };
-  /** Whether `object` inherits Date.prototype: a Date does, unless its prototype was changed. */
-  const inheritsDatePrototype = (object: IrValueId, result: IrValueId): IrInstr[] => {
-    const prototype = fresh();
-    return [
-      ...builders.realmIntrinsic(DATE_PROTOTYPE_ID, prototype),
-      realmCall("js.object.inherits", [object, prototype], result),
-    ];
-  };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
   const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
@@ -612,7 +620,7 @@ export function conversionBuilders(
       ...(rootHoldsMethods ? {} : { rootToString: rootToString(instr) }),
       // (#8903) Where a value may be a Symbol, the lookup of the method before this has answered (`toPrimitiveBody`).
       ...(holdsFamily(program, "date") && !admitted.includes("symbol")
-        ? { inheritsDateHint: inheritsDatePrototype }
+        ? { inheritsDateHint: (object: IrValueId, r: IrValueId) => inheritsDatePrototype(builders, object, r) }
         : {}),
     };
     return ordinaryToPrimitive(b, value, variant, result);

@@ -10,7 +10,8 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
+import { byLink } from "./prototype-chain-links.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 
 /** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
@@ -55,25 +56,35 @@ export const targetOf =
 
 /**
  * Peel proxy layers without observing handlers, each by `peel`. Both internal capabilities are inherited from the
- * ultimate target.
+ * ultimate target. An object with a link (`prototype-chain-links.ts`) is the last one: the holder of its own properties.
  */
 export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, peel = targetOf) {
   const slot = b.slot("proxy base", VALUE);
-  const object = b.fresh(),
-    target = b.fresh(),
-    is = b.fresh(),
-    base = b.fresh();
+  const [object, target, is, peels, last, base] = Array.from({ length: 6 }, b.fresh) as IrValueId[];
   b.kinds.learn(
     base,
     b.admitted.filter((kind) => kind !== "proxy"),
   );
+  const stop: Arm = (r) => [booleanConst(false, r)];
+  const unlinked: Arm = (r) => [booleanConst(true, r)];
   const walk: IrInstr = {
     kind: "while.loop",
-    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
-    condValue: is,
+    cond: [
+      readSlot(slot, object, CARRIER),
+      ...b.kindTest(instr, "proxy", object, is, BOOLEAN),
+      b.branch(
+        is,
+        byLink(b, object, () => stop, unlinked, BOOLEAN),
+        stop,
+        peels,
+        BOOLEAN,
+      ),
+    ],
+    condValue: peels,
     body: [...peel(object)(target), writeSlot(slot, target)],
     result: null,
     resultType: null,
   };
-  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
+  const holder = byProxy(b, instr, last, targetOf, (other) => (r) => [carried(other, r)], CARRIER)(base);
+  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, last, CARRIER), ...holder] };
 }

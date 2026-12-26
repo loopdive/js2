@@ -38,11 +38,7 @@ import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../r
 import { reserveNativeRealmPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveRealmRegExps } from "./native-realm-regexps.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -384,14 +380,16 @@ function beginRealm(
     { vectors, vectorPlan, strings: strings.strings, ...(errorCreate ? { errorCreate } : {}) },
     declareNativeInvocationSubstrateResources(shared, vectors.base ? { vectorBaseKey: vectors.base.key } : {}),
   );
-  const catalog = requirements.description.catalog,
-    held = heldCatalogRows(requirements.description),
-    entryOf = realmEntryOf(requirements.description, heldValueIds(requirements.description));
+  const { description } = requirements,
+    { catalog, features, globalKeys } = description,
+    held = heldCatalogRows(description),
+    entryOf = realmEntryOf(description, heldValueIds(description));
+  const uses = (...names: readonly string[]) => features.some((feature) => names.includes(feature));
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
   // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
   // through the dispatcher is the run-time abort, whatever its catalog implementation
   // (`NativeBuiltinFunctionBehavior`).
-  const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
+  const functions = description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
       call = row?.callable;
@@ -405,7 +403,7 @@ function beginRealm(
       index >= catalog.bootstrap.length || behavior === "function-prototype" || behavior === "throw-type-error";
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
-    const properties = familyProperties(row, entryOf, seedsAccessors(row, requirements.description));
+    const properties = familyProperties(row, entryOf, seedsAccessors(row, description));
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -427,7 +425,6 @@ function beginRealm(
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
-  const { features, globalKeys } = requirements.description;
   const readsStrings = features.some((feature) => stringCursorFeatures.has(feature));
   const builtinRows = {
     key: key + ":builtins",
@@ -579,7 +576,6 @@ function reserveKernelFamilies(
     holdsCollections,
     holdsGenerators,
     holdsIterators,
-    holdsProxies,
     holdsPromises,
     holdsDisposables,
     holdsSourceBag,
@@ -605,7 +601,7 @@ function reserveKernelFamilies(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
+  const proxies = reserveNativeRealmProxies(tx, key, layouts, features);
   const promises = holdsPromises
     ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
     : undefined;
@@ -631,7 +627,7 @@ function reserveKernelFamilies(
     collections,
     generators,
     iterators,
-    proxies,
+    ...proxies,
     promises,
     disposables,
     realmSymbols,
@@ -750,7 +746,8 @@ function reserveKernelResources(
   const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors, regexpLegacy, regexpShared } = regexps;
-  const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
+  const { collections, generators, iterators, proxies, proxyLink, promises, disposables, realmSymbols, species } =
+    families;
   const { iteratorAccessors, sumPrecise, joinStack, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
@@ -773,6 +770,7 @@ function reserveKernelResources(
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
+    ...(proxyLink ? { proxyLink } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),
@@ -928,6 +926,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
+    ...(k.proxyLink ? [k.proxyLink.type] : []),
     ...(k.promises ? [k.promises.carrier] : []),
     ...(k.disposables ? [k.disposables.carrier, k.disposables.capability] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
@@ -949,7 +948,9 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
+    ...(k.proxyLink ? [k.proxyLink.linked] : []),
     ...(k.regexpMatch?.globals ?? []),
+    ...(k.regexpCompiler?.globals ?? []),
     ...(k.regexpLegacy?.globals ?? []),
     ...(k.regexpShared ? [k.regexpShared.made] : []),
     ...(k.promises?.globals ?? []),
