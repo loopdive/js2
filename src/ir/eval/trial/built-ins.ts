@@ -131,7 +131,6 @@ export function callMethod(receiver: Value, name: string, args: readonly Value[]
 
 function callOfString(receiver: string, name: string, args: readonly Value[], caller: Caller): Value {
   caller.step(receiver.length >> 6);
-  if (name === "repeat" && Number(args[0]) * receiver.length > MAX_TEXT) return UNKNOWN;
   const [pattern, replacer] = args;
   if (name.startsWith("replace") && replacer instanceof Fn && typeof pattern === "string") {
     const by = caller.text(caller.call(replacer, [pattern, receiver.indexOf(pattern), receiver]));
@@ -139,7 +138,7 @@ function callOfString(receiver: string, name: string, args: readonly Value[], ca
     // `$` has no meaning in what a function answers.
     return callOfString(receiver, name, [pattern, by.replaceAll("$", "$$$$")], caller);
   }
-  if (!args.every(isPrimitive)) return UNKNOWN;
+  if (!args.every(isPrimitive) || (name === "repeat" && Number(pattern) * receiver.length > MAX_TEXT)) return UNKNOWN;
   const method = String.prototype[name as "concat"] as (...given: unknown[]) => Primitive | string[];
   const value = computed(() => method.apply(receiver, [...args]));
   return Array.isArray(value) ? new List(value) : (value as Primitive);

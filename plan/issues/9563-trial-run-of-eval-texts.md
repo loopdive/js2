@@ -77,3 +77,8 @@ against that branch alone:
 - Tables of more than 640 texts or 24,000 characters in one file (`octal-literals.js`, `destructuring-array-default-*`):
   they would take over a minute to compile.
 - Texts of millions of characters (`unicode-braced.js`, `regress-610026.js`).
+
+The merge queue of 2026-12-26 found two files where the trial run threw while compiling
+(`String/prototype/repeat/return-abrupt-from-count-as-symbol.js`, `let/syntax/identifier-let-allowed-as-lefthandside-expression-strict.js`).
+The files compared before were only those that name `eval` or `Function`. Now all 53,575 files of test262 went through
+the trial run and the rewriting; none throws.
