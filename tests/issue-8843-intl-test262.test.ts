@@ -16,14 +16,12 @@ describe("the files of test262 in node", () => {
     expect(Object.keys(failures).filter((file) => !/-accepted-by-/.test(file))).toEqual([]);
   });
 
-  it("pass for Intl.Locale, but for two", () => {
+  it("pass for Intl.Locale, but for one", () => {
     const { count, failures } = inDirectory("Locale");
     expect(count).toBeGreaterThan(160);
     expect(Object.keys(failures)).toEqual([
       // Needs $262.createRealm.
       "proto-from-ctor-realm.js",
-      // `aae` is one of the languages whose likely subtags the library leaves out (scripts/generate-intl-stdlib-data.mjs).
-      "prototype/minimize/removing-likely-subtags-first-adds-likely-subtags.js",
     ]);
   });
 });

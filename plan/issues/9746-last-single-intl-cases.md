@@ -16,8 +16,10 @@ language_feature: Intl
 goal: ir-full-coverage
 parent: 9333
 related: [7732, 8843, 9242, 9606, 9624, 9724]
-# 2026-12-26: generated text of the library, as long on main; only one of its lines changes.
+# 2026-12-26: generated text of the library, as long on main; only one of its lines changes. The catalog of the realm: the selector of the
+# new method, which has to stand at the end of its table.
 loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
   - src/stdlib/generated/intl-library.ts
 ---
 
@@ -50,4 +52,9 @@ Measured on 2026-12-26 on main c1943e2d28 with this change:
 - The seven files pass, with 71 others of the same directories (`BigInt/prototype`, `Locale`, `getCanonicalLocales`).
 - `tests/issue-9746-last-intl-cases.test.ts` agrees with node on the property, on large, negative and boxed numbers, on arrays and on wrong
   receivers.
-- The table of languages grows from 27 to 55 KB. Every program with `Intl` holds it, 1 to 3 MB in all.
+- The table of languages grows from 27 to 55 KB in the source and by 77 KB in a program, which holds each character in two bytes. Every
+  program with `Intl` has it: one with `Intl.Locale` alone grows from 656 to 732 KB, one with a formatter has over 1.1 MB.
+- The selector of the method is appended, so programs without BigInt keep their bytes.
+- `BigInt.prototype.toLocaleString.call(x, "de-DE")` without the library of `Intl` stops with the reason, as the method of Number does; it
+  answered without groups before. A call `x.toLocaleString("de-DE")` gets the library.
+- `tests/native-intrinsic-selector-order.test.ts` failed on main already, on its hash. The hash is that of main now.

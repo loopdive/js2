@@ -456,7 +456,7 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
-export const BIGINT_PROTOTYPE_METHODS = ["toLocaleString", "toString", "valueOf"] as const;
+export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf", "toLocaleString"] as const;
 export const BIGINT_STATICS = ["asIntN", "asUintN"] as const;
 /** (#7934) §20.4: the Symbol constructor and its prototype's methods answered natively (thisSymbolValue). */
 export const SYMBOL_ID = "%Symbol%";
@@ -1097,6 +1097,8 @@ const KEYED_COMBINATOR_IDS: readonly string[] = KEYED_COMBINATORS.map((name) => 
 const dataViewMethodId = (name: DataViewMethod): string => realmMethodId("DataView.prototype", name);
 /** The DataView methods that came after the first selectors were fixed: they are appended, not inserted. */
 const isAppendedViewMethod = (name: DataViewMethod): boolean => name.endsWith("Float16") || accessesBigIntElement(name);
+/** (#9746) It came after the first selectors were fixed, too. */
+const BIGINT_LOCALE_STRING_ID = realmMethodId("BigInt.prototype", "toLocaleString");
 const originalValueIntrinsics: readonly string[] = [
   ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1134,7 +1136,9 @@ const originalValueIntrinsics: readonly string[] = [
   ...plainObjectIds(JSON_OBJECT),
   BIGINT_ID,
   BIGINT_PROTOTYPE_ID,
-  ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)),
+  ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)).filter(
+    (id) => id !== BIGINT_LOCALE_STRING_ID,
+  ),
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
@@ -2226,6 +2230,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.
   ITERATOR_DISPOSE_ID,
   ASYNC_ITERATOR_DISPOSE_ID,
+  // (#9746) Appended, so no earlier selector moves.
+  BIGINT_LOCALE_STRING_ID,
 ]);
 export const REGEXP_WITHOUT_STATICS_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(REGEXP_ID);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
