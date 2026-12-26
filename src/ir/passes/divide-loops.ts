@@ -12,7 +12,7 @@
  * runs, which has all that the passes behind this one know of the function around it.
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
-import { type DivisibleLoop, divisibleLoop, LEAST_WORK } from "../analysis/divisible-loop.js";
+import { type DivisibleLoop, divisibleLoop, isBuffer, LEAST_WORK, type LoopArray } from "../analysis/divisible-loop.js";
 import { atomsOf, type Polynomial } from "../analysis/integer-polynomial.js";
 import type { LoopConstant } from "../analysis/loop-constants.js";
 import { type NumberFunctions, numberFunctionsOf } from "../analysis/number-functions.js";
@@ -21,6 +21,7 @@ import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import type { IrSyntheticUnitProvenance } from "../identity.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
+import { typedArrayType } from "../core/number-buffers.js";
 import { irTypeEquals } from "../core/types.js";
 import {
   collectUses,
@@ -154,7 +155,7 @@ class LoopFront {
     for (const sum of positive)
       tests.push(word({ kind: "binary", op: "f64.gt", lhs: this.#sum(sum, numbers, out), rhs: zero }));
     for (const [array, other] of distinct) {
-      const [lhs, rhs] = [this.#valueOf(array, out), this.#valueOf(other, out)];
+      const [lhs, rhs] = [this.#arrayOf(array, out), this.#arrayOf(other, out)];
       tests.push(word({ kind: "unary", op: "i32.eqz", rand: word({ kind: "binary", op: "ref.eq", lhs, rhs }) }));
     }
     return tests.reduce(
@@ -181,6 +182,11 @@ class LoopFront {
     const value = this.#valueOf(constant, out);
     if (irTypeEquals(constant.type, F64)) return value;
     return this.#values.number({ kind: "unary", op: "f64.convert_i32_s", rand: value }, this.#loop, out);
+  }
+
+  #arrayOf(array: LoopArray, out: IrInstr[]): IrValueId {
+    if (!isBuffer(array)) return this.#valueOf(array, out);
+    return this.#values.define({ kind: "buffer.value", buffer: array }, typedArrayType(array), this.#loop, out);
   }
 
   /** What stays the same in the loop, computed once more if only the loop computes it. */

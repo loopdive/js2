@@ -51,6 +51,9 @@ const COMMON = `
   function best(a, from) { let at = from; for (let i = from + 1; i < from + 9; i++) if (a[i] > a[at]) at = i; return at; }
   function deep(n) { let s = n; for (let i = 0; i < n; i++) s += deep(i) * 0.5; return s; }
   function idle(n) { let t = 0; for (let i = 0; i < n; i++) { t = i * 3; if (t > 100) t = t - 7; } return n * 2; }
+  const shelf = new Float64Array(N);
+  function fromShelf(out) { for (let i = 1; i < N; i++) out[i] = shelf[i - 1] + 2; }
+  function toShelf(from) { for (let i = 1; i < N; i++) shelf[i] = from[i - 1] * 2; }
   let count = 0;
   function counted(v) { for (let i = 0; i < 3; i++) if (v > i) count++; return count; }
   const sizes = new Float64Array([W, H, 149.5, -3, NaN, 0, 10, 1000]);`;
@@ -96,6 +99,8 @@ const DIVIDED: Record<string, string> = {
   "a call that reads another array": over("for (let i = 0; i < N; i++) a[i] = best(b, i & 31);"),
   "a remainder": over("for (let i = 0; i < N; i++) a[i] = (b[i] * 7.5 + i) % 13;"),
   "a counter that skips some": over("for (let i = 0; i < N; i += 3) { a[i] = b[i] + 1; a[i + 1] = i; }"),
+  "an array by its name, and one that a function gets":
+    "const a = filled(new Float64Array(N), 7); filled(shelf, 13); fromShelf(a); return hash(a);",
   "a loop inside that depends on the element before": over(
     "for (let y = 0; y < H; y++) for (let x = 1; x < W; x++) a[y * W + x] = a[y * W + x - 1] + b[y * W + x];",
   ),
@@ -129,6 +134,8 @@ const UNDIVIDED: Record<string, string> = {
   "a loop that is left early": over("for (let i = 0; i < N; i++) { if (b[i] > 92) break; a[i] = 1; }"),
   "a function that is left early": `${TWO} for (let i = 0; i < N; i++) { if (b[i] > 92) return i; a[i] = 1; } return 0;`,
   "an array that is stored under two names": `const a = filled(new Float64Array(N + W), 7); rows(a, a, sizes[0], sizes[1]); return hash(a);`,
+  "an array by its name that a function gets, too":
+    "filled(shelf, 7); fromShelf(shelf); toShelf(shelf); return hash(shelf);",
   "a width with a fraction": `${TWO} rows(a, b, sizes[2], sizes[1]); return hash(a);`,
   "a height with a fraction": `${TWO} rows(a, b, sizes[0], sizes[2]); return hash(a);`,
   "a negative width": `${TWO} rows(a, b, sizes[3], sizes[1]); return hash(a);`,

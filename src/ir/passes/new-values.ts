@@ -5,6 +5,7 @@ import {
   asValueId,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrBufferValue,
   type IrInstrCall,
   type IrInstrConst,
   type IrInstrIf,
@@ -25,6 +26,7 @@ export const F64 = irVal({ kind: "f64" });
 export type Computation =
   | IrInstr
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
+  | Pick<IrInstrBufferValue, "kind" | "buffer">
   | Pick<IrInstrCall, "kind" | "target" | "args">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">

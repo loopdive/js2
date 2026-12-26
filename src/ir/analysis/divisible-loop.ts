@@ -21,6 +21,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../core/nodes.js";
+import { type IrNumberBuffer, typedArrayType } from "../core/number-buffers.js";
 import { irTypeEquals, irVal } from "../core/types.js";
 import type { SlotFacts } from "./affine-index.js";
 import { allocatesArray } from "./element-dependence.js";
@@ -40,6 +41,11 @@ import { calledBy, costOf, type NumberFunctions, onlyComputes, UNKNOWN_PASSES } 
 import { type LoopRange, loopRangeOf, onlyCounts, REPEATABLE } from "./loop-range.js";
 import { type IrLoop, isIrLoop, type SlotDef, unguarded } from "./slot-ssa.js";
 
+/** An array that is the same in all passes. */
+export type LoopArray = IrNumberBuffer | LoopConstant;
+
+export const isBuffer = (array: LoopArray): array is IrNumberBuffer => "element" in array;
+
 export interface DivisibleLoop {
   readonly range: LoopRange;
   /** The first value of the counter, and the first one after it that has no pass. */
@@ -50,7 +56,7 @@ export interface DivisibleLoop {
   /** The passes are independent if each of these is greater than zero. */
   readonly positive: readonly Polynomial[];
   /** The passes are independent if the arrays of each pair are two. */
-  readonly distinct: readonly (readonly [LoopConstant, LoopConstant])[];
+  readonly distinct: readonly (readonly [LoopArray, LoopArray])[];
   /** About how many simple instructions the whole loop runs. */
   readonly work: Polynomial;
 }
@@ -156,8 +162,7 @@ type Counters = ReadonlyMap<SlotDef, Form>;
 
 interface ElementAccess {
   readonly isStore: boolean;
-  /** The name of a buffer, or an array that is the same in all passes. */
-  readonly array: string | LoopConstant | undefined;
+  readonly array: LoopArray | undefined;
   readonly index: Form | undefined;
 }
 
@@ -179,9 +184,8 @@ function partsOf(index: Polynomial, growth: number): IndexParts | undefined {
   return { slope, rest };
 }
 
-const isSameArray = (left: LoopConstant | string, right: LoopConstant | string): boolean =>
-  typeof left === "string" || typeof right === "string" ? left === right : keyOf(left) === keyOf(right);
-const isAllocated = (def: IrInstr | undefined): boolean => def !== undefined && allocatesArray(def);
+const nameOf = (array: LoopArray): string => (isBuffer(array) ? `buffer ${array.id}` : keyOf(array));
+const typeOf = (array: LoopArray): IrType => (isBuffer(array) ? typedArrayType(array) : array.type);
 
 const constantForm = (number: number): Form => ({
   value: constantPolynomial(number),
@@ -225,7 +229,7 @@ class Division {
   readonly #forms = new Map<IrValueId, Form>();
   readonly #accesses: ElementAccess[] = [];
   readonly #positive = new Map<string, Polynomial>();
-  readonly #distinct = new Map<string, readonly [LoopConstant, LoopConstant]>();
+  readonly #distinct = new Map<string, readonly [LoopArray, LoopArray]>();
   #mayMeet = false;
 
   constructor(
@@ -316,7 +320,7 @@ class Division {
   #note(access: Access, counters: Counters): void {
     this.#accesses.push({
       isStore: isStore(access),
-      array: "vec" in access ? this.#constants.of(access.vec) : access.buffer.id,
+      array: "vec" in access ? this.#arrayOf(access.vec) : access.buffer,
       index: this.#formOf(access.index, counters),
     });
   }
@@ -325,7 +329,12 @@ class Division {
   #noteCall({ args }: IrInstrCall): void {
     for (const arg of args)
       if (this.#types.get(arg)!.kind === "vec")
-        this.#accesses.push({ isStore: false, array: this.#constants.of(arg), index: undefined });
+        this.#accesses.push({ isStore: false, array: this.#arrayOf(arg), index: undefined });
+  }
+
+  #arrayOf(vec: IrValueId): LoopArray | undefined {
+    const def = this.#facts.defs.get(vec);
+    return def?.kind === "buffer.value" ? def.buffer : this.#constants.of(vec);
   }
 
   /** Finds out what has to hold so that no pass reads or stores an element that another one stores. */
@@ -342,7 +351,7 @@ class Division {
       this.#mayMeet = true;
       return;
     }
-    if (!isSameArray(store.array, other.array)) {
+    if (nameOf(store.array) !== nameOf(other.array)) {
       this.#mustDiffer(store.array, other.array);
       return;
     }
@@ -374,11 +383,19 @@ class Division {
     return stays && addPolynomials(mine, others, -1).size === 0;
   }
 
-  #mustDiffer(store: LoopConstant | string, other: LoopConstant | string): void {
-    // A buffer is only ever used by its name.
-    if (typeof store === "string" || typeof other === "string" || !irTypeEquals(store.type, other.type)) return;
-    if (![store, other].every(({ value }) => value !== undefined && isAllocated(this.#facts.defs.get(value))))
-      this.#distinct.set(`${keyOf(store)} ${keyOf(other)}`, [store, other]);
+  #mustDiffer(store: LoopArray, other: LoopArray): void {
+    const arrays = [store, other] as const;
+    if (!irTypeEquals(typeOf(store), typeOf(other)) || arrays.every((array) => this.#isKnown(array))) return;
+    // The program has no value that is this buffer, so the other array is none.
+    if (arrays.some((array) => isBuffer(array) && !array.isValue)) return;
+    this.#distinct.set(`${nameOf(store)} ${nameOf(other)}`, arrays);
+  }
+
+  /** Whether `array` is one that the compiler tells from all others. */
+  #isKnown(array: LoopArray): boolean {
+    if (isBuffer(array)) return true;
+    const def = array.value === undefined ? undefined : this.#facts.defs.get(array.value);
+    return def !== undefined && allocatesArray(def);
   }
 
   /** Leaves to the running program what the compiler cannot tell. */

@@ -1,10 +1,11 @@
 ---
 id: 9566
 title: "Run the passes of long loops on several threads, on linear memory"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: l
 complexity: L
@@ -39,10 +40,11 @@ host has to allow. Without the option the output stays byte for byte what it was
 
 | Step | Where | Reuses |
 |---|---|---|
-| Which passes are independent | `src/ir/analysis/divisible-loop.ts`, over polynomials (`integer-polynomial.ts`), ranges (`loop-range.ts`) and slots (`loop-slots.ts`) | `counted-loop.ts` now stands on `loop-range.ts`; `loop-dependence.ts` shares `loop-slots.ts` |
+| Which passes are independent | `src/ir/analysis/divisible-loop.ts`, over polynomials (`integer-polynomial.ts`), ranges (`loop-range.ts`), slots (`loop-slots.ts`) and what stays the same (`loop-constants.ts`) | `counted-loop.ts` now stands on `loop-range.ts`; `loop-dependence.ts` shares `loop-slots.ts` |
 | Which functions a pass may call | `src/ir/analysis/number-functions.ts` | `effects.ts`, `reentry.ts` |
 | The question to the running program, the call beside the old loop | `src/ir/passes/divide-loops.ts` | `RenamedCopy` of `iteration-groups.ts` |
 | A function that runs some passes | `src/ir/passes/loop-passes-function.ts` | the derived units of monomorphization (`derived-units.ts`) |
+| What is known in that function: its passes are independent, its arrays are different ones. So it gets the same vector code and unrolling as the old loop | `src/ir/analysis/loop-passes.ts`, asked by `counted-loop.ts` and `element-dependence.ts` | the passes of #8394 and #8495 |
 | Who runs which passes | `src/backend/linear/shared-job.ts` | |
 | The module of a helper | `src/backend/linear/divided-loops.ts` | |
 | Lending threads | `src/threads.ts`, the entry `@loopdive/js2/threads` | |
@@ -51,7 +53,7 @@ host has to allow. Without the option the output stays byte for byte what it was
   depends on numbers that only the running program knows (`y * w + x`) becomes a test in front of the loop. Sums stay in
   order, so a loop with a sum over its passes stays on one thread.
 - The program's own thread opens a loop, runs passes like the others and never waits for a helper that has not taken any.
-  A program without helpers runs as before.
+  Without helpers it runs the old loop, which stays beside the call.
 - A helper has a module of its own, in a custom section, with the functions it needs. So the program needs no import.
 
 ### Acceptance
@@ -61,52 +63,70 @@ host has to allow. Without the option the output stays byte for byte what it was
 - Loops too short to gain stay on one thread; measured on real programs.
 - Code quality: each module has one concern, no second copy of a proof or of the loop rewriting.
 
-## State, 2026-12-25
+## Result
 
-Works from the option to threads in Node; paused by the project lead's request to open no new pull requests for now.
+Works from the option to threads in Node. Measured 2026-12-26 on this branch with main 276125764b: Node 25.9, four
+virtual cores of a Xeon at 2.3 GHz, `wasm-opt -O3`. A loop over `n` elements with `k` rounds of integer work each, time
+per loop:
 
-Measured 2026-12-25, Node 22.24, four cores of a Xeon at 2.1 GHz, `wasm-opt -O3`, on this branch (without #9445, which
-makes one thread alone faster). A loop over `n` elements with `k` rounds of integer work each, time per loop:
-
-| n | k | alone | with 3 helpers | times as fast, two runs |
+| n | k | alone | with 3 helpers | times as fast |
 |--:|--:|--:|--:|--:|
-| 256 | 32 | 7.0 µs | 4.5 µs | 1.6 to 2.3 |
-| 1024 | 8 | 6.1 µs | 4.5 µs | 1.4 to 2.5 |
-| 1024 | 32 | 28 µs | 10 µs | 2.7 to 3.7 |
-| 4096 | 32 | 110 µs | 34 µs | 3.2 to 3.7 |
-| 4096 | 128 | 581 µs | 159 µs | 3.6 |
+| 256 | 32 | 4.3 µs | 2.7 µs | 1.6 |
+| 1024 | 8 | 3.3 µs | 2.5 µs | 1.3 |
+| 1024 | 32 | 17 µs | 8.1 µs | 2.2 |
+| 4096 | 32 | 70 µs | 26 µs | 2.6 |
+| 4096 | 128 | 459 µs | 148 µs | 3.1 |
 
-Loops of 1 to 2 µs are not divided; their times differ by up to 40 % from run to run on this machine.
+Loops with little work for each element gain less: 1.0 to 1.6 for one multiplication, 1.7 to 2.9 for sixteen.
 
-Of 22 test programs picked because their loops looked parallel, 11 get a divided loop. Median of the whole program, in
-turns with the same program without the option: 2.3, 2.2, 2.1, 2.0, 1.6 and 1.3 times as fast with 3 helpers for six of
-them, the same for four, and 0.85 for one.
+Of 22 test programs picked because their loops looked parallel, 13 get a divided loop. Median of the whole program, in
+turns with the same program without the option:
 
-- **That one is also slower alone** (24.9 to 28.8 ms), and so is another one (11.8 to 15.0 ms), which wins with helpers.
-  The loop is the same Wasm in a function of its own, but V8 makes slower code of it. The cause is not known. To be
-  measured again on #9445, where most of these divisions are integer ones.
+- **Alone, none is slower.** Before the review, two were (24.9 to 28.8 ms and 11.8 to 15.0 ms): the function with the
+  passes had lost the vector code and the unrolling of the old loop.
+- **With 3 helpers**, seven are 1.1 to 1.7 times as fast, and four the same within 4 %.
+- **Two short ones** (1.3 and 1.5 ms) took 15 to 20 % longer in one run. In another run, one of them was 1.3 times as
+  fast, and the other was as slow when its helpers were only awake and got no loop. So it is the awake threads that slow
+  down the program's own one on this machine, not the division.
+
+What decided the design:
+
 - **Helpers have to return to JavaScript.** V8 replaces the first, slow code of a Wasm function only when it is called
   again. With a helper that never returned, a loop of 0.1 ms got 1.7 times as fast instead of 3.6.
 - **Shares have a least size**, because short loops lost time: one program took twice as long with helpers. A share is
   at least 20,000 simple instructions now, and a loop at least 40,000.
 - **Helpers sleep when there is no work**, and wake for one long loop or for several shorter ones in a row.
 
-Checked with random programs:
+Checked:
 
-- 3,600 functions, their passes run one by one in reverse order: 521 ran a divided loop, no wrong answer.
-- 1,200 other functions, each called 20 times with 2 helpers: 2,725 of the 24,000 calls ran a divided loop, no wrong
-  answer.
+- 300 random programs with 3,600 functions, 562 of which ran a divided loop, and 135 with 1,890 loops of the shapes that
+  get vector code, which 357 of their functions for helpers have. In a copy of the compiler, the passes run in groups of
+  1 to 9, the last group first, and the thresholds are 1, so that short loops are divided too. No wrong answer. With a
+  wrong proof planted, 24 of 280 answers are wrong.
+- 90 more with 1,080 functions whose loops use module arrays both by their name and as what a function gets (#9472). That
+  case had given a wrong answer until the loop asked whether the two are the same array.
+- With the option off, the 805 programs of `scripts/prepared-byte-identity.mts` have the bytes of main on WasmGC, every
+  third of them on linear memory too, and so have 50 other programs on both.
 
-### Left to do
+### Review
 
-1. Merge main once #9445 and #8495 are on it, and measure again.
-2. The tests of the passes this touches: issues 8394, 8495, 8069, 8102, 8084, 8032, 8094, 8838, 8839, 7354, 3518, 9027.
-3. The bytes with the option off, compared with main.
-4. An independent review, and its verdict in the pull request.
+A fresh reader found two hangs, one crash of the compiler and the reason for the slower loops. Each has a test now:
+
+- A loop without passes around another one without passes looked long, as the product of two negative numbers is positive.
+- A divided loop could run inside another one, because a loop that stores nothing counted as a computation.
+- The compiler crashed when a function with a divided loop calls itself.
+- No test noticed when helpers ran nothing. One runs the module of a helper on the test's own thread now.
+- A host that cannot start a thread left the others waiting for work.
 
 ### Not covered
 
+- Module variables that hold very long arrays (4,000,000 numbers; 524,288 are divided): they are no number buffers, so
+  their length is not known where the loop is, and the stores are not proven to lie inside.
+- Calls whose code uses a table or a global of the program, such as `Math.sin`.
 - Sums of whole numbers, also into the elements of an array (`count[key]++`). They need a sum per thread, and a proof that
   nothing is rounded.
 - Loops that start below zero, and loops that call functions which store.
-- A program that runs out of stack in the middle of a divided loop and goes on would leave that loop open.
+- A program that runs out of stack in a function that a pass calls, and goes on after that, leaves that loop open. The
+  passes themselves cannot run out of it: they are entered once before the loop opens.
+- Asking which functions can start again behind the narrowing of integers makes 2 of 50 programs 10 to 17 % smaller, with
+  or without threads. That changes other output, so it is left out here.
