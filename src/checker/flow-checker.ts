@@ -25,6 +25,9 @@ export function flowChecker(checker: ts.TypeChecker, entry: ts.SourceFile, findT
     bigint: checker.getBigIntType(),
     undefined: checker.getUndefinedType(),
     null: checker.getNullType(),
+    function: checker.getDeclaredTypeOfSymbol(
+      checker.resolveName("Function", undefined, ts.SymbolFlags.Interface, false)!,
+    ),
     object: checker.getNonPrimitiveType(),
   };
   const found = new Map<ts.SourceFile, FoundTypes>();
