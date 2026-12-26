@@ -4,9 +4,8 @@
 // is "lookup" here, as the specification allows.
 import { toLowercase } from "../shared/ascii.js";
 import type { PropertyBag } from "../shared/get-option.js";
-import { sliceText } from "../shared/intrinsics.js";
+import { append, sliceText } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
-import { append } from "./intrinsics.js";
 import { type LocaleId, canonicalKeywordValue, localeIdToString, parseLocaleId } from "./locale-id.js";
 import { type Field, fieldValue, insertField } from "./subtags.js";
 

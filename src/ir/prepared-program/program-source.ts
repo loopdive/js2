@@ -1290,7 +1290,7 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
-  { importable, evaluator }: DynamicImports,
+  { importable }: DynamicImports,
   uninitialized: ReadonlySet<ts.SourceFile>,
 ): StartupInventoryOptions {
   const evaluatedClass = createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined;
@@ -1308,7 +1308,7 @@ function sourceInventoryOptions(
     ),
     evaluatedClass,
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
-    startupSources: [...sourcesOfLibraries(input.sourceFiles), ...(evaluator ? [evaluator] : [])],
+    startupSources: sourcesOfLibraries(input.sourceFiles),
   };
 }
 
@@ -1404,7 +1404,7 @@ function prepareInitializedSources(
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = startupPrologues(dynamicContracts, startupSources, input.entrySource, inventoryOptions);
+    const prologues = startupPrologues(dynamicContracts, startupSources, input, inventoryOptions);
     if (prologues.idle.length > 0) return { kind: "idle-initializers", sources: prologues.idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.

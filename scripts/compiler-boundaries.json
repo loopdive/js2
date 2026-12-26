@@ -164,6 +164,7 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
@@ -470,6 +471,7 @@
         "src/backend/wasmgc/resources/native-regexp-shared-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
+        "src/backend/wasmgc/resources/native-realm-regexp-legacy.ts",
         "src/backend/wasmgc/resources/native-realm-symbols.ts",
         "src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
@@ -497,6 +499,7 @@
         "src/backend/wasmgc/program/native-realm-literals.ts",
         "src/backend/wasmgc/program/native-exception-kind.ts",
         "src/backend/wasmgc/program/native-realm.ts",
+        "src/backend/wasmgc/program/native-realm-regexps.ts",
         "src/backend/wasmgc/resources/native-realm-object-layouts.ts",
         "src/backend/wasmgc/resources/native-object-realm.ts",
         "src/backend/wasmgc/lowering/dynamic-scratch.ts",
@@ -636,6 +639,8 @@
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
         "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
+        "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+        "src/runtime/wasmgc/values/frozen-built-ins-body.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
@@ -701,7 +706,8 @@
         "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts",
-        "src/runtime/wasmgc/values/regexp-accessor-bodies.ts"
+        "src/runtime/wasmgc/values/regexp-accessor-bodies.ts",
+        "src/runtime/wasmgc/values/regexp-legacy-bodies.ts"
       ],
       "minModules": 110
     },
@@ -2709,6 +2715,14 @@
       "nextBoundary": "Frontend switch case-test admission shared by the selector and from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/function-objects/flat-data.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9188",
+      "nextBoundary": "Imports nothing. Moves with relocatable-function.ts, its only reader."
+    },
+    {
       "path": "src/ir/function-objects/function-stage.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2747,6 +2761,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Source positions of the AST lowering, split out of src/ir/from-ast.ts (#9286); moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/lowering/ast-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Options, context and result types of the AST lowering, split out of src/ir/from-ast.ts (#9398); moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/control-flow/switch-dispatch.ts",
@@ -3475,7 +3497,7 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-math-random.ts",
+      "path": "src/backend/wasmgc/resources/native-stateful-numbers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -4719,6 +4741,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/passed-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9324",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/program-flow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5631,7 +5661,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/bridge-calls.ts",
+      "path": "src/ir/realm/compiler-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -7105,6 +7135,16 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/built-in-key-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/frozen-built-ins-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/kernel-get-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -7274,6 +7314,11 @@
     },
     {
       "path": "src/runtime/wake-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/console-output.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
@@ -7806,12 +7851,12 @@
       "layer": "runtime-contracts"
     },
     {
-      "path": "src/runtime/contracts/realm-regexp-legacy.ts",
+      "path": "src/runtime/contracts/realm-own-misses.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
     {
-      "path": "src/runtime/contracts/realm-own-misses.ts",
+      "path": "src/runtime/contracts/realm-regexp-legacy.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
@@ -7896,6 +7941,14 @@
       "destination": "compiler",
       "owner": "9365",
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: rewrites a declaration TypeScript cannot parse before the program is compiled (#9365)."
+    },
+    {
+      "path": "src/ir-option/ses-package.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9315",
+      "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
     },
     {
       "path": "src/test262/prepared-inlined-evals.ts",
@@ -8799,6 +8852,19 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/dynamic/guarded-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9190",
+      "nextBoundary": "Decides which computed keys the source spells and lowers the key operand. Move the recognition with the frontend and retain symbolic key lowering in IR."
+    },
+    {
+      "path": "src/ir/program/dynamic-guarded-keys.ts",
       "state": "clean",
       "layer": "ir-program"
     },

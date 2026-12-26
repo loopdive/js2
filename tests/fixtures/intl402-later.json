@@ -1,10 +1,6 @@
 {
   "Collator": ["proto-from-ctor-realm.js"],
-  "DateTimeFormat": [
-    "proto-from-ctor-realm.js",
-    "prototype/formatRange/fails-on-distinct-temporal-types.js",
-    "prototype/formatRangeToParts/fails-on-distinct-temporal-types.js"
-  ],
+  "DateTimeFormat": ["proto-from-ctor-realm.js"],
   "DisplayNames": ["proto-from-ctor-realm.js"],
   "DurationFormat": [],
   "ListFormat": ["constructor/constructor/proto-from-ctor-realm.js"],

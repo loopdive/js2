@@ -1372,7 +1372,8 @@ function materializePhysicalProgram(
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
-  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, role);
+  const vectorOf = (element: ValType) => resolveNativeVectorForElement(vectorTypes, element);
+  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, vectorOf, role);
   const start = reserveProgramStart(plan, slots, physicalSignature, reservations, role);
   const { boundary } = start;
 
@@ -1381,7 +1382,6 @@ function materializePhysicalProgram(
   if (sourceClosures) bindNativeSourceClosureUnits(reservations, sourceClosures, slots);
   const exnTagIdx = exceptionTag === undefined ? undefined : reservations.physicalIndex(exceptionTag);
   fillPhysicalScalarResources(plan, reconciliation, leafStorage);
-  const resolveNumberBuffer = fillNumberBuffers(reservations, buffers);
 
   // 3. A's authoritative ABI over the program's entries, bound to the reserved indices.
   if (!abi) {
@@ -1421,7 +1421,7 @@ function materializePhysicalProgram(
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);
-  resolver.resolveNumberBuffer = resolveNumberBuffer;
+  resolver.resolveNumberBuffer = fillNumberBuffers(reservations, buffers);
   resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
   const bodies = new Map<IrUnitId, IrFunction>(runtime.prepared.functions.map((fn) => [fn.unitId, fn] as const));
   if (formatterPack) {

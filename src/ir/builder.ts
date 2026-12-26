@@ -66,7 +66,7 @@ import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
-import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer, typedArrayType } from "./core/number-buffers.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -122,6 +122,7 @@ export class IrFunctionBuilder {
   // captures them as a self-contained sequence rather than appending to the
   // current block.
   private bodyBuffer: IrInstr[] | null = null;
+  private readonly constantTexts = new Set<IrValueId>();
   // Slice 7a (#1169f): generator / async metadata. Set via `setFuncKind`
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
@@ -510,7 +511,13 @@ export class IrFunctionBuilder {
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
     this.pushInstr({ kind: "string.const", value, result, resultType, alloc });
+    this.constantTexts.add(result);
     return result;
+  }
+
+  /** (#9190) Whether `value` is a text that this function holds, or the box of one. */
+  isConstantText(value: IrValueId): boolean {
+    return this.constantTexts.has(value);
   }
 
   emitStringConcat(
@@ -632,6 +639,7 @@ export class IrFunctionBuilder {
     const result = this.freshValue(toType);
     const alloc = this.allocId("box", toType);
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
+    if (this.constantTexts.has(value)) this.constantTexts.add(result);
     this.noteBox(result, value);
     return result;
   }
@@ -1921,6 +1929,14 @@ export class IrFunctionBuilder {
     const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
+    return result;
+  }
+
+  /** The number buffer as a value. */
+  emitBufferValue(buffer: IrNumberBuffer): IrValueId {
+    const resultType = typedArrayType(buffer);
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.value", buffer, result, resultType });
     return result;
   }
 
