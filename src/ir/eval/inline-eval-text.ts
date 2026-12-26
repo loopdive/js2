@@ -20,7 +20,7 @@ import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript, letsOfScripts } from "./further-script.js";
-import { fitsProgram, whereExpected } from "./expected-texts.js";
+import { bodyWithExpected, fitsProgram, whereExpected } from "./expected-texts.js";
 import {
   ABORT,
   abortsAtBuiltIn,
@@ -169,7 +169,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   const checked = (argument: string): string => {
     const texts = facts.isHostsEval(call) ? [] : reachedTexts(call).texts.map(([text]) => text!);
     const runGuess = (text: string) => (fitsProgram(text) ? run(text, "guess") : undefined);
-    const expected = whereExpected(texts, { is: isValue, run: runGuess, isRejected, throws });
+    const expected = whereExpected(texts, { ...TEXTS_OF_VALUE, run: runGuess, isRejected, throws });
     return checkedArgument(argument, expected, rewrite.declaring.has(call), otherText);
   };
   if (ts.isSpreadElement(source) || !constantTexts(ignored)) {
@@ -221,7 +221,13 @@ function runInParameters(
   return declaringRun(run, vars);
 }
 
-const isValue = (text: string): string => `${WRITTEN_VALUE} === ${JSON.stringify(text)}`;
+/** How the value of an argument compares with a text: one that is no string is equal to none, and before none. */
+const TEXTS_OF_VALUE = {
+  is: (text: string): string => `${WRITTEN_VALUE} === ${JSON.stringify(text)}`,
+  keyOf: (text: string): string => text,
+  isBefore: (key: string): string =>
+    `typeof ${WRITTEN_VALUE} === "string" && ${WRITTEN_VALUE} < ${JSON.stringify(key)}`,
+};
 
 /**
  * The value of `source` where it is no string (§19.2.1.1 step 2); a text not `expected` goes to `eval` as a value. A
@@ -232,10 +238,12 @@ const checkedArgument = (
   expected: string,
   isDeclaring: boolean,
   otherText: (text: string) => string,
-): string =>
-  `((${WRITTEN_VALUE}) => ${expected}` +
-  (isDeclaring ? ABORT : `typeof ${WRITTEN_VALUE} === "string" ? ${otherText(WRITTEN_VALUE)} : ${WRITTEN_VALUE}`) +
-  `)(${source})`;
+): string => {
+  const otherwise = isDeclaring
+    ? ABORT
+    : `typeof ${WRITTEN_VALUE} === "string" ? ${otherText(WRITTEN_VALUE)} : ${WRITTEN_VALUE}`;
+  return `((${WRITTEN_VALUE}) => ${bodyWithExpected(expected, otherwise)})(${source})`;
+};
 
 /** The call of `eval` as a value with `text`, which has code for the texts of `value-texts.ts`. */
 const asEvalValue = (text: string): string => `${BUILT_IN_EVAL}(${text})`;

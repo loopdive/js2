@@ -1743,34 +1743,13 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
 });
 
 // ── Escaped 'let' keyword ─────────────────────────────────────
-// \u006Cet is not valid as a keyword
+// \u006Cet is not valid as a keyword. Sloppy code may read or bind the name `let` in any spelling (§13.1.1), and so may
+// a property name (#5139), which is an IdentifierName: `class C { l\u0065t() {} }` defines the key "let".
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
-  if (ts.isIdentifier(node) && node.text === "let") {
-    // (#5139) A PROPERTY NAME is an IdentifierName, not an Identifier, and
-    // IdentifierName explicitly permits UnicodeEscapeSequence — `class C {
-    // let() {} }` is legal and defines the key "let". Only a keyword-position
-    // `let` may not be escaped.
-    const parent = node.parent;
-    const isPropertyName =
-      parent !== undefined &&
-      ((ts.isMethodDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-        (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isMethodSignature(parent) && parent.name === node) ||
-        (ts.isPropertySignature(parent) && parent.name === node) ||
-        (ts.isEnumMember(parent) && parent.name === node) ||
-        (ts.isBindingElement(parent) && parent.propertyName === node));
-    if (isPropertyName) return;
-    const start = node.getStart(ctx.sourceFile);
-    const rawText = ctx.sourceFile.text.substring(start, start + 10);
-    if (rawText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
+  if (!ts.isIdentifier(node) || node.text !== "let" || !isStrictMode(node) || isPropertyKeyName(node)) return;
+  const start = node.getStart(ctx.sourceFile);
+  if (ctx.sourceFile.text.substring(start, start + 10).includes("\\u"))
+    ctx.addError(node, "Keyword must not contain escaped characters");
 });
 
 // ── private name escape sequences ─────────────────────────────

@@ -14,8 +14,8 @@ import { type BuiltIn, UNKNOWN, type Value } from "./trial/values.js";
 /** More candidates than this at one site are a table of programs, which each would join the compiled one. */
 const MAX_TEXTS = 16;
 /** (#9264) The tables one file may have, in texts and in their characters. */
-const MAX_TEXTS_OF_FILE = 640;
-const MAX_CHARACTERS_OF_FILE = 24_000;
+const MAX_TEXTS_OF_FILE = 6400;
+const MAX_CHARACTERS_OF_FILE = 400_000;
 
 /** What a site was seen to run, each list of texts once, in the order of the run. */
 interface ReachedTexts {
