@@ -34,7 +34,8 @@ related: [9045, 9115, 9151, 9165, 9512, 9530]
 - `sealed-invocations.ts`: `formOf` takes a plain name too. All else exists: `steadyCall` asks whether the name always
   means one function, `sealed-calls.ts` has the typed body and its call. This holds in a program with a proven list or a
   sealed constructor: without either there is no analysis.
-- `sealed-tail-calls.ts` (new): strict code gives up its frame for a call that it returns, which needs one form of the
+- `sealed-named-calls.ts` (new): a function that declares a type keeps its ordinary body, since the linker of isolated
+  files replaces such functions by imports of that type. Strict code gives up its frame for a call that it returns, which needs one form of the
   result on both sides. A function that ends in the call of one without a typed body keeps its ordinary body.
 - `sealed-callables.ts`: `export` and `default` say nothing of a function's body.
 - `sealed-program.ts`: a list literal is a reason for the analysis, and proven arrays are a result without a
@@ -48,7 +49,7 @@ related: [9045, 9115, 9151, 9165, 9512, 9530]
 2026-12-26, against 3c6616a29b on the same machine (Node 22, 4 cores, `wasm-opt -O3`):
 
 - A read of a list element from another file, `.tmp/v.mts`: WasmGC 7 to 10 ns before, 2.0 after; linear memory 10.5
-  before, 2.6 after. No call is left in the loop.
+  before, 2.6 after. The loop reaches the elements without a call; calls are left only for an index outside the list.
 - `check:speed`: same code for Acorn on both backends; Octane between 1.05 times as fast and 1.02 times as long (noise).
 - test262: 359 files on the IR path, 358 pass before and after, the same ones.
 - 240 random programs of lists and functions, and 22 of several modules, answer as before; the review ran 900 more.

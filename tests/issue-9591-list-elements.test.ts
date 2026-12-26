@@ -43,6 +43,9 @@ const CASES: Readonly<Record<string, string>> = {
   "arguments, a spread, and default and rest parameters": `function n() { return arguments.length; } const xs = [1, 2];
     function g(a) { arguments[0] = 7; return a; } function f(a, b) { return a + b; } function d(a = 3) { return a; }
     function r(...all) { return all.length; } function test() { return [n(1, 2, 3), g(1), f(...xs), d(), d(1), r(1, 2)].join(); }`,
+  "a class called like a function": `const a = [1]; class A { constructor() {} } class B {} class C { x = 1; }
+    function t(f) { try { f(); return "ran"; } catch (e) { return e.name; } }
+    function test() { return t(() => A()) + t(() => B()) + t(() => C()) + a[0]; }`,
   "an exception": `function f(a) { if (a) throw new TypeError("x"); return 3; }
     function test() { try { f(1); } catch (e) { return e.name + f(0); } }`,
   "a return that no run gets to": `const a = [1, 2.5]; function f(c) { if (c) return; return; return a.length; }
@@ -100,9 +103,10 @@ describe("#9591 functions called by name, and lists", { timeout: 120_000 }, () =
   it("makes a body for direct calls only where it can run", async () => {
     const source = `const a = [1, 2]; function plain(i) { return a[i]; } function counted() { return a[arguments.length]; }
       function preset(i = 1) { return a[i]; } function changed(i) { return a[i]; }
-      function test() { const sum = plain(0) + counted(1) + preset() + changed(0); changed = plain; return sum; }`;
+      function typed(i: number): number { return a[i]; }
+      function test() { const sum = plain(0) + counted(1) + preset() + changed(0) + typed(0); changed = plain; return sum; }`;
     const direct: string[] = [];
-    for (const name of ["plain", "counted", "preset", "changed"])
+    for (const name of ["plain", "counted", "preset", "changed", "typed"])
       if ((await textOf(source, `${name}__body_0`)) !== "") direct.push(name);
     expect(direct).toEqual(["plain"]);
   });

@@ -59,7 +59,7 @@ export function sealedInvocations(
   accessAt: (node: Access) => SealedAccess | undefined,
   callables: Callables,
   /** (#9591) Whether a call of the function by its name can run its body for direct calls. */
-  tailsStayDirect: (fn: AbstractObject) => boolean,
+  isCallableByName: (fn: AbstractObject) => boolean,
 ): SealedInvocations {
   /** Whether it is the `arguments` of the function around it, which is no arrow function's. */
   const isOwnArguments = (node: ts.Expression | undefined): boolean => {
@@ -138,7 +138,7 @@ export function sealedInvocations(
     if (!callable) return undefined;
     // The holder of a method that is at its place for good has no effect to keep.
     const isNeeded = !isPlain || callable.self !== undefined;
-    if (isPlain && !self && (isNeeded || !tailsStayDirect(fn))) return undefined;
+    if (isPlain && !self && (isNeeded || !isCallableByName(fn))) return undefined;
     return {
       targets: [{ receivers: [], callable }],
       mayLackMethod: false,
