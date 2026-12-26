@@ -3,6 +3,7 @@
 // Unix domain sockets between the sockets of the program: a server has a file of its own.
 const { library } = requireBuiltin;
 const files = library.internalBinding("fs/files");
+const nodes = library.internalBinding("fs/nodes");
 const { ListeningHandle } = library.internalBinding("net/connection");
 const uv = library.internalBinding("uv");
 /** The servers by what is at their path; those whose name starts with a zero byte have no file. */
@@ -14,7 +15,7 @@ function attempt(work) {
   try {
     return work();
   } catch (reason) {
-    if (!(reason instanceof files.Refusal)) throw reason;
+    if (!(reason instanceof nodes.Refusal)) throw reason;
     return uv[`UV_${reason.code}`];
   }
 }

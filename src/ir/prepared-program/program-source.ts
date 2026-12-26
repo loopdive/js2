@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
-import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
+import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
@@ -1389,7 +1389,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = sealedProgramFacts(sourceFiles, input, moduleExports);
+    const { sealedFacts, temporaryConstructions } = programObjectFacts(sourceFiles, input, moduleExports);
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1547,6 +1547,7 @@ function prepareInitializedSources(
       globalByDeclaration,
       postStartupUnits,
       sealed,
+      temporaryConstructions,
       moduleInitStatements,
       instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,

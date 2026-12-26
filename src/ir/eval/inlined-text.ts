@@ -104,17 +104,21 @@ export function inlinedText(
     : withGivenNames(call, runInPlace(script, used, declarations), rewrite.optional);
 }
 
-/** `site` with the template objects of its own that each run of its text has, where there may be more than one run. */
+/**
+ * `site` with the template objects of its own that each run of its text has, where there may be more than one run.
+ * `around` is the call that the site was made with.
+ */
 export function siteOfRun(
   call: ts.CallExpression,
   site: EvalTextSite | undefined,
   rewrite: EvalRewrite,
+  around = call,
 ): EvalTextSite | undefined {
   // A field's initializer runs for each instance.
   const runsAgain = () =>
     mayRunAgain(call, call.getSourceFile()) || ts.findAncestor(call, ts.isPropertyDeclaration) !== undefined;
   if (!site?.text.includes("`") || !runsAgain()) return site;
-  return evalTextSite(call, site.direct, textWithOwnTemplates(site.text, rewrite));
+  return evalTextSite(call, site.direct, textWithOwnTemplates(site.text, rewrite), around);
 }
 
 /** The text as an expression in the scopes of its call. */
