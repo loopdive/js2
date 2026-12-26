@@ -401,7 +401,7 @@ export interface AnalyzeOptions {
   skipSemanticDiagnostics?: boolean;
   /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
   provenTypes?: (
-    checker: ts.TypeChecker,
+    program: ts.Program,
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
   ) => readonly ProvenDeclaration[];
@@ -1301,12 +1301,12 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
+  const proven = analyzeOptions?.provenTypes?.(program, userSourceFiles, entrySourceFile) ?? [];
   const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(flowChecker(programTypeChecker(declared), entrySourceFile, analyzeOptions?.findTypes)),
+    checker: traceTs5Checker(flowChecker(declared, entrySourceFile, analyzeOptions?.findTypes)),
     program: declared,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
