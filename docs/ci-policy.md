@@ -722,7 +722,8 @@ inline gate from #1951). Its rule is:
 With `--wait-minutes` (#9610, used by `benchmark-refresh.yml`) a push past the
 staleness floor waits until the oldest merge group is at most two minutes old, which
 is right after a round has landed. On 2026-12-25 at 22:49Z a push in the middle of a
-round threw away 15 minutes of checks of eight PRs.
+round threw away 15 minutes of checks of eight PRs. When no such moment comes, the
+push is left to the next run (#9804), unless the artifact is older than twice the floor.
 
 Two design points that are easy to get wrong:
 
