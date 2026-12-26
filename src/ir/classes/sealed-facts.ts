@@ -107,11 +107,17 @@ export interface SealedFacts extends SealedView {
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
   /**
-   * (#9445) Whether the structs are worth it: general objects with known fields have at most `MOST_GENERAL` times as many
-   * accesses. The backends remember where the methods of a general object find its fields, but not in the bodies for
-   * direct calls: a few structs beside a large general class, as in Acorn's parser (one in seven), cost more than they gain.
+   * (#9445) Whether there are structs and they are worth it: general objects with known fields have at most
+   * `MOST_GENERAL` times as many accesses. The backends remember where the methods of a general object find its fields,
+   * but not in the bodies for direct calls: a few structs beside a large general class, as in Acorn's parser (one in
+   * seven), cost more than they gain.
    */
   readonly areWorthStructs: boolean;
+  /**
+   * (#9568) Each `new` whose object nothing reaches any more when the function around it ends. It is a general one, unless
+   * the structs are worth it and there is one for it.
+   */
+  readonly temporaryConstructions: ReadonlySet<ts.Node>;
 }
 
 const MOST_GENERAL = 4;
@@ -122,7 +128,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
   const arrays = provenArrays(known);
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);
-  const analysis = { known, arrays, layouts, places, temporary: temporaries(known, layouts.sealed) };
+  const analysis = { known, arrays, layouts, places, temporary: temporaries(known) };
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
@@ -186,6 +192,12 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, code)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
+
+  /** (#9568) Whether every object that `node` makes is in `temporary`. */
+  const makesTemporary = (node: ts.NewExpression): boolean => {
+    const { types, open } = known.expression(node);
+    return !open && types.size > 0 && [...types].every((type) => typeof type !== "string" && temporary.has(type));
+  };
 
   const accessOf = (
     { types, open }: Known,
@@ -362,7 +374,8 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: general.length <= MOST_GENERAL * all.accesses.size,
+    areWorthStructs: constructors.all.length > 0 && general.length <= MOST_GENERAL * all.accesses.size,
+    temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };
 }
 

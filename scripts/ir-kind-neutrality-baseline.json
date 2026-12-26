@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-25",
+  "generated": "2026-12-26",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 111,
-    "neutral": 65,
+    "total": 112,
+    "neutral": 66,
     "js": 43,
     "unresolved": 3,
-    "core": 68,
+    "core": 69,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -604,6 +604,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrObjectSet",
       "why": "Static field write by name. The JS `[[Set]]` path is `dyn.member_set`, which is in the dialect.",
       "evidence": ["src/ir/core/nodes.ts#f4cfaf82cb78", "src/ir/core/dialect/js.ts#9b1a67fe2db2"]
+    },
+    "object.temporary": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrObjectTemporary",
+      "why": "Says how long an object lives, for a backend that manages memory itself. It reads nothing and runs nothing.",
+      "evidence": ["src/ir/core/nodes.ts#9cfb04a6992d"]
     },
     "raw.wasm": {
       "verdict": "neutral",

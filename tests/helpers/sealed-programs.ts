@@ -31,7 +31,7 @@ const structs = {
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   const real = sealedFacts(known);
-  if (structs.claims === "none") return { ...real, constructors: [] };
+  if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
   // A program that would get few structs gets none (`sealed-program.ts`).
   const makers = real.areWorthStructs ? real.constructors : [];
   const [literals, functions] = [true, false].map((ofLiterals) =>

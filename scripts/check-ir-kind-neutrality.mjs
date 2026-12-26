@@ -464,6 +464,11 @@ const VERDICTS = {
       { file: path.join(DIALECT_DIR, "js.ts"), quote: '"dyn.member_set"' },
     ],
   },
+  "object.temporary": {
+    verdict: "neutral",
+    why: "Says how long an object lives, for a backend that manages memory itself. It reads nothing and runs nothing.",
+    evidence: [{ file: NODES, quote: "any more when the function that runs this ends" }],
+  },
 
   // ── core: closures + ref cells ───────────────────────────────────────────
   "closure.new": {
