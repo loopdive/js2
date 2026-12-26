@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { printConsoleOutput } from "./console-output.js";
+
 /**
  * (#6982) Map the native microtask ring onto the JavaScript embedder's
  * microtask checkpoint.
@@ -12,12 +14,17 @@
  * microtask after the export returns, so the native jobs run exactly where a
  * JavaScript engine would run its own: after the current job, before timers.
  */
-export function scheduleNativeMicrotaskCheckpoint(exports: Record<string, unknown> | undefined): void {
-  const pending = exports?.__microtasks_pending;
-  const drain = exports?.__drain_microtasks;
+export function scheduleNativeMicrotaskCheckpoint(exports: Record<string, unknown>): void {
+  const pending = exports.__microtasks_pending;
+  const drain = exports.__drain_microtasks;
   if (typeof pending !== "function" || typeof drain !== "function") return;
   if (pending() === 0) return;
   queueMicrotask(() => {
-    if (pending() !== 0) drain();
+    if (pending() === 0) return;
+    try {
+      drain();
+    } finally {
+      printConsoleOutput(exports);
+    }
   });
 }

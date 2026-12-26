@@ -829,6 +829,17 @@ admin-merging a few green low-risk PRs (repeated pushes to `main` rebuild
 all groups on fresh bases) — **not** a ruleset disable/re-enable, which can
 deepen the wedge. See the `project_dev_session_infra_gotchas` fix ladder.
 
+### Conflicts are found before the queue (#9584)
+
+A PR that conflicts with one ahead of it used to sit in the queue unbuilt, with its
+branch locked, until the other one landed; only then was the conflict visible.
+The sweep now merges a ready PR with the queued ones that share a file with it, and
+leaves it out while one conflicts: `skip (conflicts-with-queued:#9405 (shared: …))`.
+It writes a comment on the PR, once per head, also for a conflict with `main`.
+
+**What to do:** merge the PR named there into your branch at once and push. Your PR is
+then queued right behind it and lands in the same round.
+
 ### The labels `priority` and `queue-check` (#9498)
 
 **`priority`** — while an open PR carries it, `auto-enqueue` leaves every other PR
@@ -1221,15 +1232,13 @@ run on `pull_request` with their former `types:`:
 - `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs
   carry the guard
   `github.event.pull_request.head.repo.full_name == github.repository`.
-  - A fork PR is not armed. The auto-enqueue sweep still enqueues it.
   - The retarget helper refuses a fork child before it takes the
     `stack-retarget-pending` label, so no label waits on a release that a fork
     cannot run.
 - `auto-arm-merge` also runs on `synchronize`. GitHub runs no `pull_request`
   workflow while a PR has a merge conflict, so the push that resolves the
-  conflict re-enforces a `hold` added meanwhile. As a side effect, every push
-  re-arms an unheld PR, including one a human disarmed without a label. `hold`
-  is the sanctioned way to stop a PR.
+  conflict re-enforces a `hold` added meanwhile. It only takes held PRs and drafts
+  out of the queue; since #9584 it arms no auto-merge.
 - A PR with a merge conflict gets no `cla-check` until it merges `main`, which
   it must do before the queue anyway.
 - `tests/issue-7917-no-pull-request-target.test.ts` pins all of this.
