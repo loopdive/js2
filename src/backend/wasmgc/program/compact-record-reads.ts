@@ -10,6 +10,7 @@ import {
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -118,7 +119,9 @@ export function compactReadPositions(
   for (const keys of layouts) keys.forEach((key, position) => observe(constructors, key, position));
 
   const matches = directCallMatcher(mod);
+  const initializes = callersOf(mod, d.initializers);
   for (const fn of mod.functions) {
+    if (!initializes(fn.body)) continue;
     const literalOf = literalOperands(fn);
     inspectReceiverSites(fn, (ops, i, op) => {
       const mode = d.initializers.find((target) => matches(op, target));
@@ -233,7 +236,8 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
       counts.set(key.index, (counts.get(key.index) ?? 0) + 1);
     }
   };
-  for (const [i, fn] of mod.functions.entries()) if (i !== fused) scan(fn.body);
+  const reads = callersOf(mod, [fused]);
+  for (const [i, fn] of mod.functions.entries()) if (i !== fused && reads(fn.body)) scan(fn.body);
   if (![...counts.values()].some((count) => count >= 2)) return mod;
 
   const helpers = new Map<number, number>();
@@ -262,6 +266,8 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
     }
     return out;
   };
-  const functions = mod.functions.map((fn, i) => (i === fused ? fn : withBody(fn, rewrite(fn.body))));
+  const functions = mod.functions.map((fn, i) =>
+    i === fused || !reads(fn.body) ? fn : withBody(fn, rewrite(fn.body)),
+  );
   return extra.length ? { ...mod, functions: [...functions, ...extra] } : mod;
 }
