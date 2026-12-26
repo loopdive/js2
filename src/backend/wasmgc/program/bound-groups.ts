@@ -24,7 +24,7 @@ import { type inspectReceiverSites, receiverPrologue } from "./receiver-helper-s
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 const miss: NeutralInstr = { op: "br_if", depth: 0 },
   eqz: NeutralInstr = { op: "i32.eqz" };
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
@@ -217,7 +217,7 @@ export function planGroups(
         }
         return out;
       }
-      functions[index] = { ...fn, body: rewrite(fn.body) };
+      functions[index] = withBody(fn, rewrite(fn.body));
     }
     return { ...complete, functions, types };
   };

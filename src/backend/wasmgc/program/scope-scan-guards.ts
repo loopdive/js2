@@ -11,7 +11,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -20,6 +20,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { projectionRewriter } from "./closed-projection.js";
 
 type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 const empty = { kind: "empty" } as const;
@@ -332,14 +333,9 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
     replacements.set(site, atPosition<NeutralInstr>({ op: "call", funcIdx: helper }, site[SOURCE_POS]));
   }
   if (!replacements.size) return mod;
-  const arrays = new Map<NeutralInstr[], NeutralInstr[]>();
-  function visit(ops: NeutralInstr[]) {
-    let rewritten = arrays.get(ops);
-    if (!rewritten) arrays.set(ops, (rewritten = []));
-    return rewritten;
-  }
-  for (const [index, fn] of mod.functions.entries()) functions[index] = { ...fn, body: visit(fn.body) };
-  for (const [ops, rewritten] of arrays)
-    for (const op of ops) rewritten.push(replacements.get(op) ?? rewriteChildren(op, visit));
+  const rewrite = projectionRewriter((ops, child) =>
+    ops.map((op) => replacements.get(op) ?? rewriteChildren(op, child)),
+  );
+  for (const [index, fn] of mod.functions.entries()) functions[index] = withBody(fn, rewrite(fn.body));
   return { ...mod, functions };
 }

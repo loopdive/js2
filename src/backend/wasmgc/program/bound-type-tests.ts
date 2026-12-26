@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -121,7 +121,7 @@ export function fuseBoundTypeTests<M extends PhysicalModuleStorage<NeutralInstr>
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "br_on_non_null") candidate = true;
     });
-    return candidate ? { ...fn, body: rewrite(fn.body) } : fn;
+    return candidate ? withBody(fn, rewrite(fn.body)) : fn;
   });
   return { ...mod, functions };
 }

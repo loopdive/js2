@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { replaceChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -128,7 +128,7 @@ export function predicateFlow(
         } else if (op.op === "local.set" && spill(ops, j) && j > 0 && predicate(ops[j - 1]!)) {
           j++;
         } else if (calls(op, check) && calls(out.at(-1), box)) demand(out);
-        else out.push(rewriteChildren(op, original));
+        else out.push(replaceChildren(op, original)); // `original` may still be empty
       }
     }
     // A shared arm may feed both a value and a condition. Finish its

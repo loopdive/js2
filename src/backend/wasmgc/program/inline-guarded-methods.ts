@@ -190,7 +190,7 @@ export function inlineGuardedMethods<
         if (originalCall?.op === "call") {
           // A unique marker belongs to this always-dominated hit, not the original shared call.
           const call = { ...originalCall };
-          hit.body[plan.call] = call;
+          body[0] = { ...hit, body: [...hit.body.slice(0, plan.call), call, ...hit.body.slice(plan.call + 1)] };
           authenticated.set(call, {
             source: plan.source,
             arity: plan.arity,
