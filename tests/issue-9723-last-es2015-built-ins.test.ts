@@ -123,6 +123,14 @@ var a = {}, b = Object.create(new Proxy({ z: 1 }, {})), c = Object.create(b);
 var out = [run(function (o, p) { o.__proto__ = p; }), run(Object.setPrototypeOf), run(Reflect.setPrototypeOf),
   name(function () { Object.setPrototypeOf(a, c); return a.z; })].join("|");`,
   ],
+  [
+    "a function among the prototypes that a proxy or an object links",
+    `function name(f) { try { return String(f() !== undefined); } catch (e) { return e.name; } }
+function F() {} function G() {} G.x = 5; var o = {}, q = {}, p = new Proxy({}, {}), literal = { __proto__: Object.create(G) };
+Object.setPrototypeOf(F, o); Object.setPrototypeOf(q, Object.create(G));
+var out = [name(function () { return Object.setPrototypeOf(o, Object.create(F)); }), name(function () { return Object.setPrototypeOf(o, { __proto__: F }); }),
+  q.x, literal.x, typeof q.call].join();`,
+  ],
 ])("agrees with Node: %s", (_name, body) => agrees(body), SLOW);
 
 // The primitive's own prototype is an object with an internal slot, which the sites that read one cannot see behind a proxy.
@@ -139,11 +147,9 @@ it.each([
   SLOW,
 );
 
-it.each([
-  ["a text through eval as a value", `var f = eval; [f][0]("1");`, "eval of a text through a value"],
-  [
-    "a function between the object and the proxy",
-    `function F() {} var o = {}; Object.setPrototypeOf(F, o); Object.setPrototypeOf(o, Object.create(F)); new Proxy({}, {});`,
-    "a prototype change of or to an object that is no ordinary one",
-  ],
-])("stops by name: %s", (_name, body, reason) => abortsAtRunTime(body, runnerOptions(), reason, () => undefined), SLOW);
+it(
+  "stops by name: a text through eval as a value",
+  () =>
+    abortsAtRunTime(`var f = eval; [f][0]("1");`, runnerOptions(), "eval of a text through a value", () => undefined),
+  SLOW,
+);

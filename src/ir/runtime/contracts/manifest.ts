@@ -148,6 +148,8 @@ export type ExternBoundaryRuntimeProviderId = (typeof EXTERN_BOUNDARY_RUNTIME_PR
 /** (#7354 D1) The dynamic-value operations have one native arm each. */
 export const DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.value.as_string",
+  "native.js.value.emulate_undefined",
+  "native.js.value.emulates_undefined",
   "native.js.value.is_boolean",
   "native.js.value.is_function",
   "native.js.value.is_number",
@@ -743,6 +745,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.proxy-handler",
   "js.object.create-linked",
   "js.object.proxy-link",
+  "js.object.closes-cycle",
   "js.object.link-proxy",
   "js.object.proxy-callable",
   "js.object.proxy-revoke",
@@ -1091,6 +1094,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-handler",
   "native.js.object.create-linked",
   "native.js.object.proxy-link",
+  "native.js.object.closes-cycle",
   "native.js.object.link-proxy",
   "native.js.object.proxy-callable",
   "native.js.object.proxy-revoke",

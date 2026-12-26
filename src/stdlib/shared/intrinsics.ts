@@ -63,7 +63,6 @@ export function getDateValue(date: Date): number {
 export const createObject = Object.create;
 export const defineProperty = Object.defineProperty;
 export const bigInt = BigInt;
-export const dateNow = Date.now;
 export const datePrototype: object = Date.prototype;
 export const ITERATOR: typeof Symbol.iterator = Symbol.iterator;
 export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;

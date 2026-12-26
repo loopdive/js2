@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-26T07:44:39.084Z",
+  "generatedAt": "2026-12-26T11:24:19.418Z",
   "measuredRange": {
-    "oldest": "2026-12-26T04:09:22.003Z",
-    "newest": "2026-12-26T07:43:37.677Z"
+    "oldest": "2026-12-26T06:38:17.730Z",
+    "newest": "2026-12-26T11:23:18.508Z"
   },
   "correctness": {
     "definition": {
@@ -13,8 +13,8 @@
     "oracle": "native Node executing the same pinned package, computed at run time; never read from a committed pin",
     "counts": {
       "verified": 14,
-      "divergent": 9,
-      "unverified": 1
+      "divergent": 10,
+      "unverified": 0
     },
     "verified": [
       "acorn",
@@ -40,12 +40,11 @@
       "lit",
       "prettier",
       "react",
+      "react-dom",
       "redux",
       "typescript"
     ],
-    "unverified": [
-      "react-dom"
-    ]
+    "unverified": []
   },
   "esEditions": {
     "method": "Newest ECMAScript edition required by the package's own module graph, from its published entry module. Syntax is classified from the grammar; library surface is derived from TypeScript's lib.es<year>.*.d.ts declarations. Bare prototype-method reads (`x.flat()`) cannot be attributed without types, so they are reported as evidence but never raise the edition.",
@@ -147,11 +146,9 @@
     }
   },
   "refresh": {
-    "status": "partial",
-    "stalePackages": [
-      "react-dom"
-    ],
-    "freshCount": 23,
+    "status": "complete",
+    "stalePackages": [],
+    "freshCount": 24,
     "totalCount": 24
   },
   "packages": [
@@ -6259,109 +6256,109 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 194822,
+        "durationMs": 27434272,
         "timedOut": false,
         "timeoutMs": 900000,
         "errorCount": 0,
-        "binaryBytes": 0,
+        "binaryBytes": 1446304470,
         "categories": {},
-        "error": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
+        "error": null
       },
       "validation": {
         "validates": false,
-        "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
+        "firstError": "Cannot access 'thenable' before initialization"
       },
       "tests": {
         "kind": "upstream-suite",
-        "status": "blocked",
-        "reason": "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm",
+        "status": "measured",
+        "reason": null,
         "passed": 0,
-        "total": 0,
+        "total": 727,
         "passRatePct": 0,
         "admitted": 1923,
         "upstreamTestsSeen": 2003,
         "harnessIncompatible": 984,
         "unavailableInfra": 0,
-        "implementationInvalidTests": 727,
-        "implementationError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler.",
+        "implementationInvalidTests": 0,
+        "implementationError": null,
         "server": {
           "passed": 0,
-          "total": 0,
+          "total": 79,
           "passRatePct": 0,
           "admitted": 115,
           "selected": 115,
           "upstreamTestsSeen": 115,
           "harnessIncompatible": 36,
-          "implementationInvalidTests": 79,
+          "implementationInvalidTests": 0,
           "compile": {
-            "success": false,
-            "durationMs": 97999,
-            "binaryBytes": 0,
-            "invalidBatches": 115
+            "success": true,
+            "durationMs": 1911690,
+            "binaryBytes": 109457814,
+            "invalidBatches": 0
           },
           "validation": {
-            "validates": false,
-            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
+            "validates": true,
+            "firstError": null
           }
         },
         "fizz": {
           "passed": 0,
-          "total": 0,
+          "total": 14,
           "passRatePct": 0,
           "admitted": 60,
           "selected": 60,
           "upstreamTestsSeen": 60,
           "harnessIncompatible": 46,
-          "implementationInvalidTests": 14,
+          "implementationInvalidTests": 0,
           "compile": {
-            "success": false,
-            "durationMs": 60981,
-            "binaryBytes": 0,
-            "invalidBatches": 60
+            "success": true,
+            "durationMs": 664838,
+            "binaryBytes": 39820847,
+            "invalidBatches": 0
           },
           "validation": {
-            "validates": false,
-            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
+            "validates": true,
+            "firstError": null
           }
         },
         "nodeFizz": {
           "passed": 0,
-          "total": 0,
+          "total": 17,
           "passRatePct": 0,
           "admitted": 35,
           "selected": 35,
           "upstreamTestsSeen": 35,
           "harnessIncompatible": 18,
-          "implementationInvalidTests": 17,
+          "implementationInvalidTests": 0,
           "compile": {
-            "success": false,
-            "durationMs": 36304,
-            "binaryBytes": 0,
-            "invalidBatches": 35
+            "success": true,
+            "durationMs": 152941,
+            "binaryBytes": 9615465,
+            "invalidBatches": 0
           },
           "validation": {
-            "validates": false,
-            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
+            "validates": true,
+            "firstError": null
           }
         },
         "edgeFizz": {
           "passed": 0,
-          "total": 0,
+          "total": 2,
           "passRatePct": 0,
           "admitted": 2,
           "selected": 2,
           "upstreamTestsSeen": 2,
           "harnessIncompatible": 0,
-          "implementationInvalidTests": 2,
+          "implementationInvalidTests": 0,
           "compile": {
-            "success": false,
-            "durationMs": 1569,
-            "binaryBytes": 0,
-            "invalidBatches": 2
+            "success": true,
+            "durationMs": 115743,
+            "binaryBytes": 6869465,
+            "invalidBatches": 0
           },
           "validation": {
-            "validates": false,
-            "firstError": "The IR path does not support the option 'packageLinking' with the value \"separate\" yet. Use false (off): this path compiles packages into the one module. Use 'ir: false' (--no-ir) for the legacy compiler."
+            "validates": true,
+            "firstError": null
           }
         },
         "sourceIssue": 3982
@@ -6376,12 +6373,13 @@
         "files": [
           {
             "path": "packages/react-dom/src/__tests__/CSSPropertyOperations-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6399,217 +6397,220 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/CSSPropertyOperations-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/DOMPropertyOperations-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 44,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/DOMPropertyOperations-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/InvalidEventListeners-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/InvalidEventListeners-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactBrowserEventEmitter-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 9,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactBrowserEventEmitter-test.js"
@@ -6640,48 +6641,47 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactClassComponentPropResolutionFizz-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactClassComponentPropResolutionFizz-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 8,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6708,7 +6708,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6718,48 +6721,43 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactComponentLifeCycle-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 12,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6780,16 +6778,22 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6811,45 +6815,31 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 23,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6858,10 +6848,13 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6873,43 +6866,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6921,16 +6878,64 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -6940,54 +6945,57 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponentDOMMinimalism-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactCompositeComponentDOMMinimalism-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponentNestedState-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactCompositeComponentNestedState-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactCompositeComponentState-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 5,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7006,57 +7014,58 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOM-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 13,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7069,36 +7078,37 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMAttribute-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 6,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7117,21 +7127,22 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 74,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7152,7 +7163,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7161,31 +7172,31 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7194,31 +7205,31 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7233,70 +7244,70 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7332,13 +7343,13 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7347,16 +7358,16 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7377,7 +7388,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7443,10 +7454,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7458,19 +7469,19 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7479,16 +7490,16 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7506,34 +7517,34 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7548,19 +7559,19 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7570,18 +7581,19 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMComponentTree-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7591,24 +7603,25 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMConsoleErrorReporting-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7651,75 +7664,76 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMEventListener-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 20,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7729,9 +7743,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMEventPropagation-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 83,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -7743,238 +7758,238 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7986,100 +8001,101 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMEventPropagation-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFiber-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 31,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8091,76 +8107,53 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMFiber-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFiberAsync-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 12,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8169,19 +8162,43 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8209,33 +8226,34 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFizzForm-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 11,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8244,19 +8262,19 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMFizzForm-test.js"
@@ -8785,36 +8803,37 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFizzShellHydration-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 7,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8875,18 +8894,16 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFizzSuppressHydrationWarning-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8907,7 +8924,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -8986,9 +9006,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFloat-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9003,10 +9024,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9351,52 +9372,47 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMFloat-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMForm-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 14,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9408,34 +9424,34 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9459,7 +9475,13 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9496,9 +9518,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFragmentRefs-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9507,7 +9530,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9681,33 +9704,36 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMIframe-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMIframe-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMInReactServer-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMInReactServer-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMInput-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 56,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9725,79 +9751,73 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9806,61 +9826,67 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9869,49 +9895,13 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9920,13 +9910,43 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -9977,22 +9997,28 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10068,15 +10094,16 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMInvalidARIAHook-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10236,69 +10263,73 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMLegacyFloat-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMLegacyFloat-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMNativeEventHeuristic-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 6,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMNativeEventHeuristic-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMNestedEvents-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMNestedEvents-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMOption-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 6,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10307,28 +10338,28 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10338,9 +10369,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMRoot-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 9,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -10361,7 +10393,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10376,31 +10408,31 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10428,135 +10460,108 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMSVG-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 4,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMSVG-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMSafariMicrotaskBug-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMSafariMicrotaskBug-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMSelect-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 29,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10568,7 +10573,25 @@
                 "status": "harness-incompatible"
               },
               {
+                "status": "trapped"
+              },
+              {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10616,16 +10639,28 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -10674,27 +10709,28 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationHooks-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 5,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationHooks-test.js"
@@ -10726,192 +10762,194 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationReconnecting-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 54,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationReconnecting-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationRefs-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 4,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationRefs-test.js"
@@ -10933,54 +10971,56 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationUntrustedURL-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMServerIntegrationUntrustedURL-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMServerIntegrationUserInteraction-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 9,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11232,24 +11272,25 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMTextComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11268,87 +11309,76 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMTextarea-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 32,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11357,13 +11387,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11375,28 +11402,43 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11415,9 +11457,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMUseId-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11432,7 +11475,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11497,39 +11540,38 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactEventIndependence-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactEventIndependence-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactFunctionComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 7,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11538,7 +11580,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11547,52 +11592,53 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactFunctionComponent-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactIdentity-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 10,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11602,9 +11648,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactLegacyCompositeComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11646,10 +11693,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11737,9 +11784,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactLegacyUpdates-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11805,7 +11853,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11860,27 +11908,29 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMockedComponent-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMockedComponent-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMountDestruction-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11893,24 +11943,22 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChild-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 9,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11919,7 +11967,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -11928,166 +11979,169 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChild-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChildReconcile-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 29,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChildReconcile-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChildText-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChildText-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactRenderDocument-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 8,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactRenderDocument-test.js"
@@ -12111,63 +12165,28 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactServerRenderingHydration-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 15,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -12176,10 +12195,46 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactServerRenderingHydration-test.js"
@@ -12210,15 +12265,16 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactTestUtilsActUnmockedScheduler-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -12336,9 +12392,10 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/refs-destruction-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 1,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -12350,52 +12407,53 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/refs-destruction-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/refs-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 10,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
+              },
+              {
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/refs-test.js"
@@ -12414,18 +12472,19 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/validateDOMNesting-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 2,
+            "error": "Error: standalone module is missing the upstreamStandalone* test boundary exports",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/validateDOMNesting-test.js"
@@ -12433,15 +12492,17 @@
         ],
         "summary": {
           "pass": 0,
-          "fail": 0,
+          "fail": 727,
           "compile_error": 0,
-          "skip": 755,
+          "skip": 28,
           "total": 755
         }
       },
       "correctness": {
-        "status": "unverified",
-        "reason": "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm"
+        "status": "divergent",
+        "passed": 0,
+        "total": 727,
+        "reason": "727 of 727 operations diverged from native node"
       },
       "perf": {
         "sampleOp": "react-dom package import + text.length",
@@ -12455,30 +12516,30 @@
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 64913.131154999995,
-            "preparedCompileDurationMs": 64868.091124,
-            "binaryBytes": 5320388,
+            "compileDurationMs": 56016.542761,
+            "preparedCompileDurationMs": 55979.47641,
+            "binaryBytes": 5322413,
             "optimizationLevel": 0,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O1 skipped: needs at least 31922 ms, 19396 ms available",
+            "optimizationLevelReason": "-O1 skipped: needs at least 31934 ms, 29908 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 133010 ms, 11637 ms available"
+                "detail": "needs at least 133060 ms, 17945 ms available"
               },
               {
                 "level": 2,
                 "outcome": "skipped",
-                "detail": "needs at least 79806 ms, 11637 ms available"
+                "detail": "needs at least 79836 ms, 17945 ms available"
               },
               {
                 "level": 1,
                 "outcome": "skipped",
-                "detail": "needs at least 31922 ms, 19396 ms available"
+                "detail": "needs at least 31934 ms, 29908 ms available"
               }
             ],
-            "rawBinaryBytes": 5320388,
+            "rawBinaryBytes": 5322413,
             "optimizeDurationMs": 0
           },
           "standaloneDynamic": {
@@ -12490,36 +12551,36 @@
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 65285.149233,
-            "preparedCompileDurationMs": 65239.722813,
-            "binaryBytes": 5320493,
+            "compileDurationMs": 55173.367548999995,
+            "preparedCompileDurationMs": 55135.783499,
+            "binaryBytes": 5322518,
             "optimizationLevel": 0,
             "optimizationLevelRequested": 4,
-            "optimizationLevelReason": "-O1 skipped: needs at least 31923 ms, 19053 ms available",
+            "optimizationLevelReason": "-O1 skipped: needs at least 31935 ms, 30705 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
                 "outcome": "skipped",
-                "detail": "needs at least 133012 ms, 11432 ms available"
+                "detail": "needs at least 133063 ms, 18423 ms available"
               },
               {
                 "level": 2,
                 "outcome": "skipped",
-                "detail": "needs at least 79807 ms, 11432 ms available"
+                "detail": "needs at least 79838 ms, 18423 ms available"
               },
               {
                 "level": 1,
                 "outcome": "skipped",
-                "detail": "needs at least 31923 ms, 19053 ms available"
+                "detail": "needs at least 31935 ms, 30705 ms available"
               }
             ],
-            "rawBinaryBytes": 5320493,
+            "rawBinaryBytes": 5322518,
             "optimizeDurationMs": 0
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-26T04:09:22.003Z",
+      "measuredAt": "2026-12-26T11:23:18.508Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -12679,12 +12740,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-26T04:09:22.003Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",

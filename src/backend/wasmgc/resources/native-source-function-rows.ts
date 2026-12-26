@@ -93,7 +93,13 @@ export function sourceFunctionRows(
     },
     "js.object.function-inherits": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-      body: ({ kernel }, tx) => buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), true),
+      body: ({ kernel }, tx) =>
+        buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), { fromFunction: true }),
+    },
+    "js.object.closes-cycle": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+      body: ({ kernel }, tx) =>
+        buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), { endsAtProxy: true }),
     },
     "js.object.init-ascii-method": {
       signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },

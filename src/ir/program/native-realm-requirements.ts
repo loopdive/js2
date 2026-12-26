@@ -901,6 +901,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.proxy-handler",
       "js.object.create-linked",
       "js.object.proxy-link",
+      "js.object.closes-cycle",
       "js.object.link-proxy",
       "js.object.proxy-callable",
       "js.object.proxy-revoke",

@@ -55,6 +55,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.get-prototype-of": READS_OBJECT,
   "js.object.inherits": READS_OBJECT,
   "js.object.function-inherits": READS_OBJECT,
+  "js.object.closes-cycle": READS_OBJECT,
   "js.object.create-default": CREATES,
   "js.object.create-null": CREATES,
   "js.object.create-with-prototype": CREATES,

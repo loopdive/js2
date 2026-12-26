@@ -46,7 +46,8 @@ still stop at run time, each by name.
 - **A proxy above a primitive.** `js.object.link-proxy` takes a wrapper object, so also `Number.prototype`, and an object of
   `Object.create(proxy)` as the prototype. The one place where a primitive writes (`primitiveSet`) asks the proxy where the
   prototype lacks the key (`byProxyAbove`), and the walk that looks for a Symbol key the realm lacks ends at the proxy. Every other use of a wrapper with a proxy above it stops at `is-proxy`, as an heir with an
-  internal slot did before. Removed: the case in `ordinarySetPrototype` for a linked prototype (`byLink`), which the realm
+  internal slot did before. A new prototype may lead back to the object through a function: `js.object.closes-cycle` finds
+  that, the walk of `js.object.inherits` that ends at a proxy. Removed: the case in `ordinarySetPrototype` for a linked prototype (`byLink`), which the realm
   function now answers.
 
 ### Acceptance criteria
@@ -70,5 +71,4 @@ What still stops, never with a wrong answer:
 
 - a read of a primitive through a proxy, a wrapper object with a proxy above it, and `Number.prototype` itself after the
   change (`sm/strict/primitive-this-getter.js` needs the read, and a second proxy for one object);
-- `eval` of a string through a value in a program without realm texts;
-- a function between the new prototype and the proxy.
+- `eval` of a string through a value in a program without realm texts.

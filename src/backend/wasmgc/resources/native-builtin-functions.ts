@@ -804,6 +804,7 @@ function operands(
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
         holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
+        seeded: globalObjectProperties(pack.requests.requirements).length,
       },
     }),
     ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),

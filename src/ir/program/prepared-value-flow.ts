@@ -357,7 +357,9 @@ export function knownKinds(
 ): KnownKinds {
   const graph = kindGraph(admittedKinds(program));
   const madeObject = { kinds: madeObjectKinds(program) };
-  addKindFlow(graph, { fn, types, definitions, comparisons, madeObject, offset: 0 });
+  // (#9722) `typeof` says nothing of the kind where a function may answer "undefined".
+  const telling = program.objects.emulatesUndefined ? undefined : comparisons;
+  addKindFlow(graph, { fn, types, definitions, comparisons: telling, madeObject, offset: 0 });
   return graph.solve()(0);
 }
 
