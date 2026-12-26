@@ -52,36 +52,40 @@
 
 import { runNmHost } from "./nm_js2wasm_sync_framing.ts";
 
-// ONE Deno `readSync`: fills the whole buffer it is handed and returns the count,
-// or `null` at EOF (the core treats `null` / `<= 0` as EOF).
-function denoRead(buf: Uint8Array): number | null {
-  return Deno.stdin.readSync(buf);
+// Deno's calls take whole buffers, so the bytes go through one of the right size: what a
+// pipe hands over at once, or less at the end of a frame.
+const PIPE_CHUNK = new Uint8Array(65536);
+
+// ONE Deno `readSync`; returns the count, or `null` at EOF (the core treats `null` /
+// `<= 0` as EOF).
+function denoRead(buf: Uint8Array, at: number, count: number): number | null {
+  const chunk = count < PIPE_CHUNK.length ? new Uint8Array(count) : PIPE_CHUNK;
+  const r = Deno.stdin.readSync(chunk);
+  if (r === null) return null;
+  let i = 0;
+  while (i < r) {
+    buf[at + i] = chunk[i];
+    i = i + 1;
+  }
+  return r;
 }
 
-// Drain the WHOLE of `buf` to fd 1. Deno writes the entire buffer it is handed and
-// returns the count, so on a partial write we continue with an exact-size copy of
-// the unwritten tail (no subarray).
-function denoWrite(buf: Uint8Array): void {
-  let rest = buf;
-  while (rest.length > 0) {
-    const w = Deno.stdout.writeSync(rest);
-    if (w <= 0) return; // error; nothing more we can do on this frame
-    if (w >= rest.length) return; // whole buffer written
-    const tail = new Uint8Array(rest.length - w);
+// Drain the first `count` bytes of `buf` to fd 1.
+function denoWrite(buf: Uint8Array, count: number): void {
+  let n = 0;
+  while (n < count) {
+    const rest = new Uint8Array(count - n);
     let i = 0;
-    while (i < tail.length) {
-      tail[i] = rest[w + i];
+    while (i < rest.length) {
+      rest[i] = buf[n + i];
       i = i + 1;
     }
-    rest = tail;
+    const w = Deno.stdout.writeSync(rest);
+    if (w <= 0) return; // error; nothing more we can do on this frame
+    n = n + w;
   }
 }
 
-// No fd-2 telemetry in the Deno variant (the fd-2 diagnostics line is the
-// `nm_js2wasm_node_fs` demo's deliberate extra; this thin Deno adapter keeps the
-// no-op to stay focused on the stdio seam). The shared core's re-chunk path calls
-// this once per input message with the declared body length; a no-op is a valid
-// implementation of the `log` hook.
 function denoNoLog(declaredLen: number): void {
   // intentionally empty; `declaredLen` is referenced so strict typecheck is happy
   void declaredLen;
