@@ -26,7 +26,7 @@ import { readGlobal } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
-import { HostRegions } from "./host-regions.js";
+import { type BetweenCalls, HostRegions } from "./host-regions.js";
 import { keepsObjects } from "./kept-objects.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
@@ -133,10 +133,23 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const roots = this.#globals.filter(({ mutable }) => mutable);
     const free = new FreeRecords(this, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
-    this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image, this.#caches);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     const calls = new CallGraph(program);
-    const keeps = nested || keepsObjects(program, this.types, calls);
+    const between: BetweenCalls = !closed
+      ? "fixed"
+      : nested || keepsObjects(program, this.types, calls)
+        ? { nested }
+        : "nothing";
+    this.#collector = new Collector(
+      this,
+      this.types,
+      this.layouts,
+      this.#allocator,
+      roots,
+      this.#image,
+      this.#caches,
+      typeof between === "object",
+    );
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     this.allocating = new AllocatingCode(
       program,
       this.types,
@@ -151,7 +164,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       this.#allocator,
       program.exports.map(({ name }) => name),
       this.#collector,
-      !closed ? "fixed" : keeps ? { nested } : "nothing",
+      between,
     );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator, free);
     this.scans = new SequenceScans(this, this.layouts);

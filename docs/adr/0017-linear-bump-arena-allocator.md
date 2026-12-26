@@ -110,3 +110,9 @@ values before that, so their variables need no description. An inner loop leaves
 allocated at least half of the heap. This place also exists in modules whose host holds references: those objects are
 older, and stay where they are. So a module whose calls keep no object, or whose host holds references, also has the
 collector when one of its loops allocates.
+
+## Amendment 2026-12-26 (#9665): two generations between calls
+
+A collection before a call moves only what was made since the last one, until the heap has doubled. The older objects that
+refer to newer ones come from a table, which the slow path of a write into an older object fills. Compiled code pays nothing
+more on the fast path. Where the table is full everything moves, but only once the heap has doubled.

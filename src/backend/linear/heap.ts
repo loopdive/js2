@@ -238,10 +238,7 @@ export class Heap {
     return this.#sink.helper(`__copy_${to}_${from}`, [I32, I32, I32, I32, I32], [], [], () => [
       ...checkNonNullRange(target, targetStart, count, layouts.to),
       ...checkNonNullRange(source, sourceStart, count, layouts.from),
-      // What an older source refers to is older, too, or has been noticed when it was written there.
-      ...(this.#regions.holdsReferences(from)
-        ? this.#regions.written(target, source, { kind: "ref", typeIdx: from })
-        : []),
+      ...this.#regions.copied(target, source, from),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
       get(count),

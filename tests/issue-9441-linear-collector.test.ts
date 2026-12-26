@@ -130,9 +130,13 @@ describe("#9441 what a program keeps", () => {
       tx.fillGlobal(wasted, [{ op: "object.null", type: zeros }]);
       fill();
     });
-    remember!(1);
-    for (let i = 0; i < 20; i++) waste!(MEGABYTE);
-    expect(forgotten!(0)).toBe(1);
+    const isForgotten = (megabytes: number): void => {
+      remember!(1);
+      for (const each of [megabytes, 0]) waste!((each * MEGABYTE) / 4);
+      expect(forgotten!(0)).toBe(1);
+    };
+    // Everything moves the first time. (#9665) Then the heap has not doubled, and the cache counts as older.
+    for (const megabytes of [40, 5, 5]) isForgotten(megabytes);
   });
 });
 
@@ -320,6 +324,7 @@ const SOURCE = `
   const state = { text: "", number: 0.5, list: [[]], shape: new Shape(1), error: null, any: undefined };
   const byName = new Map(), members = new Set(), table = {}, first = { next: null, n: 0 };
   first.next = first;
+  const older = [], line = [], cells = [[0], [1], [2], [3], [4], [5]];
   let wasted = [], next = counter(0), cursor = [1, 2, 3].values(), steps = generate(0);
   function counter(n) { let held = { n: n }; return function () { held = { n: held.n + 1 }; return held.n; }; }
   function* generate(n) { const held = [n]; while (true) { held.push(held.length); yield held.length + n; } }
@@ -336,6 +341,17 @@ const SOURCE = `
   function step(n) { const at = cursor.next(); return next() * 1000 + steps.next().value + (at.done ? 0 : at.value); }
   function fail(n) { state.any = { n: n, text: digits(n) }; throw state.any; }
   function caught(n) { try { fail(n); } catch (error) { state.error = error; } return n; }
+  function fill(n) { for (let i = 0; i < n; i++) older.push({ n: i, text: digits(i) }); return older.length; }
+  function change(n) { older[(n * 397) % older.length] = { n: n, text: digits(n) }; return older.length; }
+  function queue(n) { line.push({ n: n }); if (line.length > 40) line.shift(); return line.length; }
+  function copy(n) { cells[n % 3] = [n]; cells.copyWithin(3 + (n % 3), n % 3, 3); return cells.length; }
+  function loop(n) {
+    const cell = { next: first.next, n: n };
+    first.next = cell;
+    let last = "";
+    for (let i = 0; i < 20000; i++) { last = digits(i); if (i % 5000 === n % 5000) cell.next = { next: cell.next, n: i }; }
+    return last.length;
+  }
   function digest(n) {
     let sum = state.text.length + state.number + state.shape.size();
     for (let i = 0; i < state.text.length; i++) sum = (sum * 3 + state.text.charCodeAt(i)) % 1000003;
@@ -344,17 +360,24 @@ const SOURCE = `
       const named = "k" + digits(i), at = byName.get(named), pair = table[named];
       sum = (sum * 3 + (at ? at.n : 1) + (pair ? pair[0] * pair[1].length : 2) + (members.has(digits(i)) ? 5 : 0)) % 1000003;
     }
+    for (let i = 0; i < line.length; i++) sum = (sum * 3 + line[i].n) % 1000003;
+    for (let i = 0; i < cells.length; i++) sum = (sum * 3 + cells[i][0]) % 1000003;
+    for (let i = n; i < older.length; i = i + 97) sum = (sum * 3 + older[i].n + older[i].text.length) % 1000003;
     let steps = 0;
     for (let at = first.next; at !== first; at = at.next) { steps++; sum = (sum * 3 + at.n) % 1000003; }
     if (state.error) sum = sum + state.error.n * state.error.text.length;
     return sum + steps + (wasted.length ? wasted[wasted.length - 1].length : 0);
   }`;
-const NAMES = "waste text number list shape map set key cycle restart step fail caught digest".split(" ");
+const NAMES =
+  "waste text number list shape map set key cycle restart step fail caught change queue copy loop digest".split(" ");
 
 describe("#9441 random calls agree with JavaScript", () => {
-  it("whatever stays between them", { timeout: 120_000 }, async () => {
-    const actual = await compiledForLinearMemory(`${SOURCE}\nexport { ${NAMES.join(", ")} };`, NAMES);
-    const expected = new Function(`${SOURCE} return { ${NAMES.join(", ")} };`)() as Exports;
+  // (#9665) With 40,000 objects that stay, only newer ones move most of the time.
+  it.each([10, 40_000])("with %i objects that stay all the time", { timeout: 120_000 }, async (staying) => {
+    const names = [...NAMES, "fill"];
+    const actual = await compiledForLinearMemory(`${SOURCE}\nexport { ${names.join(", ")} };`, names);
+    const expected = new Function(`${SOURCE} return { ${names.join(", ")} };`)() as Exports;
+    expect(actual.fill!(staying)).toBe(expected.fill!(staying));
     let seed = 1;
     const next = (limit: number): number => (seed = (seed * 48271) % 0x7fffffff) % limit;
     const call = (exports: Exports, name: string, n: number): unknown => {

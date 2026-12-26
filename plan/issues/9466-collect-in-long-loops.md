@@ -175,5 +175,5 @@ Against #9441, both with the same tests (x64 cloud box):
 | Server, time per request, three processes | 1.74 to 1.81 µs | 1.77 to 1.78 µs |
 | Acorn parses itself, three processes (steps of 1 MB for both) | 30.8 to 31.0 ms | 30.9 to 31.2 ms |
 
-The parity script (782 the same, 23 refused, 0 different) and Acorn's corpus (23 of 23) ran before the step for calls became
-4 MB, the tests listed above after it.
+The parity script (782 the same, 23 refused, 0 different) and the tests listed above pass; Acorn's corpus (23 of 23) ran before
+the step for calls became 4 MB.

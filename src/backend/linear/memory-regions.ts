@@ -31,7 +31,7 @@ import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
-import { load, store } from "./record-layout.js";
+import { type FieldLayout, load, store } from "./record-layout.js";
 import { REGION_SIZE } from "./static-image.js";
 import { addressOf, type WeakRecords } from "./weak-records.js";
 
@@ -126,15 +126,28 @@ export class MemoryRegions {
     return [read, ...addressOf(type, this.#sink, this.#types)];
   }
 
-  /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
-  written(target: number, value: number, type: ValType): Instr[] {
+  /**
+   * `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`, or
+   * into the element that lies so far behind this address.
+   */
+  written(target: number, value: number, type: ValType, element?: FieldLayout): Instr[] {
     if (!this.#types.isReference(type)) return [];
-    const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
+    const entry = element ? this.#collector.elementEntry(element) : 0;
+    const into = [get(target), ...(entry ? [i32(entry), op("i32.add")] : [])];
+    const note = when([...this.#address({ type, read: get(value) }), ...into, this.#noteWrite()]);
     return [get(target), this.#read("start"), op("i32.lt_u"), note];
   }
   /** `[] -> []`: a reference goes into the cache of `type` whose address is in the local `target`. */
   cached(target: number, type: number): Instr[] {
-    return [this.#read("innermost"), when([get(target), this.#caches.written(type)])];
+    const note = [get(target), this.#caches.written(type), ...this.#collector.remember(target)];
+    return [this.#read("innermost"), when(note)];
+  }
+  /** `[] -> []`: elements of the sequence of the type `from` in the local `source` go into the one in the local `target`. */
+  copied(target: number, source: number, from: number): Instr[] {
+    if (!this.holdsReferences(from)) return [];
+    // What an older source refers to is older, too, or has been noticed when it was written there, but not for `target`.
+    const written = this.written(target, source, { kind: "ref", typeIdx: from });
+    return [...written, ...this.#collector.remember(target)];
   }
   /** `[] -> []`: a value of `type` went into the global that `read` reads. */
   wroteGlobal(global: Root): Instr[] {
@@ -428,11 +441,13 @@ export class MemoryRegions {
   /** `[address, target] -> []`: matters to each region that began between the two; the innermost of them tells the others. */
   #noteWrite(): Instr {
     const [address, target, region, searched] = [0, 1, 2, 3];
+    const remember = this.#collector.remember(target);
     const body = (): Instr[] => [
       get(address),
       get(target),
       op("i32.le_u"),
       when([op("return")]),
+      ...(remember.length ? [get(address), this.#collector.oldEnd, op("i32.ge_u"), when(remember)] : []),
       this.#read("innermost"),
       set(region),
       loop([

@@ -442,7 +442,7 @@ export class ObjectLowering {
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     // An address inside of the sequence says as well as its own whether a region made it.
-    const written = this.#module.regions.written(address, value, element);
+    const written = this.#module.regions.written(address, value, element, elements);
     stack.emit([
       set(value),
       ...this.#elementBase(type, inBounds),
