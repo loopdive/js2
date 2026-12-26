@@ -224,6 +224,24 @@ is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` an
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
 
+#### Temporal and Intl
+
+A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
+target of the IR path. No option is needed, and a program that names neither stays as small
+as it was. It adds 1 to 3 MB before the optimizer and 10 to 30 seconds to the build. A program
+that reads the time gets the clock from its host: `buildCompiledImports(result, { dateNow: Date.now })`.
+
+`Intl` has all its constructors, with English and the languages whose tags are strings of the
+program, such as `"de"` in `new Intl.NumberFormat("de")`: Arabic, Chinese (simplified and
+traditional), French, German, Hindi, Indonesian, Italian, Japanese, Korean, Manx, Polish,
+Portuguese (Brazil and Portugal), Russian, Serbian, Slovenian, Spanish and Thai, and English of
+the US, Britain and India. For any other language it uses English, as the standard says for a
+locale without data, and `resolvedOptions().locale` answers `en-US`. A warning names each place
+that asks for a language without data, and the first whose language is known only at run time.
+To support a choice of languages, spell their tags: `const LANGUAGES = ["de", "fr"]`.
+
+TypeScript has no types for `Temporal` yet: its values are `any` in the program.
+
 What it does not do yet:
 
 - It refuses some programs, with an error that names the place.

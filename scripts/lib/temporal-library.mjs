@@ -20,6 +20,7 @@ export const SHARED_MODULES = [
 
 export const TEMPORAL_MODULES = [
   ...SHARED_MODULES,
+  "temporal/intrinsics",
   "temporal/slots",
   "temporal/create",
   "temporal/abstract-ops",
@@ -78,6 +79,7 @@ export const TEMPORAL_MODULES = [
   "temporal/now",
   "temporal/legacy-date",
   "temporal/index",
+  "temporal/global",
 ];
 
 /** The file of a module, which is named by its path below src/stdlib. */
@@ -96,13 +98,15 @@ export function linkedModule(name) {
     .replace(/^export /gm, "");
 }
 
+/** The module that makes the binding `Temporal` a global. */
+const GLOBAL = "temporal/global";
+
 /** The library, which declares the binding `Temporal`. */
 export function linkedTemporalLibrary() {
-  return TEMPORAL_MODULES.map(linkedModule).join("");
+  return TEMPORAL_MODULES.filter((name) => name !== GLOBAL)
+    .map(linkedModule)
+    .join("");
 }
 
 /** The library as a program takes it: a script that defines the global `Temporal`. */
-export const temporalGlobalLibrary = () => `${linkedTemporalLibrary()}
-const realm = globalThis;
-Object.defineProperty(realm, "Temporal", { value: Temporal, writable: true, enumerable: false, configurable: true });
-`;
+export const temporalGlobalLibrary = () => TEMPORAL_MODULES.map(linkedModule).join("");

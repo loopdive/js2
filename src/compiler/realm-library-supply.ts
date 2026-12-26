@@ -52,8 +52,17 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], ...more }: { members?: readonly string[] } & Pick<SourceSupply, "uses" | "inner"> = {},
-): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, ...more });
+  {
+    members = [],
+    isLarge,
+    ...more
+  }: Partial<Pick<RealmLibrary, "members" | "isLarge">> & Pick<SourceSupply, "uses" | "inner"> = {},
+): SourceSupply => ({
+  library: { name, globals, members, ...(isLarge && { isLarge }) },
+  kind: "source",
+  text: `${text}export {};\n`,
+  ...more,
+});
 
 /** `supply` after everything it uses. */
 export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
@@ -181,15 +190,18 @@ export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: 
   }
 }
 
-/** TypeScript's "Cannot find name", without and with the advice to change the target library. */
-const MISSING_NAMES: readonly number[] = [2304, 2584];
+/** TypeScript's "Cannot find name", without and with the advice to change the target library, and "Cannot find namespace". */
+const MISSING_GLOBALS: readonly number[] = [2304, 2584, 2503];
+/** "Property 'x' does not exist on type", and with a suggestion. */
+const MISSING_MEMBERS: readonly number[] = [2339, 2551];
 
-/** (#9157) Whether `diagnostic` misses a global that a library of the program defines: its types do not tell. */
-export const missesLibraryGlobal = (
+/** (#9157) Whether `diagnostic` misses what a library of the program defines: its types do not tell. */
+export const missesLibraryName = (
   supplies: readonly RealmLibrarySupply[],
   { code, file, start = 0, length = 0 }: ts.Diagnostic,
 ): boolean => {
-  if (file === undefined || !MISSING_NAMES.includes(code)) return false;
+  const kind = MISSING_GLOBALS.includes(code) ? "globals" : MISSING_MEMBERS.includes(code) ? "members" : undefined;
+  if (file === undefined || kind === undefined) return false;
   const name = file.text.slice(start, start + length);
-  return supplies.some(({ library }) => library.globals.includes(name));
+  return supplies.some(({ library }) => library[kind].includes(name));
 };

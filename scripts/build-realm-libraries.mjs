@@ -2,23 +2,12 @@
 //
 // (#7172) Writes the realm libraries that the compiler ships as JavaScript texts, `src/stdlib/generated/`: the modules of
 // the folders in `LIBRARIES` without types, imports, exports and comments. `--check` only says whether the files are current.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { writeGenerated } from "./lib/generated-library.mjs";
+import { linkedModule, TEMPORAL_MODULES } from "./lib/temporal-library.mjs";
 
 const STDLIB = fileURLToPath(new URL("../src/stdlib/", import.meta.url));
-
-/** The JavaScript of one module, its top-level names now names of the joined library. */
-function linkedModule(name) {
-  const compilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, removeComments: true };
-  return ts
-    .transpileModule(readFileSync(join(STDLIB, `${name}.ts`), "utf8"), { compilerOptions })
-    .outputText.replace(/^import [^;]*;\n/gm, "")
-    .replace(/^export \{\};\n/gm, "")
-    .replace(/^export /gm, "");
-}
 
 /** Each library: its modules by the constant that holds their text, a module after those it uses while it starts. */
 const LIBRARIES = {
@@ -85,6 +74,7 @@ const LIBRARIES = {
     OUTPUT: ["output"],
     INPUT: ["input"],
   },
+  temporal: { TEMPORAL: TEMPORAL_MODULES.map((name) => `../${name}`) },
 };
 
 /**
