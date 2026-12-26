@@ -36,9 +36,20 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  * - `global`: a property the text creates on the global object;
  * - `hidden`: such a property of a function, whose name means another binding: a catch parameter around the call (B.3.4)
  *   or the `let` of a further Script;
+ * - `past-with`: the caller's own, for a function where the object of a `with` around the call may hold the name;
+ * - `lexical`: a lexical binding of the caller, past which a block function of the text makes no `var` (B.3.2.3);
  * - an {@link OptionalVar}, for a function where the name may be there or not.
  */
-export type NamePlace = "caller" | "fresh" | "late" | "own-eval" | "global" | "hidden" | OptionalVar;
+export type NamePlace =
+  | "caller"
+  | "fresh"
+  | "late"
+  | "own-eval"
+  | "global"
+  | "hidden"
+  | "past-with"
+  | "lexical"
+  | OptionalVar;
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
@@ -57,12 +68,20 @@ export function placeNames(
   atScript: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
-  const names = namesGivenTo(call, site);
-  if (!names) return undefined;
-  const { declared, functions } = names;
-  const places = new Map<string, NamePlace>();
+  const { declared, functions, places } = namesGivenTo(call, site);
   const owner = (direct && ts.findAncestor(call, opensVarScope)) || call.getSourceFile();
   const isGlobal = ts.isSourceFile(owner);
+  // The object of a `with` around the call may hold the name.
+  if (declared.size > 0 && isInWithBody(call, true)) {
+    const isStored = (name: string) =>
+      functions.has(name) &&
+      name !== "arguments" &&
+      callerDeclares(owner, call, name) &&
+      !isHiddenBelow(call, name, owner);
+    if (isGlobal || ![...declared].every(isStored)) return undefined;
+    for (const name of declared) places.set(name, "past-with");
+    return places;
+  }
   const everyGlobalSeen = isGlobal && (observesGlobalObject || readsReceiver(script.sourceFile));
   const runsAgain = mayRunAgain(call, owner);
   const placeOf = (name: string): NamePlace | "text" | undefined => {
@@ -122,14 +141,13 @@ export function placesInFunction(
   site: EvalTextSite,
   optional: OptionalVars,
 ): NamePlaces | undefined {
-  const names = namesGivenTo(call, site);
-  if (!names) return undefined;
-  const places = new Map<string, NamePlace>();
+  const { declared, functions, places } = namesGivenTo(call, site);
+  if (declared.size > 0 && isInWithBody(call, true)) return undefined;
   const owner = callerScope(call) ?? call.getSourceFile();
   const body = ts.isSourceFile(owner) ? owner : owner.body!;
-  for (const name of names.declared) {
+  for (const name of declared) {
     const isCallers = callerDeclares(owner, call, name);
-    if (isCallers && names.functions.has(name) && isHiddenBelow(call, name, owner)) return undefined;
+    if (isCallers && functions.has(name) && isHiddenBelow(call, name, owner)) return undefined;
     if (!isCallers && (name === "eval" || !(body === owner || isInFunctionBody(call, body)))) return undefined;
     places.set(name, isCallers ? "caller" : optional.add(body, name));
   }
@@ -155,14 +173,18 @@ export function withGivenNames(
   return optional.inBody(owner.body!, written);
 }
 
-/** What the text of `call` declares around it; undefined where the call refuses a name, or cannot say what it means. */
-function namesGivenTo(call: ts.CallExpression, site: EvalTextSite): DeclaredNames | undefined {
-  if (site.script.evalIsStrict) return { declared: new Set(), functions: new Set() };
-  const names = declaredNames(site);
-  // The object of a `with` around the call may hold the name.
-  if (names.declared.size > 0 && isInWithBody(call, true)) return undefined;
-  // A block function has no `var` past a lexical binding of its name (B.3.2.3).
-  return collidesWithCallerLexical(call, site.direct, names.functions) ? undefined : names;
+/** What the text of `call` declares around it, and the places of the block functions that declare nothing there. */
+function namesGivenTo(
+  call: ts.CallExpression,
+  site: EvalTextSite,
+): DeclaredNames & { readonly places: Map<string, NamePlace> } {
+  const places = new Map<string, NamePlace>();
+  if (site.script.evalIsStrict) return { declared: new Set(), functions: new Set(), places };
+  const { declared, functions } = declaredNames(site);
+  // A top-level function past a lexical binding of its name is the error of `callerRejects`.
+  for (const name of functions)
+    if (collidesWithCallerLexical(call, site.direct, new Set([name]))) places.set(name, "lexical");
+  return { declared: new Set([...declared].filter((name) => !places.has(name))), functions, places };
 }
 
 interface DeclaredNames {

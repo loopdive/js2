@@ -45,6 +45,8 @@ export function declarationEdits(
   const storePast = (name: string, value: string): string | undefined => {
     const place = places.get(name);
     if (typeof place === "object") return optionalStore(place, value);
+    if (place === "past-with") return `${storePastWith(name)}(${value});`;
+    if (place === "lexical") return "";
     return place === "hidden" ? `${receiver}.${name} = ${value};` : undefined;
   };
   const visit = (node: ts.Node): boolean => {
@@ -143,6 +145,12 @@ function checkDeclarable(name: string, global: string, isFunction: boolean, held
 /** The descriptor object of the global's own property `name`. */
 export const ownDescriptor = (name: string, global: string, held: HeldBuiltin): string =>
   `${held("Object.getOwnPropertyDescriptor")}(${global}, "${name}")`;
+
+const storePastWith = (name: string): string => `${WRITTEN_NAME_PREFIX}store_${name}`;
+
+/** The function of the caller's body that stores into its `name`, which no `with` in the body hides from it. */
+export const storeOfBody = (name: string): string =>
+  `function ${storePastWith(name)}(${WRITTEN_VALUE}) { ${name} = ${WRITTEN_VALUE}; }`;
 
 const setterOf = (name: string): string => `${WRITTEN_NAME_PREFIX}set_${name}`;
 

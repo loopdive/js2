@@ -14,6 +14,7 @@ import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
+import { storeOfBody } from "./eval-declaration-edits.js";
 import { callMadeAtScriptStart, type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { functionConstructorCall } from "./function-constructor-calls.js";
@@ -125,6 +126,8 @@ function editsWith(
   if (start) edits.unshift(insertion(first?.getStart(file) ?? file.end, start));
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of rewrite.fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
+  for (const [body, names] of rewrite.pastWith)
+    edits.push(insertion(body.end - 1, `\n${[...names].map(storeOfBody).join(" ")}`));
   if (optional) edits.push(...optional.declarations());
   edits.push(...parameterVarEdits(rewrite.inParameters));
   for (const [{ pos }, names] of rewrite.late) edits.push(insertion(pos, `\nlet ${[...names].join(", ")};`));
