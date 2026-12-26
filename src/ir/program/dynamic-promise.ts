@@ -8,6 +8,7 @@
  */
 import { PROMISE_ABSTRACT_FUNCTIONS, PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { withContext } from "./dynamic-async-context.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -35,7 +36,6 @@ import {
   realmCall,
   requiresNew,
   typeErrorAnswer,
-  vectorOf,
   type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
@@ -175,7 +175,7 @@ function performThen(
     ...reject.instrs,
     ...handlerOf(b, instr, onFulfilled.value, fulfilled),
     ...handlerOf(b, instr, onRejected.value, rejected),
-    ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
+    ...withContext(b, instr, [resolve.value, reject.value, fulfilled, rejected], reaction),
     ...reactTo(b, instr, promise, state, reaction),
     carried(derived.value, result),
   ];

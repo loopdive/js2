@@ -1,10 +1,11 @@
 ---
 id: 4126
 title: "MISCOMPILE: an OWN function-valued field called through a parameter returns null, even though the property is present — dynamic call bridge, not the escape gate"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -81,3 +82,7 @@ const res = await compile(src, { fileName: "t.mjs", skipSemanticDiagnostics: tru
 const { exports } = await WebAssembly.instantiate(await WebAssembly.compile(res.binary), {});
 console.log(exports.main()); // null — JS says 3
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4126.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

@@ -94,7 +94,7 @@ import {
 import { installAmbientCompatibility } from "./runtime/compatibility-adapter.js";
 import { resolveCompatibilitySemanticImport } from "./runtime/compatibility-semantic-adapter.js";
 import { callResolvedClassPrimitive, createClassMemberResolver } from "./runtime/class-method-host-bridge.js";
-import { scheduleNativeMicrotaskCheckpoint } from "./runtime/native-microtask-checkpoint.js"; // (#6982)
+import { type PrintOptions, printConsoleOutput } from "./runtime/console-output.js"; // (#9396)
 import { _makeLegacyRegExpState, type LegacyRegExpState } from "./runtime/legacy-regexp.js";
 import { readEnv } from "./env.js";
 import { getNodeRequire } from "./runtime/node-require.js";
@@ -2404,13 +2404,13 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
   }
 }
 
-/** (#7491) An exception escaping a module export, as JS sees it: tag removed, native error struct → JS Error. */
+/** (#7491) An exception escaping a module export, as JS sees it: tag removed, native error struct (linear memory: an i64) → JS Error. */
 export function moduleExceptionToHost(error: unknown, exports: Record<string, Function>): unknown {
   const payload = normalizeModuleCallbackException(error, { getExports: () => exports }, "module-tag-payload");
   const translated = _nativeErrorToHost(payload, exports);
   if (translated !== _MISS) return translated;
-  const isOwnObject = payload !== error && _isWasmStruct(payload);
-  return (isOwnObject ? readThrownValue(payload, exports) : undefined) ?? payload;
+  const isOwnValue = payload !== error && (_isWasmStruct(payload) || typeof payload === "bigint");
+  return (isOwnValue ? readThrownValue(payload, exports) : undefined) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
@@ -4325,7 +4325,7 @@ function marshalTypedArrayArgs(
  * as `options.signatures`; without it the wrapper is a passthrough. Returns a
  * new exports object; the original is left untouched.
  */
-export interface WrapExportsOptions {
+export interface WrapExportsOptions extends PrintOptions {
   /**
    * Result-object boundary policy:
    * - `"copy"` (compatibility default) materializes a detached JS value;
@@ -4452,7 +4452,7 @@ export function wrapExports(
     return closureVerdictKnown ? true : hasVecLen;
   };
 
-  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy");
+  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy", options);
   for (const key of remaining) {
     const val = (rawExports as Record<string, any>)[key];
     // Pass non-callable exports (Globals, Memory, Tag) through unchanged.
@@ -4521,9 +4521,9 @@ export function wrapExports(
       let result: any;
       try {
         result = (val as Function).apply(this, marshalled);
-        scheduleNativeMicrotaskCheckpoint(exportsForMarshal); // (#6982)
         afterCall();
       } catch (error) {
+        printConsoleOutput(rawExports);
         throw moduleExceptionToHost(error, exportsForMarshal);
       }
       if (sig?.result === "boolean") {

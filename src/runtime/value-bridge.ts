@@ -4,6 +4,7 @@
  * to an export that `src/value-bridge-prelude.ts` wrapped over to this driver,
  * which copies the arguments into the module and the result out of it.
  */
+import { type PrintOptions, printConsoleOutput } from "./console-output.js";
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
 import { hostError } from "./thrown-value.js";
 import { type TextTransfer, textTransfer } from "./value-bridge-text.js";
@@ -47,8 +48,11 @@ function passedCount(args: readonly unknown[]): number {
 /** The bridge of each module that is in use, by its exports. */
 const bridges = new WeakMap<Exports, ValueBridge>();
 
-/** To call after a call of the module that did not go through its bridge: it may have settled a promise. */
-export const settleAfterCall = (exports: Exports): void => bridges.get(exports)?.checkpoint();
+/** To call after a call of the module that did not go through its bridge: it may have settled a promise or printed. */
+export function settleAfterCall(exports: Exports): void {
+  bridges.get(exports)?.checkpoint();
+  printConsoleOutput(exports);
+}
 
 class ValueBridge {
   private pending: PendingPromise[] = [];
@@ -119,6 +123,7 @@ class ValueBridge {
     try {
       return code(...args);
     } catch (error) {
+      printConsoleOutput(this.exports);
       // Only that path's bridge runs the module's jobs.
       const onIrPath = VALUES_END in this.exports;
       if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
@@ -137,7 +142,7 @@ class ValueBridge {
       this.texts.write(text);
       return this.invoke("text_end");
     });
-    const result = wrapper(count, ...params);
+    const result = this.run(wrapper, count, ...params);
     this.checkpoint();
     if (types.endsWith("s")) return this.texts.read(result);
     return types.endsWith("b") ? result !== 0 : result;
@@ -323,11 +328,12 @@ class ValueBridge {
     release(Math.max(0, ...kept));
   }
 
-  /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for. */
+  /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for; shows what was printed. */
   checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
     const jobs = this.exports[RUN_JOBS];
     if (jobs) this.run(jobs);
+    printConsoleOutput(this.exports);
     if (this.pending.length > 0) queueMicrotask(() => this.withValues(() => this.settle()));
   }
 
@@ -356,15 +362,17 @@ class ValueBridge {
  * Splits a module's exports: `wrapped` holds the bridged ones by their public names, `remaining` the names that
  * `wrapExports` treats as before. The bridge copies values, so a caller that asked for handles or live views gets
  * the module's own exports. A call of a remaining export has to be followed by `afterCall`: it may have settled a
- * promise that an earlier call answered.
+ * promise that an earlier call answered. Shows what the module printed so far, as `printing` says.
  */
 export function splitValueBridge(
   exports: Exports,
   copies: boolean,
+  printing?: PrintOptions,
 ): { wrapped: Record<string, any>; remaining: string[]; afterCall: () => void } {
   const wrapped: Record<string, any> = Object.create(null);
   const names = Object.keys(exports);
   const bridge = new ValueBridge(exports);
+  printConsoleOutput(exports, printing);
   for (const key of copies ? names : []) {
     const [, form, types, name] = VALUE_BRIDGE_WRAPPER.exec(key) ?? [];
     if (name === undefined) continue;

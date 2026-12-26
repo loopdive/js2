@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
 import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../src/runtime/contracts/realm-regexp-legacy.js";
 import {
   deriveNativeRealmRequirements,
   assertNativeRealmRequirementsIssued,
@@ -410,6 +411,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#9545) the getters of its legacy statics
+      ...REGEXP_LEGACY_STATIC_IDS.filter((id) => id.startsWith("%get ")),
       // (#8847) RegExp.escape
       "%RegExp.escape%",
       "%RegExp.prototype.exec%",
@@ -792,7 +795,7 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
-    expect(r.description.unavailable.length).toBeGreaterThan(40);
+    expect(r.description.unavailable.length).toBeGreaterThan(30);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
   });
   it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {

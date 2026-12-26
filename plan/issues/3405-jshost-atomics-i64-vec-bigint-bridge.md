@@ -1,9 +1,10 @@
 ---
 id: 3405
 title: "js-host: extend the Atomics host-bridge to i64-element native vecs (unblock native js-host BigInt64Array/BigUint64Array)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-07-18
-updated: 2026-07-18
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: hard
@@ -82,3 +83,7 @@ merge_group diff (they fail on plain main too, unrelated to native-vec routing):
 descriptor) and `ctors-bigint/typedarray-arg/other-ctor-returns-new-typedarray.js`
 (`Duplicate identifier 'isPrimitive'` compile_error). File separately if not
 already tracked.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

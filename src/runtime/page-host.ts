@@ -10,14 +10,13 @@ import {
   DOCUMENT,
   type PageReply,
   type PageRequest,
-  SEND,
-  unitAt,
   WINDOW,
   type Wire,
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
-import { bytesOf, type Holder, isError, isHolder, isList, isRecord, tagOf, textOfBytes } from "./page-values.js";
+import { pageExchange } from "./page-line.js";
+import { copyOfBytes, type Holder, isBytes, isError, isHolder, isList, isRecord, tagOf } from "./page-values.js";
 import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
@@ -102,8 +101,6 @@ export class PageHost {
   private readonly calls: { readonly args: readonly unknown[]; finish(): unknown }[] = [];
   /** How many requests are being answered: the program waits for each. */
   private answering = 0;
-  private request = "";
-  private reply = "";
 
   constructor(
     { domRoot: root, pageGlobals: globals = {} }: PageOptions,
@@ -129,21 +126,8 @@ export class PageHost {
     this.objects.forEach((object, number) => this.numbers.set(object, number));
   }
 
-  /** The import: takes a unit of a request, sends the request, or answers a unit of the reply. */
-  readonly exchange = (unit: number): number => {
-    if (unit >= 0) {
-      this.request += String.fromCharCode(unit);
-      return 0;
-    }
-    if (unit !== SEND) return this.reply.charCodeAt(unitAt(unit));
-    const text = this.request;
-    this.request = "";
-    const request = JSON.parse(text) as PageRequest;
-    // The page may call the program, which sends requests of its own, before there is an answer.
-    const reply = JSON.stringify(this.answer(request));
-    this.reply = reply;
-    return reply.length;
-  };
+  /** The import. */
+  readonly exchange = pageExchange((request) => this.answer(request));
 
   private answer(request: PageRequest): PageReply {
     this.answering++;
@@ -160,22 +144,22 @@ export class PageHost {
     switch (request[0]) {
       case "global":
         try {
-          return this.read(WINDOW, request[1]);
+          return this.read(WINDOW, request[2]);
         } catch (error) {
           return { o: this.numberOf(new Unreadable(error)) };
         }
       case "settle": {
-        const [, id, resolve, reject] = request;
+        const [, id, , resolve, reject] = request;
         (this.object(id) as Promise<unknown>).then(this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
         return null;
       }
       case "arguments":
         return this.toProgram(this.calls.at(-1)!.args);
       case "answer":
-        return this.finish(() => this.fromProgram(request[1]));
+        return this.finish(() => this.fromProgram(request[3]));
       case "throw":
         return this.finish(() => {
-          throw this.fromProgram(request[1]);
+          throw this.fromProgram(request[3]);
         });
       case "get":
         return this.read(request[1], request[2]);
@@ -200,17 +184,20 @@ export class PageHost {
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
 
-  private run([operation, id, member, wires]: CallRequest): PageReply {
+  private run([operation, id, member, ...wires]: CallRequest): PageReply {
     const receiver = this.receiver(id, member);
     const args = wires.map((wire) => this.fromProgram(wire));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-    if (typeof receiver[member] !== "function") throw new TypeError(`${member} is not a function of the page's object`);
+    if (typeof receiver[member] !== "function") {
+      const owner = receiver === this.given ? "what the program has of its window" : "the page's object";
+      throw new TypeError(`${member} is not a function of ${owner}`);
+    }
     const value = this.toProgram(
       operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
     );
-    const written = args.map((arg) => (isHolder(arg) ? textOfBytes(arg) : undefined) ?? null);
-    return written.some((text) => text !== null) ? { value, written } : { value };
+    const written = args.map((arg) => (isHolder(arg) && isBytes(arg) ? { b: copyOfBytes(arg) } : null));
+    return { value, written: written.some((bytes) => bytes !== null) ? written : undefined };
   }
 
   /** Says how the call that the page is making ends. */
@@ -263,16 +250,14 @@ export class PageHost {
   }
 
   private toProgram(value: unknown): Wire {
-    if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) return { v: String(value) };
     if (typeof value === "function") {
       const number = this.functionNumbers.get(value);
-      return number === undefined ? { v: "undefined" } : { f: number };
+      return number === undefined ? undefined : { f: number };
     }
     if (!isHolder(value))
       return typeof value === "bigint" || typeof value === "symbol" ? String(value) : (value as Wire);
     if (isList(value)) return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
-    const bytes = textOfBytes(value);
-    if (bytes !== undefined) return { b: bytes, t: tagOf(value) };
+    if (isBytes(value)) return { b: copyOfBytes(value) };
     if (isError(value)) return { e: [String(value.name), String(value.message), tagOf(value) === "DOMException"] };
     if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
     if (!this.numbers.has(value) && isRecord(value))
@@ -288,8 +273,7 @@ export class PageHost {
       const [name, message] = wire.e as readonly [string, string, boolean];
       return hostError(name, message);
     }
-    if ("b" in wire) return bytesOf(wire.b as string, wire.t as string);
-    if ("v" in wire) return wire.v === "undefined" ? undefined : Number(wire.v);
+    if ("b" in wire) return wire.b;
     if ("r" in wire)
       return Object.fromEntries(Object.entries(wire.r).map(([key, value]) => [key, this.fromProgram(value)]));
     return (wire as readonly Wire[]).map((entry) => this.fromProgram(entry));

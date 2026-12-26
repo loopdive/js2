@@ -1,9 +1,10 @@
 ---
 id: 4584
 title: "Bypass the legacy class-body walker for exact Prepared standalone classes"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-21
-updated: 2026-08-31
+updated: 2026-12-25
 priority: critical
 feasibility: medium
 reasoning_effort: high
@@ -356,3 +357,7 @@ Keep every precommit and prepush hook enabled. The implementation commit must
 be signed, pushed as a regular PR when mergeable, and receive a fresh
 independent Sol review bound to the exact pushed SHA before readiness or queue
 entry. Any byte change after that review invalidates the approval.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4679 (`ff99f2e739`, 2026-08-21).
