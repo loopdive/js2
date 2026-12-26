@@ -1,10 +1,10 @@
 // The packages of index.json (scripts/package-modules/build.mts): to run here, and to download. What runs here is the
 // file that a visitor downloads.
 
-import { element } from "./element.js";
+import { element, kilobytes } from "../shared/element.js";
 import { performanceSection } from "./performance.js";
+import { typeShares } from "./type-shares.js";
 
-const kilobytes = (bytes) => `${Math.round(bytes / 1000).toLocaleString("en-US")} kB`;
 const asText = (value) => (typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "undefined"));
 
 /** The text of a field as an argument: of the kind that the example has there. */
@@ -86,10 +86,22 @@ EOF
 node try.mjs`;
 }
 
-function speed(pkg) {
+async function reportSections({ name }) {
+  const response = await fetch(`./${name}.performance.json`);
+  if (!response.ok) throw new Error(`The report failed to load: HTTP ${response.status}`);
+  const report = await response.json();
+  return [
+    element("h3", { textContent: "How many types are proven" }),
+    typeShares(report),
+    element("h3", { textContent: "Where its time goes" }),
+    performanceSection(report),
+  ];
+}
+
+function reported(pkg) {
   const section = element("div", { textContent: "Loading the report …" });
-  performanceSection(pkg).then(
-    (content) => section.replaceChildren(content),
+  reportSections(pkg).then(
+    (content) => section.replaceChildren(...content),
     (error) => section.replaceChildren(String(error)),
   );
   return section;
@@ -106,8 +118,7 @@ function details(pkg) {
     element("p", { className: "facts" }, npm, ` · ${pkg.about} · ${size} · ${pkg.license} · compiled ${pkg.built}`),
     element("h3", { textContent: "Run it here" }),
     ...functionTabs(pkg),
-    element("h3", { textContent: "Where its time goes" }),
-    speed(pkg),
+    reported(pkg),
     element("h3", { textContent: "Download it" }),
     element("div", { className: "actions" }, download(`${pkg.name}.wasm`), download(`${pkg.name}.mjs`)),
     element("h3", { textContent: "Use it in Node" }),

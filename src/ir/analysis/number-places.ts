@@ -19,9 +19,21 @@ export type KnownFunctions = ReadonlyMap<IrUnitId, IrFunction>;
 export const parameterPlace = (unitId: IrUnitId, index: number): PlaceKey => `parameter|${unitId}|${index}`;
 export const resultPlace = (unitId: IrUnitId): PlaceKey => `result|${unitId}`;
 
-/** Only the program itself reads and writes a global of its source. */
+/** Only the program itself reads and writes a global of its source, unless it exports it (`placesOfHost`). */
 const globalPlace = ({ binding }: IrGlobalRef): PlaceKey | undefined =>
   binding.kind === "source" ? irGlobalBindingKey(binding) : undefined;
+
+/** The globals among `exported`, which the host reads and writes as well. */
+export function placesOfHost(functions: readonly IrFunction[], exported: ReadonlySet<string>): ReadonlySet<PlaceKey> {
+  const places = new Set<PlaceKey>();
+  for (const fn of functions)
+    forEachBodyInstruction(fn, (instr) => {
+      const isGlobal = instr.kind === "global.get" || instr.kind === "global.set";
+      const place = isGlobal && exported.has(instr.target.binding.bindingId) && globalPlace(instr.target);
+      if (place) places.add(place);
+    });
+  return places;
+}
 
 /**
  * The globals whose binding throws for a read in front of its first write, as those of `let` and `const` do. The write

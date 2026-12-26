@@ -1,10 +1,11 @@
 ---
 id: 5145
 title: "ES2015 standalone: array conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -437,3 +438,7 @@ species getter is NOT invoked) passing.
 - **Clusters 7 (proxy traps) and 8 (realm NewTarget, #3371)** — explicitly out
   of scope per the plan; the 3 `proto-from-ctor-realm-*` compile errors and the
   proxy-trap tests are those.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `1039853b51` (2026-08-28); the test262 file it names passes in the standalone baseline of 2026-12-25.

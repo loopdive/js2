@@ -13,7 +13,7 @@ import {
 } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
-import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
+import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
@@ -201,7 +201,8 @@ class FunctionLowering implements FunctionLocals {
       const then = arm(instr.then);
       states.push(this.facts.snapshot());
       this.facts.resume(otherwise);
-      stack.emit([{ op: "if", blockType, then, ...(instr.else && { else: arm(instr.else) }) }]);
+      const { op, rare } = instr;
+      stack.emit([{ op, blockType, then, ...(instr.else && { else: arm(instr.else) }), ...(rare && { rare }) }]);
     } else {
       if (instr.op === "try_table") for (const clause of instr.catches) this.#catch(clause, instr.body);
       const body = this.#labelled(instr.body, results, { types: results, states });
@@ -313,6 +314,13 @@ class FunctionLowering implements FunctionLocals {
       stack.push(numeric.result, { outcome: outcomeOf(instr.op, outcomes) });
       return true;
     }
+    const memory = memorySignature(instr.op);
+    if (memory) {
+      this.#popAll(stack, memory.params);
+      stack.emit([instr]);
+      if (memory.result) stack.push(memory.result);
+      return true;
+    }
     switch (instr.op) {
       case "i32.const":
       case "i64.const":
@@ -341,9 +349,14 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.set": {
-        const global = this.#module.global(instr.index);
-        this.#objects.popAs(stack, global.type);
-        stack.emit([{ op: "global.set", index: global.index }, ...this.#module.regions.wroteGlobal(global)]);
+        const { index, type } = this.#module.global(instr.index);
+        this.#objects.popAs(stack, type);
+        const { regions, types } = this.#module;
+        if (types.isReference(type)) {
+          const value = this.scratch(types.carrier(type).kind as CoreKind);
+          stack.emit([set(value), ...regions.writtenToGlobal({ type, read: get(value) }), get(value)]);
+        }
+        stack.emit([{ op: "global.set", index }]);
         return true;
       }
       case "nop":

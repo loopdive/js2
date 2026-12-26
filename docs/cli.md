@@ -213,6 +213,11 @@ to whoever called the program. After an error in its start a program gets no fur
 timer with it fires only while the program has others that wait. A script with timers is
 compiled as a module.
 
+A program that uses `crypto` gets its random numbers from its host's secure generator:
+`random_get` under `--target wasi`, else the import `env.__random_bits()`, which answers a
+whole number from 0 to 4294967295. `buildCompiledImports` has it, and fails on a host without
+one. There is no other source: where the host answers anything else, the call throws.
+
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
@@ -336,6 +341,12 @@ Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings sta
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
 
+### `--hide-time`
+
+For code you do not trust, on the IR path with every target: the program cannot measure how long its own code runs.
+From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
+them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
+
 ### `--native`
 
 Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
@@ -356,6 +367,7 @@ directories.
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
   stops with an error that says so.
+- `--native-webgpu <dir>` gives it [WebGPU for calculations](#--native-webgpu-dir).
 - Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
@@ -363,6 +375,32 @@ directories.
 - It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
   `--package-linking`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
+
+### `--native-webgpu <dir>`
+
+Gives a native program the standard `navigator.gpu`, so that it calculates on the graphics processor:
+
+```bash
+js2wasm app.js --native-webgpu ./wgpu-native
+```
+
+`<dir>` is an unpacked [release of wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) (tested with version 29) for
+the machine you are on, with `include` and `lib`. The program loads its library (`libwgpu_native.so` or `.dylib`) from the folder that it is in
+itself, or from `<dir>`: ship the two files together.
+
+- It has buffers, shaders in WGSL, bind groups, compute pipelines and passes, the queue, features, limits and error
+  scopes. The parts for drawing are missing: textures, samplers, render pipelines and queries throw an error that says so.
+- Nothing moves to the graphics processor by itself. WGSL has no 64 bit floating-point numbers, so results of ordinary
+  JavaScript would change.
+- `requestAdapter()` gives `null` where the machine has no graphics processor that the library can use.
+- `mapAsync()` and `onSubmittedWorkDone()` wait for the graphics processor, and timers run after them.
+- Mistakes are reported as in a browser, to an error scope or to `uncapturederror`. What nobody listens for is written to
+  the standard error output.
+- Memory on the graphics processor is freed by `destroy()` of the buffer or the device, and by nothing else. Bind groups
+  and pipelines stay until the program ends, so make them once and not in every step.
+- Without the option a program that names `navigator` does not compile, and with it one that names more of `navigator`
+  than `gpu`.
+- Such a program takes one to three minutes to build.
 
 ### `--utf8-storage`
 
@@ -572,6 +610,15 @@ which has a `schemaVersion` of its own.
 
 Leave out the performance report. By default every compile writes it to
 `<name>.performance.json`; the module is the same with and without it.
+
+Its field `types` counts the operations of the source that need to know a type
+(calculations, comparisons, conditions, calls, reading or writing a property):
+
+- `proven`: the compiler knows the type, nothing is checked.
+- `guessed`: a check at run time leads to code for one type, beside general code
+  or without it.
+- `dynamic`: each run finds out what the value is. This includes every property
+  that is looked up by its name.
 
 ### `--cpu-profile <file>`
 

@@ -40,6 +40,7 @@
 // generalisation is the #1715 deliverable, not a Phase-1 blocker.
 
 import type { IrBackendKind } from "./legality.js";
+import type { IrMemoryInstr } from "../core/nodes.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
@@ -128,6 +129,13 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    */
   emitElemSet(layout: VecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
   /**
+   * (#8495) As `emitElemGet`, but it reads as many elements from the index on as a `v128` holds. A backend that has no
+   * instruction for that has neither method.
+   */
+  emitLanesGet?(layout: VecLayout, out: S): void;
+  /** data-region handle + i32 index + `v128` on stack -> in-place store of all its elements. */
+  emitLanesSet?(layout: VecLayout, out: S): void;
+  /**
    * (#8886) The array of a number buffer + i32 index on stack -> element, zero-extended from a packed one. A backend
    * without number buffers has neither method.
    */
@@ -136,6 +144,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferSet?(array: number, out: S): void;
   /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
   emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
+  /** The operands of a `memory.*` instruction on stack -> its result. Only a backend with a memory to address has it. */
+  emitMemory?(instr: IrMemoryInstr, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
   emitVecSetLength(layout: VecLayout, out: S): void;
   /**

@@ -79,6 +79,11 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly vectorArrayTypeIdx: number;
   /** (#8718) Where the realm holds the global object. */
   readonly globalObject?: GlobalObjectOperands;
+  /**
+   * (#8045) Where the realm holds the global object or (#8150) a partially materialized prototype: the kernel's list
+   * of its stored keys.
+   */
+  readonly storedOwnKeys?: FuncHandle;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;
@@ -279,27 +284,28 @@ const testBuiltinMetadata = (
     { op: "object.is", type: typeIdx },
     ...structuredClone(then),
   ]);
-/** After a closure-root proof, leave the current block for any builtin metadata layout,
- * including unauthenticated carriers. Only the fallthrough is a source closure. */
-export function branchOnBuiltinMetadata(
+/** After a closure-root proof, leave the current block where `then`, which runs for a builtin carrier, answers 1. */
+export function branchOnBuiltinWhere(
   d: Pick<BuiltinFunctionBodyOperands, "entries">,
   candidate: number,
-): NeutralInstr[] {
-  return testBuiltinMetadata(d, candidate, [{ op: "br_if", depth: 0 }]);
-}
-/** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
-export function branchOnForgedBuiltin(
-  d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
-  candidate: number,
+  then: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return testBuiltinMetadata(d, candidate, [
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [get(candidate), { op: "value.from_object" }, call(d.match), { op: "i32.eqz" }, { op: "br_if", depth: 1 }],
-    },
+    { op: "if", blockType: { kind: "empty" }, then: [...then, { op: "br_if", depth: 1 }] },
   ]);
 }
+/** Whether the builtin carrier in `candidate` is not an entry's own singleton. */
+export const isForgedBuiltin = (d: Pick<BuiltinFunctionBodyOperands, "match">, candidate: number): NeutralInstr[] => [
+  get(candidate),
+  { op: "value.from_object" },
+  call(d.match),
+  { op: "i32.eqz" },
+];
+/** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
+export const branchOnForgedBuiltin = (
+  d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
+  candidate: number,
+): NeutralInstr[] => branchOnBuiltinWhere(d, candidate, isForgedBuiltin(d, candidate));
 /** The immutable metadata id selects a bucket, never an ordinal. Keep the
  * complete identity check and original order even for colliding ids. Limit
  * branch depth independently of catalog size and the range of sparse ids. */

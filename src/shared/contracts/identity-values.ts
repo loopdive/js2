@@ -4,9 +4,39 @@ import type {
   CreateDerivedIrUnitIdInput,
   CreateIrBindingIdInput,
   IrBindingId,
+  IrClassId,
+  IrLexicalOwnerId,
   IrLiftedBodyRole,
+  IrSourceId,
   IrUnitId,
 } from "./ir-identity.js";
+import type { IrSourceKind, IrSyntheticClassRole, IrUnitKind } from "./ir-unit-inventory.js";
+
+export interface CreateIrSourceIdInput {
+  readonly kind: IrSourceKind;
+  readonly order: number;
+  readonly sourceKey: string;
+}
+
+export interface CreateIrUnitIdInput {
+  readonly sourceId: IrSourceId;
+  readonly lexicalOwnerId: IrLexicalOwnerId | null;
+  readonly kind: IrUnitKind;
+  readonly ordinal: number;
+}
+
+export interface CreateIrClassIdInput {
+  readonly sourceId: IrSourceId;
+  readonly lexicalOwnerId: IrLexicalOwnerId | null;
+  readonly declarationKind: "declaration" | "expression";
+  readonly ordinal: number;
+}
+
+export interface CreateDerivedIrClassIdInput {
+  readonly parentId: IrSourceId | IrLexicalOwnerId;
+  readonly role: IrSyntheticClassRole;
+  readonly ordinal: number;
+}
 
 /** Canonical ID primitives shared by frontend inventory and source-free replay. */
 export const irIdentityComponent = (value: string): string => encodeURIComponent(value);
@@ -18,6 +48,27 @@ export function canonicalIrIdentityNumber(value: number, label: string): string 
   return value.toString(10).padStart(16, "0");
 }
 
+const ownerComponent = (owner: IrLexicalOwnerId | null): string =>
+  owner === null ? "root" : irIdentityComponent(owner);
+
+export function createIrSourceId(input: CreateIrSourceIdInput): IrSourceId {
+  return `ir-source:v1:${canonicalIrIdentityNumber(input.order, "source order")}:${input.kind}:${irIdentityComponent(input.sourceKey)}` as IrSourceId;
+}
+
+export function createIrUnitId(input: CreateIrUnitIdInput): IrUnitId {
+  return `ir-unit:v1:${irIdentityComponent(input.sourceId)}:${ownerComponent(input.lexicalOwnerId)}:${input.kind}:${canonicalIrIdentityNumber(input.ordinal, "unit ordinal")}` as IrUnitId;
+}
+
+export function createIrClassId(input: CreateIrClassIdInput): IrClassId {
+  return `ir-class:v1:${irIdentityComponent(input.sourceId)}:${ownerComponent(input.lexicalOwnerId)}:${input.declarationKind}:${canonicalIrIdentityNumber(input.ordinal, "class ordinal")}` as IrClassId;
+}
+
+/** Derive a compiler-created class identity from its parent and semantic role. */
+export function createDerivedIrClassId(input: CreateDerivedIrClassIdInput): IrClassId {
+  return `ir-class:v1:derived:${irIdentityComponent(input.parentId)}:${irIdentityComponent(input.role)}:${canonicalIrIdentityNumber(input.ordinal, "derived class ordinal")}` as IrClassId;
+}
+
+/** Derive a unit identity from semantic compiler role, never a display label. */
 export function createDerivedIrUnitId(input: CreateDerivedIrUnitIdInput): IrUnitId {
   return `ir-unit:v1:derived:${irIdentityComponent(input.parentId)}:${irIdentityComponent(input.role)}:${canonicalIrIdentityNumber(input.ordinal, "derived unit ordinal")}` as IrUnitId;
 }
@@ -25,6 +76,11 @@ export function createDerivedIrUnitId(input: CreateDerivedIrUnitIdInput): IrUnit
 /** Whether a derived unit of `role` is a function in the source, compiled as a unit of its own. */
 export function isLiftedBodyRole(role: string): role is IrLiftedBodyRole {
   return role === "lifted-closure" || role === "sealed-body";
+}
+
+/** Whether a derived unit of `role` is a copy of its parent for some kinds of arguments. */
+export function isVersionRole(role: string): boolean {
+  return role === "monomorphization-clone" || role === "parameter-guess";
 }
 
 export function createIrBindingId(input: CreateIrBindingIdInput): IrBindingId {

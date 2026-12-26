@@ -25,10 +25,10 @@ export function temporaryIn(source: string): string[] {
 export const engineAnswer = (source: string): number =>
   new Function(`${source.replace("export ", "")}\nreturn run();`)();
 
-/** Runs the program twice or more: each call from the host but the first starts with the memory of the one before. */
+/** Runs the program several times: a later call from the host starts with the memory of the earlier ones. */
 export async function answers(
   source: string,
-  runs = 2,
+  calls = 2,
 ): Promise<{ answers: number[]; reuses: boolean; megabytes: number; bytes: number }> {
   const options = { target: "linear", optimizeLevel: 0 } as never;
   const built = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), options);
@@ -38,7 +38,7 @@ export async function answers(
   module.addMemoryExport("0", "memory");
   const { instance } = await WebAssembly.instantiate(module.emitBinary() as BufferSource, {});
   const { run, memory } = instance.exports as { run(): number; memory: WebAssembly.Memory };
-  const found = Array.from({ length: runs }, () => run());
+  const found = Array.from({ length: calls }, () => run());
   const names = new TextDecoder("latin1").decode(built.binary);
   return {
     answers: found,

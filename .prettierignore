@@ -2,6 +2,7 @@ node_modules/
 dist/
 test262/
 benchmarks/results/
+website/public/packages/*.performance.json
 website/public/benchmarks/results/npm-compat.json
 website/public/benchmarks/results/npm-compat-perf.json
 website/public/benchmarks/results/npm-compat-history.json
@@ -16,6 +17,8 @@ website/public/benchmarks/results/test262-file-editions.json
 public/benchmarks/results/
 website/public/benchmarks/results/test262-report.json
 website/public/benchmarks/results/test262-standalone-report.json
+# (#9387) Written minified by the generator of the package pages; a merge of main would spread them over 38,000 lines.
+website/public/packages/*.performance.json
 .test262-cache/
 .test-src/
 scripts/compiler-bundle.mjs
@@ -57,6 +60,9 @@ tests/fixtures/deno-core-0.407.0/*.js
 website/dashboard/data.js
 website/dashboard/data/
 website/public/graph-data.json
+
+# (#9476) Reports that scripts/package-modules/build.mts writes on one line each.
+website/public/packages/*.performance.json
 
 # Markdown: prettier has NO authority here, so make that explicit (#3947).
 #
@@ -102,3 +108,6 @@ scripts/r2-linked-parser-ab-collection-v2/manifest.json
 third_party/formatjs/**/*.js
 third_party/formatjs/**/*.ts
 third_party/formatjs/data/
+
+# (#9462) Speed reports that scripts/package-modules writes on one line: a merge commit would lay them out again.
+website/public/packages/*.json

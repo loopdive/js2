@@ -39,9 +39,9 @@ import {
   inferArrayElementTypes,
   type ProvenVectorUses,
 } from "../arrays/array-element-inference.js";
-import { isFilledArray, type SizedArray } from "../../shared/filled-arrays.js";
+import { isSizedArray, type SizedArray } from "../../shared/sized-arrays.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
-import { typedArrayType } from "../arrays/number-memory-access.js";
+import { typedArrayType } from "../core/number-buffers.js";
 import { irVal, irVec, type IrType } from "../core/types.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -56,12 +56,8 @@ import { normalCompletion } from "./normal-completion.js";
 import { isUpdate, type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
-import {
-  NO_NUMBER_BUFFERS,
-  type NumberBufferProgram,
-  type SourceNumberBuffers,
-  sourceNumberBuffers,
-} from "./source-number-buffers.js";
+import { moduleNumberBuffers, type ModuleVariables } from "./module-number-buffers.js";
+import { NO_NUMBER_BUFFERS, type SourceNumberBuffers, sourceNumberBuffers } from "./source-number-buffers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 import { sharedVectors, vectorPlaces } from "./vector-places.js";
 
@@ -103,7 +99,7 @@ export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsAr
 export interface NumberVectorProgram
   extends
     Pick<NumberSources, "carries" | "otherWrites">,
-    Pick<NumberBufferProgram, "isPristineGlobal">,
+    Omit<ModuleVariables, "oracle">,
     Pick<NumberConsumption, "convertsArguments"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
@@ -142,7 +138,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
   const places = vectorPlaces(oracle, calls);
-  const isAllocation = (node: ts.Node): node is SizedArray => isFilledArray(node) && isPristineGlobal(node.expression);
+  const isAllocation = (node: ts.Node): node is SizedArray => isSizedArray(node) && isPristineGlobal(node.expression);
   const provenUses: ProvenVectorUses = {
     methodOf: vectorMethodCall,
     isInPlace: (fn) => inPlaceCall(fn) !== undefined,
@@ -211,7 +207,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isPristineGlobal,
     calls,
   });
-  const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
+  const { isWorthItsMemory, namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
   const isVector = (expression: ts.Expression): boolean => {
     const group = groupOf(expression);
@@ -234,17 +230,21 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     (files: readonly ts.SourceFile[]) =>
       !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
+  const bufferIn = moduleNumberBuffers(program);
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
     solved,
-    isPristineGlobal,
+    bufferIn,
     typedArrays: typedArrayFlow({
       sources: sourceFiles,
       calls,
       declarationOf: oracle.aliasedValueDeclarationOf.bind(oracle),
       isBuiltinConstructor: isPristineGlobal,
-      keepsInitializer: (variable) => isInitializedLocal(variable) && otherWrites(variable.name)?.length === 0,
+      // The memory of a module's variable has a fixed length, which its type alone (`proven-types.ts`) does not ask for.
+      keepsInitializer: (variable) =>
+        (isInitializedLocal(variable) || bufferIn(variable) !== undefined) &&
+        otherWrites(variable.name as ts.Identifier)?.length === 0,
     }),
     isNumber,
     isNumberOrMissing,
@@ -304,7 +304,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     if (ts.isArrayLiteralExpression(use)) return use.elements.every(isNumber) && goesOn(use);
     const made = vectorMethodCall(use);
     if (isAllocation(use)) {
-      if (!isNumber(use.arguments![0]!)) return false;
+      if (!isNumber(use.arguments![0]!) || !isWorthItsMemory(use)) return false;
     } else if (made) {
       if (!isVector(made.receiver)) return false;
     } else if (ts.isCallExpression(use) && !holdsVectors(places.calleeOf(use)!)) return false;

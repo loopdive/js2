@@ -1,10 +1,10 @@
 ---
 id: 3526
 title: "IR-only R6: typed semantic runtime contract and frozen feature manifest"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-07-21
-updated: 2026-09-03
+updated: 2026-12-25
 assignee: ttraenkler/fable-ir-takeover
 branch: claude/issue-3526-f3s3-function-prototype-call
 priority: critical
@@ -10654,3 +10654,7 @@ global's null/externref/throw legality, native Error struct/name dependencies,
 exception-tag reservation and complete public compiler replay remain owned
 follow-up work. The approved fixture's source digest remains
 `594eaf3f977ec2717777cdde3ff9813753f4c44faa6e3bf50fc6ced726e61b49`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-07. The open points above are unchanged.

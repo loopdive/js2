@@ -3,6 +3,8 @@
 // (#1713, #8405) The emitter of the Wasm backends. It writes neutral object operations: WasmGC resolves the finished body
 // to GC instructions (`neutral-to-gc.ts`), linear memory lowers it to addresses.
 
+import type { IrMemoryInstr } from "../core/nodes.js";
+import { memoryInstruction } from "./memory-instruction.js";
 import { emitConstInstr } from "./wasm-constants.js";
 import type { IrLowerResolver } from "./lower-contracts.js";
 import {
@@ -180,6 +182,14 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
   }
 
+  emitLanesGet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.get_lanes", type: layout.arrayTypeIdx });
+  }
+
+  emitLanesSet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set_lanes", type: layout.arrayTypeIdx });
+  }
+
   emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
     out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
   }
@@ -190,6 +200,10 @@ export class NeutralEmitter implements BackendEmitter {
 
   emitBufferMatches(type: number, relation: OrderRelation, direction: 1 | -1, out: LoweredInstr[]): void {
     out.push({ op: "sequence.matches", type, relation, direction });
+  }
+
+  emitMemory(instr: IrMemoryInstr, out: LoweredInstr[]): void {
+    out.push(memoryInstruction(instr));
   }
 
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {
@@ -252,7 +266,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {
-    out.push(op === "ref.is_null" ? { op: "object.is_null" } : { op });
+    out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
   emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {

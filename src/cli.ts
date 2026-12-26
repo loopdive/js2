@@ -4,8 +4,8 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import { openCacheDirectory } from "./cli-cache-directory.js";
 import { openFunctionStore } from "./cli-function-store.js";
+import { openLibraryStore } from "./cli-library-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
@@ -106,12 +106,21 @@ Options:
                     with the engine's own wasm:js-string functions (#9314).
                     Faster for long strings, but the module then runs only in
                     an engine that has them. Off by default.
+  --hide-time       For code you do not trust: the program cannot measure how
+                    long its own code runs. Its clocks stand still while it
+                    runs, and it cannot use a web page. This makes Spectre
+                    attacks harder, it does not prevent them: keep secrets in
+                    another process.
   --native          Write a program for this machine in place of the .wasm file:
                     the IR path, linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one); running needs nothing. Linux
                     and macOS.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
+  --native-webgpu <dir>
+                    Give a native program navigator.gpu for calculations on the
+                    graphics processor. <dir> is an unpacked release of
+                    wgpu-native, which the program needs beside it or there.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -182,10 +191,10 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0: a program that prints
-                    objects is linked to a compiled console library, which
-                    the first such build makes in about a minute. Later
-                    builds take half the time. The file has about 3 MB and
-                    there is no .wat.
+                    objects and needs no clock, timer or WASI is linked to
+                    the compiled console library that ships with js2. The
+                    build takes about half the time, the file has about
+                    2 MB and there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -266,9 +275,10 @@ let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
 let jsStringBuiltins = false;
+let hideTime = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
-let nativeCpu: string | undefined;
+let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -362,12 +372,16 @@ for (let i = 0; i < args.length; i++) {
     utf8Storage = true;
   } else if (arg === "--native") {
     native = true;
-  } else if (arg === "--native-cpu" || arg.startsWith("--native-cpu=")) {
-    nativeCpu = arg === "--native-cpu" ? args[++i] : arg.slice("--native-cpu=".length);
-    if (!nativeCpu || nativeCpu.startsWith("-")) {
-      console.error("error: --native-cpu requires the name of a processor, such as x86-64-v2");
+  } else if (/^--native-(cpu|webgpu)(=|$)/.test(arg)) {
+    const [option, given] = arg.split(/=(.*)/s);
+    const value = given ?? args[++i];
+    const isCpu = option === "--native-cpu";
+    if (!value || value.startsWith("-")) {
+      const wanted = isCpu ? "the name of a processor, such as x86-64-v2" : "the folder of a release of wgpu-native";
+      console.error(`error: ${option} requires ${wanted}`);
       process.exit(1);
     }
+    nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
     native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
@@ -377,6 +391,8 @@ for (let i = 0; i < args.length; i++) {
     freezeBuiltIns = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
+  } else if (arg === "--hide-time") {
+    hideTime = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -560,8 +576,9 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-if (jsStringBuiltins && ir === false) {
-  console.error("--js-string-builtins works on the IR path only, without --no-ir");
+const irOnly = jsStringBuiltins ? "--js-string-builtins" : hideTime ? "--hide-time" : undefined;
+if (irOnly && ir === false) {
+  console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
 }
 
@@ -569,7 +586,14 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const } : {}),
+  ...(native
+    ? {
+        target: "linear" as const,
+        environment: "wasi" as const,
+        laneWidth: "open" as const,
+        webgpu: nativeOptions.webgpu !== undefined,
+      }
+    : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
@@ -577,6 +601,7 @@ const compileOptions = {
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
+  ...(hideTime ? { hideTime } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -596,7 +621,7 @@ if (ir && packageCacheDir) {
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
   if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+    useLibraryStore(openLibraryStore(packageCacheDir));
   }
 }
 
@@ -740,7 +765,7 @@ if (native) {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, { cpu: nativeCpu });
+    const { compiler } = buildExecutable(result.binary, programPath, nativeOptions);
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;

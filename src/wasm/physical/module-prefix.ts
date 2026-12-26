@@ -5,10 +5,9 @@
 // holds is compared, and its own module carries it.
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { fnv1a64 } from "../../shared/contracts/text-digest.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
-import { dataText } from "./data-snapshot.js";
+import { dataDigest, dataText } from "./data-snapshot.js";
 import type {
   FunctionReservation,
   PhysicalModuleStorage,
@@ -44,10 +43,8 @@ const UNSUPPORTED = ["imports", "tables", "elements", "exports", "stringPool", "
 
 /** The digest of what a fill stores. Names of locals do not count: some hold a number of the program. */
 function contentDigest(content: Instr[] | { locals: readonly LocalDef[]; body: Instr[] }): string {
-  return fnv1a64(
-    Array.isArray(content)
-      ? dataText(content)
-      : dataText({ locals: content.locals.map(({ type }) => type), body: content.body }),
+  return dataDigest(
+    Array.isArray(content) ? content : { locals: content.locals.map(({ type }) => type), body: content.body },
   );
 }
 

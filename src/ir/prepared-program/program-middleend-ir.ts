@@ -11,10 +11,12 @@ import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
+import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { guessParameters } from "../passes/guess-parameters.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
@@ -67,25 +69,35 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
+  const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
-    functionPasses(
-      {
-        standalone,
-        nativeNumbers,
-        nativeBoolean,
-        gvnMode,
-        jamsLoops,
-        searchesInRuns: backend === "linear",
-        batch: input.policy.stringConcatMany?.batch ?? "off",
-        verifyDominanceNaive,
-        verifyIntermediateAllocations,
-        // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
-        validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
-      },
-      { allocations, counters, finished: new Set() },
-    );
+  const {
+    hygiene,
+    validate,
+    validateStep,
+    withoutBoxes,
+    withKnownNumbers,
+    beforeInlining,
+    unrolled,
+    afterInlining,
+    finished,
+  } = functionPasses(
+    {
+      standalone,
+      nativeNumbers,
+      nativeBoolean,
+      gvnMode,
+      groupsIterations,
+      widensLoops: groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
+      searchesInRuns: backend === "linear",
+      batch: input.policy.stringConcatMany?.batch ?? "off",
+      verifyDominanceNaive,
+      verifyIntermediateAllocations,
+      // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+      validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
+    },
+    { allocations, counters, finished: new Set() },
+  );
   // New lists: the caller froze its own ones, but not yet what they hold.
   if (!optimizes)
     return finishOptimization(
@@ -94,7 +106,10 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
-  const hygienic = input.ir.functions.map(beforeInlining);
+  const exported = new Set<string>(
+    (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
+  );
+  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, allocations, hygiene);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
@@ -119,31 +134,36 @@ export function optimizePreparedIrProgramIr(
     },
     allocations,
   );
+  const foldTests = (functions: readonly IrFunction[]) =>
+    specializePreparedKindTests(functions, input.policy.booleanBoundary?.unbox === "native");
+  const guessed =
+    nativeNumbers && guessesParameters
+      ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(foldTests(functions)), allocations)
+      : { functions: mono.module.functions, derivedUnits: [] };
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
   const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
-  for (const [unitId, record] of mono.cloneUnitProvenance) {
+  for (const [unitId, record] of mono.cloneUnitProvenance)
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
+  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) {
     const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
     if (!owner)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
-        `monomorphization clone ${unitId} has no original owner`,
+        `the version ${record.id} of a function has no original owner`,
       );
-    cloneOwners.set(unitId, owner);
+    cloneOwners.set(record.id, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
-  const tagged = withCheckedUnions({ ...inlined, ...mono.module });
-  const planned = standalone
-    ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
-    : tagged.functions;
+  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
+  const planned = standalone ? foldTests(tagged.functions) : tagged.functions;
   const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
-  const foldedRanges = new ProgramRanges(folded);
+  const foldedRanges = new ProgramRanges(folded, exported);
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
   const divided = (fn: IrFunction): IrFunction => {
@@ -152,7 +172,7 @@ export function optimizePreparedIrProgramIr(
     return next === fn ? fn : hygiene(next);
   };
   const functions = checked ? folded : mapArray(folded, divided);
-  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);
+  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
   const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
   const numbered = checked ? checkProofs : narrowIntegers;
   const optimized = numbered(functions, ranges).map((fn) => {

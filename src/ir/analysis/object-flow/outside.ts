@@ -36,6 +36,7 @@ import {
 } from "./objects.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
+import { Fact } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
 
@@ -75,6 +76,7 @@ export class Outside {
   /** (#9067) What the file gave to code outside it, which can come back from there. */
   readonly #given: Cell;
   #isCalled = false;
+  readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
@@ -90,6 +92,7 @@ export class Outside {
   ) {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
+    this.#firstCall = new Fact(flow.growth);
     this.#anyHandedOut = new AbstractObject(
       { at: "outside", site: "outside", isOnlyOne: () => false },
       { name: OBJECT, isIterable: true },
@@ -115,13 +118,16 @@ export class Outside {
 
   /** Whether anything but the file reads what the file stores as `key` of a built-in object. */
   mayRead(key: Key): boolean {
+    this.#firstCall.read();
     return this.#isCalled || READ_BY_BUILT_INS.has(key) || (typeof key === "string" && isIndexName(key));
   }
 
   /** Code outside the file runs with these values, and with what the file adds to built-in objects. */
   call(self: Known, args: Arguments): void {
-    if (!this.#isCalled) this.flow.growth.count++;
-    this.#isCalled = true;
+    if (!this.#isCalled) {
+      this.#isCalled = true;
+      this.#firstCall.changed();
+    }
     const given = join(self, argumentsFrom(args, 0));
     this.handOut(given);
     // It calls a function by itself with any `this`, and not only as a method.
@@ -139,6 +145,16 @@ export class Outside {
   changed(values: Known, key?: Key): AbstractObject[] {
     this.flow.audit?.change(values, key, this.flow.at);
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
+  }
+
+  /** (#9417) An open value can be an object of the language, too. An audit reports what happens to those itself. */
+  get builtIns(): AbstractObject | undefined {
+    return this.flow.audit ? undefined : this.#anyHandedOut;
+  }
+
+  /** (#9417) Whether an open value that got the property `name`, or lost it, can have been the global object. */
+  mayChangeGlobal(name: string): boolean {
+    return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */

@@ -1,10 +1,11 @@
 ---
 id: 4491
 title: "ES5 standalone: Object.defineProperty/defineProperties/create residual (90 tests) — descriptor MOP semantics on the dynamic object runtime"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-15
-updated: 2026-08-25
+updated: 2026-12-25
 assignee: claude/es6-standalone-session
 priority: high
 horizon: m
@@ -6683,3 +6684,7 @@ three Array-length roots above, and the singles (`create/15.2.3.5-4-15`'s neighb
 pair). Explicitly **out of scope**: `defineProperty/S15.2.3.6_A1.js`, which fails on
 `standalone target emitted host imports: env::Document_createElement (#2961)` — a DOM-import
 issue, not descriptor MOP.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6aff9685b5` (2026-08-24); 30 of the 30 test262 files it names pass in the standalone baseline of 2026-12-25.

@@ -26,6 +26,7 @@ import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./intege
 import { functionsWithKnownCallers } from "./known-callers.js";
 import {
   globalsReadOnceWritten,
+  placesOfHost,
   parameterPlace,
   placeReadBy,
   placesReturnedTo,
@@ -65,18 +66,21 @@ export class ProgramRanges {
   /** A parameter or a result has one if it is an f64. */
   private readonly places = new Map<PlaceKey, Place>();
   private readonly startsUnseen: ReadonlySet<PlaceKey>;
+  private readonly ofHost: ReadonlySet<PlaceKey>;
   private readonly zeros: ProgramZeros;
   private readonly functions = new Map<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
 
-  constructor(functions: readonly IrFunction[]) {
+  /** The host reads and writes the `exported` globals too, so nothing is known of what they hold. */
+  constructor(functions: readonly IrFunction[], exported: ReadonlySet<string> = new Set()) {
     this.known = functionsWithKnownCallers(functions);
     for (const { unitId, params, resultTypes } of this.known.values()) {
       for (const [index, { type }] of params.entries()) this.addNumber(parameterPlace(unitId, index), [type]);
       this.addNumber(resultPlace(unitId), resultTypes);
     }
     this.startsUnseen = globalsReadOnceWritten(functions);
-    this.zeros = new ProgramZeros(functions, this.known);
+    this.ofHost = placesOfHost(functions, exported);
+    this.zeros = new ProgramZeros(functions, this.known, this.ofHost);
     for (const fn of functions) forEachBodyInstruction(fn, (instr) => this.addStorage(instr));
     for (const fn of functions) this.addSharing(fn);
     const waiting = new Set(this.functions.values());
@@ -183,9 +187,9 @@ export class ProgramRanges {
    */
   private addStorage(instr: IrInstr): void {
     const key = isNumberRead(instr) ? placeReadBy(instr, this.known) : undefined;
-    if (key === undefined || this.places.has(key)) return;
+    if (key === undefined || this.places.has(key) || this.ofHost.has(key)) return;
     const buffer = "buffer" in instr ? instr.buffer : undefined;
-    const start = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+    const start = initialRange(buffer);
     this.places.set(key, newPlace(this.startsUnseen.has(key) ? undefined : start, buffer));
   }
 }
@@ -218,6 +222,12 @@ function takesOver(place: Place): boolean {
 }
 
 const ZERO: Found = { min: 0, max: 0 };
+
+function initialRange(buffer: IrNumberBuffer | undefined): Found {
+  // What is stored through the value of a buffer is not known here.
+  if (buffer?.isValue) return storedRange(buffer, null)!;
+  return buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+}
 
 function contentsRange(contents: readonly number[]): Found {
   const areIntegers = contents.every((value) => Number.isSafeInteger(value) && !Object.is(value, -0));

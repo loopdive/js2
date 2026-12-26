@@ -62,6 +62,11 @@
 // against an unbounded freeze. #1951 made the same trade for the test262
 // summary.
 //
+// THE CHEAP MOMENT (#9610). With `--wait-minutes`, a push past the floor waits for
+// the moment a round has landed and the next groups have just been built: then
+// a rebuild throws away a minute or two instead of a whole round. When no such
+// moment comes in time, the push proceeds as before.
+//
 // READ THE FRESHNESS FROM THE ARTIFACT, NOT FROM `git log`. The obvious
 // implementation — `git log -1 --format=%ct -- <path>` — returns EMPTY, not an
 // error, in a `fetch-depth: 1` checkout, and every promote job in this repo is
@@ -77,7 +82,7 @@
 //   node scripts/main-push-queue-gate.mjs \
 //     --repo "$GITHUB_REPOSITORY" \
 //     --last-refresh "$(jq -r .generatedAt benchmarks/results/benchmark-manifest.json)" \
-//     --stale-after-hours 6 \
+//     --stale-after-hours 6 --wait-minutes 45 \
 //     --reason "landing benchmark artifacts"
 //
 // Exit code 0 = PROCEED with the push. Exit code 10 = DEFER (a normal,
@@ -108,12 +113,19 @@
 import { execFileSync } from "node:child_process";
 
 const UNKNOWN = Symbol("unknown");
+const CHEAP_MS = 2 * 60_000;
+const POLL_MS = 20_000;
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 function parseArgs(argv) {
   const args = {
     repo: process.env.GITHUB_REPOSITORY || "",
     lastRefresh: "",
     staleAfterHours: 6,
+    waitMinutes: 0,
     reason: "artifact promotion",
     fallback: "",
     force: String(process.env.MAIN_PUSH_GATE_FORCE || "").toLowerCase() === "true",
@@ -127,6 +139,7 @@ function parseArgs(argv) {
     if (a === "--repo") args.repo = next();
     else if (a === "--last-refresh") args.lastRefresh = next();
     else if (a === "--stale-after-hours") args.staleAfterHours = Number(next());
+    else if (a === "--wait-minutes") args.waitMinutes = Number(next());
     else if (a === "--reason") args.reason = next();
     else if (a === "--fallback") args.fallback = next();
     else if (a === "--force") args.force = true;
@@ -136,6 +149,52 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument: ${a}`);
   }
   return args;
+}
+
+/** Runs a query on the repo's merge queue and returns what `jq` prints of the answer. */
+function queryQueue(exec, repo, selection, jq) {
+  const [owner, name] = repo.split("/");
+  const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue{${selection}}}}`;
+  return exec(
+    "gh",
+    ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "--jq", jq],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+}
+
+/**
+ * How long ago the queue built its oldest merge group: the checking time a push to main throws away.
+ * @returns {number} milliseconds; 0 when no group is built. An unreadable queue throws.
+ */
+export function oldestGroupAge({ repo, nowMs, exec = execFileSync }) {
+  const dates = queryQueue(
+    exec,
+    repo,
+    "entries(first:100){nodes{headCommit{committedDate}}}",
+    ".data.repository.mergeQueue.entries.nodes[].headCommit.committedDate // empty",
+  );
+  const built = dates.split("\n").filter(Boolean).map(Date.parse);
+  return built.length === 0 ? 0 : nowMs - Math.min(...built);
+}
+
+/**
+ * Waits until a push throws away at most CHEAP_MS of checking, or until `limitMs` is over.
+ * @returns {string} how it ended, for the log
+ */
+export function awaitCheapMoment({ age, limitMs, now = Date.now, sleep = sleepSync }) {
+  const started = now();
+  while (true) {
+    let last;
+    try {
+      const ms = age();
+      if (ms <= CHEAP_MS) return `the oldest merge group is ${Math.round(ms / 1000)} s old`;
+      last = `the oldest merge group is ${Math.round(ms / 60_000)} min old`;
+    } catch {
+      last = "the merge groups could not be read";
+    }
+    if (now() - started >= limitMs) return `no cheap moment in ${limitMs / 60_000} min; ${last}`;
+    sleep(POLL_MS);
+  }
 }
 
 /**
@@ -148,25 +207,9 @@ export function readQueueLength({ repo, override, exec = execFileSync } = {}) {
     return Number.isInteger(n) && n >= 0 ? n : UNKNOWN;
   }
   if (!repo || !repo.includes("/")) return UNKNOWN;
-  const [owner, name] = repo.split("/");
   let raw;
   try {
-    raw = exec(
-      "gh",
-      [
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue{entries(first:1){totalCount}}}}",
-        "-f",
-        `owner=${owner}`,
-        "-f",
-        `name=${name}`,
-        "--jq",
-        ".data.repository.mergeQueue.entries.totalCount",
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    );
+    raw = queryQueue(exec, repo, "entries(first:1){totalCount}", ".data.repository.mergeQueue.entries.totalCount");
   } catch {
     return UNKNOWN;
   }
@@ -197,7 +240,7 @@ export function readArtifactAgeHours(lastRefresh, nowMs) {
 
 /**
  * The whole decision, pure and unit-testable.
- * @returns {{decision: "proceed"|"defer", why: string, warnings: string[]}}
+ * @returns {{decision: "proceed"|"defer", why: string, warnings: string[], costsRebuild?: boolean}}
  */
 export function decide({ force, queueLen, ageHours, staleAfterHours, fallback = "" }) {
   const warnings = [];
@@ -246,6 +289,7 @@ export function decide({ force, queueLen, ageHours, staleAfterHours, fallback = 
       decision: "proceed",
       why: `queue busy, but the artifact is past the ${staleAfterHours}h staleness floor — accepting one rebuild (${state})`,
       warnings,
+      costsRebuild: true,
     };
   }
   return {
@@ -267,7 +311,7 @@ function main(argv) {
   if (args.help) {
     console.log(
       "usage: main-push-queue-gate.mjs --repo owner/name [--last-refresh <iso>] " +
-        "[--stale-after-hours N] [--reason TEXT] [--fallback TEXT] [--force]",
+        "[--stale-after-hours N] [--wait-minutes N] [--reason TEXT] [--fallback TEXT] [--force]",
     );
     return 0;
   }
@@ -278,7 +322,7 @@ function main(argv) {
     override: args.queueLenOverride,
   });
   const ageHours = readArtifactAgeHours(args.lastRefresh, nowMs);
-  const { decision, why, warnings } = decide({
+  const { decision, why, warnings, costsRebuild } = decide({
     force: args.force,
     queueLen,
     ageHours,
@@ -288,6 +332,10 @@ function main(argv) {
 
   for (const w of warnings) {
     console.log(`::warning title=main-push-queue-gate::${w}`);
+  }
+  if (costsRebuild && args.waitMinutes > 0) {
+    const age = () => oldestGroupAge({ repo: args.repo, nowMs: Date.now() });
+    console.log(`main-push-queue-gate: ${awaitCheapMoment({ age, limitMs: args.waitMinutes * 60_000 })}`);
   }
   // Last line is always the verdict, so it survives a bad pipe.
   console.log(`main-push-queue-gate: ${decision.toUpperCase()} (${args.reason}) — ${why}`);

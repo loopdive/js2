@@ -96,6 +96,10 @@ export class DeclaredTypes {
   objects(): readonly number[] {
     return [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
   }
+  /** One type for each number that a block can have. */
+  byNumber(): ReadonlyMap<number, number> {
+    return new Map(this.objects().map((type) => [this.range(type).first, type]));
+  }
   definition(type: number): Definition {
     return this.#definitions[type]!;
   }

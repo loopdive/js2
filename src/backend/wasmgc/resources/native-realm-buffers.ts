@@ -64,6 +64,7 @@ import {
   buildToIndexDefinition,
   packedElementSizes,
   type Definition,
+  type CarrierOperands,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import {
@@ -115,6 +116,8 @@ import {
   type RealmTypedArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import { buildTypedArrayCopyDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-copy.js";
+import { buildTypedArrayFillDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-fill.js";
+import { buildTypedArraySearchDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-search.js";
 import {
   buildTypedArrayKeyDefinition,
   type TypedArrayKeyOperands,
@@ -197,6 +200,8 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-buffer": buildTypedArrayBufferDefinition,
   "js.object.typed-array-byte-offset": buildTypedArrayByteOffsetDefinition,
   "js.object.typed-array-copy": buildTypedArrayCopyDefinition,
+  "js.object.typed-array-search": buildTypedArraySearchDefinition,
+  "js.object.typed-array-fill": buildTypedArrayFillDefinition,
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
   "js.object.typed-array-read-number": buildReadNumberContract,
   "js.object.typed-array-write-number": buildWriteNumberContract,
@@ -392,6 +397,14 @@ const [CONVERTED_SET] = BIGINT_ARRAY_CONTRACTS;
 const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
   packedElementSizes(realmArrayElements(bigints !== undefined));
 
+/** What an access to the slots of the realm's buffers and views needs. */
+export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands => ({
+  bufferTypeIdx: buffers.carrier.typeIndex,
+  firstSlot: buffers.firstSlot,
+  elementSizes: elementSizesOf(buffers),
+  viewByteLength: buffers.viewByteLength?.handle,
+});
+
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
   if (!typed) return [];
   const { ownElements, numberElements, chain, ...functions } = typed;
@@ -435,10 +448,8 @@ export function fillNativeRealmBuffers(
   const operands: RealmBufferOperands = {
     objectTypeIdx: d.objectTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
-    bufferTypeIdx: buffers.carrier.typeIndex,
-    firstSlot: d.firstSlot,
+    ...realmBufferCarrier(buffers),
     bytesTypeIdx: buffers.bytes.typeIndex,
-    elementSizes: elementSizesOf(buffers),
     initializer: d.initializer,
     prototypes: {
       arrayBuffer: prototype("ArrayBuffer"),
@@ -447,7 +458,6 @@ export function fillNativeRealmBuffers(
     },
     boxNumber: d.boxNumber,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    viewByteLength: buffers.viewByteLength?.handle,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
@@ -572,9 +582,7 @@ const typedArrayAccessOperands = (
   { buffers, storage, values: { functions } }: TypedArrayAccessDependencies,
 ): TypedArrayAccessOperands => ({
   ...elementKeyOf(buffers).elementKey!,
-  firstSlot: buffers.firstSlot,
-  elementSizes: elementSizesOf(buffers),
-  viewByteLength: buffers.viewByteLength?.handle,
+  ...realmBufferCarrier(buffers),
   elementGet: typed.elementGet.handle,
   elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
   isNumber: functions.isNumber.handle,

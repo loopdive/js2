@@ -16,6 +16,8 @@ import {
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
+  REGEXP_ID,
+  REGEXP_WITHOUT_STATICS_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
@@ -207,7 +209,7 @@ export const argumentCountOf = (
  */
 export function passedArgument(
   b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
-  call: BuiltinCall,
+  call: Pick<BuiltinCall, "args" | "argumentVector"> & { readonly instr: IrInstr },
   position: number,
   passed: IrValueId,
 ) {
@@ -226,6 +228,17 @@ export function passedArgument(
 export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrValueId, index: number) {
   const [position, value] = [b.fresh(), b.fresh()];
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
+}
+
+/** The realm's record behind `contract` into `record`; the first time it is made of `elements`. */
+export function realmRecord(
+  b: { readonly fresh: () => IrValueId },
+  contract: Parameters<typeof realmCall>[0],
+  elements: readonly IrValueId[],
+  record: IrValueId,
+): IrInstr[] {
+  const initial = b.fresh();
+  return [...vectorOf(b, elements, initial), realmCall(contract, [initial], record)];
 }
 
 /** Element `index` of the record `record`, an argument vector of the realm's own, becomes `value`. */
@@ -333,6 +346,7 @@ export function sourceRealmSelector(symbol: string, objects: ProgramObjects): nu
   const id = realmIntrinsicOfHelper(symbol);
   if (id === MATH_ID && objects.mathOwnProperties) return MATH_OWN_PROPERTIES_SELECTOR;
   if (id === "%Object%" && objects.mutableObjectStatics) return MUTABLE_OBJECT_SELECTOR;
+  if (id === REGEXP_ID && objects.regexpLegacyNames.size === 0) return REGEXP_WITHOUT_STATICS_SELECTOR;
   return id === undefined ? undefined : realmIntrinsicSelector(id);
 }
 
@@ -504,7 +518,7 @@ export const REALM_RESUME_HELPER = "__ir_realm_resume";
 export interface RealmErrorBuilders {
   readonly carrier: IrType;
   readonly fresh: () => IrValueId;
-  readonly text: (value: string, result: IrValueId) => IrInstr;
+  readonly text: (value: string, result: IrValueId, message?: true) => IrInstr;
 }
 
 /**
@@ -560,7 +574,7 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
 function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: RealmErrorMessage): IrInstr[] {
   const text = b.fresh();
   return [
-    ...(typeof message === "string" ? [b.text(message, text)] : message(text)),
+    ...(typeof message === "string" ? [b.text(message, text, true)] : message(text)),
     ...realmErrorOf(b, contract, text),
   ];
 }

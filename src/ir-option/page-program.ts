@@ -4,7 +4,7 @@ import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
 import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
-import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
+import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
 import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import {
   CALLED_BY_PAGE,
@@ -14,6 +14,7 @@ import {
   pageLibrary,
   type PageNames,
 } from "./page-library.js";
+import { runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
@@ -60,17 +61,22 @@ function addParts(parts: Set<LibraryPart>, text: string): void {
   if (/\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""))) parts.add("bytes");
 }
 
-/** Whether `node` reads a member of the window by the window's name. */
-const isOfWindow = (node: ts.Node): boolean =>
-  ts.isPropertyAccessExpression(node) &&
-  ts.isIdentifier(node.expression) &&
-  (node.expression.text === "window" || node.expression.text === "self");
+const isWindow = (node: ts.Node): boolean => ts.isIdentifier(node) && (node.text === "window" || node.text === "self");
 
-/** The name of the member that `node` reads or writes. */
+/** Whether the window has `name` from the realm. Node's `process` is no member of a page's window. */
+const isRealmGlobal = (name: string): boolean => GLOBAL_VALUE_NAMES.has(name) && !HOST_ONLY_GLOBAL_NAMES.has(name);
+
+/** Whether `node` reads a member of the window by the window's name, or looks for one there. */
+const isOfWindow = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) ? isWindow(node.expression) : ts.isBinaryExpression(node) && isWindow(node.right);
+
+/** The name of the member that `node` reads, writes or looks for. */
 function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undefined {
   if (ts.isPropertyAccessExpression(node)) return ts.isIdentifier(node.name) ? node.name : undefined;
   if (ts.isElementAccessExpression(node))
     return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression : undefined;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword)
+    return ts.isStringLiteralLike(node.left) ? node.left : undefined;
   if (!ts.isBindingElement(node) || !ts.isObjectBindingPattern(node.parent)) return undefined;
   const name = node.propertyName ?? node.name;
   return ts.isIdentifier(name) ? name : undefined;
@@ -81,6 +87,15 @@ function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
   const type = checker.getTypeAtLocation(node.expression);
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
+}
+
+/** Whether `node` reads a member of a class of the page: `HTMLInputElement.prototype` or `x.constructor.prototype`. */
+function isClassOfPage(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const { expression } = node;
+  return ts.isPropertyAccessExpression(expression)
+    ? expression.name.text === "constructor"
+    : checker.getSymbolAtLocation(expression)?.declarations?.some(isDomDeclaration) === true;
 }
 
 const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "Uint8Array";
@@ -96,14 +111,17 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const members = new Map<string, MemberKind>();
   const realm = new Set<string>();
   const parts = new Set<LibraryPart>();
+  const needsNames = runTimeNames(checker, (name) => all.has(name));
   const visit = (node: ts.Node): void => {
     const name = memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
       const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
       if (kind) members.set(name, kind);
-      else if (GLOBAL_VALUE_NAMES.has(name) && isOfWindow(node)) realm.add(name);
+      else if (isRealmGlobal(name) && isOfWindow(node)) realm.add(name);
+      else if (name === "prototype" && isClassOfPage(node, checker)) parts.add("prototypes");
     }
+    if (!parts.has("names") && needsNames(node)) parts.add("names");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
     if (ts.isIdentifier(node) && isUint8(node.text)) parts.add("bytes");
     ts.forEachChild(node, visit);

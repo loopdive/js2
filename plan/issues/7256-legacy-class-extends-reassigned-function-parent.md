@@ -1,10 +1,11 @@
 ---
 id: 7256
 title: "Legacy miscompile: a class extending a function constructor that is later reassigned (`F = G`) gives NaN"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -41,3 +42,7 @@ predicate (#7244, `irClassHeritageIsRootStruct`) should also check.
 
 **Test:** `tests/equivalence/issue-7256-*.test.ts` on 3 lanes asserting node's
 value or a compile-time refusal, never NaN.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7256.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

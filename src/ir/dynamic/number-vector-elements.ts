@@ -5,12 +5,14 @@
  * that no function captures it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
+import { isSizedArray, type SizedArray } from "../../shared/sized-arrays.js";
 import { isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
 import { sameVector, type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
+import { type SizedVectors, sizedVectors } from "./sized-vectors.js";
 import { vectorIndexProof, type VectorIndexProgram, type VectorOrigin } from "./vector-index-proof.js";
 
 /** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
@@ -28,7 +30,7 @@ export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf" | 
   readonly mayBeMissing: (value: ts.Expression) => boolean;
 }
 
-export interface VectorElements {
+export interface VectorElements extends Pick<SizedVectors, "isWorthItsMemory"> {
   /** (#8382) The access reads or stores an element the vector surely has by then. */
   readonly hasElement: (element: ts.ElementAccessExpression) => boolean;
   /** The index names an element, not a property, and one close enough that filling the gap before it is cheap. */
@@ -81,19 +83,25 @@ export function vectorElements(program: VectorGroups): VectorElements {
     return { allocation, isReceiver };
   };
   const isShared = (vector: ts.Expression): boolean => sharedWith(groupOf(vector)!).length > 0;
-  const { isWithin, isUpTo } = vectorIndexProof({ ...program, allocationOf, isShared });
+  const { isWithin, isUpTo, isShortAfter } = vectorIndexProof({ ...program, allocationOf, isShared });
+  const { isWorthItsMemory, startsWithoutHole } = sizedVectors({
+    ...program,
+    isShortAfter,
+    mostAhead: MAX_ELEMENTS_AHEAD,
+  });
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isWithin(element, -1);
 
   /**
    * A store goes past the end, something puts what may be a missing element of an array into the vector, or (#8537) a
-   * method makes the vector out of one with a gap.
+   * method makes the vector out of one with a gap, or (#9393) it starts with holes.
    */
   const opensGap = solved((group: VectorGroup): boolean => sharedWith(group).some(opensGap) || opensGapItself(group));
   const opensGapItself = (group: VectorGroup): boolean =>
     someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
       store: (element) => !isWithin(element, 0) || storedInto(element).some(mayBeMissing),
       literal: ({ elements }) => elements.some(mayBeMissing),
+      sized: (array) => !startsWithoutHole(array),
       call: ({ call, receiver, method }) =>
         call.arguments.some((argument, index) => method.arguments[index] === "stored" && mayBeMissing(argument)) ||
         (method.result === "vector" && groupOf(call) === group && !isGapless(receiver)),
@@ -111,6 +119,7 @@ export function vectorElements(program: VectorGroups): VectorElements {
   };
 
   return {
+    isWorthItsMemory,
     hasElement,
     namesElement: (element) => isWithin(element, 0) || isUpTo(element, MAX_ELEMENTS_AHEAD),
     findsElement: (element) => isGapless(element.expression) && hasElement(element),
@@ -127,6 +136,7 @@ export function someVectorUse(
   asked: {
     readonly store?: (element: ts.ElementAccessExpression) => boolean;
     readonly literal?: (literal: ts.ArrayLiteralExpression) => boolean;
+    readonly sized?: (array: SizedArray) => boolean;
     /** Also for a call that makes a vector of such a group out of another one. */
     readonly call: (call: VectorMethodCall) => boolean;
   },
@@ -140,6 +150,8 @@ export function someVectorUse(
       if (asked.store && isUsed(node.expression) && isStoreTarget(node) && asked.store(node)) return true;
     } else if (ts.isArrayLiteralExpression(node)) {
       if (asked.literal && isUsed(node) && asked.literal(node)) return true;
+    } else if (isSizedArray(node)) {
+      if (asked.sized && isUsed(node) && asked.sized(node)) return true;
     } else {
       const called = vectorMethodCall(node);
       const ofGroup = called && [called.receiver, called.call].some(isUsed);

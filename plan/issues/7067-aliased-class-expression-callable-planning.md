@@ -1,10 +1,11 @@
 ---
 id: 7067
 title: "codegen (legacy lane): a class that extends a NAMED class expression bound to a variable fails to compile — `const Alias = class Named extends A {}; class B extends Alias {}` stops with `inherited class callable Alias_v is not exact child physical key Named_v` in program-abi-class-callable-planning.ts (found by the #7000 alias review)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-18
-updated: 2026-10-18
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -40,3 +41,7 @@ export function test(): number { return callV(new B()); }   // node 22; compile 
 
 
 > Filed from the 2026-10-15 compiler audit follow-ups (surfaced by the #6991–#7001 implementation PRs). Under `plan/method/ir-only-development-freeze.md` a direct-AST semantic fix needs a specific user disposition; IR/shared-runtime work does not.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7067.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

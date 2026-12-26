@@ -6,9 +6,16 @@
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
-import { mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { mapPreparedValues, preparedCarrier, preparedTagProbe, type KnownKinds } from "./prepared-value-flow.js";
+import {
+  mapPreparedValues,
+  preparedCarrier,
+  preparedTagProbe,
+  rewriteByPath,
+  type KnownKinds,
+  type PreparedPath,
+} from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
@@ -55,7 +62,6 @@ import {
   TYPEOF_NAME,
   holdsFamily,
   holdsRealmObject,
-  readsSymbolKey,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -114,76 +120,62 @@ export function specializePreparedKindTests(
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
 ): readonly IrFunction[] {
-  return mapPreparedValues(functions, ({ fn, types, path, boundsOf }) => {
-    let next = fn.valueCount;
-    let changed = false;
-    function rewrite(buffer: readonly IrInstr[], scope: ReturnType<typeof path>): IrInstr[] {
-      return buffer.flatMap((i): IrInstr[] => {
-        if (i.kind === "if" || i.kind === "if.stmt") {
+  return mapPreparedValues(functions, (values) => {
+    const { types, boundsOf } = values;
+    let next = values.fn.valueCount;
+    const replacementOf = (i: IrInstr, scope: PreparedPath): readonly IrInstr[] | undefined => {
+      if (i.kind !== "intrinsic" && i.kind !== "unary") return;
+      const probe = preparedTagProbe(i);
+      let constant: boolean | undefined;
+      if (probe && preparedCarrier(types.get(probe.value))) {
+        const held = scope.kindsOf(probe.value);
+        if (!held.includes(probe.tag)) constant = false;
+        else if (held.length === 1) constant = true;
+      } else if (i.kind === "intrinsic" && !i.provider && i.id === "js.value.strict_eq" && i.args.length === 2) {
+        constant = scope.strictEqual(i.args[0]!, i.args[1]!);
+      } else if (
+        i.kind === "intrinsic" &&
+        !i.provider &&
+        i.id === "js.value.to_boolean" &&
+        i.args.length === 1 &&
+        preparedCarrier(types.get(i.args[0]!))
+      ) {
+        const held = scope.kindsOf(i.args[0]!);
+        const knownTruth = scope.truthOf(i.args[0]!);
+        if (knownTruth !== undefined) constant = knownTruth;
+        else if (held.every((kind) => kind === "undefined" || kind === "null")) constant = false;
+        else if (held.length === 1 && held[0] === "function") constant = true;
+        else if (held.length === 1 && (held[0] === "string" || held[0] === "number")) {
+          const bounds = boundsOf(i.args[0]!);
+          if (bounds?.min === 0 && bounds.max === 0) constant = false;
+          else if (bounds && (bounds.min > 0 || bounds.max < 0)) constant = true;
+        } else if (unboxBoolean && held.length === 1 && held[0] === "boolean") {
+          const value = next++ as IrValueId;
           return [
+            { ...i, id: "js.boolean.unbox", result: value, resultType: BOOLEAN },
+            { kind: "unary", op: "i32.eqz", rand: value, result: next++ as IrValueId, resultType: I32 },
             {
-              ...i,
-              then: i.then.length ? rewrite(i.then, scope.branch(i.cond, true)) : i.then,
-              else: i.else.length ? rewrite(i.else, scope.branch(i.cond, false)) : i.else,
+              kind: "unary",
+              op: "i32.eqz",
+              rand: (next - 1) as IrValueId,
+              result: i.result,
+              resultType: i.resultType,
             },
           ];
         }
-        if (i.kind !== "intrinsic" && i.kind !== "unary")
-          return [mapNestedBuffers(i, (nested) => rewrite(nested, scope))];
-        const probe = preparedTagProbe(i);
-        let constant: boolean | undefined;
-        if (probe && preparedCarrier(types.get(probe.value))) {
-          const held = scope.kindsOf(probe.value);
-          if (!held.includes(probe.tag)) constant = false;
-          else if (held.length === 1) constant = true;
-        } else if (i.kind === "intrinsic" && !i.provider && i.id === "js.value.strict_eq" && i.args.length === 2) {
-          constant = scope.strictEqual(i.args[0]!, i.args[1]!);
-        } else if (
-          i.kind === "intrinsic" &&
-          !i.provider &&
-          i.id === "js.value.to_boolean" &&
-          i.args.length === 1 &&
-          preparedCarrier(types.get(i.args[0]!))
-        ) {
-          const held = scope.kindsOf(i.args[0]!);
-          const knownTruth = scope.truthOf(i.args[0]!);
-          if (knownTruth !== undefined) constant = knownTruth;
-          else if (held.every((kind) => kind === "undefined" || kind === "null")) constant = false;
-          else if (held.length === 1 && held[0] === "function") constant = true;
-          else if (held.length === 1 && (held[0] === "string" || held[0] === "number")) {
-            const bounds = boundsOf(i.args[0]!);
-            if (bounds?.min === 0 && bounds.max === 0) constant = false;
-            else if (bounds && (bounds.min > 0 || bounds.max < 0)) constant = true;
-          } else if (unboxBoolean && held.length === 1 && held[0] === "boolean") {
-            const value = next++ as IrValueId;
-            changed = true;
-            return [
-              { ...i, id: "js.boolean.unbox", result: value, resultType: BOOLEAN },
-              { kind: "unary", op: "i32.eqz", rand: value, result: next++ as IrValueId, resultType: I32 },
-              {
-                kind: "unary",
-                op: "i32.eqz",
-                rand: (next - 1) as IrValueId,
-                result: i.result,
-                resultType: i.resultType,
-              },
-            ];
-          }
-        }
-        if (constant === undefined) return [i];
-        changed = true;
-        return [
-          {
-            kind: "const",
-            value: { kind: "i32", value: Number(constant) },
-            result: i.result,
-            resultType: i.resultType,
-          },
-        ];
-      });
-    }
-    const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs, path(block.id)) }));
-    return changed ? { ...fn, blocks, valueCount: next } : fn;
+      }
+      return constant === undefined
+        ? undefined
+        : [
+            {
+              kind: "const",
+              value: { kind: "i32", value: Number(constant) },
+              result: i.result,
+              resultType: i.resultType,
+            },
+          ];
+    };
+    return rewriteByPath(values, replacementOf, () => next);
   });
 }
 
@@ -299,9 +291,10 @@ export function chainBuilders(
     const cond = fresh();
     return { instrs: [realmCall("js.object.proxy-callable", [value], cond)], cond, known: undefined };
   };
-  const text = (value: string, result: IrValueId): IrInstr => ({
+  const text = (value: string, result: IrValueId, message?: true): IrInstr => ({
     kind: "string.const",
     value,
+    ...(message && { message }),
     result,
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),
@@ -517,6 +510,22 @@ const TAGGED_FAMILIES = [
   ...DISPOSABLE_STACK_FAMILIES,
 ] as const;
 
+/** Whether `object` is Date.prototype or inherits it: a Date does, unless its prototype was changed. */
+const inheritsDatePrototype = (b: ChainBuilders, object: IrValueId, result: IrValueId): IrInstr[] => {
+  const [prototype, isPrototype] = [b.fresh(), b.fresh()];
+  return [
+    ...b.realmIntrinsic(DATE_PROTOTYPE_ID, prototype),
+    realmCall("js.object.same-value", [object, prototype], isPrototype),
+    b.branch(
+      isPrototype,
+      (r) => [booleanConst(true, r)],
+      (r) => [realmCall("js.object.inherits", [object, prototype], r)],
+      result,
+      BOOLEAN,
+    ),
+  ];
+};
+
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
@@ -563,14 +572,6 @@ export function conversionBuilders(
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
     return tagged ? tag : undefined;
   };
-  /** Whether `object` inherits Date.prototype: a Date does, unless its prototype was changed. */
-  const inheritsDatePrototype = (object: IrValueId, result: IrValueId): IrInstr[] => {
-    const prototype = fresh();
-    return [
-      ...builders.realmIntrinsic(DATE_PROTOTYPE_ID, prototype),
-      realmCall("js.object.inherits", [object, prototype], result),
-    ];
-  };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
   const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
@@ -610,9 +611,9 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       rootHoldsMethods,
       ...(rootHoldsMethods ? {} : { rootToString: rootToString(instr) }),
-      // (#8903) Where the source reads the key, the realm holds the method and the lookup before this has answered.
-      ...(holdsFamily(program, "date") && !readsSymbolKey(program.objects, "toPrimitive")
-        ? { inheritsDateHint: inheritsDatePrototype }
+      // (#8903) Where a value may be a Symbol, the lookup of the method before this has answered (`toPrimitiveBody`).
+      ...(holdsFamily(program, "date") && !admitted.includes("symbol")
+        ? { inheritsDateHint: (object: IrValueId, r: IrValueId) => inheritsDatePrototype(builders, object, r) }
         : {}),
     };
     return ordinaryToPrimitive(b, value, variant, result);

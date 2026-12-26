@@ -41,24 +41,29 @@ export function importCount(module: PhysicalModuleStorage<unknown>, kind: Import
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
-export function physicalType(
-  module: PhysicalModuleStorage<unknown>,
-  index: number,
-): Exclude<FlatType, { kind: "sub" }> {
-  const type = physicalTypeDefinition(module.types, index);
-  if (!type) fail(`unresolved type index ${index}`);
-  return type.kind === "sub" ? type.type : type;
+/** The definition at a flattened type index of one module, or undefined outside its index space. */
+type TypeLookup = (typeIndex: number) => FlatType | undefined;
+
+const unwrapped = (type: FlatType | undefined, index: number): Exclude<FlatType, { kind: "sub" }> =>
+  type ? (type.kind === "sub" ? type.type : type) : fail(`unresolved type index ${index}`);
+
+const signatureOf = (type: FlatType | undefined, index: number): FuncTypeDef => {
+  const signature = unwrapped(type, index);
+  return signature.kind === "func" ? signature : fail(`type ${index} is not a function signature`);
+};
+
+export const physicalType = (module: PhysicalModuleStorage<unknown>, index: number) =>
+  unwrapped(physicalTypeDefinition(module.types, index), index);
+
+export const physicalFunctionType = (module: PhysicalModuleStorage<unknown>, index: number): FuncTypeDef =>
+  signatureOf(physicalTypeDefinition(module.types, index), index);
+
+function assertValue(typeAt: TypeLookup, value: ValType): void {
+  if (value.kind === "ref" || value.kind === "ref_null") unwrapped(typeAt(value.typeIdx), value.typeIdx);
 }
 
-export function physicalFunctionType(module: PhysicalModuleStorage<unknown>, index: number): FuncTypeDef {
-  const type = physicalType(module, index);
-  if (type.kind !== "func") fail(`type ${index} is not a function signature`);
-  return type;
-}
-
-export function assertPhysicalValue(module: PhysicalModuleStorage<unknown>, value: ValType): void {
-  if (value.kind === "ref" || value.kind === "ref_null") physicalType(module, value.typeIdx);
-}
+export const assertPhysicalValue = (module: PhysicalModuleStorage<unknown>, value: ValType): void =>
+  assertValue((index) => physicalTypeDefinition(module.types, index), value);
 
 /** Match emitted finality, including implicit final plain types and rec/sub wrappers. */
 export function assertPhysicalFinalParents(types: readonly TypeDef[]): void {
@@ -84,29 +89,29 @@ export function assertPhysicalFinalParents(types: readonly TypeDef[]): void {
   }
 }
 
-function assertType(module: PhysicalModuleStorage<unknown>, type: TypeDef): void {
+function assertType(typeAt: TypeLookup, type: TypeDef): void {
   switch (type.kind) {
     case "func":
-      for (const value of [...type.params, ...type.results]) assertPhysicalValue(module, value);
+      for (const value of [...type.params, ...type.results]) assertValue(typeAt, value);
       break;
     case "struct":
       if (
         type.superTypeIdx !== undefined &&
         type.superTypeIdx !== -1 &&
-        physicalType(module, type.superTypeIdx).kind !== "struct"
+        unwrapped(typeAt(type.superTypeIdx), type.superTypeIdx).kind !== "struct"
       )
         fail("struct parent is not a struct");
-      for (const field of type.fields) assertPhysicalValue(module, field.type);
+      for (const field of type.fields) assertValue(typeAt, field.type);
       break;
     case "array":
-      assertPhysicalValue(module, type.element);
+      assertValue(typeAt, type.element);
       break;
     case "rec":
-      for (const member of type.types) assertType(module, member);
+      for (const member of type.types) assertType(typeAt, member);
       break;
     case "sub":
-      if (type.superType !== null) physicalType(module, type.superType);
-      assertType(module, type.type);
+      if (type.superType !== null) unwrapped(typeAt(type.superType), type.superType);
+      assertType(typeAt, type.type);
       break;
   }
 }
@@ -126,17 +131,20 @@ function assertCanonicalGroup(module: PhysicalModuleStorage<unknown>): void {
 export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>): void {
   assertCanonicalGroup(module);
   assertPhysicalFinalParents(module.types);
-  for (const type of module.types) assertType(module, type);
-  planPhysicalTypeSection(indexPhysicalTypes(module.types));
+  const table = indexPhysicalTypes(module.types);
+  const typeAt: TypeLookup = (index) => table.entries[index]?.definition;
+  const signatureAt = (index: number) => signatureOf(typeAt(index), index);
+  for (const type of module.types) assertType(typeAt, type);
+  planPhysicalTypeSection(table);
   for (const imp of module.imports) {
     if (imp.desc.kind === "func" || imp.desc.kind === "tag") {
-      const signature = physicalFunctionType(module, imp.desc.typeIdx);
+      const signature = signatureAt(imp.desc.typeIdx);
       if (imp.desc.kind === "tag" && signature.results.length) fail("tag import has results");
-    } else if (imp.desc.kind === "global") assertPhysicalValue(module, imp.desc.type);
+    } else if (imp.desc.kind === "global") assertValue(typeAt, imp.desc.type);
   }
-  for (const fn of module.functions) physicalFunctionType(module, fn.typeIdx);
-  for (const global of module.globals) assertPhysicalValue(module, global.type);
-  for (const tag of module.tags) if (physicalFunctionType(module, tag.typeIdx).results.length) fail("tag has results");
+  for (const fn of module.functions) signatureAt(fn.typeIdx);
+  for (const global of module.globals) assertValue(typeAt, global.type);
+  for (const tag of module.tags) if (signatureAt(tag.typeIdx).results.length) fail("tag has results");
   const positions = new Set<number>();
   for (const position of module.funcOrdinalToPosition) {
     checkIndex(position, module.functions.length, "function ordinal");
@@ -202,6 +210,8 @@ function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: Lo
     case "sequence.get":
     case "sequence.get_unsigned":
     case "sequence.set":
+    case "sequence.get_lanes":
+    case "sequence.set_lanes":
     case "sequence.fill":
     case "sequence.scan":
     case "sequence.matches":

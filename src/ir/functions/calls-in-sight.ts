@@ -2,7 +2,11 @@
 /** (#8886, #8968, #9065) The functions all of whose calls the source spells, and what those pass for a parameter. */
 import { hasDynamicScope, identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { aliasedSymbol, exportedValues } from "../../shared/aliased-symbol.js";
+import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
+import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
+import { sourceMayTakeScriptFunction } from "../../shared/intrinsic-prototype-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { ambiguousDeclarations } from "../analysis/object-flow/source-index.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
@@ -22,19 +26,25 @@ export function callsInSight(
   entry?: ts.SourceFile,
 ): CallsInSight {
   const calls = new Map<ts.Declaration, ts.CallExpression[]>();
-  // A direct eval may call any function of its module.
-  if (sources.some(hasDynamicScope)) return calls;
+  const scripts = sources.filter((source) => !ts.isExternalModule(source));
+  // A direct eval may call any function of its module, and a name that the checker takes for another may pass anything.
+  if (sources.some(hasDynamicScope) || scripts.some((script) => misreadsBlockFunction(checker, script))) return calls;
   const names = new Set<string>();
   // (#9270) Without it, a function that any module exports may have other callers.
   const calledFromOutside = entry && !sources.some(readsAnyModule) ? openExports(checker, sources, entry) : undefined;
   const isOpen = (fn: NamedFunction): boolean => calledFromOutside?.has(fn) ?? (fn.modifiers?.length ?? 0) > 0;
-  for (const source of sources)
+  for (const source of sources) {
+    const isScript = scripts.includes(source);
+    const ambiguous = ambiguousDeclarations(source, isScript);
     for (const statement of source.statements) {
       renamed(statement).forEach((name) => names.add(name));
       if (!isClosedFunction(statement) || callReadsBinding(checker, statement) || isOpen(statement)) continue;
+      if (statement.parameters.some((parameter) => ambiguous.has(parameter))) continue;
+      if (isScript && !isClosedInScript(statement, sources)) continue;
       calls.set(statement, []);
       names.add(statement.name.text);
     }
+  }
   const visit = (node: ts.Node): void => {
     if (calledFromOutside && passesNamesOn(node)) return;
     if (ts.isIdentifier(node) && names.has(node.text)) {
@@ -124,13 +134,12 @@ function renamed(statement: ts.Statement): readonly string[] {
   return byDefault ? [byDefault.text, ...names] : names;
 }
 
-/** A module's own function: no script global another script calls, and no entry but its parameters. */
+/** A function with no entry but its parameters. */
 function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
   return (
     ts.isFunctionDeclaration(statement) &&
     statement.name !== undefined &&
     statement.body !== undefined &&
-    ts.isExternalModule(statement.getSourceFile()) &&
     !isAsyncFunction(statement) &&
     statement.asteriskToken === undefined &&
     // The arguments behind a rest parameter are read by the entry's count, which every parameter then shares.
@@ -138,6 +147,20 @@ function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
     !readsArguments(statement)
   );
 }
+
+/**
+ * (#9417) A script's function is a property of the global object, too. One that reads its `this` is called through its
+ * value there, also in strict code, and a value takes no typed parameter.
+ */
+function isClosedInScript(fn: NamedFunction, sources: readonly ts.SourceFile[]): boolean {
+  return !readsAmbientThisGlobal(fn) && !sources.some((source) => sourceMayTakeScriptFunction(source, fn.name.text));
+}
+
+const misreadsBlockFunction = (checker: ts.TypeChecker, script: ts.SourceFile): boolean =>
+  hidesNameByBlockFunction(
+    script,
+    (name, varScope) => checker.resolveName(name, varScope, ts.SymbolFlags.Value, false) !== undefined,
+  );
 
 function readsArguments(node: ts.Node): boolean {
   return (
