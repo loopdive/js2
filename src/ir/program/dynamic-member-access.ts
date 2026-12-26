@@ -1413,9 +1413,9 @@ function unheldOwnersGuard(
 }
 
 /**
- * (#8083) Get(`recv`, `key`) of the well-known symbol `name` (`key` its value), a built-in's own step (GetMethod), into
- * the carrier `result`: the realm's ordinary [[Get]], behind {@link unheldOwnersGuard}'s aborts for a default the realm
- * omits. The caller has ruled out a walk through an identity-only object (`unmodelledKeyPath`).
+ * [[Get]] of the well-known Symbol `name`, which `key` holds, off the object `recv` that is no Proxy. (#9590) Most hold it
+ * themselves or on their prototype, which one operation answers; `unknown` is the abort of a walk through an
+ * identity-only object.
  */
 export function wellKnownSymbolGet(
   b: MemberAccessBuilders,
@@ -1423,11 +1423,25 @@ export function wellKnownSymbolGet(
   recv: IrValueId,
   name: WellKnownSymbolName,
   key: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
+  unknown: string,
+): Arm {
   const site: MemberSite = { instr, recv, key, mode: { kind: "read", receiver: recv } };
   const get: Arm = (r) => [realmCall("js.object.get", [recv, key, recv], r)];
   const owners = (b.unheldSymbolKeys.get(name) ?? []).map((id) => ({ id }));
   const abort: Abort = (reason, r) => b.abort(instr, reason, r);
-  return unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort)(result);
+  const held = unheldOwnersGuard(b, site, `Symbol.${name}`, owners, b.carrier, get, abort);
+  const whole: Arm = (r) => {
+    const path = unmodelledKeyPath(b, instr, recv, key, false);
+    return [...path.instrs, b.branch(path.unmodelled, (s) => abort(unknown, s), held, r, b.carrier)];
+  };
+  // A member the realm left out would answer before what the prototype holds.
+  if (owners.length > 0) return whole;
+  return (r) => {
+    const [near, miss] = [b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.try-read-symbol-method", [recv, key], near),
+      { kind: "unary", op: "ref.is_null", rand: near, result: miss, resultType: BOOLEAN },
+      b.branch(miss, whole, (s) => [carried(near, s)], r, b.carrier),
+    ];
+  };
 }

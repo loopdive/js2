@@ -106,17 +106,19 @@ const command = (workflow, ...inputs) => [
 const MEASURE = command(MEASUREMENT_WORKFLOW, "-f", "compiler_path_measurement=true");
 const MEASURE_LINEAR = [...MEASURE, "-f", "measurement_target=linear"];
 
-test("refresh dispatches an IR-only, unpromoted full measurement of main for each lane", () => {
+test("refresh dispatches an IR-only, unpromoted full measurement of main, one lane at a time (#9667)", () => {
   const { gh, dispatched } = fakeGh({ runs: [] });
-  assert.deepEqual(steps(gh), { wasmgc: "measure", linear: "measure" });
-  assert.deepEqual(dispatched, [MEASURE, MEASURE_LINEAR]);
-});
-
-test("a linear measurement in flight holds up only its own lane (#9211)", () => {
-  const linear = { ...run({ status: "in_progress", display_title: LINEAR_TITLE }), head_repository: repo };
-  const { gh, dispatched } = fakeGh({ runs: [linear] });
   assert.deepEqual(steps(gh), { wasmgc: "measure", linear: "wait" });
   assert.deepEqual(dispatched, [MEASURE]);
+});
+
+test("a measurement in flight holds up both lanes (#9667)", () => {
+  for (const title of [LINEAR_TITLE, "Test262 Sharded"]) {
+    const inFlight = { ...run({ status: "in_progress", display_title: title }), head_repository: repo };
+    const { gh, dispatched } = fakeGh({ runs: [inFlight] });
+    assert.deepEqual(steps(gh), { wasmgc: "wait", linear: "wait" });
+    assert.deepEqual(dispatched, []);
+  }
 });
 
 test("refresh reads the producer job of completed runs and deploys after a success", () => {

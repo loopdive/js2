@@ -81,7 +81,8 @@ export function constantFold(
   const record = (instr: IrInstr): void => {
     if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
     if (instr.kind === "const") constDefs.set(instr.result, instr.value);
-    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
+    // The text of a message is not the function's own, see `functionStage`.
+    else if (instr.kind === "string.const" && !instr.message) stringDefs.set(instr.result, instr);
     else return;
     recorded.push(instr.result);
   };

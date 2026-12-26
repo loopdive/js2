@@ -6,9 +6,11 @@
  * `Function` text shares with an `eval` text, on its callee and on what a separate script may hold, stand here too.
  */
 import {
+  breaksScriptRules,
   hasScriptOnlyEarlyError,
   htmlCommentsAsLineComments,
   parseEvalSource,
+  sloppyScriptCertainlyParses,
   sloppyScriptCertainlyThrows,
   sloppyScriptHasStaticSyntaxError,
 } from "../../frontend/eval/script.js";
@@ -17,7 +19,7 @@ import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
-import { knownFunctionPieces } from "./known-function-texts.js";
+import { fewGuessedTexts } from "./guessed-texts.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
 import { suspendsCaller } from "./text-at-call.js";
 
@@ -27,7 +29,7 @@ export type FunctionSite = ts.CallExpression | ts.NewExpression;
 export interface FunctionSiteText {
   readonly site: FunctionSite;
   readonly text: string;
-  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`fewGuessedTexts`). */
   readonly pieces?: readonly string[];
 }
 
@@ -111,6 +113,21 @@ export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDe
   return typeof declaration === "object" && leavesOwnScope(declaration, storesNone) ? declaration : undefined;
 }
 
+/** The declaration of the function that `texts` certainly make. */
+export function certainDeclaration(
+  texts: readonly string[],
+  isValidScript: (text: string) => boolean,
+): ts.FunctionDeclaration | undefined {
+  const pieces = functionPieces(texts);
+  const sourceFile = pieces && parsedPieces(pieces, "function");
+  return sourceFile &&
+    sloppyScriptCertainlyParses(sourceFile) &&
+    isValidScript(sourceFile.text) &&
+    spansOneFunction(sourceFile, "anonymous", pieces.parameters)
+    ? literalFunctionDeclaration(sourceFile)
+    : undefined;
+}
+
 /** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */
 function holdsFunctionText(
   sourceFile: ts.SourceFile,
@@ -118,7 +135,16 @@ function holdsFunctionText(
   parameters: string,
   keyword?: FunctionKeyword,
 ): boolean {
-  if (sloppyScriptHasStaticSyntaxError(sourceFile)) return false;
+  return !sloppyScriptHasStaticSyntaxError(sourceFile) && spansOneFunction(sourceFile, name, parameters, keyword);
+}
+
+/** Of a text whose parse has no error. */
+function spansOneFunction(
+  sourceFile: ts.SourceFile,
+  name: string,
+  parameters: string,
+  keyword?: FunctionKeyword,
+): boolean {
   // A parse without errors of a text that starts with the head of the function `name` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
@@ -198,6 +224,19 @@ export function rejectsLiteralFunctionText(site: FunctionSite, allowStringBindin
   return pieces !== undefined && rejectsFunctionPieces(pieces);
 }
 
+/** The same of a site whose arguments are `texts`, by the early errors too that `isValidScript` knows. */
+export function rejectsFunctionTexts(texts: readonly string[], isValidScript: (text: string) => boolean): boolean {
+  const pieces = functionPieces(texts);
+  if (!pieces) return false;
+  return rejectsFunctionPieces(pieces) || breaksScriptRules(parsedPieces(pieces, "function"), isValidScript);
+}
+
+/** Whether a `Function` site with the constant arguments `texts` is one the program can hold. */
+export function hasFunctionText(texts: readonly string[], storesProperty: StoresProperty): boolean {
+  const pieces = functionPieces(texts);
+  return pieces !== undefined && validFunctionText(pieces, "anonymous", storesProperty) !== undefined;
+}
+
 const rejectsFunctionPieces = (pieces: LiteralFunctionPieces): boolean =>
   sloppyScriptCertainlyThrows(parsedPieces(pieces, "function"));
 
@@ -224,7 +263,7 @@ export function functionSiteTexts(
 ): readonly FunctionSiteText[] {
   const literal = literalFunctionPieces(site, allowStringBindings);
   const mayBeKnown = !literal && allowStringBindings && calleeIsUnshadowedGlobal(site, "Function");
-  const candidates = mayBeKnown ? knownFunctionPieces(site) : [];
+  const candidates = mayBeKnown ? fewGuessedTexts(site) : [];
   const texts: FunctionSiteText[] = [];
   const add = (made: LiteralFunctionPieces | undefined, pieces?: readonly string[]) => {
     const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesProperty);

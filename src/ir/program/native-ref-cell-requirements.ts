@@ -5,7 +5,11 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import { indexNativeStringValueOwners, type NativeStringValueDemands } from "./native-string-value-demands.js";
+import {
+  occurrenceRows,
+  indexNativeStringValueOwners,
+  type NativeStringValueDemands,
+} from "./native-string-value-demands.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
@@ -85,11 +89,8 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       fn.closureSubtype?.captureFieldTypes.forEach((type) => visitType(type, owner.unitId));
     }
   const index = indexNativeStringValueOwners(demands);
-  for (const [position, occurrence] of demands.occurrences.entries()) {
-    const region = demands.buffers[occurrence.bufferIndex];
-    if (!region || region.instructions[occurrence.instructionIndex] !== occurrence.instruction)
-      invalid("detached instruction occurrence");
-    const instruction = occurrence.instruction;
+  for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
+    const region = demands.buffers[bufferIndex]!;
     if (instruction.resultType) visitType(instruction.resultType, region.ownerUnitId);
     if (instruction.kind !== "refcell.new") continue;
     if (instruction.alloc === undefined || instruction.resultType?.kind !== "boxed")
@@ -126,7 +127,7 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       });
     else logical.set(key, { refCellId, value: instruction.value });
     refCellAllocations.push({
-      occurrence: position,
+      occurrence,
       ownerUnitId: region.ownerUnitId,
       rawAllocationId: instruction.alloc,
       allocationId: allocation.id,
