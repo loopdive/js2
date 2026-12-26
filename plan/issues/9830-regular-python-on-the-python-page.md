@@ -34,6 +34,7 @@ Acceptance criteria:
 
 - [x] All rows are measured on one machine in one run.
 - [x] CPython calculates the same result as the builds.
+- [x] `tests/issue-9518-python-import-page.test.ts` runs the committed builds, which are made anew here.
 
 ## Result
 
