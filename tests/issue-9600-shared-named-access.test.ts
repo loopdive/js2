@@ -108,6 +108,8 @@ out += tries(sloppy, proxy, "refused") + tries(strict, proxy, "refused") + often
       expect(await sharedCalls(`function rest(o) { return o.slice(2); }\nrest("ab");\n${cut}`, "cut")).toEqual([
         "__call:1:slice",
       ]);
+      const has = `function has(o) { return o.has(1); }\nvar out = String(has(new Set([1]))) + has(new Map());`;
+      expect(await sharedCalls(`function also(o) { return o.has(2); }\nalso(new Set());\n${has}`, "has")).toEqual([]);
     },
     SLOW,
   );

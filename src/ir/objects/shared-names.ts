@@ -9,8 +9,11 @@ import { ts } from "../../ts-api.js";
  */
 const OFTEN = 8;
 
-/** (#9778) The calls of one method from which on a program shares them: the algorithm takes far longer than the call. */
+/** (#9778) The calls of one method from which on a program shares them: most algorithms take far longer than the call. */
 const REPEATED = 2;
+
+/** The methods that only look one entry up, so a call beside it shows in a hot loop: they share as reads do. */
+const ENTRY_METHODS: ReadonlySet<string> = new Set(["add", "at", "delete", "has", "hasOwnProperty", "set"]);
 
 /** The names whose accesses share functions: of a member read, and of a method that is called. */
 export interface SharedNames {
@@ -30,7 +33,9 @@ export function sharedNamesOf(sourceFiles: readonly ts.SourceFile[]): SharedName
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  const usedFrom = (uses: ReadonlyMap<string, number>, least: number): ReadonlySet<string> =>
-    new Set([...uses].filter(([, used]) => used >= least).map(([name]) => name));
-  return { reads: usedFrom(accesses, OFTEN), methods: usedFrom(calls, REPEATED) };
+  const usedFrom = (uses: ReadonlyMap<string, number>, least: number): string[] =>
+    [...uses].filter(([, used]) => used >= least).map(([name]) => name);
+  const reads = new Set(usedFrom(accesses, OFTEN));
+  const repeated = usedFrom(calls, REPEATED).filter((name) => reads.has(name) || !ENTRY_METHODS.has(name));
+  return { reads, methods: new Set(repeated) };
 }

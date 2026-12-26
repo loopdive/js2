@@ -37,10 +37,20 @@ Compile time follows the size of the IR. Of the 276,310 instructions of a 44 KB 
   start a coroutine.
 - `dynamic-shared-iteration.ts`: a fifth function, `close_default`.
 - `shared-names.ts` (was `names-used-often.ts`): a method's calls share from the second on. The limit of eight stays for
-  reads, which are short in place.
+  reads, which are short in place, and for the methods that look one entry up (`has`, `set`, `at` ...).
 
 Acceptance: same answers; no Octane program and not Acorn slower; the hono bundle's IR at least 15 % smaller.
 
 ## Result (2026-12-26)
 
-RESULT
+Two compiles side by side, Node 24, instructions before the middle end:
+
+| Program | Branch of #9768 | Now |
+| --- | --- | --- |
+| hono bundle, 44 KB | 276,310 | 231,446 (16 % fewer) |
+| Acorn | 119,077 | 116,145 (2 % fewer) |
+
+Speed: every Octane program and Acorn within 6 % of before (`benchmarks/speed-guard`). A first version shared every
+method from the second call on; loops over `has`, `set`, `add`, `delete`, `at` and `hasOwnProperty` of an unknown value
+then took 1.3 to 2.4 times as long, so those keep the limit of eight. `slice`, `substring`, `pop`, `shift`, `apply`,
+`endsWith` and `trim` took the same time either way.
