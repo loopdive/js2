@@ -93,6 +93,14 @@ Options:
                     (--link, --wit, --utf8-storage, most of Node's modules).
   --ir              Compile a program on the IR path without what it does not
                     support: that code throws when it is reached (#8980).
+  --guard-keys      Let object[key] find only what the program stored, never
+                    __proto__, constructor or a member of a built-in, so that
+                    data cannot reach what all code shares (#9190). Always
+                    compiles on the IR path.
+  --freeze-built-ins Freeze Array.prototype, Object.prototype, Math and all other
+                    built-ins before the program runs, so that no code can
+                    change what all code shares (#9262). Always compiles on the
+                    IR path.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -260,6 +268,8 @@ let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
+let guardKeys = false;
+let freezeBuiltIns = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 // (#9357) Build an executable instead of a module.
@@ -367,6 +377,10 @@ for (let i = 0; i < args.length; i++) {
     native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
+  } else if (arg === "--guard-keys") {
+    guardKeys = true;
+  } else if (arg === "--freeze-built-ins") {
+    freezeBuiltIns = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -569,6 +583,8 @@ const compileOptions = {
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
   ...(ir === undefined ? {} : { ir }),
+  ...(guardKeys ? { guardKeys: true } : {}),
+  ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
