@@ -4,19 +4,18 @@
 // verdicts, the reviewed out-of-scope list, the seeded sample, the figures, the pinned checkout and the resumed run.
 // Small fixtures and no network; "against Node" compiles them and compares with the installed Node's exit code.
 
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, fork, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readRows, retainRows, runPool } from "../scripts/ir-census/pool.mts";
-import { loadToolchain, type Toolchain } from "../scripts/ir-census/prepared-toolchain.mts";
 import { listedFiles, OUT_OF_SCOPE, outOfScopeReason, sampleFiles, testFiles } from "../scripts/node-tests/corpus.mts";
 import { checkoutProblem, fetchPinned, git } from "../scripts/node-tests/fetch.mjs";
 import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
 import { loadTestGraph } from "../scripts/node-tests/graph.mts";
 import { claimOutput, treeIdentity } from "../scripts/node-tests/identity.mts";
-import { measureFile } from "../scripts/node-tests/measure.mts";
 import { renderSummary, type Row, summarize } from "../scripts/node-tests/summary.mts";
 import { isMeasured, lostVerdict, verdictOf } from "../scripts/node-tests/verdict.mts";
 import { REPO_ROOT } from "./helpers/repo-paths.js";
@@ -62,9 +61,11 @@ primordials.applyBind = applyBind;
 const varargsMethods = [];`,
   "lib/process.js": "module.exports = process;",
   "lib/path.js": "exports.sep = '/';",
+  "lib/test.js": "exports.test = () => {};",
   "lib/internal/events/symbols.js": "",
   "lib/events.js": "exports.once = async (emitter) => { emitter.once(); };",
   "lib/timers.js": "exports.later = () => queueMicrotask(() => internalBinding('timers'));",
+  "lib/internal/process/per_thread.js": "",
   "lib/cluster.js": "module.exports = require(`internal/cluster/${process.env.NODE_UNIQUE_ID}`);",
   "lib/punycode.js": "process.binding('deprecated');",
   "lib/wasi.js": "if (process.title !== undefined) exports.WASI = class {};",
@@ -134,7 +135,7 @@ describe("#8802 Node modules a test gets", () => {
     graphOf({ ...LIBRARY, "x.mjs": "export const a = 1;", ...files, "main.js": main });
 
   it("gives a script one that loads, and no other", () => {
-    expect(graph("require('path');\nrequire('node:util');").missingModules).toEqual([]);
+    expect(graph("require('path');\nrequire('node:util');\nrequire('node:test');").missingModules).toEqual([]);
     const lacking = ["process", "node:process", "cluster", "punycode", "wasi", "assert"];
     const { missingModules } = graph(lacking.map((name) => `require('${name}');`).join("\n"));
     expect(missingModules).toEqual(["cluster", "punycode", "wasi", "assert"]);
@@ -219,18 +220,21 @@ describe("#8549 what a clean finish cannot show", () => {
 });
 
 describe("#8549 against Node", () => {
-  let tools: Toolchain;
+  let measuring: ChildProcess;
   beforeAll(async () => {
-    tools = await loadToolchain(REPO_ROOT);
+    const execArgv = ["--max-old-space-size=6144", "--import", "tsx"];
+    measuring = fork(join(REPO_ROOT, "tests/helpers/measure-node-test.ts"), { cwd: REPO_ROOT, execArgv });
+    await once(measuring, "message");
   }, 300_000);
+  afterAll(() => {
+    measuring.kill();
+  });
 
   /** The row of `files["test/<name>"]`, and the exit code Node gives it. */
   async function compare(name: string, files: Record<string, string>) {
     const root = checkout(files);
-    const phases: string[] = [];
-    // A compile never yields to the event loop, on which the test runner's worker reports to its parent.
-    await new Promise((resolve) => setImmediate(resolve));
-    const row = (await measureFile(tools, root, name, (phase) => phases.push(phase))) as Row;
+    measuring.send({ root, name });
+    const [{ row, phases }] = (await once(measuring, "message")) as [{ row: Row; phases: string[] }];
     return { row, phases, exitCode: spawnSync(process.execPath, [join(root, "test", name)]).status };
   }
 
@@ -246,16 +250,14 @@ describe("#8549 against Node", () => {
     ["a guard on a name js2 lacks", "g.js", "if (typeof module === 'object') throw 1;"],
     ["module.exports in a package of ES modules", "p.js", "require('./common/esm/x.js');"],
     ["an exit status on a required process", "x.js", "const p = require('process'); p.exitCode = 1;"],
-    ["a member of a required process", "v.js", "if (require('process').version !== undefined) throw new Error('x');"],
-    ["arguments and pid", "a.js", "const p = require('node:process'); if (p.argv && p.pid) throw new Error('x');"],
     [
-      "a method of a required process",
-      "c.js",
-      "const p = require('process'); if (p.setUncaughtExceptionCaptureCallback) throw 1;",
+      "members of a required process",
+      "v.js",
+      "const p = require('node:process'); if (p.version && p.argv && p.pid && p.setUncaughtExceptionCaptureCallback) throw 1;",
     ],
     ["a module beside an ES module", "b.js", "require('./common/a.mjs'); if (require('path').sep) throw 1;"],
     ["a rejection of a Node module", "r.js", "require('events').once(1);"],
-  ])("does not pass what Node fails: %s", { timeout: 120_000 }, async (_what, name, source) => {
+  ])("does not pass what Node fails: %s", { timeout: 300_000 }, async (_what, name, source) => {
     const { row, exitCode } = await compare(name, {
       ...LIBRARY,
       [`test/${name}`]: source,

@@ -4,7 +4,7 @@
  * not provide, and what a clean finish of the program would leave unproven.
  */
 import { readFileSync, realpathSync } from "node:fs";
-import { builtinModules, createRequire } from "node:module";
+import { builtinModules, createRequire, isBuiltin as isNodeModule } from "node:module";
 import { sep } from "node:path";
 
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
@@ -113,7 +113,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   let esModules = false;
   const exposesInternals = flagsOf(readFileSync(start, "utf8"))?.includes("--expose-internals") === true;
   const isBuiltin = (name: string): boolean =>
-    builtinModules.includes(name) || (exposesInternals && name.startsWith("internal/"));
+    isNodeModule(`node:${name}`) || (exposesInternals && name.startsWith("internal/"));
   const builtins = new Set<string>();
   const follow = ({ specifier, required }: ModuleReference, file: string, absent: Absent): void => {
     const target = specifier === COMPUTED_SPECIFIER ? null : resolver.resolve(specifier, file);

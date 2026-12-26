@@ -51,6 +51,8 @@ Node's `inspect` puts an error without places in brackets.
 - **The list of failed tests** at the end was missing: Node splits a text with `Reflect.construct(RegExp, arguments)`, which
   the compiler refused at run time. RegExp is now a target that is its own newTarget (`dynamic-builtin-construction.ts`);
   with another newTarget it stays refused.
+- **Node's own tests** that ask for `node:test` counted as missing a module: `builtinModules` lists it only with its scheme
+  (`scripts/node-tests/graph.mts`).
 
 ## Left open
 
