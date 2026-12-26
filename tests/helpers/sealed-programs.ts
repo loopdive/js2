@@ -23,6 +23,8 @@ const structs = {
   literals: [] as string[],
   calls: [] as string[],
   makers: [] as string[],
+  /** (#9702) The accesses that run a getter or setter with a direct call, by their texts. */
+  accessors: [] as string[],
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
@@ -47,10 +49,11 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
       ...ofClasses!,
       ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
     ]);
-    // `+` on a struct and `new` of a class have no other way than their direct calls.
+    // `+` on a struct, `new` of a class and an accessor have no other way than their direct calls.
     const needed = new Set([
       ...[...real.addends.values()].flat().map(({ callable }) => callable),
       ...ofClasses!.map(([, { callable }]) => callable!),
+      ...[...real.accessors.values()].flat().flatMap(({ get, set }) => [get, set]),
     ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
@@ -58,6 +61,8 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);
   structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  const accessors = views.flatMap((view) => [...view.accessors.keys()].map((node) => node.getText()));
+  structs.accessors = [...new Set(accessors)].sort();
   const tests = new Map<string, Set<string>>();
   for (const { instanceTests } of views)
     for (const [node, { passing, others }] of instanceTests) {
@@ -93,6 +98,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
+  structs.accessors = [];
   structs.tests = {};
   structs.hasArrays = false;
   const result = await compiling();
@@ -181,6 +187,12 @@ async function engineAnswerOfModules(modules: Readonly<Record<string, string>>):
   } finally {
     rmSync(directory, { recursive: true });
   }
+}
+
+/** (#9702) The program answers as in the JS engine, and exactly these `accesses` run accessors with direct calls. */
+export async function checkAccessors(source: string, accesses: readonly string[]): Promise<void> {
+  expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
+  expect(structs.accessors).toEqual([...accesses].sort());
 }
 
 /** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */

@@ -147,7 +147,8 @@ export interface Origin {
 
 export class AbstractObject {
   readonly #properties: PropertyValues;
-  readonly #accessors: Record<Accessor, Map<string, Cell>> = { get: new Map(), set: new Map() };
+  /** Under "" those whose key the file does not spell. */
+  readonly #accessors: Readonly<Record<Accessor, PropertyValues>>;
   /** Values stored under an index, and under a key the file does not spell. */
   readonly elements: Cell;
   readonly #others: Cell;
@@ -179,7 +180,9 @@ export class AbstractObject {
     private readonly progress: Progress,
   ) {
     const { growth } = progress;
-    this.#properties = new PropertyValues(progress.clock, () => new Cell(growth));
+    const values = (): PropertyValues => new PropertyValues(progress.clock, () => new Cell(growth));
+    this.#properties = values();
+    this.#accessors = { get: values(), set: values() };
     this.elements = new Cell(growth);
     this.#others = new Cell(growth);
     this.prototypes = new Cell(growth);
@@ -221,7 +224,9 @@ export class AbstractObject {
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === INDEX ? this.elements : this.#others).add(value);
-    for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
+    // A definition of an accessor gives no value, and runs no setter.
+    if (value.types.size === 0 && !value.open) return;
+    for (const each of this.chain()) for (const setter of each.#found("set", key)) run(setter);
   }
 
   #noteAccess(name: string, access: ts.PropertyAccessExpression | undefined): void {
@@ -267,7 +272,7 @@ export class AbstractObject {
 
   define(accessor: Accessor, key: Key, fn: Known): void {
     if (fn.types.size === 0 && !fn.open) return;
-    this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
+    this.#accessors[accessor].add(typeof key === "string" ? key : "", fn);
   }
 
   /** The property is there from the start, so a read does not give undefined. */
@@ -370,6 +375,12 @@ export class AbstractObject {
     return isAbove || this.prototypes.open !== undefined || this.shape.inherent?.(name) !== undefined;
   }
 
+  /** Whether the file stores a value under `name` in the object itself. */
+  hasValue(name: string): boolean {
+    const { types, open } = this.#properties.get(name) ?? NONE;
+    return types.size > 0 || open !== undefined;
+  }
+
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
     const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
@@ -418,8 +429,7 @@ export class AbstractObject {
   }
 
   #hasAccessor(name: string): boolean {
-    const { get, set } = this.#accessors;
-    return this.#found(get, name).length > 0 || this.#found(set, name).length > 0;
+    return this.#found("get", name).length > 0 || this.#found("set", name).length > 0;
   }
 
   /** Adds to `found` the values a read can give, from the object or its prototypes, or `absent`. */
@@ -427,7 +437,7 @@ export class AbstractObject {
     if (seen.has(this)) return;
     seen.add(this);
     for (const cell of this.#held(key)) found.add(cell);
-    const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
+    const [getters, setters] = [this.#found("get", key), this.#found("set", key)];
     for (const getter of getters) found.add(run(getter));
     if (setters.length > getters.length) found.add(UNDEFINED);
     found.add(this.#others);
@@ -469,12 +479,29 @@ export class AbstractObject {
   }
 
   accessors(accessor: Accessor): Known {
-    return join(...this.#accessors[accessor].values());
+    return join(...this.#accessors[accessor].all());
+  }
+
+  /** What its accessors for `name` can be. */
+  accessor(accessor: Accessor, name: string): Known {
+    return join(...this.#found(accessor, name));
+  }
+
+  /** The names of its accessors, "" for one that the file does not spell. */
+  accessorNames(): Iterable<string> {
+    const { get, set } = this.#accessors;
+    return new Set([...get.names(), ...set.names()]);
+  }
+
+  /** The last moment at which `name` can get an accessor here. */
+  lastAccessor(name: string): number {
+    const { get, set } = this.#accessors;
+    return this.origin.isOnlyOne() ? Math.max(get.lastStore(name), set.lastStore(name)) : AFTER_THE_FILE;
   }
 
   /** All that is stored in its properties. */
   held(): Known {
-    return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
+    return join(...this.#properties.all(), ...this.#accessors.get.all(), this.#others, this.elements);
   }
 
   /** What is stored under keys that are not spelled. */
@@ -490,14 +517,14 @@ export class AbstractObject {
   /** All that is stored, with the key of each. */
   *entries(): Iterable<[Key, Known]> {
     for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
-    yield [ANY, join(this.#others, ...this.#accessors.get.values())];
+    yield [ANY, join(this.#others, ...this.#accessors.get.all())];
     yield [INDEX, this.elements];
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
     const isSpelled = [this.#others, this.elements].every(({ types, open }) => types.size === 0 && !open);
-    const names = [...this.#properties.names(), ...this.#accessors.get.keys()];
+    const names = [...this.#properties.names(), ...this.#accessors.get.names()];
     const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
     return isSpelled && others && !names.includes("")
       ? [...names, ...others].filter((name) => name === SYMBOL || !name.startsWith("@@"))
@@ -510,16 +537,11 @@ export class AbstractObject {
     return this.#properties.current(key, this.#isSettled(key));
   }
 
-  #cellIn(cells: Map<string, Cell>, name: string): Cell {
-    if (!cells.has(name)) cells.set(name, new Cell(this.progress.growth));
-    return cells.get(name)!;
-  }
-
-  #found(cells: ReadonlyMap<string, Cell>, key: Key): Cell[] {
-    if (typeof key === "string") {
-      return [cells.get(key), cells.get("")].filter((cell) => cell !== undefined);
-    }
-    return [...cells].filter(([name]) => name === "" || spells(key, name)).map(([, cell]) => cell);
+  #found(accessor: Accessor, key: Key): Cell[] {
+    const cells = this.#accessors[accessor];
+    const names =
+      typeof key === "string" ? [key, ""] : cells.names().filter((name) => name === "" || spells(key, name));
+    return names.flatMap((name) => cells.get(name) ?? []);
   }
 }
 

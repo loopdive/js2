@@ -5,6 +5,7 @@
 // outside the file gets it, so nothing can tell its fields from the properties of an ordinary object.
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
+import { inheritedAccessors } from "./inherited-accessors.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
@@ -71,7 +72,7 @@ const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at ===
 function refusalOf(object: AbstractObject): string | undefined {
   if (object.isHandedOut) return "code outside the file gets it";
   if (object.listed) return object.listed.reason;
-  const names = object.names();
+  const names = fieldsOf(object);
   if (!names) return "properties that the file does not name";
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
@@ -80,6 +81,10 @@ function refusalOf(object: AbstractObject): string | undefined {
   const changed = names.find((name) => inheritedFrom(object, name).some((above) => canChange(above, name, object)));
   return changed && `\`${changed}\` can change in the prototype`;
 }
+
+/** The names of the properties that the object itself can have. */
+const fieldsOf = (object: AbstractObject): readonly string[] | undefined =>
+  object.names()?.filter((name) => !inheritedAccessors(object, name));
 
 const inheritedFrom = (object: AbstractObject, name: string): AbstractObject[] =>
   [...object.chain()].filter((above) => above !== object && above.offers(name));
@@ -134,7 +139,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     const fields: Field[] = [];
     layouts.set(object, { declaration, name, fields });
     pending.push(() => {
-      for (const field of object.names()!) {
+      for (const field of fieldsOf(object)!) {
         const isInherited = !object.isAlways(field) && inheritedFrom(object, field).length > 0;
         const value = isInherited ? flow.read({ types: new Set([object]) }, field, declaration) : object.own(field);
         fields.push({ name: field, type: typeOf(value), isInherited });

@@ -8,9 +8,10 @@ import type { ts } from "../../ts-api.js";
 import { classHeritage, runsInitializer } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
+import { inheritedAccessors } from "../analysis/object-flow/inherited-accessors.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, join, type Known, only, UNDEFINED } from "../analysis/object-flow/known.js";
-import type { AbstractObject } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, canNameSlot } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { codeOf, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
@@ -46,7 +47,8 @@ export class SealedConstructors {
     for (const [instance, layout] of layouts.ofInstance) {
       if (!("fields" in layout) || !canBeStruct(instance)) continue;
       const isLiteral = api.isObjectLiteralExpression(layout.declaration);
-      if (isLiteral ? inheritsCode(instance) : !isPlainConstructor(instance, known, receivesObject)) continue;
+      if (!isLiteral && !isPlainConstructor(instance, known, receivesObject)) continue;
+      if (!hasPlainAccessors(instance, known, receivesObject)) continue;
       const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
       const ordinal = ordinals.get(text) ?? 0;
       ordinals.set(text, ordinal + 1);
@@ -81,7 +83,7 @@ export const valueWhenBorn = (instance: AbstractObject, key: string, { flow }: K
 export const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
   !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
-/** A function or a class that only `new` runs as a constructor, and whose prototypes hold data. */
+/** A function or a class that only `new` runs as a constructor, whose prototypes are objects. */
 function isPlainConstructor(
   instance: AbstractObject,
   known: KnownTypes,
@@ -95,16 +97,20 @@ function isPlainConstructor(
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
-  const isObject = !given.open && [...given.types].every((type) => typeof type !== "string");
-  return isObject && !inheritsCode(instance);
+  return !given.open && [...given.types].every((type) => typeof type !== "string");
 }
 
-/** Whether the object or one of its prototypes has an accessor. */
-const inheritsCode = (instance: AbstractObject): boolean =>
-  [...instance.chain()].some((above) =>
-    (["get", "set"] as const).some((accessor) => {
-      const { types, open } = above.accessors(accessor);
-      return types.size > 0 || open !== undefined;
+/** (#9702) Whether direct calls can run each accessor that the object or one of its prototypes has. */
+const hasPlainAccessors = (
+  instance: AbstractObject,
+  known: KnownTypes,
+  receivesObject: (fn: ts.Node) => boolean,
+): boolean =>
+  [...instance.chain()].every((above) =>
+    [...above.accessorNames()].every((name) => {
+      const { get, set } = (canNameSlot(name) && inheritedAccessors(instance, name)) || {};
+      const accessors = [get, set].filter((fn) => fn !== undefined);
+      return accessors.length > 0 && accessors.every((fn) => hasPlainBody(fn, known, receivesObject));
     }),
   );
 
@@ -146,6 +152,7 @@ function prototypesWith(instance: AbstractObject, key: string): readonly Abstrac
 
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
 export const keepsInherited = (instance: AbstractObject, key: string): boolean =>
+  !instance.runsCode(key) &&
   prototypesWith(instance, key)?.every((each) => !each.offers(key) || each.lastStore(key) < instance.born) === true;
 
 /** What every instance finds under a key that is kept, or undefined where it is not. */

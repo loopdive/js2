@@ -4722,6 +4722,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/inherited-accessors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9702",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9865,6 +9873,14 @@
       "destination": "frontend-ts",
       "owner": "9690",
       "nextBoundary": "The properties that a program uses as variables (#9690); moves with sealed-program.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-accessors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9702",
+      "nextBoundary": "The accessors that instances of sealed programs inherit (#9702); moves with sealed-instances.ts."
     },
     {
       "path": "src/ir/classes/names-of-one-run.ts",

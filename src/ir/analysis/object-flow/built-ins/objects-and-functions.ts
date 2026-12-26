@@ -25,7 +25,7 @@ import { asObject, type Call, first, type Row } from "./calls.js";
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
 
 /** The keys that an argument can spell. */
-const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
+export const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
   call.in.keysAt(call.in.isCalledDirectly(path, call) ? call.at : undefined, index, argument(call.args, index));
 
 /** A property of the first argument; the guard of an audit does not stand between a built-in function and another. */

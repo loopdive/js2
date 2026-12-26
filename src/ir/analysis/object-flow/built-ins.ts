@@ -30,6 +30,7 @@ import {
   argument,
   type Arguments,
   argumentsFrom,
+  canNameSlot,
   type Cell,
   type Code,
   INDEX,
@@ -42,7 +43,7 @@ import { ARRAYS } from "./built-ins/arrays.js";
 import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
-import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
+import { keysOf, OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
@@ -374,8 +375,20 @@ export class BuiltIns {
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
     const [reason, converted] = [`use by the built-in ${path}`, convertedBy(path, self, args)];
     // What it takes out of the descriptor becomes a property, and no text or number.
-    if (DEFINES.test(path)) this.machine.list(argumentsFrom(args, 0), reason, at);
+    if (DEFINES.test(path)) {
+      this.machine.list(this.#isPlainDefinition(path, self, args, at) ? NONE : argument(args, 0), reason, at);
+      this.machine.list(argumentsFrom(args, 1), reason, at);
+    }
     this.machine.convert(converted, reason, at);
+  }
+
+  /** (#9702) Whether it only defines properties that the file names, of objects that have no others by themselves. */
+  #isPlainDefinition(path: string, self: Known, args: Arguments, at: ts.Node): boolean {
+    const isPlain = ({ code, isIterable, isBuiltIn }: AbstractObject): boolean => !code && !isIterable && !isBuiltIn;
+    return (
+      keysOf(path, { self, args, at, in: this }, 1).every((key) => typeof key === "string" && canNameSlot(key)) &&
+      objectsOf(argument(args, 0)).every(isPlain)
+    );
   }
 
   /** What the tables say of a function, or anything that can come of its arguments. */

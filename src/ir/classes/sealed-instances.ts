@@ -14,9 +14,10 @@ import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
+import { AccessorMember, type SealedAccessors } from "./sealed-accessors.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
-import type { SealedView } from "./sealed-facts.js";
+import type { SealedAccess, SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import { kept, KeptMember, type MemberSite, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
@@ -165,6 +166,11 @@ export function sealedSites(
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
     new SealedMember(accesses.get(access)!, shapes, homes).present().read(builder, receiver),
   );
+  const accessorMember = (access: SealedAccess, accessors: readonly SealedAccessors[]): MemberSite => {
+    const receivers = access.receivers.filter((maker) => !accessors.some((each) => each.receivers.includes(maker)));
+    const others = receivers.length > 0 ? new SealedMember({ ...access, receivers }, shapes, homes) : undefined;
+    return new AccessorMember(access, accessors, others, shapes, bodies);
+  };
   return {
     call: (call, builder, source) =>
       lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
@@ -172,6 +178,8 @@ export function sealedSites(
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     member(node) {
       const access = accesses.get(node);
+      const accessors = facts.accessors.get(node);
+      if (access && accessors) return accessorMember(access, accessors);
       if (access) return new SealedMember(access, shapes, homes);
       const array = arrays.accesses.get(node);
       if (array) return new ProvenArrayMember(node, array, shapes);

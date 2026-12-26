@@ -20,6 +20,7 @@ import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText, type SealedAddend } from "./sealed-addends.js";
+import { accessorsUnder, type SealedAccessors } from "./sealed-accessors.js";
 import { codeOf, isNothing, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
@@ -69,6 +70,8 @@ export interface SealedArrays {
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
+  /** (#9702) The accesses that run a getter or setter for some receivers. */
+  readonly accessors: ReadonlyMap<ts.Node, readonly SealedAccessors[]>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
   /** (#9433) The object literals that make a struct. */
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
@@ -166,12 +169,12 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
 
   const temporary = temporaries(known, layouts.sealed);
 
+  const instancesAt = ({ expression }: Access): readonly AbstractObject[] =>
+    objectsOf(known.expression(expression)).filter((object) => constructors.of(object) !== undefined);
   const accessAt = (node: Access): SealedAccess | undefined => {
     const { types, open } = known.expression(node.expression);
     const key = spelledKey(node);
-    const instances = [...types].filter(
-      (type) => typeof type !== "string" && constructors.of(type) !== undefined,
-    ) as AbstractObject[];
+    const instances = instancesAt(node);
     if (instances.length === 0 || key === undefined) return undefined;
     for (const instance of instances) constructors.reach(instance, key);
     return {
@@ -202,6 +205,11 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
     return calls.get(here);
   };
   const callableOf = sealedCallables(known, layouts, receivesObject, callAt);
+  const accessorsAt = (node: Access): readonly SealedAccessors[] | undefined => {
+    const key = spelledKey(node);
+    const accessors = key === undefined ? [] : accessorsUnder(key, instancesAt(node), constructors, callableOf);
+    return accessors.length > 0 ? accessors : undefined;
+  };
   const invocations = sealedInvocations(known, layouts, constructors, accessAt, callableOf);
 
   const constructionAt = (node: ts.NewExpression): SealedConstruction | undefined => {
@@ -248,6 +256,7 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
     const typeOf = here(layouts.typeOf);
     return {
       accesses: found(accesses, here(accessAt)),
+      accessors: found(accesses, here(accessorsAt)),
       constructions: found(constructions, here(constructionAt)),
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
@@ -271,11 +280,14 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
   };
   const all = viewIn(undefined, places);
   const bodies = new Map<SealedCallable, SealedView>();
-  const addBodies = ({ calls, constructions, addends }: SealedView): void => {
+  const addBodies = ({ calls, constructions, addends, accessors }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = run.flatMap(({ callable }) => callable ?? []);
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    for (const callable of [...called, ...constructing]) {
+    const accessing = [...accessors.values()]
+      .flat()
+      .flatMap(({ get, set }) => [get, set].filter((fn) => fn !== undefined));
+    for (const callable of [...called, ...constructing, ...accessing]) {
       if (bodies.has(callable)) continue;
       const { context, fn } = callable;
       const view = context ? viewIn(context, placesIn(fn.body)) : all;

@@ -20,9 +20,9 @@ import { isSuperCall } from "../objects/super-syntax.js";
 import { isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
-/** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
+/** (#9150) A constructor, method or accessor of a class too: `codeOf` a class is its constructor. */
 export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | ClassCode) & { readonly body: ts.Block };
-type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration;
+type ClassCode = ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
 
 /** The code that a call or `new` of the function or class runs, or undefined for a class without a constructor. */
 export const codeOf = (maker: ts.Node): ts.Node | undefined =>
@@ -161,7 +161,7 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
 function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
   return (
     (hasNoOwnScope(fn) || isClassCode(fn)) &&
-    !fn.asteriskToken &&
+    !(fn as ts.FunctionLikeDeclaration).asteriskToken &&
     !fn.modifiers?.length &&
     fn.parameters.every(
       ({ name, initializer, dotDotDotToken, modifiers }) =>
@@ -177,7 +177,7 @@ const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
   api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
-  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
+  (api.isMethodDeclaration(fn) || api.isAccessor(fn) || api.isConstructorDeclaration(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
   nodesOf(fn.body, api.isPrivateIdentifier).length === 0 &&
