@@ -33,8 +33,8 @@ const LEAST_GROWTH = 1 << 23;
 const LAST_LIMIT = 0x78000000;
 /**
  * So many calls inside each other have to fit on the stack before anything moves. The collector's own go six deep, with
- * larger frames: the optimized code of V8 needs the room of 80 to 96 such calls. A program that runs out of stack may be called
- * again (#9616), and no object may be on its way then.
+ * larger frames: the optimized code of V8 needs the room of 80 to 96 such calls. A program that runs out of stack may be
+ * called again (#9616), and no object may be on its way then.
  */
 const CALLS_THAT_FIT = 256;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
