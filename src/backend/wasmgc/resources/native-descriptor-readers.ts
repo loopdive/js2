@@ -70,8 +70,21 @@ export function descriptorReaders(
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },
       readsDescriptors: true,
       literals: DESCRIPTOR_RECORD_LITERALS,
-      body: (dependencies, tx, helpers) =>
-        buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+      body: (dependencies, tx, helpers) => {
+        // (#9603) A global object's properties are walked by its key table.
+        const { kernel } = dependencies;
+        const { arrayIndex, globalObject, unmodelled } = nativeBuiltinFunctionOperands(tx, kernel);
+        return buildDescriptorsDefineDefinition(
+          {
+            ...objectStaticOperands(dependencies, tx),
+            arrayIndex,
+            globalObject,
+            unmodelled,
+            ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
+          },
+          helpers!.toPropertyDescriptor,
+        );
+      },
     },
     "js.object.descriptor-fields": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },

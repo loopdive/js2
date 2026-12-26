@@ -452,6 +452,9 @@ function beginRealm(
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...(uses("js.object.own-enumerable-names", "js.object.descriptors-define")
+        ? { enumerableOwnKeys: true as const }
+        : {}),
     },
     {
       arguments: substrate.arguments,

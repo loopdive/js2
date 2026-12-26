@@ -35,9 +35,12 @@ function spellsGlobalObject(node: ts.Expression): boolean {
   return (ts.isIdentifier(object) && object.text === "globalThis") || isScriptThis(object);
 }
 
-/** The keys a node spells beside the expressions `objects`, any of which may be the global object. */
+/**
+ * The keys a node spells beside the expressions `objects`, any of which may be the global object; (#9603) `"every"` where
+ * it reads the value of every enumerable key.
+ */
 interface SpelledKeys {
-  readonly keys: readonly string[];
+  readonly keys: readonly string[] | "every";
   readonly objects: readonly ts.Expression[];
 }
 
@@ -83,6 +86,21 @@ export function patternKeys(node: ts.Node): SpelledKeys | undefined {
     keys: keys.flatMap((key) => (ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? [key.text] : [])),
     objects: [node.initializer],
   };
+}
+
+/** (#9603) The `Object` statics that read the value of every enumerable own property of their second argument. */
+const READS_EVERY_VALUE: ReadonlySet<string> = new Set(["defineProperties", "create"]);
+
+/** (#9603) The properties of `Object.defineProperties(o, properties)` and `Object.create(p, properties)`. */
+export function everyValueRead(node: ts.Node): SpelledKeys | undefined {
+  if (!ts.isCallExpression(node) || node.arguments.length < 2) return undefined;
+  const callee = skipOuterExpressions(node.expression);
+  return ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === "Object" &&
+    READS_EVERY_VALUE.has(callee.name.text)
+    ? { keys: "every", objects: [node.arguments[1]!] }
+    : undefined;
 }
 
 /** The names in the body of a `with` over the object, which read it before their own bindings. */
@@ -152,7 +170,7 @@ function globalObjectTest(
 export function namesBesideGlobalObject(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  eligible: Pick<ReadonlySet<string>, "has">,
+  eligible: Pick<ReadonlySet<string>, "has" | "keys">,
   ...rules: readonly ((node: ts.Node) => SpelledKeys | undefined)[]
 ): ReadonlySet<string> {
   // Without one of these texts a source spells neither the object nor a name of its own for it.
@@ -162,7 +180,7 @@ export function namesBesideGlobalObject(
   const visit = (node: ts.Node): void => {
     for (const rule of rules) {
       const { keys = [], objects = [] } = rule(node) ?? {};
-      const names = keys.filter((key) => eligible.has(key));
+      const names = keys === "every" ? [...eligible.keys()] : keys.filter((key) => eligible.has(key));
       if (names.length > 0 && objects.some(mayBeGlobalObject)) for (const name of names) spelled.add(name);
     }
     ts.forEachChild(node, visit);

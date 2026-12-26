@@ -1198,8 +1198,16 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
-/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
-const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
+/**
+ * The operations that walk the keys of any object by the global object's key table: (#8045) a for-in, (#9011)
+ * `Object.getOwnPropertyNames` and (#9603) the enumerable keys of `Object.keys` and `Object.defineProperties`.
+ */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set([
+  "js.object.for-in-keys",
+  "js.object.own-names",
+  "js.object.own-enumerable-names",
+  "js.object.descriptors-define",
+]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)

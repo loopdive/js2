@@ -207,8 +207,8 @@ export interface NativeBuiltinFunctionReservations {
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
   /**
-   * (#8045) Where a for-in can walk the global object or (#8150) a partially materialized prototype: `ownKeys` without
-   * the identity-only refusal.
+   * (#8045) Where a for-in or (#9011, #9603) a list of keys can walk the global object or (#8150) a partially
+   * materialized prototype: `ownKeys` without the identity-only refusal.
    */
   readonly storedOwnKeys?: FunctionReservation;
   /** (#8718) Where the realm holds the global object (`GlobalObjectOperands`): the table of its keys and the function that walks it. */
@@ -459,13 +459,14 @@ function partialShape(
 }
 /**
  * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
- * whole, (#9011) a list of own names the global object's.
+ * whole, (#9011) a list of own names or (#9603) of enumerable own keys the global object's.
  */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
   requirements.objects?.some(
     (row) =>
       (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
-      (requirements.completeOwnNames === true && row.id === GLOBAL_OBJECT_ID),
+      ((requirements.completeOwnNames === true || requirements.enumerableOwnKeys === true) &&
+        row.id === GLOBAL_OBJECT_ID),
   ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
