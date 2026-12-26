@@ -36,8 +36,7 @@ And without a file of their own: `toLocaleString`, `localeCompare` and `toLocale
 
 ## Implementation Plan
 
-1. **One compile.** A library is compiled for each program that names it: 12 to 74 s and up to 1.4 GB (#8873). Use the store of compiled
-   libraries (#9263), so that the files of `intl402` share one. Measure before CI counts the folder.
+1. **One compile** for a test262 run: done with #9390, which joins Temporal and Intl. A user's program still compiles its parts (#8873).
 2. **Languages**: done with #9586. A program gets the languages whose tags its strings spell, English always.
 3. **`Segmenter`** on packed tables of the Unicode properties, beside `src/stdlib/intl`: done with #9519.
 4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles: done with #9517.
