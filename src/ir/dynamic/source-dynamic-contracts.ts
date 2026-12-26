@@ -33,7 +33,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import type { SourceNumberBuffers } from "./source-number-buffers.js";
 import type { TypedArrayPlace } from "../functions/typed-array-flow.js";
-import { typedArrayType } from "../arrays/number-memory-access.js";
+import { typedArrayType } from "../core/number-buffers.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
