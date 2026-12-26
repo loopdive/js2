@@ -16,6 +16,7 @@ import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
 import { SYSTEM_CONTRACTS, systemContract, type SystemHostCall } from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
+import { HOST_RANDOM } from "../../../shared/contracts/host-random.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
   START_UP,
@@ -28,6 +29,7 @@ import {
 } from "../host-functions.js";
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
+import { hostRandomBody } from "./host-random.js";
 import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
 import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
@@ -83,6 +85,7 @@ class CommandModule {
   readonly #hostFlush: number | undefined;
   readonly #hostExit: number | undefined;
   readonly #hostStatus: number | undefined;
+  readonly #hostRandom: number | undefined;
   readonly #randomState: number | undefined;
   readonly #prints: boolean;
   /** What the program's one exception tag carries; absent where nothing throws. */
@@ -103,8 +106,9 @@ class CommandModule {
       this.#hostFlush,
       this.#hostExit,
       this.#hostStatus,
-    ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS].map((contract) =>
-      contractPosition(module, contract),
+      this.#hostRandom,
+    ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM].map(
+      (contract) => contractPosition(module, contract),
     );
     this.#randomState = position(globals, MATH_RANDOM_STATE);
     this.#prints = this.#exported(PREPARE) !== undefined;
@@ -188,7 +192,7 @@ class CommandModule {
       fd_write: this.#prints || throws,
       poll_oneoff: this.#prints || throws || waits,
       clock_time_get: waits || this.#agentNow !== undefined || this.#clockNow !== undefined,
-      random_get: this.#randomState !== undefined,
+      random_get: (this.#randomState ?? this.#hostRandom) !== undefined,
       proc_exit: throws || (this.#hostExit ?? this.#hostStatus) !== undefined,
     };
     const asked = new Set<HostCall>(
@@ -207,6 +211,7 @@ class CommandModule {
     const [clockTimeGet, pollOneoff] = [call("clock_time_get"), call("poll_oneoff")];
     const module = this.#module;
     replaceBody(module, this.#clockNow, { locals: [], body: clockNowBody(clockTimeGet) });
+    replaceBody(module, this.#hostRandom, { locals: [], body: hostRandomBody(call("random_get")) });
     replaceBody(module, this.#agentNow, { locals: [], body: agentNowBody(clockTimeGet) });
     for (const wait of [this.#agentWait, this.#agentRest])
       replaceBody(module, wait, agentWaitBody({ clockTimeGet, pollOneoff }, flushed));

@@ -7,12 +7,14 @@
  *   what a call queued.
  * - (#9257) `RESUME_REALM()` runs what is due: the host of a program with timers calls it.
  * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
+ * - (#9387) `RANDOM_CALL()` answers random bits of the host.
  * - (#9287) `host-io.ts` and `system-calls.ts` name those that ask the host of a command.
  * - (#9300) `TEXT_CALLS` fill and read a string one code unit at a time, without a string per unit.
  * - (#9314) `MAILBOX_CALLS` and `ADDRESS_CALL` let a whole string cross at once.
  * - (#9315) The rest is what the library behind `lockdown` and `harden` cannot say in JavaScript.
  */
 import { ts } from "../../ts-api.js";
+import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
 import { SYSTEM_FUNCTIONS } from "../../shared/contracts/system-calls.js";
@@ -109,7 +111,12 @@ const jobsCall = (helper: string): CompilerCall => ({
 });
 
 /** What the program's host answers: numbers for numbers. */
-const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, ...ENDING_FUNCTIONS, ...SYSTEM_FUNCTIONS };
+const HOST_CALLS = {
+  [EXCHANGE_CALL]: PAGE_EXCHANGE,
+  [RANDOM_CALL]: HOST_RANDOM,
+  ...ENDING_FUNCTIONS,
+  ...SYSTEM_FUNCTIONS,
+};
 
 /** `ir-option/compile.ts` may add these to a source of the program. */
 const JOB_CALLS: ReadonlyMap<string, CompilerCall> = new Map([
