@@ -51,6 +51,28 @@ alternatives("x|a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|!", "--!", "g", 0);
 // Same low five bits, including bit 31. The VM must still compare the full unit.
 alternatives("A|_", "a?--_", "g", 0);
 alternatives("x|雪", "aa雪", "g", 0);
+// #9790 Forward assertions retain their low flag bits. A hit always retries the full body.
+alternatives("(?=ab|[c-e]x|_)..", "a!dx", "g", 0);
+alternatives("(?=ab|[c-e]x|_)..", "ab", "y", 0);
+alternatives("(?=ab|[c-e]x|_)..", "_!", "g", 0);
+alternatives("(?=b|_|z).", "?b", "g", 0);
+alternatives("(?!b|_|z).", "bzq", "g", 0);
+alternatives("(?=x|y)(?!y|z).", "yx", "g", 0);
+alternatives("(?=x|y).(?<=x|y)", "xy", "y", 0);
+alternatives("(?=\\b_|x|$)", "a_ _", "g", 0);
+alternatives("(?=z|$)", "abc", "g", 0);
+alternatives("(?=z|$)", "abc", "y", 3);
+alternatives("(?=z|$)", "a\nb", "gm", 0);
+alternatives("(?<=x|y)z", "yz", "g", 0);
+alternatives("(?=x|[^z])a", "ba", "g", 0);
+alternatives("(?=x|a?)b", "bb", "g", 0);
+alternatives("(?=x|([c-e]))\\1", "ed", "g", 0);
+alternatives("(?=x|[C-E])d", "d", "gi", 0);
+// A range can wrap past residue 31. Thirty-two or more units abandon the filter.
+alternatives("x|[<-D]", "zzzA", "g", 1);
+alternatives("(?=[<-D]|x).", "zzD", "g", 1);
+alternatives("(?=[!-@]|x).", "zz;", "g", 1);
+alternatives("x|[!-A]", "zz?", "g", 0);
 `;
 
 describe("#9728 #9767 start positions of alternatives", () => {

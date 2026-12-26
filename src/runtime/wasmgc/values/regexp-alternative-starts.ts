@@ -1,0 +1,129 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { INSTR_WIDTH, ReOp } from "../../contracts/regexp-bytecode.js";
+import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import {
+  add,
+  block,
+  br,
+  brIf,
+  c,
+  eq,
+  eqz,
+  geU,
+  get as read,
+  if_,
+  inc,
+  loop,
+  mul,
+  ne,
+  or,
+  resolveLabels,
+  set as write,
+  shl,
+  shrU,
+  sub,
+  type X,
+} from "./regexp-pattern-compiler/dsl.js";
+
+/** Read a program word at a flat array index, relative to the instruction start. */
+export function programWord(type: TypeHandle, program: X, at: X, offset: number): X {
+  return [...program, ...(offset ? add(at, c(offset)) : at), { op: "sequence.get", type }];
+}
+
+/**
+ * A bit for each possible initial unit modulo 32. Collisions cost a normal
+ * attempt. Publish only after every viable arm needs a known unit.
+ */
+export function alternativeStarts(
+  type: TypeHandle,
+  program: X,
+  classes: X,
+  entry: X,
+  {
+    cursor,
+    resume,
+    budget,
+    mask,
+    ranges,
+  }: { cursor: number; resume: number; budget: number; mask: number; ranges: number },
+  mode: "search" | "lookahead",
+): X {
+  const word = (offset: number, at = read(cursor)) => programWord(type, program, at, offset);
+  const target = (offset: number) => mul(word(offset), c(INSTR_WIDTH));
+  const check = (at: X, last = INSTR_WIDTH - 1) =>
+    brIf("unknown", geU(add(at, c(last)), [...program, { op: "sequence.length" }]));
+  const checkTable = (index: X) => brIf("unknown", geU(index, [...classes, { op: "sequence.length" }]));
+  const is = (op: ReOp) => eq(word(0), c(op));
+  const include = (unit: X) => write(mask, or(read(mask), shl(c(1), unit)));
+  // Rotate a contiguous run of bits into place, wrapping at residue 31.
+  // A range of 32 units or more would accept every candidate.
+  const table = (index: X): X => [...classes, ...index, { op: "sequence.get", type }];
+  const high = add(word(1), mul(read(ranges), c(2)));
+  const low = sub(high, c(1));
+  const width = sub(table(high), table(low));
+  const bits: X = [...shrU(c(-1), sub(c(31), width)), ...table(low), { op: "i32.rotl" }];
+  const takeClass = [
+    ...brIf("unknown", ne(word(0), c(ReOp.CLASS))),
+    ...brIf("unknown", word(2)),
+    ...checkTable(word(1)),
+    ...write(ranges, table(word(1))),
+    ...brIf("unknown", geU(read(ranges), read(budget))),
+    ...checkTable(high),
+    ...write(budget, sub(read(budget), read(ranges))),
+    ...if_(
+      read(ranges),
+      loop("range", [
+        ...brIf("unknown", geU(width, c(31))),
+        ...write(mask, or(read(mask), bits)),
+        ...inc(ranges, -1),
+        ...brIf("range", read(ranges)),
+      ]),
+    ),
+  ];
+  // A lookaround can itself exhaust the execution budget. Only step over
+  // a one-unit assertion with no captures or alternatives.
+  const assertion = [
+    ...check(target(1), 2 * INSTR_WIDTH - 1),
+    ...brIf("unknown", ne(word(0, target(1)), c(ReOp.CHAR))),
+    ...brIf("unknown", ne(word(INSTR_WIDTH, target(1)), c(ReOp.MATCH))),
+  ];
+  // A forward lookahead uses its mask only before the end of the subject.
+  // A non-multiline end anchor cannot succeed there, so contributes no units.
+  const consuming = if_(is(ReOp.CHAR), include(word(1)), takeClass);
+  const collect = mode === "lookahead" ? if_(is(ReOp.EOL), brIf("unknown", word(1)), consuming) : consuming;
+  // Follow the right spine of SPLITs. One saved right target suffices
+  // because a nested choice on the left cancels the entire filter.
+  return resolveLabels(
+    block("finished", [
+      ...block("unknown", [
+        ...brIf("unknown", ne(word(0, entry), c(ReOp.SPLIT))),
+        ...write(cursor, entry),
+        ...write(resume, c(-1)),
+        ...write(budget, c(mode === "search" ? 16 : 64)),
+        ...write(mask, c(0)),
+        ...loop("arm", [
+          ...brIf("unknown", eqz(read(budget))),
+          ...inc(budget, -1),
+          ...check(read(cursor)),
+          ...if_(is(ReOp.SPLIT), [
+            ...brIf("unknown", ne(read(resume), c(-1))),
+            ...write(resume, target(2)),
+            ...write(cursor, target(1)),
+            ...br("arm"),
+          ]),
+          ...if_(mode === "lookahead" ? is(ReOp.WBOUND) : or(is(ReOp.SAVE), is(ReOp.LOOKAROUND)), [
+            ...(mode === "search" ? if_(is(ReOp.LOOKAROUND), assertion) : []),
+            ...inc(cursor, INSTR_WIDTH),
+            ...br("arm"),
+          ]),
+          ...collect,
+          ...if_(eq(read(resume), c(-1)), br("finished")),
+          ...write(cursor, read(resume)),
+          ...write(resume, c(-1)),
+          ...br("arm"),
+        ]),
+      ]),
+      ...write(mask, c(0)),
+    ]),
+  );
+}
