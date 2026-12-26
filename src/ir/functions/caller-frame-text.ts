@@ -10,7 +10,7 @@
  * nothing, so the answer is the function around them.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isDeleteOperand, isStoreTarget } from "../../shared/binding-writes.js";
+import { isDeleteOperand, isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictFunction } from "../../shared/is-strict-function.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
@@ -72,16 +72,29 @@ type Member = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 export function callerFrameEdits(file: ts.SourceFile, oracle: TypeOracle): readonly TextEdit[] {
   if (!/\bcaller\b|\barguments\b/.test(file.text)) return [];
   const reads = nodesOf(file, isLegacyRead);
-  const isFunctionBySight = ({ expression }: Member): boolean => {
-    const fact = oracle.typeFactOf(expression);
-    return fact.kind === "function" || (fact.kind === "builtin" && fact.name === "Function");
-  };
-  if (!reads.some(isFunctionBySight)) return [];
+  if (!reads.some(({ expression }) => isFunctionBySight(expression, oracle))) return [];
   return [
     insertion(startOf(file.statements)!, CALLS),
     ...nodesOf(file, hasCall).flatMap(callEdits),
     ...reads.flatMap(readEdits),
   ];
+}
+
+/** Whether `value` is spelled as a function: `f`, `object.method`, `arguments.callee`, `Function.prototype`. */
+function isFunctionBySight(value: ts.Expression, oracle: TypeOracle): boolean {
+  const node = skipOuterExpressions(value);
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return true;
+  const isMember = ts.isPropertyAccessExpression(node);
+  if (isMember && ts.isIdentifier(node.expression)) {
+    const member = `${node.expression.text}.${node.name.text}`;
+    if (member === "arguments.callee" || member === "Function.prototype") return true;
+  }
+  if (!isMember && !ts.isIdentifier(node)) return false;
+  const declared = oracle.valueDeclarationOf(isMember ? node.name : node);
+  if (!declared) return false;
+  const holds =
+    ts.isVariableDeclaration(declared) || ts.isPropertyAssignment(declared) ? declared.initializer : declared;
+  return holds !== undefined && (ts.isFunctionLike(holds) || ts.isClassLike(holds));
 }
 
 const legacyKeyOf = (node: Member): string | undefined => {

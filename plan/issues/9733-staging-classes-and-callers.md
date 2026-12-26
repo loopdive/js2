@@ -41,7 +41,7 @@ then, over their result, the forms, so that a form in an eval's text is served t
 the chain of both, and `Function.prototype.toString` answers the first source.
 
 - `src/ir/functions/caller-frame-text.ts` (new): in a program that is one script and reads `caller` or `arguments` of
-  something that is a function by its type, each function starts with a `using` declaration that stands for its call.
+  something that is spelled as a function (a function by name, a method, `arguments.callee`), each function starts with a `using` declaration that stands for its call.
   The reads look for the last call of the function. Every other program is unchanged.
 - `src/ir/classes/class-declaration-text.ts` (new): `class C { … }` whose name is written, and read inside, becomes
   `let C = class C { … };`.
