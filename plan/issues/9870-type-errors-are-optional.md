@@ -13,6 +13,9 @@ area: ir-option
 goal: ir-full-coverage
 sprint: current
 related: [9018, 9818, 9854]
+# 2026-12-26: src/index.ts declares CompileOptions; the new public option and its comment take five lines there.
+loc-budget-allow:
+  - src/index.ts
 ---
 
 # #9870 — TypeScript's type errors are optional
