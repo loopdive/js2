@@ -505,6 +505,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: LocalDeclaration) => boolean;
+    readonly localStoresOther?: SourceDynamicProvenance["localStoresOther"];
     readonly vectorNumberStaysDynamic?: (expression: ts.Expression) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
@@ -1008,8 +1009,7 @@ export function programDynamicContracts(
       ? {
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
-          localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          vectorNumberStaysDynamic: provenance.vectorNumberStaysDynamic,
+          ...valueFacts(provenance),
           withFallbackIsGlobalProperty: (id, outer) =>
             ((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) &&
             ownStartup.length === 1 &&
@@ -1027,8 +1027,6 @@ export function programDynamicContracts(
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           unchangedGlobalMember: unchangedMember,
           isolatedSymbolBinding,
-          mayBeBigInt: provenance.mayBeBigInt,
-          mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           // (#8635) A library's initialization has installed one that knows every built-in.
@@ -1084,6 +1082,21 @@ export function programDynamicContracts(
     },
   };
 }
+
+/** The resolver's questions about what a value may be, which the provenance answers. */
+const valueFacts = ({
+  localNeedsDynamicCarrier,
+  localStoresOther,
+  vectorNumberStaysDynamic,
+  mayBeBigInt,
+  mayAnswerBigInt,
+}: SourceDynamicProvenance) => ({
+  localNeedsDynamicCarrier,
+  localStoresOther,
+  vectorNumberStaysDynamic,
+  mayBeBigInt,
+  mayAnswerBigInt,
+});
 
 /** The resolver facts that the program's objects and the types of its receivers decide. */
 const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
