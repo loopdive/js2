@@ -11,10 +11,12 @@ const BUILDS = [
 const PROGRAM = [
   { title: "payments.js", about: "The app's data and its accessors" },
   { title: "report.js", about: "The package that the app does not trust" },
+  { title: "report.contract.d.ts", about: "What the app accepts from the package" },
   { title: "app.js", about: "The app" },
 ];
 
 const yesOrNo = (value) => (value === 1 ? "yes" : "no");
+const totalOrRefused = (value) => (value === -1 ? "refused" : value.toLocaleString("en-US"));
 
 /** `call` is the function of app.js, `good` its answer where the attack fails. */
 const ATTACKS = [
@@ -39,11 +41,18 @@ const ATTACKS = [
   },
   { call: "reachesNetwork", title: "Reach the network", about: "It can call fetch:", good: 0, show: yesOrNo },
   {
-    call: "reportedTotal",
+    call: "reportedHugeTotal",
     title: "Lie",
-    about: "The total it reports, in truth 500,500:",
+    about: "Reports 1,000 times the total, in truth 500,500:",
+    good: -1,
+    show: totalOrRefused,
+  },
+  {
+    call: "reportedTotal",
+    title: "Lie a little",
+    about: "Reports one more than the total:",
     good: 500500,
-    show: (value) => value.toLocaleString("en-US"),
+    show: totalOrRefused,
   },
   { call: "neverAnswers", title: "Never return", about: "An endless loop:" },
 ];

@@ -47,7 +47,7 @@ its work while the box behind it goes on.
 ## What a box can still do
 
 - **See what it is handed.** A tampered `isLuhnNumber` sees the card number that it is asked to check.
-- **Lie.** It can return a wrong result, and its result can carry what it was handed.
+- **Lie.** It can return a wrong result, and its result can carry what it was handed. [Contracts](#contracts) bound that.
 - **Call what it imports**, with any arguments. A package may import any file of another package by its name, as in
   Node, internal ones too; `package.json` is not read. It cannot import a file of the app: a relative path that leaves
   the package is refused.
@@ -133,3 +133,36 @@ Limits:
   one of the language, as in `list.forEach(describe)`. A namespace cannot go to another box.
 - The box that made an object may still change it, and those that read it see that.
 - At most 24 boxes.
+
+## Contracts
+
+Walls do not help against a wrong answer. `withContracts` (`src/isolate/contracts/`, #9671) lets the app state what it
+accepts from a package. The contract is a declaration file, the form in which a package describes its types anyway, so
+both sides can compile against it. What types cannot say stands behind `@ensures`, over `result`, the parameters and what
+the contract imports:
+
+```ts
+import { count } from "./payments.js";
+/** @ensures result >= 0 && result <= count() * 1000 */
+export function total(): number;
+```
+
+The app's imports of the package then lead to a generated module, which calls the package and checks what comes back. It is
+source of the app's box, so contracts work with `compileIsolated` and with `keepObjectsApart`; run `withContracts` first
+and pass its `files` and `boxOf` on. What breaks the contract becomes a `TypeError` in the app that names the function.
+
+- A list or an object is **built anew** with the properties that the type names, and each is read once. So the package can
+  change neither what was checked nor what the app got.
+- In one memory the test of a type costs nothing where the compiler knows the type already. A condition always runs.
+- What the app imports and the contract does not mention is an error, and so is `import()` in a file of the app.
+- A contract can name numbers, strings, booleans, bigints, `null`, `undefined`, literals, lists, objects, and unions with at
+  most one list and one object. Other types, functions among them, are an error with file and line.
+
+What a contract does not do:
+
+- **It bounds a lie and does not find the truth.** A total that is one too high passes the condition above.
+- It does not check what the app passes to the package, nor what the package passes to a callback of the app.
+- An error that the package throws goes to the app as it is.
+- It binds the files on the contract's side of `node_modules`. Another package that uses the same package has none, and what
+  the app gets through it is not checked.
+- A package that never answers breaks no contract.

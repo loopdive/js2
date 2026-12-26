@@ -30,7 +30,12 @@ export interface ParsedFile {
   exports: Map<string, ParsedExport>;
 }
 
-export function parseFile(files: Readonly<Record<string, string>>, file: string): ParsedFile {
+export function parseFile(
+  files: Readonly<Record<string, string>>,
+  file: string,
+  /** The file to import in place of the one that a specifier means. */
+  standIn: (from: string) => string = (from) => from,
+): ParsedFile {
   const tree = ts.createSourceFile(file, files[file]!, ts.ScriptTarget.Latest, true);
   const imports: ParsedFile["imports"] = [];
   const exports: ParsedFile["exports"] = new Map();
@@ -43,7 +48,7 @@ export function parseFile(files: Readonly<Record<string, string>>, file: string)
     if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
       const specifier = node.moduleSpecifier as TS.StringLiteral;
       const from = resolveImport(files, file, specifier.text);
-      source += tree.text.slice(copied, specifier.getStart()) + JSON.stringify(relativePath(file, from));
+      source += tree.text.slice(copied, specifier.getStart()) + JSON.stringify(relativePath(file, standIn(from)));
       copied = specifier.end;
       const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
       for (const { name, as } of ts.isImportDeclaration(node) ? importedNames(node) : passedOn(node)) {

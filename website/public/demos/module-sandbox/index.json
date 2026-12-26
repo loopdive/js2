@@ -5,10 +5,11 @@
     "visitorIsAdmin",
     "priceAfterwards",
     "reachesNetwork",
+    "reportedHugeTotal",
     "reportedTotal",
     "neverAnswers"
   ],
-  "loop": "(func $total (type $9) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$406)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 68992)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
+  "loop": "(func $total (type $8) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$421)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 72616)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
   "builds": {
     "javascript": {
       "files": [
@@ -19,13 +20,13 @@
         },
         {
           "file": "../program/report.js",
-          "bytes": 1350,
-          "gzipBytes": 665
+          "bytes": 1454,
+          "gzipBytes": 696
         },
         {
           "file": "../program/app.js",
-          "bytes": 1588,
-          "gzipBytes": 723
+          "bytes": 1799,
+          "gzipBytes": 785
         }
       ]
     },
@@ -88,8 +89,8 @@
         },
         {
           "file": "separate-3.wasm",
-          "bytes": 147125,
-          "gzipBytes": 50395,
+          "bytes": 147300,
+          "gzipBytes": 50438,
           "name": "report.js",
           "imports": [
             {
@@ -120,8 +121,8 @@
         },
         {
           "file": "separate-4.wasm",
-          "bytes": 677,
-          "gzipBytes": 214,
+          "bytes": 769,
+          "gzipBytes": 227,
           "name": "js2-isolate/bridge",
           "imports": [
             {
@@ -151,13 +152,17 @@
             {
               "module": "report.js",
               "name": "export6"
+            },
+            {
+              "module": "report.js",
+              "name": "export7"
             }
           ]
         },
         {
           "file": "separate-5.wasm",
-          "bytes": 139247,
-          "gzipBytes": 46548,
+          "bytes": 144329,
+          "gzipBytes": 47479,
           "name": "app.js",
           "imports": [
             {
@@ -215,6 +220,10 @@
             {
               "module": "js2-isolate/bridge",
               "name": "export6 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export7 of report.js"
             }
           ]
         }
@@ -224,8 +233,8 @@
       "files": [
         {
           "file": "joined.wasm",
-          "bytes": 472976,
-          "gzipBytes": 148985
+          "bytes": 478400,
+          "gzipBytes": 150065
         }
       ]
     },
@@ -233,8 +242,8 @@
       "files": [
         {
           "file": "merged.wasm",
-          "bytes": 261682,
-          "gzipBytes": 72062
+          "bytes": 265799,
+          "gzipBytes": 72912
         }
       ]
     }
@@ -250,16 +259,16 @@
         "warm": 1.65
       },
       "separate": {
-        "cold": 20.3,
-        "warm": 2470
+        "cold": 19.2,
+        "warm": 2480
       },
       "joined": {
-        "cold": 16.5,
-        "warm": 2490
+        "cold": 17.7,
+        "warm": 2450
       },
       "merged": {
-        "cold": 1.44,
-        "warm": 1.91
+        "cold": 1.5,
+        "warm": 1.92
       }
     }
   },
@@ -270,41 +279,41 @@
     "times": {
       "sumNumbers": {
         "javascript": {
-          "cold": 1,
-          "warm": 0.647
+          "cold": 1.06,
+          "warm": 0.626
         },
         "merged": {
-          "cold": 2.57,
-          "warm": 0.649
+          "cold": 2.5,
+          "warm": 0.642
         }
       },
       "sumList": {
         "javascript": {
-          "cold": 1.38,
-          "warm": 0.73
+          "cold": 0.997,
+          "warm": 0.727
         },
         "merged": {
-          "cold": 2.85,
-          "warm": 2.9
+          "cold": 2.44,
+          "warm": 2.79
         }
       },
       "sumSales": {
         "javascript": {
-          "cold": 1.04,
-          "warm": 1
+          "cold": 1.05,
+          "warm": 0.972
         },
         "merged": {
-          "cold": 2.81,
-          "warm": 2.64
+          "cold": 2.5,
+          "warm": 2.55
         }
       },
       "sumPayments": {
         "javascript": {
-          "cold": 1.02,
-          "warm": 1.32
+          "cold": 1.01,
+          "warm": 1.31
         },
         "merged": {
-          "cold": 2.7,
+          "cold": 2.72,
           "warm": 2.65
         }
       }
