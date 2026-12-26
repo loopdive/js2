@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-24",
+  "generated": "2026-12-25",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 105,
-    "neutral": 59,
+    "total": 106,
+    "neutral": 60,
     "js": 43,
     "unresolved": 3,
-    "core": 62,
+    "core": 63,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -87,6 +87,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferSet",
       "why": "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
       "evidence": ["src/ir/core/nodes.ts#485e9afa13f2"]
+    },
+    "buffer.value": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferValue",
+      "why": "The address of a vector that the program allocates once over the memory of a buffer. It reads no element and creates no object, so nothing of a language can be observed.",
+      "evidence": ["src/ir/core/nodes.ts#d0064270b087"]
     },
     "call": {
       "verdict": "neutral",

@@ -17,15 +17,12 @@
  *   direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none. (#8894) So does an `import()` that may answer such an object.
- * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, or as a `new`
- *   expression's callee without parentheses.
  * - (#9014) A statement whose attributes no module has, or whose file one source requests under two types.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { isImportMeta } from "../../shared/new-target-reads.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
   checkedModule,
@@ -36,7 +33,6 @@ import {
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall, loadedModules } from "./dynamic-imports.js";
 import { isInertDefaultExport } from "./inert-default-export.js";
-import { hostImportMetaMember } from "./import-meta.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
@@ -111,15 +107,6 @@ function refuseAwaitingScript(input: RefusalContext): void {
   if (awaiting) refuse(input, awaiting, "a Script awaits");
 }
 
-/** Refuse a module that awaits beside a deferred import (#9336), whose evaluation cannot wait for one. */
-function refuseAwaitBesideDefer(input: RefusalContext): void {
-  if (!input.imports.asyncGraph || !input.imports.evaluator) return;
-  const awaiting = [...input.moduleInitStatements]
-    .filter(([source]) => source !== input.input.entrySource)
-    .flatMap(([, statements]) => statements.filter(suspendsAtAwait));
-  refuse(input, awaiting[0]!, "a module awaits in a program that defers one");
-}
-
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
 function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration, exported: ts.ExportAssignment) {
   const source = exported.getSourceFile();
@@ -146,11 +133,6 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
     : undefined;
 }
 
-function refuseImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
-  const member = hostImportMetaMember(meta);
-  if (member !== undefined) refuse(input, meta, `import.meta${member}: a compiled module has no file`);
-}
-
 /**
  * (#9014) Why the attributes of `node`, an `import` or an `export … from`, cannot be served: none a module has, or a
  * type its file has no module of, or not the one the checker binds its names to (`checkedModule`).
@@ -171,7 +153,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
   refuseAwaitingScript(input);
-  refuseAwaitBesideDefer(input);
   const { moduleExports, globalByDeclaration, directCalls, imports } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
@@ -239,7 +220,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     const mistyped = attributesRefusal(input, node);
     if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
-    else if (isImportMeta(node)) refuseImportMeta(input, node);
     else if (isImportCall(node)) loadedModules(node, imports).forEach((module) => readsNamespace(node, module));
     else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
