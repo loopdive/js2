@@ -245,13 +245,18 @@ export class ProgramFlow implements Machine {
   }
 
   store(into: Known, key: Key, value: Known): void {
+    this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
+  }
+
+  /** The same for a property that code creates, which runs no setter. */
+  define(into: Known, key: Key, value: Known): void {
+    this.#put(into, key, value, () => () => NONE);
+  }
+
+  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run): void {
     if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
-    const runOn =
-      (self: Known): Run =>
-      (setter) =>
-        this.call(setter, self, { listed: [value] }, this.source);
     for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);

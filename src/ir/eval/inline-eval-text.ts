@@ -40,6 +40,7 @@ import {
   rejectsScript,
 } from "./literal-eval-site.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
+import { OptionalVars, withOptionalReads } from "./optional-vars.js";
 import {
   declaringRun,
   type ParameterVars,
@@ -57,11 +58,26 @@ import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 /** The edits that write every literal eval of `file` that can run in its caller there. */
 export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): readonly TextEdit[] {
+  const optional = new OptionalVars();
+  let edits: readonly TextEdit[];
+  // A name that came up in one text is optional in those before it too.
+  do {
+    optional.grew = false;
+    edits = editsWith(file, facts, optional);
+  } while (optional.grew);
+  return withOptionalReads(file, edits) ?? editsWith(file, facts, undefined);
+}
+
+function editsWith(
+  file: ts.SourceFile,
+  facts: InlineEvalFacts,
+  optional: OptionalVars | undefined,
+): readonly TextEdit[] {
   const edits: TextEdit[] = [];
   // The names the rewrite makes are no names of the program.
   if (!/eval|Function|\.constructor\b/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
-  const rewrite = newRewrite(file, facts, holders, letsOfScripts(file, facts));
+  const rewrite = newRewrite(file, facts, holders, letsOfScripts(file, facts), optional);
   /** The calls with code for the texts that they give `eval`, and those with code for a constructor's. */
   const written = { evals: new Set<ts.Node>(), constructors: new Set<ts.Node>() };
   const visit = (node: ts.Node): void => {
@@ -109,6 +125,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   if (start) edits.unshift(insertion(first?.getStart(file) ?? file.end, start));
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of rewrite.fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
+  if (optional) edits.push(...optional.declarations());
   edits.push(...parameterVarEdits(rewrite.inParameters));
   for (const [{ pos }, names] of rewrite.late) edits.push(insertion(pos, `\nlet ${[...names].join(", ")};`));
   return edits;

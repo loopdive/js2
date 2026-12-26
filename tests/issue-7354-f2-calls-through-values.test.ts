@@ -4,7 +4,13 @@
 // receiver with the receiver as `this`, and OrdinaryToPrimitive calling an own conversion method. Each accepted
 // program runs twice: with node's answer (returns) and with a wrong one (throws); a refusal is asserted by its text.
 import { describe, expect, it } from "vitest";
-import { abortBodies, abortsAtRunTime, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  abortsAtRunTime,
+  agreesWithNode,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -55,13 +61,12 @@ describe("#7354 F2 — calls through a value", () => {
     SLOW,
   );
 
-  // (#7354 U) The refusal is h's, so h gets the run-time abort as its body, named by that refusal.
-  it("refuses a call through a value in a program without a function value by name", async () => {
+  // (#9577) Only the call is the run-time abort: h runs without one where it does not call.
+  it("aborts at a call through a value in a program without a function value by name", async () => {
     const source = "function h(v) { try { return v(); } catch (e) { return 1; } } h(1);";
-    expect(await abortBodies(source)).toEqual([
-      "h: dynamic operation js.closure.call:0 in a program that creates no function value has no Prepared intrinsic",
-    ]);
-    await abortsAtRunTime(source);
+    expect(await abortBodies(source)).toEqual([]);
+    await abortsAtRunTime(source, runnerOptions(), "js.closure.call:0 in a program that creates no function value");
+    await agreesWithNode("function h(v) { return typeof v === 'number' ? v : v.m(); } var out = '' + h(4);");
   });
 });
 

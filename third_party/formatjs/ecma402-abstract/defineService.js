@@ -5,7 +5,6 @@ import {setDataProperty} from '#packages/ecma262-abstract/intrinsics.js'
 import {OrdinaryHasInstance} from '#packages/ecma262-abstract/OrdinaryHasInstance.js'
 
 const defineOwn = Object.defineProperty
-const setPrototype = Object.setPrototypeOf
 const ownKeys = Object.getOwnPropertyNames
 const ownDescriptor = Object.getOwnPropertyDescriptor
 
@@ -20,8 +19,6 @@ export function defineService(Constructor, length, store) {
   defineProperty(Constructor, 'supportedLocalesOf', {value: supportedLocalesOf})
   defineOwn(Constructor, 'length', {value: length})
   defineOwn(Constructor, 'prototype', {writable: false})
-  // A class without a base class takes no prototype object from it.
-  setPrototype(Constructor.prototype, Object.prototype)
 }
 
 /** Adds the methods and getters of `members` to a constructor that is no class. */

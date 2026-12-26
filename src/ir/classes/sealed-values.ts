@@ -276,6 +276,19 @@ function isUndefinedInstance(builder: IrFunctionBuilder, content: IrValueId, sto
   return builder.emitRefIsNull(builder.emitClassGet(instance, PROTOTYPE_SLOT, CARRIER));
 }
 
+/** Whether the value, which a slot of `storage` held, is undefined; undefined where the storage excludes that. */
+export function undefinedTest(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  storage: SlotStorage,
+): IrValueId | undefined {
+  if (storage.kind === "optional-f64" || storage.kind === "reference") {
+    if (storage.absent === "never" || storage.absent === "null") return undefined;
+    if (storage.absent === "undefined") return nullishTest(builder, value);
+  } else if (storage.kind !== "dynamic") return undefined;
+  return builder.emitTagTest(value, JS_TAG_IDS.Undefined);
+}
+
 /** Whether the value is null or undefined, where that shows without its dynamic value. */
 export function nullishTest(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
   const content = optionalNumber(builder, value);
