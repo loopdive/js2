@@ -459,7 +459,7 @@ export function buildDataViewCreateDefinition(d: RealmBufferOperands): Definitio
 /**
  * `js.object.data-view-length(view, byteLength)`: narrows the fresh view to the index `byteLength`, the RangeError
  * where it ends past the buffer (§25.3.2.1 step 8.b-c), (#8692) as it was before the conversion of the length or as
- * it is after it (steps 11-14).
+ * it is after it (steps 11-14), and the TypeError where that conversion detached it (step 11).
  */
 export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definition {
   const view = 2;
@@ -480,12 +480,8 @@ export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definitio
       get(1),
       { op: "i32.trunc_sat_f64_s" },
       setSlot(d, "byteLength"),
-      ...(varies
-        ? [
-            ...detachedTypeErrorWhere(d, detached(d, viewedBuffer(d, [get(view)]))),
-            ...rangeErrorWhere(d, viewOutOfBounds(d, [get(view)]), REALM_BUFFER_LITERALS.viewLength),
-          ]
-        : []),
+      ...detachedTypeErrorWhere(d, detached(d, viewedBuffer(d, [get(view)]))),
+      ...(varies ? rangeErrorWhere(d, viewOutOfBounds(d, [get(view)]), REALM_BUFFER_LITERALS.viewLength) : []),
     ],
   };
 }

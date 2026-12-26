@@ -7,8 +7,8 @@
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
- * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), whose run-time abort a built-in
- * constructor other than %Promise% is.
+ * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), of a built-in
+ * constructor too.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
