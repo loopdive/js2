@@ -2195,6 +2195,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...lazyIteratorIds("helper"),
   // (#8653) Appended alike.
   ...BIGINT_ARRAY_IDS,
+  // (#8781) The prototypes of the native errors.
+  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
   // (#8415) Appended alike.
@@ -2214,8 +2216,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // Appended alike.
   PROTO_GETTER_ID,
   PROTO_SETTER_ID,
-  // (#8781) The prototypes of the native errors.
-  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
   // (#8903) Appended alike.
   DATE_TO_PRIMITIVE_ID,
   // (#9214) Appended alike.
