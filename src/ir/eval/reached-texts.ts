@@ -13,9 +13,9 @@ import { type BuiltIn, UNKNOWN, type Value } from "./trial/values.js";
 
 /** More candidates than this at one site are a table of programs, which each would join the compiled one. */
 const MAX_TEXTS = 16;
-/** (#9264) The tables one file may have, in texts and in their characters. */
-const MAX_TEXTS_OF_FILE = 6400;
-const MAX_CHARACTERS_OF_FILE = 400_000;
+/** (#9264) The tables one file may have: in characters, and in texts of `eval` that make functions and call them. */
+const MAX_RUNS_OF_FILE = 640;
+const MAX_CHARACTERS_OF_FILE = 200_000;
 
 /** What a site was seen to run, each list of texts once, in the order of the run. */
 interface ReachedTexts {
@@ -67,8 +67,10 @@ function reachedIn(file: ts.SourceFile): ReachedInFile {
     row.runs.set(JSON.stringify([keyword, isInner, ...texts]), { keyword, texts, isInner });
   });
   const isTable = ({ runs }: Row) => runs.size > MAX_TEXTS;
-  const listed = [...rows.values()].filter(isTable).flatMap(({ runs }) => [...runs.keys()]);
-  const isLarge = listed.length > MAX_TEXTS_OF_FILE || listed.join("").length > MAX_CHARACTERS_OF_FILE;
+  const listed = [...rows.values()].filter(isTable).flatMap(({ runs }) => [...runs.values()]);
+  const characters = listed.reduce((sum, { texts }) => sum + texts.join().length, 0);
+  const running = listed.filter(({ keyword, texts }) => !keyword && texts[0]!.includes("{"));
+  const isLarge = running.length > MAX_RUNS_OF_FILE || characters > MAX_CHARACTERS_OF_FILE;
   return new Map(
     [...rows].map(([site, row]) => {
       const { texts, runs } = isLarge && isTable(row) ? NOTHING : row;

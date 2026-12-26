@@ -198,7 +198,9 @@ const topLevelFunctionNames = (file: ts.SourceFile): readonly string[] =>
 const mayCreateGlobal = (script: ts.SourceFile, name: string): boolean =>
   !realmGlobalMayHold(name) &&
   !definesOnObjectPrototype(script, name) &&
-  !["hasOwnProperty", "propertyIsEnumerable", "call"].some((asked) => sourceWritesMemberNamed(script, asked));
+  !["hasOwnProperty", "propertyIsEnumerable", "__lookupGetter__", "__lookupSetter__", "call"].some((asked) =>
+    sourceWritesMemberNamed(script, asked),
+  );
 
 /** The global object has its own property `name` whenever the text runs, so that a `var` declares nothing (§9.1.1.4.17). */
 const realmKeeps = (script: ts.SourceFile, name: string): boolean =>

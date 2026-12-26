@@ -221,6 +221,14 @@ function isMetaOpaqueFunctionForm(node: ts.Node): boolean {
   );
 }
 
+/** The direct eval whose text a file is. */
+const callersOfTexts = new WeakMap<ts.SourceFile, ts.CallExpression>();
+
+/** Lets what the code around the direct eval `caller` allows hold in `text`, the file of its text. */
+export function placeTextAt(text: ts.SourceFile, caller: ts.CallExpression): void {
+  callersOfTexts.set(text, caller);
+}
+
 /**
  * Classify a direct-eval CALL SITE for the rules above. Arrow functions are
  * transparent for `super` (an arrow borrows its method's [[HomeObject]]) but
@@ -229,10 +237,11 @@ function isMetaOpaqueFunctionForm(node: ts.Node): boolean {
  */
 export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): EvalCallerCapabilities {
   if (!directEval) return NO_CAPABILITIES;
-  const globalCode: EvalCallerCapabilities = {
-    ...NO_CAPABILITIES,
-    declaresPrivateName: (name) => privateNameDeclaration(name, callSite) !== undefined,
-  };
+  const caller = callersOfTexts.get(callSite.getSourceFile());
+  const around = caller ? evalCallerCapabilities(caller, true) : NO_CAPABILITIES;
+  const declaresPrivateName = (name: ts.PrivateIdentifier) =>
+    privateNameDeclaration(name, callSite) !== undefined || around.declaresPrivateName(name);
+  const globalCode: EvalCallerCapabilities = { ...NO_CAPABILITIES, declaresPrivateName };
   for (let cur: ts.Node | undefined = callSite; cur && !ts.isSourceFile(cur); cur = cur.parent) {
     if (ts.isArrowFunction(cur)) continue;
     // The code around a class or an object literal evaluates the computed key of a member.
@@ -245,8 +254,8 @@ export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): 
       return { ...globalCode, newTarget: true, superProperty: true, superCall: constructorIsDerived(cur) };
     else if (ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) return { ...globalCode, newTarget: true };
   }
-  // Reached Script/Module top level: global code licenses neither `new.target` nor `super`.
-  return globalCode;
+  // Global code licenses neither `new.target` nor `super`, the text of a direct eval what its caller does.
+  return { ...around, declaresPrivateName };
 }
 
 function constructorIsDerived(ctor: ts.ConstructorDeclaration): boolean {

@@ -15,10 +15,9 @@ import {
 } from "./function-site-texts.js";
 import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
-import { withOwnEvals } from "./nested-eval-texts.js";
+import { callOfFunction, hasDirectEval, textsWithOwnEvals, withOwnEvals } from "./nested-eval-texts.js";
 import { sloppyFunctionCall } from "./sloppy-function-call.js";
 import { declarationOf, holdsTemplate, parsedText, withoutTemplates } from "./templates-of-run.js";
-import { holdsDirectEval } from "./text-at-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** The function that `Function(…texts)` makes. */
@@ -58,10 +57,6 @@ function placedFunction(texts: readonly string[], rewrite: EvalRewrite): string 
   const expression = functionExpression(declaration, texts, "function", rewrite);
   return expression === undefined ? undefined : runAtScriptStart(rewrite, expression);
 }
-
-/** The call of `Function` with constant arguments, whose function is a script of its own. */
-const callOfFunction = (texts: readonly string[]): string =>
-  `Function(${texts.map((text) => JSON.stringify(text)).join(", ")})`;
 
 /**
  * A function with the length and the text of the one that `texts` make, which has no place in the program: it exists,
@@ -112,18 +107,3 @@ function functionExpression(
   const made = `({ anonymous: ${code} }).anonymous`;
   return written.names.length > 0 ? `(() => { ${declarationOf(written)}return ${made}; })()` : made;
 }
-
-/** `texts` whose body has its evals written; undefined where one has no lowering or the parameters hold one. */
-function textsWithOwnEvals(
-  declaration: ts.FunctionDeclaration,
-  texts: readonly string[],
-  rewrite: EvalRewrite,
-): readonly string[] | undefined {
-  const text = declaration.getText();
-  const code = withOwnEvals(text, rewrite, "function");
-  const head = text.slice(0, declaration.body!.getStart() - declaration.getStart() + "{\n".length);
-  if (code === text || !code.startsWith(head) || hasDirectEval(code)) return undefined;
-  return [...texts.slice(0, -1), textMark(sourceTextOfTexts(texts, "function")) + code.slice(head.length, -2)];
-}
-
-const hasDirectEval = (text: string): boolean => holdsDirectEval(parsedText(text));
