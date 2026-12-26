@@ -97,7 +97,10 @@ describe("#9264 the library a program names", () => {
     const source = `var row = { s: "a" }; Function("return " + row.s); Function("return b");`;
     const file = ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
     const facts = { isBuiltin: () => true, observesGlobalObject: false, mayReplaceEval: false, isOnlyScript: true };
-    const written = applyEdits(source, inlinedEvalEdits(file, { ...facts, runsScript: () => false }));
+    const written = applyEdits(
+      source,
+      inlinedEvalEdits(file, { ...facts, runsScript: () => false, isValidScript: () => true }),
+    );
     const rows = literalDynamicCodeTexts("test.js", written, true);
     expect(rows.map(({ text, isComposed }) => [text.includes("return a"), isComposed])).toEqual([
       [true, true],
