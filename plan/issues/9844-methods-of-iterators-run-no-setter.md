@@ -34,8 +34,11 @@ stored at `Number.prototype[Symbol.iterator]` counts as such a setter. Running i
 - The language creates these properties; it does not assign them (CreateDataProperty), so no setter runs. The analysis has
   that operation already, `ProgramFlow.define`. `Machine`, what the tables of built-ins ask of the analysis, gets it too.
 - Use it wherever a built-in fills an object it has just made: iterators and their steps, matches of a RegExp, errors,
-  property descriptors, `Object.fromEntries`, `Promise.withResolvers`, `raw` of a template. `store` stays where the
-  language assigns: `Object.assign`, `Reflect.set`, `lastIndex`, `length`.
+  property descriptors, `Object.fromEntries`, `Promise.withResolvers`, `raw` of a template. The same holds for
+  `Object.defineProperty` and for the keys of a Map, which are no property at all. `store` stays where the language
+  assigns: `Object.assign`, `Reflect.set`, `length`.
+- Left out: a spread or rest of an object shares its copy with `Object.assign`, and `lastIndex` of a RegExp counts as
+  assigned. Both only look at more setters than run.
 
 **Quality.** No new mechanism and no depth limit: the wrong operation is replaced by the right one.
 

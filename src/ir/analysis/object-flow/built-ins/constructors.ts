@@ -25,7 +25,7 @@ const fillError = ({ self, args, at, in: { machine } }: Call): void => {
 const fillMap = (call: Call): void => {
   const { machine } = call.in;
   const parts = machine.elements(machine.iterate(present(first(call)), call.at), call.at);
-  machine.store(call.self, KEYS, parts);
+  machine.define(call.self, KEYS, parts);
   insert(call, parts);
   fillWith("set", call, parts);
 };

@@ -21,6 +21,7 @@ var out = [[...new Number(3)].join(), refused, read].join(";");`,
   ),
 );
 
+// Guards the behaviour: it held before, too.
 it("setters on Object.prototype for the names of properties that the language creates", { timeout: 60_000 }, () =>
   agreesWithNode(
     `var ran = [];
