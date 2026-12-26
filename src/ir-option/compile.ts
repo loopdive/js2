@@ -36,7 +36,7 @@ import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { compileOnConsole } from "./on-compiled-console.js";
 import { otherResults } from "./result-types.js";
-import { joinSystem, missesSystem, providedMembers, systemUse, type SystemUse } from "./system-program.js";
+import { joinSystem, missesSystem, providedModule, systemUse, type SystemUse } from "./system-program.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -294,7 +294,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
-  const program = await withNodeModules(python.program, isCommand ? { provided: providedMembers } : undefined);
+  const program = await withNodeModules(python.program, isCommand ? { provided: providedModule } : undefined);
   const ast = analyzeMultiSource(
     program.files,
     program.entry,

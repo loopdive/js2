@@ -27,6 +27,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "stream/promises",
   "string_decoder",
   "sys",
+  "test",
   "timers",
   "timers/promises",
   "url",
@@ -35,11 +36,15 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
 ]);
 
 /** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */
-const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises", "http", "net"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises", "http", "net", "test"]);
+
+/** Those that Node knows only by their name with `node:`. */
+const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
 
 /** The module that `specifier` names, or undefined when the compiler has none of Node's for such a program. */
 export function shippedModule(specifier: string, hasSystem: boolean): string | undefined {
   const id = specifier.replace(/^node:/, "");
+  if (id === specifier && WITH_SCHEME.has(id)) return undefined;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
@@ -51,6 +56,9 @@ export const moduleFile = (id: string): string => `<node-module ${id.replaceAll(
 export const isNodeLibraryFile = (name: string): boolean => /^<node-(library|module [\w-]+)>\.js$/.test(name);
 
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
+
+export const mayReadProcess = (files: Readonly<Record<string, string>>): boolean =>
+  Object.values(files).some((text) => /\bprocess\b/.test(text));
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>

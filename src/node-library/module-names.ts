@@ -111,13 +111,15 @@ export class ModuleNames {
     private readonly id: string,
     private readonly requireName: string,
   ) {
-    const held = new Map<string, Set<string | undefined>>([[PROCESS, new Set([PROCESS])]]);
+    const held = new Map<string, Set<string | undefined>>();
     const answered = new Map<string, Set<string | undefined>>();
     for (const statement of source.statements.filter(ts.isImportDeclaration)) {
       for (const name of wholeNames(statement)) addMeaning(held, name, specifierOf(statement));
       const loader = loaderName(statement);
       if (loader !== undefined) addMeaning(answered, loader, specifierOf(statement));
     }
+    // The global, unless an import has its name.
+    if (!held.has(PROCESS)) addMeaning(held, PROCESS, PROCESS);
     this.variables = settled(held);
     this.loaders = settled(answered);
     const hold = (name: ts.Node, value: ts.Expression): void => {

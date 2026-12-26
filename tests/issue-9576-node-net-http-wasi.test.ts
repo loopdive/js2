@@ -138,7 +138,7 @@ it.each([
   ["net", NET, NET_CLIENTS],
   ["http", HTTP, HTTP_CLIENTS],
 ])("#9576 `%s` does in a command what it does in Node", { timeout: 1_800_000 }, async (_name, program, clients) => {
-  const { wasi, node } = await runOnWasiAndNode(program, clients);
+  const { wasi, node } = await runOnWasiAndNode(program, { clients });
   // Which of the clients comes first is up to the system.
   expect(wasi.lines.toSorted()).toEqual(node.lines.toSorted());
 });

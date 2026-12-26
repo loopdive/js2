@@ -27,7 +27,7 @@ function runPart(library, owner, source, module, ...given) {
   const absentValues = (object, members, path = "") => {
     for (const member of members) {
       const fail = () => missing(library, `${owner}.${path}${member}`);
-      Object.defineProperty(object, member, { get: fail, set: fail });
+      Object.defineProperty(object, member, { get: fail, set: fail, configurable: true });
     }
   };
   source(module, absent, absentValues, ...given);

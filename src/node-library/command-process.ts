@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** What Node's `process` has in a WASI command beside that of every program: arguments, an environment, an end and the standard streams. */
+import type { LibraryFiles } from "./library-file.js";
+import { own } from "./library-text.js";
+import { PROCESS } from "./module-names.js";
+import type { ModuleUses } from "./outline.js";
+
+/** By a part for standard streams: the streams, and the files of `lib/` behind them. */
+const STREAM_PARTS = {
+  "process/input": { streams: ["stdin"], modules: ["fs", "internal/fs/streams"] },
+  "process/output": { streams: ["stdout", "stderr"], modules: ["internal/fs/sync_write_stream"] },
+} as const;
+/** Of `lib/`: what the parts can load. */
+export const PROCESS_MODULES: readonly string[] = Object.values(STREAM_PARTS).flatMap(({ modules }) => modules);
+
+/** Node's modules that use its `process` as a program does: `node:test` ends with it and writes to its streams. */
+const USERS: readonly string[] = ["test"];
+export const usesProcess = (id: string): boolean => USERS.includes(id);
+
+/** js2's own parts (`scripts/node-lib/runtime/`) that a library needs for this. */
+export interface CommandProcess {
+  readonly parts: readonly string[];
+  readonly modules: ModuleUses;
+  /** The statement that sets it up, where `load` is the `require` of `library`. */
+  setUp(library: LibraryFiles, load: string): string;
+}
+
+/** For a program with these `uses` of Node's modules, undefined where none is of Node's `process`. */
+export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
+  const isUsed = [...uses.keys()].some(usesProcess);
+  const members = uses.get(PROCESS) ?? (isUsed ? new Set<string>() : undefined);
+  if (members === undefined) return undefined;
+  const streams = Object.entries(STREAM_PARTS).filter(
+    ([, { streams }]) =>
+      members === "all" || streams.some((name) => members.has(name) || (isUsed && name === "stdout")),
+  );
+  const parts = ["process/environment", "process/ending", ...streams.map(([part]) => part)];
+  return {
+    parts: ["entry", ...parts],
+    // The parts say themselves what they take of them.
+    modules: new Map(streams.flatMap(([, { modules }]) => modules.map((id) => [id, new Set<string>()]))),
+    setUp: (library, load) =>
+      parts.map((part) => `${own(library, part)}(${load}, ${own(library, "entry")});\n`).join(""),
+  };
+}

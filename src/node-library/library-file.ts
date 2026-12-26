@@ -148,6 +148,7 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
       { asker: "internal/socketaddress" },
       { asker: "internal/worker" },
       { asker: "_http_client" },
+      { asker: "internal/test_runner/test" },
     ],
   ],
   ["net", [{ asker: "net", word: "cluster" }]],
@@ -166,6 +167,27 @@ const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["internal/repl/history", ["require('fs')", "{}"]],
   // `process.argv0` is "node" (`runtime/process.js`).
   ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
+  // It starts other programs, which a command cannot. A call says what is missing.
+  [
+    "test",
+    [
+      "const { run } = require('internal/test_runner/runner')",
+      "const run = (options) => require('internal/test_runner/runner').run(options)",
+    ],
+  ],
+  // No option names a reporter, so that it is Node's first choice.
+  [
+    "internal/test_runner/utils",
+    ["require(builtinPath)", "name === 'spec' ? require('internal/test_runner/reporter/spec') : require(builtinPath)"],
+  ],
+  // Only a file of snapshots runs as a script of its own.
+  [
+    "internal/test_runner/snapshot",
+    [
+      "const { createContext, runInContext } = require('vm')",
+      "const createContext = (context) => require('vm').createContext(context), runInContext = (source, context) => require('vm').runInContext(source, context)",
+    ],
+  ],
 ]);
 
 /** Node's `lib/` and js2's part of Node, each file read once. */

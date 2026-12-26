@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) `process` and `node:fs` for a WASI command: the modules of `src/stdlib/system` with what a program uses of them. */
+import { ITERATION } from "../node-library/provided-modules.js";
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import {
@@ -43,6 +44,18 @@ const PROCESS_MEMBERS: Readonly<Record<string, Member>> = {
   },
   platform: { parts: [], code: 'platform: "wasi"' },
   cwd: { parts: [], code: 'cwd() { return "/"; }' },
+};
+
+const OUTPUT_MEMBERS: ReadonlySet<string> = new Set(["fd", "write"]);
+/** Of the standard streams: what `Output` and `Input` (`src/stdlib/system`) have of Node's. */
+export const STREAM_MEMBERS: Readonly<Record<string, ReadonlySet<string>>> = {
+  // prettier-ignore
+  stdin: new Set([
+    "addListener", "destroy", "fd", "isPaused", "off", "on", "once", "pause", "read", "readableEnded",
+    "removeAllListeners", "removeListener", "resume", "setEncoding", ITERATION,
+  ]),
+  stdout: OUTPUT_MEMBERS,
+  stderr: OUTPUT_MEMBERS,
 };
 
 const FILE_FUNCTIONS = [

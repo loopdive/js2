@@ -7405,6 +7405,22 @@
       "nextBoundary": "Node's primordials as generated text (#9227); moves with library-text.ts."
     },
     {
+      "path": "src/node-library/command-process.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9626",
+      "nextBoundary": "What Node's process has in a WASI command (#9626); program text, moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/provided-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9626",
+      "nextBoundary": "Whether a small module of js2's own is enough (#9626); pure syntax, moves with module-names.ts."
+    },
+    {
       "path": "src/node-library/library-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

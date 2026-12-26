@@ -41,7 +41,7 @@ function membersOf(library: LibraryFiles, source: string): Record<string, unknow
 function answers(object: object, [name, ...rest]: readonly string[]): boolean {
   if (!(name! in object)) return false;
   // A getter may ask for a module, which is not there yet.
-  if (rest.length === 0) return true;
+  if (rest.length === 0 || Object.getOwnPropertyDescriptor(object, name!)?.get) return true;
   const value = Reflect.get(object, name!) as unknown;
   return value === undefined || answers(Object(value) as object, rest);
 }

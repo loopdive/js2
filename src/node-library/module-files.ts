@@ -10,6 +10,7 @@ import {
   stripMultiFileExtension,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { commandProcess, usesProcess } from "./command-process.js";
 import { MEMBERS } from "./generated/node-files.js";
 import { libraryText } from "./library-text.js";
 import {
@@ -17,15 +18,20 @@ import {
   isModuleStatement,
   type ModuleStatement,
   namedElements,
+  wholeNames,
   takesNamespace,
 } from "./module-statements.js";
+import { PROCESS } from "./module-names.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
+import { type ProvidedModule, suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
-import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
+import { LIBRARY_FILE, mayReadProcess, moduleFile, shippedModule } from "./shipped-modules.js";
 
 interface NodeImport {
-  readonly specifier: ts.StringLiteral;
+  readonly source: ts.SourceFile;
+  /** Absent for a file that reads the global `process`. */
+  readonly specifier?: ts.StringLiteral;
   readonly id: string;
   /** What the file takes of the module, by all its imports of that name. */
   readonly members: ReadonlySet<string> | "all";
@@ -57,7 +63,7 @@ export interface NodeImportOptions {
    * For a WASI command: what its environment has of the module by itself, or undefined for a module it has not. Node's own
    * module stands where the program takes more.
    */
-  readonly provided?: (specifier: string) => ReadonlySet<string> | "all" | undefined;
+  readonly provided?: (specifier: string) => ProvidedModule | undefined;
 }
 
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
@@ -76,15 +82,25 @@ function isTypeOnly(statement: ModuleStatement): boolean {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly);
 }
 
-/** The imports of Node's modules in the file `name` that nothing else in the program answers. */
+/** Whether `name` is a top-level name of the file. */
+const declares = (source: ts.SourceFile, name: string): boolean =>
+  source.statements.some((statement) =>
+    ts.isImportDeclaration(statement)
+      ? [...wholeNames(statement), ...namedElements(statement).map((element) => element.name.text)].includes(name)
+      : ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.some((declaration) => declaration.name.getText(source) === name)
+        : (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name,
+  );
+
+/** The imports of Node's modules in the file `name` that nothing else in the program answers, the global `process` as one. */
 function nodeImports(name: string, { files, resolutions }: ProgramFiles, isCommand: boolean): NodeImport[] {
   const answered = (specifier: string): boolean =>
     resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
-  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
+  const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, true);
   let uses: ModuleUses | undefined;
-  return source.statements.flatMap((statement) => {
+  const imports = source.statements.flatMap((statement): NodeImport[] => {
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
@@ -94,6 +110,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
     const members = uses.get(specifier.text)!;
     return [
       {
+        source,
         specifier,
         id,
         members,
@@ -103,6 +120,10 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, isComma
       },
     ];
   });
+  if (!isCommand || !mayReadProcess({ [name]: files[name]! }) || declares(source, PROCESS)) return imports;
+  const members = (uses ?? moduleUsesOf(name, files[name]!)).get(PROCESS);
+  if (members === undefined) return imports;
+  return [...imports, { source, id: PROCESS, members, names: [], whole: false, typeOnly: false }];
 }
 
 /** `imports` without those of a module that the environment has with all that they take of it. */
@@ -111,11 +132,13 @@ function notProvided<Import extends NodeImport>(
   provided: NodeImportOptions["provided"],
 ): readonly Import[] {
   if (provided === undefined) return imports;
-  const beyond = imports.filter(({ specifier: { text }, members }) => {
-    const own = provided(text);
-    return own !== "all" && (own === undefined || members === "all" || [...members].some((name) => !own.has(name)));
+  const beyond = imports.filter(({ id, members, source }) => {
+    const own = provided(id);
+    return own === undefined || !suffices(own, members, source);
   });
-  return imports.filter(({ id }) => beyond.some((other) => other.id === id));
+  const ids = new Set(beyond.map(({ id }) => id));
+  if ([...ids].some(usesProcess)) ids.add(PROCESS);
+  return imports.filter(({ id }) => ids.has(id));
 }
 
 function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
@@ -164,6 +187,12 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
       whole: whole || known?.whole === true,
       typeOnly: typeOnly && known?.typeOnly !== false,
     });
+    if (specifier === undefined) {
+      // At the end, which keeps the places of errors.
+      files[file] += `\nimport ${id} from "${withoutScheme(`node:${id}`)}";\n`;
+      resolutions[file] = { ...resolutions[file], [withoutScheme(`node:${id}`)]: moduleFile(id) };
+      continue;
+    }
     const start = specifier.end - specifier.text.length - 1;
     files[file] =
       files[file]!.slice(0, start) + withoutScheme(specifier.text) + program.files[file]!.slice(specifier.end - 1);
@@ -173,8 +202,12 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
     const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-    const library = libraryText(isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY, uses, (name) => words.has(name));
-    files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`;
+    const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
+    const ownProcess = isCommand ? commandProcess(uses) : undefined;
+    const taking = new Map([...(ownProcess?.modules ?? []), ...uses]);
+    const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);
+    const setUp = ownProcess?.setUp(library, "load") ?? "";
+    files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }
   return { files, resolutions };
 }

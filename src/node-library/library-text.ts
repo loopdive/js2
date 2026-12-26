@@ -49,6 +49,10 @@ const BINDINGS_MODULE = "internal/test/binding";
 /** What `process.emitWarning` loads: for a public module that calls it, and for the functions `util` deprecates. */
 const WARNINGS = ["internal/process/warning", "internal/process/task_queues", "internal/console/global", "events"];
 
+/** What `process` loads at the first use of its members. */
+const processParts = (mentions: Mentions): readonly string[] =>
+  mentions("hrtime") ? [...WARNINGS, "internal/process/per_thread"] : WARNINGS;
+
 /** By a file of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
@@ -70,6 +74,17 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["diagnostics_channel", ["internal/process/task_queues"]],
   // `AsyncContextFrame.enabled`
   ["internal/async_local_storage/async_context_frame", ["internal/options"]],
+  // Each test asks for them; its results go through the reporter that Node takes without an option.
+  [
+    "internal/test_runner/harness",
+    [
+      "internal/async_local_storage/async_context_frame",
+      "internal/process/per_thread",
+      "internal/test_runner/assert",
+      "internal/test_runner/reporter/spec",
+      "internal/test_runner/snapshot",
+    ],
+  ],
   ["net", ["dns"]],
   ["dgram", ["cluster", "dns"]],
   ["internal/readline/interface", ["internal/readline/emitKeypressEvents"]],
@@ -150,7 +165,10 @@ function programFiles(
   ids: readonly string[],
   mentions: Mentions,
 ): ReturnType<LibraryFiles["closure"]> {
-  const { files, missing } = library.closure(ids.includes(PROCESS) ? [...ids, ...WARNINGS] : ids, mentions);
+  const { files, missing } = library.closure(
+    ids.includes(PROCESS) ? [...ids, ...processParts(mentions)] : ids,
+    mentions,
+  );
   const entered = new Set([...files.map(({ id }) => id), ...missing]);
   const firstUsed = files
     .flatMap(({ id, process, lazyExports }) => [

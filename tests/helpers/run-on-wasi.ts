@@ -12,7 +12,8 @@ const [file, root] = process.argv.slice(2);
 const result = await compile(readFileSync(file!, "utf8"), { target: "wasi", ir: true, fileName: "program.js" });
 const errors = result.errors.filter(({ severity }) => severity === "error");
 if (errors.length > 0) throw new Error(errors.map(({ message }) => message).join("\n"));
-const wasi = new WASI({ version: "preview1", returnOnExit: true, args: ["program"], preopens: { "/": root! } });
+const env = { PATH: process.env.PATH };
+const wasi = new WASI({ version: "preview1", returnOnExit: true, args: ["program"], env, preopens: { "/": root! } });
 const module = new WebAssembly.Module(result.binary as BufferSource);
 /** Behind the standard streams and the directory. */
 const LISTENING = 4;

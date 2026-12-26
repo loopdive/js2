@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { format, resolveConfig } from "prettier";
 
+import { PROCESS_MODULES } from "../src/node-library/command-process.ts";
 import { shippedFiles, wholeModules } from "../src/node-library/library-text.ts";
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
 import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
@@ -26,7 +27,7 @@ function generated(): string {
   const library = new NodeLibrary(CHECKOUT);
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
-  const whole = shippedFiles(library, wholeModules(SHIPPED_MODULES), () => true);
+  const whole = shippedFiles(library, wholeModules([...SHIPPED_MODULES, ...PROCESS_MODULES]), () => true);
   // A stand-in gives way to Node's file where that asks for more, so each is looked for in a program with one module.
   const alone = [...SHIPPED_MODULES].map((id) => shippedFiles(library, wholeModules([id]), () => false));
   const standIns = [whole, ...alone].flatMap(({ files }) => files).filter(({ standIn }) => standIn);
@@ -37,7 +38,13 @@ function generated(): string {
   ];
   checkMembers(library, files);
   const asked = new Set([whole, ...alone].flatMap(({ bindings }) => bindings.map(({ name }) => name)));
-  const runtime = ["loader", "process", ...[...asked].sort().map((name) => `bindings/${name}`), ...library.wasiParts()];
+  const runtime = [
+    "entry",
+    "loader",
+    "process",
+    ...[...asked].sort().map((name) => `bindings/${name}`),
+    ...library.wasiParts(),
+  ];
   const constant = (name: string, entries: readonly (readonly [string, string])[]): string =>
     `export const ${name}: Readonly<Record<string, string>> = {\n${entries
       .map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},\n`)
