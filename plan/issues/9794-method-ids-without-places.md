@@ -45,11 +45,14 @@ the others (501 and 63 stay); that is a later step of 9375.
   method is stored by, with a number from the second one on.
 - `prototype-method-targets.ts` and `scope-scan-guards.ts` both made ids from positions, and use it.
 
+Not covered: `sourceMethodIdentity` in `ascii-prefix-loop.ts` still uses the place. It names only the closures of a
+proved text loop, and in Acorn it changes no function.
+
 ### Acceptance
 
 - The 805 programs of `scripts/prepared-byte-identity.mts` and Acorn have the same bytes.
-- Code quality: one place makes ids.
+- Code quality: both collectors use the one helper.
 
 ## Result
 
-Both hold, 2026-12-26 against main `f4a1cc3f1`.
+Both hold, 2026-12-26 against main `b9e4d8837`.
