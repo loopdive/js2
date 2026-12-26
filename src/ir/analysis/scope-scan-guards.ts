@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { stripParens } from "../../shared/binding-writes.js";
+import { methodIds } from "../../shared/contracts/method-candidates.js";
 import { ts } from "../../ts-api.js";
 import { backwardArrayScan } from "../arrays/backward-array-scan.js";
 import { binary, propertyRead, thisRead } from "./property-patterns.js";
@@ -27,6 +28,7 @@ function collect(source: ts.SourceFile) {
   const getters = new Map<string, (ReturnType<typeof bitGetter> & { id: string }) | null>();
   const scans = new Map<string, (ReturnType<typeof backwardArrayScan> & { id: string }) | null>();
   const hints = new WeakMap<ts.FunctionExpression, string>();
+  const idOf = methodIds(source.fileName);
   for (const stmt of source.statements) {
     if (!ts.isExpressionStatement(stmt)) continue;
     const set = binary(stmt.expression, ts.SyntaxKind.EqualsToken);
@@ -44,7 +46,7 @@ function collect(source: ts.SourceFile) {
     const descriptor = field.key === "get" ? propertyRead(field.owner) : undefined;
     const getter = descriptor && bitGetter(fn);
     const scan = fn.body.statements.length === 1 && backwardArrayScan(fn.body.statements[0]!, true);
-    const id = prototypeMethodCandidate(fn) ?? "scope-closure:" + source.fileName + ":" + fn.getStart(source);
+    const id = prototypeMethodCandidate(fn) ?? idOf(`scope-closure ${field.key}`);
     if (
       getter &&
       (!ts.isIdentifier(getter.operand) || getter.operand.text !== "arguments") &&
