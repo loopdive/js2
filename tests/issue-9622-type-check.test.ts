@@ -118,6 +118,42 @@ describe("the types of a file (#9622)", () => {
     ]);
   });
 
+  /** `name: state type` of what is a guess. */
+  const guessed = (text: string): string[] =>
+    check(text)
+      .places.filter(({ kind, state }) => kind !== "expression" && state === "guessed")
+      .map(({ kind, name, type }) => `${kind} ${name}: ${type}`);
+
+  it("guesses that other code calls an exported function as the file does", () => {
+    const text = "export function twice(n) { return n; }\nexport const four = () => twice(2);\n";
+    expect(guessed(text)).toEqual([
+      "result twice: number",
+      "parameter n: number",
+      "variable four: Function",
+      "result four: number",
+    ]);
+    expect(guessed("export function twice(n) { return n; }")).toEqual([]);
+    // Only its own code calls it.
+    expect(guessed("export function down(n) { return n > 0 ? down(n - 1) : n; }")).toEqual([]);
+  });
+
+  it("guesses that other code leaves exported objects as they are", () => {
+    const text = `export const options = { size: 3 };
+export class Box {
+  constructor(width) { this.width = width; }
+  scaled() { const { size } = options; return this.times(size); }
+  times(by) { return by * 2; }
+}
+export function box() { return new Box("a"); }
+`;
+    expect(guessed(text)).toEqual([
+      "variable options: Record<string, any>",
+      "parameter width: string",
+      "variable size: number",
+      "parameter by: number",
+    ]);
+  });
+
   it("gives up as soon as nobody wants the result", () => {
     expect(checkTypes({ files: { "./a.js": SOURCE }, entry: "./a.js" }, () => false)).toBeUndefined();
   });
@@ -198,6 +234,13 @@ describe("js2wasm types (#9622)", () => {
     expect(output).not.toContain("`width`");
   });
 
+  it("tells a guess from what is certain", () => {
+    const file = fileOf("guess.js", "export const same = (x) => x;\nexport const one = () => same(1);\n");
+    const { output } = typesCommand([file]);
+    expect(output).toContain(`${file}:1:22: parameter \`x\`: number (a guess: value from outside the file`);
+    expect(output).toContain("A guess holds for as long as");
+  });
+
   it("writes the same as JSON for several files", () => {
     const { output } = typesCommand([fileOf("a.js", SOURCE), fileOf("b.js", "const n = 1;"), "--json"]);
     const reports = JSON.parse(output);
@@ -205,6 +248,7 @@ describe("js2wasm types (#9622)", () => {
     expect(reports[0].counts.names).toEqual({
       one: 6,
       several: 2,
+      guessed: 0,
       unknown: 3,
       unused: 2,
     });
@@ -245,6 +289,7 @@ describe("js2wasm lsp (#9622)", () => {
       params as {
         diagnostics: {
           code: string;
+          severity: number;
           message: string;
           range: { start: object };
         }[];
@@ -287,6 +332,22 @@ describe("js2wasm lsp (#9622)", () => {
       [{ line: 0, character: 19 }, ": number"],
       [{ line: 0, character: 27 }, ": number"],
     ]);
+  });
+
+  it("shows a guess as one", async () => {
+    const uri = "file:///work/guess.js";
+    const text = "export function same(x) { return x; }\nexport function one() { return same(1); }\n";
+    client.notify("textDocument/didOpen", { textDocument: { uri, languageId: "javascript", version: 7, text } });
+    expect((await diagnosticsOf(7)).map(({ code, severity }) => [code, severity])).toEqual([
+      ["guessed-type", 3],
+      ["guessed-type", 3],
+      ["guessed-type", 3],
+    ]);
+    const { contents } = await client.request<{ contents: { value: string } }>("textDocument/hover", {
+      textDocument: { uri },
+      position: { line: 0, character: 21 },
+    });
+    expect(contents.value).toContain("`number`, a guess that holds for as long as");
   });
 
   it("explains the expression under the pointer", async () => {

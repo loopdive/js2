@@ -67,7 +67,10 @@ export function typeReport(
   const from = (origin?: FilePlace): Origin | undefined => {
     if (!origin) return undefined;
     if (origin.file === name) return place(origin);
-    return { file: pathOf(origin.file), ...placeIn(new Lines(program.get(origin.file)!.text), origin) };
+    return {
+      file: pathOf(origin.file),
+      ...placeIn(new Lines(program.get(origin.file)!.text), origin),
+    };
   };
   const names = check.places.filter(isDeclared);
   const isLoose = (each: CheckedConstructor): each is Required<CheckedConstructor> => each.refused !== undefined;
@@ -113,7 +116,11 @@ const ofFile = (name: string, report: PerformanceReport): PerformanceReport => (
 
 function placeIn(lines: Lines, { start, end }: Range): Place {
   const { line, character } = lines.positionAt(start);
-  return { line: line + 1, column: character + 1, text: excerpt(lines.text.slice(start, end)) };
+  return {
+    line: line + 1,
+    column: character + 1,
+    text: excerpt(lines.text.slice(start, end)),
+  };
 }
 
 const excerpt = (text: string): string => {
@@ -122,10 +129,13 @@ const excerpt = (text: string): string => {
 };
 
 function countStates(places: readonly CheckedPlace[]): Counts {
-  const counts = { one: 0, several: 0, unknown: 0, unused: 0 };
+  const counts = { one: 0, several: 0, guessed: 0, unknown: 0, unused: 0 };
   for (const { state } of places) counts[state]++;
   return counts;
 }
+
+const GUESSED = "A guess holds for as long as other code uses the exports as this program does";
+const guesses = ({ names, expressions }: TypeReport["counts"]): number => names.guessed + expressions.guessed;
 
 const LISTED = 20;
 /** Of the time of the program. */
@@ -155,6 +165,7 @@ export function formatTypeReport(report: TypeReport): string {
       report.looseConstructors.map((made) => `${at(made)}: ${made.name}: ${made.reason}`),
     ),
     ...(report.costly ? costs(report.costly) : []),
+    guesses(counts) > 0 ? [GUESSED] : [],
     ["Types known", `  names and results: ${share(counts.names)}`, `  expressions: ${share(counts.expressions)}`],
   ];
   return `${sections
@@ -169,10 +180,12 @@ function names(
   origin: (name: TypeReport["names"][number]) => string,
 ): string[] {
   const found = report.names
-    .filter(({ state }) => state === "unknown" || state === "several")
+    .filter(({ state }) => state !== "unused")
     .map((each) => {
       const what = `${at(each)}: ${each.kind} \`${each.text}\``;
-      return each.state === "several" ? `${what}: ${each.type}` : `${what}: unknown (${each.reason}${origin(each)})`;
+      const type = each.state === "unknown" ? "unknown" : each.type;
+      if (each.state === "several") return `${what}: ${type}`;
+      return `${what}: ${type} (${each.state === "guessed" ? "a guess: " : ""}${each.reason}${origin(each)})`;
     });
   return found.length > 0 ? ["Names without one known type", ...found.map((line) => `  ${line}`)] : [];
 }
@@ -186,6 +199,7 @@ function listed(title: string, rows: readonly string[]): string[] {
 function costs({ names, others }: CostlyNames): string[][] {
   const known = ([first]: CostlyNames["names"][number]["types"]): string => {
     if (!first) return "no type found";
+    if (first.state === "guessed") return `a guess is ${first.type}`;
     return first.state === "unknown" ? "unknown" : `the source shows ${first.type}`;
   };
   const isShown = ({ time }: { readonly time: number }): boolean => time >= SMALLEST_SHOWN;
@@ -208,8 +222,8 @@ function costs({ names, others }: CostlyNames): string[][] {
 const percent = (part: number): string => `${(part * 100).toFixed(1)} %`.padStart(6);
 
 /** Code that never runs says nothing. */
-function share({ one, several, unknown, unused }: Counts): string {
-  const all = one + several + unknown;
+function share({ one, several, guessed, unknown, unused }: Counts): string {
+  const all = one + several + guessed + unknown;
   const of = (count: number): string => `${all === 0 ? 0 : Math.round((count / all) * 100)} %`;
-  return `${of(one)} one type, ${of(several)} one of several, ${of(unknown)} unknown (${all}), ${unused} never reached`;
+  return `${of(one)} one type, ${of(several)} one of several, ${of(guessed)} guessed, ${of(unknown)} unknown (${all}), ${unused} never reached`;
 }

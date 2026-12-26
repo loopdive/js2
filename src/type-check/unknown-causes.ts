@@ -13,8 +13,8 @@ export interface UnknownCause extends Unknown {
 /** The one with the most unknown expressions first. */
 export function unknownCauses({ places }: TypeCheck): UnknownCause[] {
   const causes = new Map<string, Unknown & { names: number; expressions: number }>();
-  for (const { kind, unknown } of places) {
-    if (!unknown) continue;
+  for (const { kind, state, unknown } of places) {
+    if (!unknown || state === "guessed") continue;
     const key = causeKey(unknown);
     if (!causes.has(key)) causes.set(key, { ...unknown, names: 0, expressions: 0 });
     causes.get(key)![kind === "expression" ? "expressions" : "names"]++;

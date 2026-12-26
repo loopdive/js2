@@ -9,15 +9,19 @@ import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.j
 import { type KnownTypes, knownTypesWhile } from "../ir/analysis/object-flow/known-types.js";
 import type { Known } from "../ir/analysis/object-flow/known.js";
 import { sealedLayouts } from "../ir/analysis/object-flow/sealed-layouts.js";
-import { onlyModule, programModules } from "../ir/analysis/object-flow/program-modules.js";
+import { onlyModule, type ProgramModules, programModules } from "../ir/analysis/object-flow/program-modules.js";
 import { type Binding, isBinding, isFunction } from "../ir/analysis/object-flow/source-index.js";
 import { typeName } from "../ir/analysis/object-flow/type-name.js";
-import { createModuleExports } from "../ir/modules/module-export-resolution.js";
+import { createModuleExports, type ModuleExports } from "../ir/modules/module-export-resolution.js";
 import { ts as api } from "../ts-api.js";
+import { usedFromOutside } from "./outside-use.js";
 import type { SourceProgram } from "./program-files.js";
 
-/** `unused`: no value ever gets there, because nothing in the file runs the code. */
-export type TypeState = "one" | "several" | "unknown" | "unused";
+/**
+ * `guessed`: what holds for as long as code outside uses the exports as the program itself does (`outside-use.ts`).
+ * `unused`: no value ever gets there, because nothing in the file runs the code.
+ */
+export type TypeState = "one" | "several" | "guessed" | "unknown" | "unused";
 
 /** Offsets in the text. */
 export interface Range {
@@ -44,6 +48,7 @@ export interface CheckedPlace extends Range {
   readonly state: TypeState;
   /** What is known: with the state `unknown`, the value can have any other type too. */
   readonly type: string;
+  /** Why nothing is certain, with the state `unknown` or `guessed`. */
   readonly unknown?: Unknown;
   /** Where TypeScript would write the type of a name or result; undefined where it allows none. */
   readonly annotationAt?: number;
@@ -79,32 +84,76 @@ const ANALYSIS = {
   allowJs: true,
 };
 
+interface Analysis {
+  readonly entry: ts.SourceFile;
+  readonly known: KnownTypes;
+  readonly modules: ProgramModules;
+  readonly exports: ModuleExports;
+  readonly nameOfFile: NameOfFile;
+}
+
 /**
  * The files that the entry imports count as the whole program with it, as in a compile. Undefined once `isWanted` denies
  * the result. Where the analysis cannot take the modules together, as in a cycle of imports, it takes only the entry.
  */
-export function checkTypes(
+export function checkTypes(program: SourceProgram, isWanted: () => boolean = () => true): ProgramCheck | undefined {
+  const analysis = analyze(program, isWanted);
+  if (!analysis || "size" in analysis) return analysis;
+  const { modules, nameOfFile } = analysis;
+  const constructors = sealedLayouts(analysis.known).all;
+  const places = new Map([...modules.sources].map((source) => [nameOfFile(source), placesOf(source, analysis)]));
+  if ([...places.values()].some((each) => each.some(({ unknown }) => unknown))) {
+    const outside = usedFromOutside(program, analysis);
+    const guessed = outside && analyze(outside, isWanted);
+    if (!isWanted()) return undefined;
+    if (guessed && !("size" in guessed)) addGuesses(places, guessed);
+  }
+  const checkOf = (source: ts.SourceFile): TypeCheck => ({
+    text: source.text,
+    places: places.get(nameOfFile(source))!,
+    constructors: constructors.flatMap((layout) => constructorIn(source, layout)),
+    syntaxProblems: [],
+  });
+  return new Map([...modules.sources].map((source) => [nameOfFile(source), checkOf(source)]));
+}
+
+/** A program with a syntax error gives a check already. */
+function analyze(
   { files, entry, resolutions }: SourceProgram,
-  isWanted: () => boolean = () => true,
-): ProgramCheck | undefined {
+  isWanted: () => boolean,
+): Analysis | ProgramCheck | undefined {
   const ast = analyzeMultiSource(files, entry, undefined, ANALYSIS, resolutions);
   const { entryFile, checker, sourceFiles, syntacticDiagnostics } = ast;
   const names = new Map(Object.keys(files).map((name) => [withoutRoot(name), name]));
   const nameOfFile = ({ fileName }: ts.SourceFile): string => names.get(withoutRoot(fileName))!;
   if (syntacticDiagnostics.length > 0) return new Map(sourceFiles.map((file) => [nameOfFile(file), unread(file, ast)]));
   const isScript = !api.isExternalModule(entryFile);
-  const order = { sources: sourceFiles, entry: entryFile, isScript, allowsMissing: true };
-  const modules = programModules(order, checker, createModuleExports(checker, sourceFiles)) ?? onlyModule(entryFile);
-  const known = knownTypesWhile(isWanted, entryFile, checker, { isCompiled: modules.isComplete, modules });
-  if (!known) return undefined;
-  const constructors = sealedLayouts(known).all;
-  const checkOf = (source: ts.SourceFile): TypeCheck => ({
-    text: source.text,
-    places: placesOf(source, known, nameOfFile),
-    constructors: constructors.flatMap((layout) => constructorIn(source, layout)),
-    syntaxProblems: [],
+  const order = {
+    sources: sourceFiles,
+    entry: entryFile,
+    isScript,
+    allowsMissing: true,
+  };
+  const exports = createModuleExports(checker, sourceFiles);
+  const modules = programModules(order, checker, exports) ?? onlyModule(entryFile);
+  const known = knownTypesWhile(isWanted, entryFile, checker, {
+    isCompiled: modules.isComplete,
+    modules,
   });
-  return new Map([...modules.sources].map((source) => [nameOfFile(source), checkOf(source)]));
+  return known && { entry: entryFile, known, modules, exports, nameOfFile };
+}
+
+/** Adds what `guessed` tells of the same places, unless it knows no type there or does not run the code. */
+function addGuesses(places: ReadonlyMap<string, CheckedPlace[]>, guessed: Analysis): void {
+  for (const source of guessed.modules.sources) {
+    const proven = places.get(guessed.nameOfFile(source));
+    if (!proven) continue;
+    placesOf(source, guessed).forEach(({ state, type }, index) => {
+      const place = proven[index]!;
+      if (place.unknown && (state === "one" || state === "several"))
+        proven[index] = { ...place, state: "guessed", type };
+    });
+  }
 }
 
 const unread = (
@@ -121,7 +170,7 @@ type Named = Range & Pick<CheckedPlace, "name">;
 
 type NameOfFile = (source: ts.SourceFile) => string;
 
-function placesOf(source: ts.SourceFile, known: KnownTypes, nameOfFile: NameOfFile): CheckedPlace[] {
+function placesOf(source: ts.SourceFile, { known, nameOfFile }: Analysis): CheckedPlace[] {
   const places: CheckedPlace[] = [];
   const add = (kind: CheckedPlace["kind"], { name, ...range }: Named, what: Known, annotationAt?: number): void => {
     places.push({
@@ -196,7 +245,10 @@ function unknownOf({ open }: Known, nameOfFile: NameOfFile): Unknown | undefined
   if (!open) return undefined;
   const { at, reason } = open;
   const source = at.getSourceFile();
-  return { reason, from: at === source ? undefined : { file: nameOfFile(source), ...headOf(source, at) } };
+  return {
+    reason,
+    from: at === source ? undefined : { file: nameOfFile(source), ...headOf(source, at) },
+  };
 }
 
 function constructorIn(
@@ -205,7 +257,13 @@ function constructorIn(
 ): CheckedConstructor[] {
   const { name, declaration } = layout;
   if (declaration.getSourceFile() !== source) return [];
-  return [{ name, ...headOf(source, declaration), refused: "refused" in layout ? layout.refused : undefined }];
+  return [
+    {
+      name,
+      ...headOf(source, declaration),
+      refused: "refused" in layout ? layout.refused : undefined,
+    },
+  ];
 }
 
 const rangeOf = (source: ts.SourceFile, node: ts.Node): Range => ({

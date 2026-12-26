@@ -114,9 +114,20 @@ export class Functions {
     return this.#activations.get(this.flow.contexts.run(fn))?.isReached === true;
   }
 
-  /** (#9173) The code that calls `fn`, itself or as a built-in does with a callback. */
+  /**
+   * (#9173) The code that calls `fn`, itself or as a built-in does with a callback; (#9622) of a class, that makes
+   * objects with it. The source file stands for code outside it.
+   */
   callersOf(fn: ts.Node): ReadonlySet<ts.Node> {
-    return this.#callers.get(fn) ?? new Set();
+    return this.#callersOf(fn);
+  }
+
+  #callersOf(fn: ts.Node): Set<ts.Node> {
+    const known = this.#callers.get(fn);
+    if (known) return known;
+    const callers = new Set<ts.Node>();
+    this.#callers.set(fn, callers);
+    return callers;
   }
 
   /** `fn` runs with these values. */
@@ -178,8 +189,7 @@ export class Functions {
     const isConstructor = kind === "Function" && (api.isFunctionExpression(fn) || api.isFunctionDeclaration(fn));
     const { contexts } = this.flow;
     const around = contexts.at(fn);
-    const callers = this.#callers.get(fn) ?? new Set();
-    this.#callers.set(fn, callers);
+    const callers = this.#callersOf(fn);
     const call = (self: Known, args: Arguments, at: ts.Node): Known => {
       callers.add(at);
       const context = (this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined) ?? around;
@@ -206,7 +216,9 @@ export class Functions {
     );
     const { contexts } = this.flow;
     const around = contexts.at(node);
+    const callers = this.#callersOf(node);
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
+      callers.add(at);
       this.enter(node, self, { listed: [] });
       if (!parent) return ctor ? this.#run(ctor, self, args) : NONE;
       const made = ctor ? this.#run(ctor, self, args) : this.constructParent(node, self, args, at);
@@ -271,7 +283,10 @@ export class Functions {
   }
 
   #plainPrototype(node: ts.Node, above = this.flow.builtIns.prototype("Object")): AbstractObject {
-    return this.flow.objectAt(node, "prototype", { name: OBJECT, prototype: above });
+    return this.flow.objectAt(node, "prototype", {
+      name: OBJECT,
+      prototype: above,
+    });
   }
 
   #givePrototype(node: ts.Node, object: AbstractObject, above?: Known): void {
