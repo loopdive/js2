@@ -69,6 +69,17 @@ export type TypeFact =
   | { kind: "unknown" }
   | { kind: "unresolvable" };
 
+/** What TypeScript's `object` says, which does not exclude a function. */
+export const OBJECT_OR_FUNCTION: TypeFact = {
+  kind: "union",
+  parts: [{ kind: "object" }, { kind: "function" }],
+  nullable: false,
+  undefinable: false,
+};
+
+/** The parts of a union, or the fact itself. */
+export const partsOfFact = (fact: TypeFact): readonly TypeFact[] => (fact.kind === "union" ? fact.parts : [fact]);
+
 /**
  * Opaque type-identity token replacing `ts.Type`-as-Map-key uses
  * (`anonTypeMap`, `objectHashConsumerTypes`). Interning contract: two nodes
@@ -646,7 +657,7 @@ export class TsCheckerOracle implements TypeOracle {
           undefinable = true;
           continue;
         }
-        parts.push(this.factOfType(p, depth + 1));
+        parts.push(...partsOfFact(this.factOfType(p, depth + 1)));
       }
       // boolean literals present as a 2-part union true|false — collapse.
       if (parts.length > 0 && parts.every((p) => p.kind === "boolean")) {
@@ -699,6 +710,7 @@ export class TsCheckerOracle implements TypeOracle {
       if (name && name !== "__type" && name !== "__object") return { kind: "class", name };
       return { kind: "object" };
     }
+    if (f & ts.TypeFlags.NonPrimitive) return OBJECT_OR_FUNCTION;
     return { kind: "unresolvable" };
   }
 }
@@ -1271,7 +1283,7 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
 /** (#8391) Every static JS tag a value of `fact` may have: of a union, its parts'. An unknown part adds none. */
 export function jsTagsOfFact(fact: TypeFact): ReadonlySet<JsTag> {
   const tags = new Set<JsTag>();
-  for (const part of fact.kind === "union" ? fact.parts : [fact]) {
+  for (const part of partsOfFact(fact)) {
     const tag = jsTagOfFact(part);
     if (tag !== undefined) tags.add(tag);
   }

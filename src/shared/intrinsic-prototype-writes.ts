@@ -110,7 +110,7 @@ const PATCHABLE: ReadonlySet<string> = new Set<PatchableIntrinsic>([
 ]);
 
 /** Names the global object goes by: the standard one and the hosts' (`$262.global` included). */
-const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
+export const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
 
 /** Names that run source text as code. */
 export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
@@ -290,6 +290,17 @@ export function sourceCreatePrototypes(sourceFile: ts.SourceFile): readonly (ts.
 /** Whether the source writes, deletes or defines a member or binding named `name` (`x.call = f`, `String = v`). */
 export function sourceWritesMemberNamed(sourceFile: ts.SourceFile, name: string): boolean {
   return prototypeUse(sourceFile).writtenNames.has(name);
+}
+
+/** Whether code gives `Object.prototype` a property `name`: `Object.prototype.x`, or both as arguments of one call. */
+export function definesOnObjectPrototype(node: ts.Node, name: string): boolean {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype" && node.expression.getText() === "Object") {
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent) && parent.name.text === name) return true;
+    if (ts.isCallExpression(parent) && parent.arguments.some((key) => ts.isStringLiteralLike(key) && key.text === name))
+      return true;
+  }
+  return ts.forEachChild(node, (child) => definesOnObjectPrototype(child, name)) === true;
 }
 
 /** Names that give a program a symbol key it does not make itself. */

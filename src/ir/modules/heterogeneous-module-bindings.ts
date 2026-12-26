@@ -86,10 +86,10 @@ function assignmentWidens(
 }
 
 /**
- * (#8391) The first value, an initializer or (#9382) its type, is of one JavaScript type, and `write` stores a value
- * known to be of another, on some path at least. Unlike in {@link assignmentWidens} a value of unknown type is no
- * evidence, as it may well be a number (`b + 5` of a boolean `b`): the locals ask separately whether a store is the
- * dynamic value. (#9382) Of a logical expression without a type each side is asked.
+ * (#8391) The first value, an initializer or (#9382) its type, is of one JavaScript type, or (#9764) an object or a
+ * function, and `write` stores a value known to be of another, on some path at least. Unlike in {@link assignmentWidens}
+ * a value of unknown type is no evidence, as it may well be a number (`b + 5` of a boolean `b`): the locals ask
+ * separately whether a store is the dynamic value. (#9382) Of a logical expression without a type each side is asked.
  */
 export function storeRetypes(
   source: HeterogeneousBindingQuerySource,
@@ -97,18 +97,33 @@ export function storeRetypes(
   write: IdentifierWrite,
 ): boolean {
   const oracle = queryOracle(source);
-  const [initialTag, ...otherTags] = typeof first === "string" ? [first] : jsTagsOfFact(oracle.typeFactOf(first));
-  if (initialTag === undefined || otherTags.length > 0) return false;
+  const initialTags =
+    typeof first === "string" ? new Set([first]) : (literalTags(first) ?? jsTagsOfFact(oracle.typeFactOf(first)));
+  const [initialTag] = initialTags;
+  if (initialTag === undefined || (initialTags.size > 1 && [...initialTags].some(isPrimitiveTag))) return false;
   // (#9408) The checker gives a sum of a Boolean no type, but no sum is a Boolean.
   if (initialTag === "boolean" && write.kind === "value" && isSum(write.expr)) return true;
   const stored = identifierWriteFact(oracle, write);
+  // `null` has no object's slot, although it shares the tag.
+  if (stored?.kind === "null") return true;
   const storedTags =
-    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
+    stored === undefined
+      ? [identifierWriteTag(oracle, write, initialTag, false)]
+      : [...((write.kind === "value" && literalTags(write.expr)) || jsTagsOfFact(stored))];
   if (storedTags.length === 0 && write.kind === "value") {
     const sides = logicalSides(write.expr);
-    return sides.some((expr) => storeRetypes(oracle, initialTag, { ...write, expr }));
+    return sides.some((expr) => storeRetypes(oracle, first, { ...write, expr }));
   }
-  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
+  return storedTags.some((tag) => tag !== "mixed" && !initialTags.has(tag));
+}
+
+const isPrimitiveTag = (tag: JsTag): boolean => tag !== "object" && tag !== "function";
+
+/** The tag of a literal whose type may only say "some object" (`object`), which does not tell a function from others. */
+function literalTags(expression: ts.Expression): ReadonlySet<JsTag> | undefined {
+  const node = skipOuterExpressions(expression);
+  if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return new Set(["function"]);
+  return ts.isRegularExpressionLiteral(node) ? new Set(["object"]) : undefined;
 }
 
 /** `a + b` or `a += b`. */

@@ -8,6 +8,7 @@ import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-sh
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
+import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 /** The methods that such an array answers. */
 const METHODS = { "Array.prototype.push": "push", "Array.prototype.pop": "pop" } as const;
@@ -39,13 +40,19 @@ export class ArrayUses {
   readonly receivers: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
+  /** Objects whose `length` some code sets, or that lose their last element. */
+  readonly shortened = new Set<AbstractObject>();
   /** A value is used whose expression the file does not spell. */
   areAll = false;
 
   /** What every function inherits from. */
   readonly #aboveFunctions: ReadonlySet<AbstractObject>;
 
-  constructor(private readonly known: KnownTypes) {
+  constructor(
+    private readonly known: KnownTypes,
+    /** Whether iterating an array reads one index after the other and runs no other code. */
+    private readonly iteratesByIndex: boolean,
+  ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
   }
@@ -74,14 +81,20 @@ export class ArrayUses {
   }
 
   readonly visit = (node: ts.Node): void => {
-    if (api.isBindingName(node) && !api.isIdentifier(node)) {
-      const { parent } = node;
-      this.areAll ||= !(api.isVariableDeclaration(parent) && parent.initializer);
-    } else if (api.isIdentifier(node) && node.text === "arguments")
+    if (api.isBindingName(node) && !api.isIdentifier(node)) this.#pattern(node);
+    else if (api.isIdentifier(node) && node.text === "arguments")
       for (const object of objectsOf(this.known.expression(node))) this.#arguments.add(object);
     if (api.isExpression(node) && !api.isParenthesizedExpression(node)) this.#expression(node);
     api.forEachChild(node, this.visit);
   };
+
+  /** (#9528) What the parts are, the uses of their names show. */
+  #pattern(node: ts.BindingPattern): void {
+    const value = takenApart(node, this.known);
+    if (!value) this.areAll = true;
+    else if (this.iteratesByIndex && onlyNamesElements(node)) this.receivers.push(value);
+    else this.#add(value);
+  }
 
   #expression(node: ts.Expression): void {
     if (isPattern(node)) {
@@ -95,11 +108,8 @@ export class ArrayUses {
     const isReceiver =
       (api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent)) && parent.expression === outer;
     if (isReceiver) {
-      if (!this.#isAnswered(parent)) this.#add(value);
-      else {
-        this.receivers.push(value);
-        if (isChange(parent)) objectsOf(value).forEach((object) => this.changed.add(object));
-      }
+      if (this.#isAnswered(parent)) this.#answered(parent, value);
+      else this.#add(value);
     } else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
 
@@ -120,6 +130,22 @@ export class ArrayUses {
     return !open && [...types].every(isKey) && (types.size === 0 || [...types].some(isNumber));
   }
 
+  #answered(access: Access, receiver: Known): void {
+    this.receivers.push(receiver);
+    if (!isChange(access)) return;
+    for (const object of objectsOf(receiver)) {
+      this.changed.add(object);
+      if (this.#mayShorten(access)) this.shortened.add(object);
+    }
+  }
+
+  /** Whether the change can leave fewer elements in the array. */
+  #mayShorten(access: Access): boolean {
+    if (!api.isPropertyAccessExpression(access)) return false;
+    const { parent } = outermostParenthesized(access);
+    return isStoreTarget(access) || methodOf(parent as ts.CallExpression, this.known) !== "push";
+  }
+
   #storesNumber(store: ts.Node): boolean {
     const { types, open } = this.known.expression(store as ts.BinaryExpression | ts.UnaryExpression);
     return !open && types.size > 0 && [...types].every(isNumber);
@@ -127,7 +153,7 @@ export class ArrayUses {
 
   /** Whether the value goes to a place whose own uses show, or only its identity matters. */
   #isHandedOn(node: ts.Expression, parent: ts.Node): boolean {
-    if (api.isVariableDeclaration(parent)) return parent.initializer === node && api.isIdentifier(parent.name);
+    if (api.isVariableDeclaration(parent)) return parent.initializer === node;
     if (api.isBinaryExpression(parent)) return this.#isOperand(node, parent);
     if (api.isCallExpression(parent) || api.isNewExpression(parent))
       return parent.expression !== node && (this.#runsOwnCode(parent) || this.#isStoredIn(parent));

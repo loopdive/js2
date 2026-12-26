@@ -137,13 +137,13 @@ describe("#9530 private fields", { timeout: 120_000 }, () => {
       ["A", "B"],
     ));
 
-  it("exclude methods that are taken as values or stored to, and setters", () =>
+  it("exclude methods that are taken as values or stored to, and getters that are stored to", () =>
     check(
       `class A { #m() { return 1; } take() { return this.#m; } } class B { #m() { return 1; } set() { this.#m = 2; } call() { return this.#m(); } }
        class C { #v = 0; set #w(v) { this.#v = v; } put(v) { this.#w = v; return this.#v; } }
        class D { get #g() { return 1; } set() { this.#g = 2; } }
        var a = new A(), b = new B(), c = new C(), d = new D(); ${report("a.take()()", "b.set()", "b.call()", "c.put(4)", "d.set()")}`,
-      [],
+      ["C"],
     ));
 
   it("are targets of every assignment", () =>

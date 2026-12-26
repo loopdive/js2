@@ -18,11 +18,20 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { type DeclarationEdits, declarationEdits } from "./eval-declaration-edits.js";
-import { dependsOnText, type NamePlace, placeNames, statementRunningOnce } from "./eval-name-places.js";
+import {
+  dependsOnText,
+  mayRunAgain,
+  type NamePlace,
+  placeNames,
+  statementRunningOnce,
+  withGivenNames,
+} from "./eval-name-places.js";
 import { type EvalRewrite, heldBuiltin, runAtScriptStart } from "./eval-rewrite.js";
-import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
+import { discardsValue, evalTextSite, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
+import { givenToCaller } from "./optional-vars.js";
 import { globalArgumentsStores, sloppyFunctionCall } from "./sloppy-function-call.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
+import { textWithOwnTemplates } from "./templates-of-run.js";
 import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterParameter } from "./text-at-call.js";
 
 const NONE: ReadonlySet<string> = new Set();
@@ -36,10 +45,12 @@ export type TextKind = "eval" | "guess" | "value" | "script";
 /** What runs the text of `site` in place of `call`; undefined where nothing there means the same. */
 export function inlinedText(
   call: ts.CallExpression,
-  site: EvalTextSite,
+  given: EvalTextSite,
   rewrite: EvalRewrite,
   kind: TextKind,
 ): string | undefined {
+  const site = siteOfRun(call, given, rewrite);
+  if (!site) return undefined;
   const { script, text, direct } = site;
   const { facts, fresh, late, ownEval, declaring } = rewrite;
   const isEval = kind !== "script";
@@ -50,12 +61,14 @@ export function inlinedText(
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
   if (!argumentsStores) return undefined;
-  const atScript = isSloppy || (!direct && !(isAtCall && bindsTheSameAtCall(call, site, fresh)));
+  const atScript = isSloppy || (!direct && !(isAtCall && bindsTheSameAtCall(call, site, rewrite)));
   if (atScript && !facts.isOnlyScript) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
+  // Global code has no optional names.
+  if (!body && givenToCaller(text).size > 0) return undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
-  const places = placeNames(call, site, freshBefore, rewrite, atScript);
+  const places = placeNames(call, site, freshBefore, rewrite, kind === "guess", atScript);
   const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
     places &&
@@ -71,9 +84,8 @@ export function inlinedText(
   const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
   const givesOwnEval = namesAt("own-eval").length > 0;
   if (freshNames.length + lateNames.length > 0 || givesOwnEval) {
-    // The caller has its `var`s whichever of the texts runs.
-    const isOneOfMany = () => givesOwnEval || [...freshNames, ...lateNames].some((name) => dependsOnText(call, name));
-    if (kind === "guess" && isOneOfMany()) return undefined;
+    // The caller would have its own `eval` whichever of the texts runs.
+    if (kind === "guess" && givesOwnEval) return undefined;
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
@@ -89,7 +101,20 @@ export function inlinedText(
   }
   return atScript
     ? runAtScriptStart(rewrite, arrowBodyOf(script, used, declarations))
-    : runInPlace(script, used, declarations);
+    : withGivenNames(call, runInPlace(script, used, declarations), rewrite.optional);
+}
+
+/** `site` with the template objects of its own that each run of its text has, where there may be more than one run. */
+export function siteOfRun(
+  call: ts.CallExpression,
+  site: EvalTextSite | undefined,
+  rewrite: EvalRewrite,
+): EvalTextSite | undefined {
+  // A field's initializer runs for each instance.
+  const runsAgain = () =>
+    mayRunAgain(call, call.getSourceFile()) || ts.findAncestor(call, ts.isPropertyDeclaration) !== undefined;
+  if (!site?.text.includes("`") || !runsAgain()) return site;
+  return evalTextSite(call, site.direct, textWithOwnTemplates(site.text, rewrite));
 }
 
 /** The text as an expression in the scopes of its call. */

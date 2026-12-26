@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { CompileOptions } from "../index.js";
 import type { analyzeMultiSource } from "../checker/index.js";
+import { sourceFailsCompileGates } from "../compiler.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { UNRESOLVED_NAME_DIAG_CODES } from "../compiler/import-manifest.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
@@ -9,6 +10,7 @@ import { heldConstructorTexts } from "../ir/eval/function-constructor-calls.js";
 import { functionSubclassTexts } from "../ir/eval/function-subclasses.js";
 import { literalFunctionSiteTexts } from "../ir/eval/function-site-texts.js";
 import { literalEvalSite, rejectsEvalSite } from "../ir/eval/literal-eval-site.js";
+import { withoutUnreachedDeclarations } from "../unreached-declarations.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { elideDeadTopLevelBindings, type LiteralDynamicTexts } from "../deadcode-elide.js";
 import { type CompileTargetProfile, preparedBackendTarget } from "../target-profile.js";
@@ -64,6 +66,41 @@ function frontendErrorOffsets(
 }
 
 /**
+ * (#9577) `files` without what no module reaches, and `files` itself when everything is reached. An error of the
+ * program is one whether its code runs or not, so a file that does not compile keeps all of its text.
+ */
+function withoutUnreached(
+  files: Record<string, string>,
+  analysis: Analysis,
+  options: CompileOptions,
+  importable: ReadonlySet<string> | undefined,
+): Record<string, string> {
+  const { sourceFiles, entryFile } = analysis;
+  const texts = withoutUnreachedDeclarations(sourceFiles, entryFile, !!importable?.size);
+  if (texts.size === 0 || [...texts.keys()].some((source) => sourceFailsCompileGates(source, analysis, options)))
+    return files;
+  const byName = new Map([...texts].map(([{ fileName }, text]) => [fileName, text]));
+  return Object.fromEntries(
+    Object.entries(files).map(([name, text]) => [name, byName.get(normalizeMultiFileName(name)) ?? text]),
+  );
+}
+
+/**
+ * What the program can do without: the declarations of its modules that nothing reaches, and the dead bindings of a
+ * one-source program.
+ */
+export function elideDeadCode(
+  files: Record<string, string>,
+  analysis: Analysis,
+  profile: CompileTargetProfile,
+  options: CompileOptions,
+  importable?: ReadonlySet<string>,
+): Record<string, string> {
+  // The positions stay, so the errors of `analysis` stand where they are in what is left.
+  return elideDeadBindings(withoutUnreached(files, analysis, options, importable), analysis, profile, options, importable);
+}
+
+/**
  * #7354 F0 — the ordinary compile's #3418 dead-binding elision on the strict Prepared front door, so a test262
  * runtime-shim binding a test never names (`print`, `$262`) does not have to lower. It decides on the analysis of
  * the UNELIDED graph and keeps every statement that holds a frontend error there: dropping one would drop the only
@@ -72,7 +109,7 @@ function frontendErrorOffsets(
  * its text holds. Blanking is same-length, so positions,
  * origins and diagnostics stay the supplied source's. Returns `files` itself when nothing is dropped.
  */
-export function elideDeadBindings(
+function elideDeadBindings(
   files: Record<string, string>,
   analysis: Analysis,
   profile: CompileTargetProfile,
