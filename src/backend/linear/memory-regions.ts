@@ -4,7 +4,7 @@
 // something that stays may refer to it. Blocks lie in the order of their allocation, so everything allocated since a
 // region began lies behind its start, and only these ways lead there from outside:
 // - an older object: each write of a reference compares the addresses, and the region remembers the oldest target. A
-//   cache does not count (`weak-records.ts`);
+//   cache does not count (`weak-records.ts`). (#9665) The collector learns of such a write on the same way;
 // - a global: they are looked at when the region ends, because some hold a value for a moment only, such as the arguments
 //   of a callback;
 // - a variable of the function that is read again, or the result of a call.
@@ -31,7 +31,7 @@ import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
-import { type FieldLayout, load, store } from "./record-layout.js";
+import { load, store } from "./record-layout.js";
 import { REGION_SIZE } from "./static-image.js";
 import { addressOf, type WeakRecords } from "./weak-records.js";
 
@@ -126,15 +126,10 @@ export class MemoryRegions {
     return [read, ...addressOf(type, this.#sink, this.#types)];
   }
 
-  /**
-   * `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`, or
-   * into the element that lies so far behind this address.
-   */
-  written(target: number, value: number, type: ValType, element?: FieldLayout): Instr[] {
+  /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
+  written(target: number, value: number, type: ValType): Instr[] {
     if (!this.#types.isReference(type)) return [];
-    const entry = element ? this.#collector.elementEntry(element) : 0;
-    const into = [get(target), ...(entry ? [i32(entry), op("i32.add")] : [])];
-    const note = when([...this.#address({ type, read: get(value) }), ...into, this.#noteWrite()]);
+    const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
     return [get(target), this.#read("start"), op("i32.lt_u"), note];
   }
   /** `[] -> []`: a reference goes into the cache of `type` whose address is in the local `target`. */
@@ -438,7 +433,10 @@ export class MemoryRegions {
     ];
     return call(this.#sink.helper("__region_note_target", [I32, I32], [], [], body));
   }
-  /** `[address, target] -> []`: matters to each region that began between the two; the innermost of them tells the others. */
+  /**
+   * `[address, target] -> []`: matters to the collector and to each region that began between the two; the innermost of
+   * them tells the others.
+   */
   #noteWrite(): Instr {
     const [address, target, region, searched] = [0, 1, 2, 3];
     const remember = this.#collector.remember(target);

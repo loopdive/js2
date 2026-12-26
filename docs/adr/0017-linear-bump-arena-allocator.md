@@ -115,4 +115,5 @@ collector when one of its loops allocates.
 
 A collection before a call moves only what was made since the last one, until the heap has doubled. The older objects that
 refer to newer ones come from a table, which the slow path of a write into an older object fills. Compiled code pays nothing
-more on the fast path. Where the table is full everything moves, but only once the heap has doubled.
+more on the fast path. Where the table is full, or most of the
+newer objects stay, the next collection waits until the heap has doubled.

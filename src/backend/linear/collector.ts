@@ -18,12 +18,13 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
+import { CollectionLimits, firstLimit, LEAST_GROWTH, larger } from "./collection-limits.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, I64, i32, i64, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { LoweredGlobal } from "./function-lowering.js";
 import type { ModuleSink } from "./module-sink.js";
-import { ELEMENT, RememberedObjects } from "./remembered-objects.js";
-import { type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
+import type { RememberedObjects } from "./remembered-objects.js";
+import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
@@ -31,22 +32,10 @@ import type { WeakRecords } from "./weak-records.js";
 
 type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
-/**
- * The heap doubles before the collector looks at it again, and it grows by this many bytes at least. A collection before a
- * call reads everything the program keeps, one in a loop only what lies in front of the loop and what its passes made.
- */
-const LEAST_GROWTH = { call: 1 << 22, loop: 1 << 20 } as const;
 /** A loop's limit may stay as high as this, however small the heap is: up to there is always room for the copies. */
 const SAFE_LIMIT = 1 << 30;
-/**
- * The next collection before a call comes before this address where it can: it copies all that is in use, for which the
- * 4 GB have no room from 2 GB on, and the calls until then need some, too.
- */
-const LAST_LIMIT = 0x78000000;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
 const MOVED = 0;
-
-const firstLimit = (staticEnd: number, least: number): number => staticEnd + Math.max(least, staticEnd);
 
 /** `[address behind the last byte] -> [address of the next block]`. */
 const blockEnd = (): Instr[] => [i32(7), op("i32.add"), i32(-8), op("i32.and")];
@@ -77,15 +66,15 @@ const START = {
   /** Where the static objects end. */
   base: (staticEnd: number): number => staticEnd,
   /** Behind this address the heap is collected before a call of the host. */
-  callLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.call),
+  callLimit: (staticEnd: number): number => firstLimit("call", staticEnd),
   /** Behind this address such a collection moves the older objects, too. */
-  fullLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.call),
+  fullLimit: (staticEnd: number): number => firstLimit("call", staticEnd),
   /** Where the objects end that were there at the last collection before a call. */
   oldEnd: (staticEnd: number): number => staticEnd,
   /** Where those begin that were made since. */
   youngStart: (staticEnd: number): number => staticEnd,
   /** Behind this address it is collected before a pass of a loop. */
-  loopLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.loop),
+  loopLimit: (staticEnd: number): number => firstLimit("loop", staticEnd),
   /** Objects from this address on move. */
   from: (): number => 0,
   /** While objects move, a copy lies so many bytes behind its place. */
@@ -102,6 +91,7 @@ export class Collector {
   readonly #blocks: TypeSwitch;
   readonly #static: Pick<StaticImage, "start" | "end">;
   readonly #caches: WeakRecords;
+  readonly #limits: CollectionLimits;
   /** Undefined in a program that is not collected between two calls. */
   readonly #remembered: RememberedObjects | undefined;
   /** Those that the program needs: none where nothing collects. */
@@ -115,9 +105,10 @@ export class Collector {
     globals: readonly ModuleVariable[],
     image: Pick<StaticImage, "start" | "end">,
     caches: WeakRecords,
-    collectsBetweenCalls: boolean,
+    remembered: RememberedObjects | undefined,
   ) {
-    if (collectsBetweenCalls) this.#remembered = new RememberedObjects(sink, allocator);
+    this.#remembered = remembered;
+    this.#limits = new CollectionLimits(sink, allocator);
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
@@ -158,18 +149,13 @@ export class Collector {
 
   /** `[] -> [address]`: nothing before it was made since the last collection between two calls. */
   get oldEnd(): Instr {
-    return this.#remembered ? this.#read("oldEnd") : i32(0);
+    return this.#read("oldEnd");
   }
   /** `[] -> []`: the object whose address is in the local `target` may refer to a newer one now. */
   remember(target: number): Instr[] {
     if (!this.#remembered) return [];
     return [get(target), this.oldEnd, op("i32.lt_u"), when([get(target), this.#remembered.add()])];
   }
-  /** What `remember` adds to the address of a sequence for the element there, or nothing where no table names it. */
-  elementEntry({ storage, offset }: FieldLayout): number {
-    return this.#remembered ? offset + (storage === "i64" ? ELEMENT.value : ELEMENT.address) : 0;
-  }
-
   /**
    * `[] -> []`, where a call of the host begins. The heap is collected while each of the globals `busy` is zero, and never
    * where they are undefined.
@@ -195,15 +181,7 @@ export class Collector {
     const limit = this.loopLimit;
     const body = (): Instr[] => [
       ...[limit, i32(SAFE_LIMIT), op("i32.le_u"), when([op("return")])],
-      ...[
-        ...this.#nextLimit("loop"),
-        tee(next),
-        i32(SAFE_LIMIT),
-        get(next),
-        i32(SAFE_LIMIT),
-        op("i32.gt_u"),
-        op("select"),
-      ],
+      ...larger(this.#limits.doubled("loop"), [i32(SAFE_LIMIT)]),
       ...[tee(next), limit, op("i32.lt_u"), when([get(next), this.#write("loopLimit")])],
     ];
     return call(this.#sink.helper("__lower_loop_limit", [], [], [I32], body));
@@ -221,14 +199,10 @@ export class Collector {
     const body = (): Instr[] => [
       ...[top, get(0), op("i32.sub"), set(allocated)],
       ...isAtLeast([get(0), this.#read("base"), op("i32.sub")]),
-      ...[...isAtLeast(this.#rest(2)), op("i32.or")],
+      ...[...isAtLeast(this.#limits.rest(2)), op("i32.or")],
       ...[top, this.loopLimit, op("i32.gt_u"), op("i32.and")],
     ];
     return [get(start), call(this.#sink.helper("__collect_is_due", [I32], [I32], [I32], body))];
-  }
-  /** `[] -> [bytes]`: the addresses behind the heap, divided by `parts`. */
-  #rest(parts: number): Instr[] {
-    return [i32(0), this.#allocator.top, op("i32.sub"), i32(parts), op("i32.div_u")];
   }
   /**
    * `[] -> []`: collects what a loop has allocated since the heap ended at `start`. `live` are the variables that are read
@@ -236,34 +210,37 @@ export class Collector {
    */
   inLoop(start: number, live: readonly Variable[]): Instr[] {
     const move = when([...this.#moveVariables(live), call(this.#end())]);
-    return [get(start), call(this.#begin()), move, ...this.#nextLimit("loop"), this.#write("loopLimit")];
+    return [get(start), call(this.#begin()), move, ...this.#limits.doubled("loop"), this.#write("loopLimit")];
   }
   /** `[] -> []`. What moves older objects needs room for all of them; without it they stay. */
   #collectBetweenCalls(): number {
     const { top } = this.#allocator;
-    const base = this.#read("base");
+    const isFull = 0;
+    const remembered = this.#remembered!;
+    const [base, from] = [this.#read("base"), this.#read("from")];
     const size = [top, base, op("i32.sub")];
-    const olderToo = [base, this.#write("oldEnd"), base, this.#write("youngStart"), ...this.#remembered!.forget()];
+    const olderToo = [base, this.#write("oldEnd"), base, this.#write("youngStart"), ...remembered.forget()];
     // A small heap moves as a whole each time.
     const isSmall = [...size, i32(LEAST_GROWTH.call), op("i32.lt_u")];
+    // Where more than a quarter of the new objects stays, the next collection waits until the heap has doubled: to move
+    // them once more then would cost more than the collections until then save.
+    const quarter = [this.#read("shift"), i32(2), op("i32.shr_u")];
+    const muchStays = [get(isFull), op("i32.eqz"), top, from, op("i32.sub"), ...quarter, op("i32.gt_u"), op("i32.and")];
     const begin = [
       ...[top, this.#write("oldEnd")],
-      ...[...isSmall, when(this.#remembered!.forget(), this.#remembered!.begin())],
+      ...[...isSmall, ...muchStays, op("i32.or"), when(remembered.forget(), remembered.begin())],
       ...[top, this.#write("youngStart")],
     ];
-    // To look at all older objects costs as much as to move them, so that waits until the heap has doubled.
+    // Without a table all waits until the heap has doubled: to look at every older object costs as much as to move it.
     const wait = [this.#read("fullLimit"), this.#write("callLimit"), op("return")];
-    return this.#sink.helper("__collect_between_calls", [], [], [I32], () => {
-      const isFull = 0;
-      return [
-        ...[top, this.#read("fullLimit"), op("i32.gt_u"), tee(isFull)],
-        ...[this.#remembered!.areKnown, op("i32.or"), op("i32.eqz"), when(wait), get(isFull)],
-        when([...this.#allocator.reserve(size), tee(isFull), when(olderToo)]),
-        ...[this.#read("oldEnd"), call(this.#begin()), when([call(this.#end()), ...begin])],
-        ...[get(isFull), when([this.#nextCallLimit(), this.#write("fullLimit")])],
-        ...[top, i32(LEAST_GROWTH.call), op("i32.add"), this.#write("callLimit")],
-      ];
-    });
+    return this.#sink.helper("__collect_between_calls", [], [], [I32], () => [
+      ...[top, this.#read("fullLimit"), op("i32.gt_u"), tee(isFull)],
+      ...[remembered.areKnown, op("i32.or"), op("i32.eqz"), when(wait), get(isFull)],
+      when([...this.#allocator.reserve(size), tee(isFull), when(olderToo)]),
+      ...[this.#read("oldEnd"), call(this.#begin()), when([call(this.#end()), ...begin])],
+      ...[get(isFull), when([...this.#limits.full(), this.#write("fullLimit")])],
+      ...[...this.#limits.newer(size), this.#write("callLimit")],
+    ]);
   }
   #moveVariables(variables: readonly Variable[]): Instr[] {
     return variables.flatMap(({ type, read, write }) => [read, ...this.#moved(type), write]);
@@ -292,25 +269,12 @@ export class Collector {
     const from = this.#read("from");
     const start = i32(this.#static.start);
     if (!this.#remembered) return [start, from, this.#followAll()];
-    const [entry, slot] = [0, 1];
+    const [address, slot] = [0, 1];
     const remembered = this.#remembered;
-    const element = (kind: keyof typeof ELEMENT): Instr[] => {
-      const field = { storage: kind === "value" ? "i64" : "i32", offset: 0 } as const;
-      const moved = call(kind === "value" ? this.#moveValue() : this.#move());
-      const place = [get(entry), i32(ELEMENT[kind]), op("i32.sub")];
-      return [...place, ...place, ...load(field), moved, ...store(field)];
-    };
-    const is = (kind: keyof typeof ELEMENT): Instr[] => [get(entry), i32(ELEMENT[kind]), op("i32.and")];
-    const object = [get(entry), i32(BLOCK_HEADER.size), op("i32.sub"), call(this.#follow()), op("drop")];
+    const object = [get(address), i32(BLOCK_HEADER.size), op("i32.sub"), call(this.#follow()), op("drop")];
     const body = (): Instr[] => [
       remembered.areKnown,
-      when(
-        remembered.each(entry, slot, [
-          ...is("value"),
-          when(element("value"), [...is("address"), when(element("address"), object)]),
-        ]),
-        [start, this.oldEnd, this.#followAll()],
-      ),
+      when(remembered.each(address, slot, object), [start, this.oldEnd, this.#followAll()]),
       ...[this.#read("youngStart"), from, op("i32.lt_u")],
       when([this.#read("youngStart"), from, this.#followAll()]),
     ];
@@ -329,29 +293,6 @@ export class Collector {
       ...this.#allocator.release([top, shift, op("i32.sub")]),
     ]);
   }
-  /** `[] -> [address]`: where the heap has doubled, but as much room as it grows by, and more, is left. */
-  #nextLimit(before: keyof typeof LEAST_GROWTH): Instr[] {
-    const { top } = this.#allocator;
-    const [growth, room] = [0, 1];
-    const body = (): Instr[] => [
-      ...[top, get(growth), top, get(growth), op("i32.gt_u"), op("select"), set(growth)],
-      ...[...this.#rest(3), set(room)],
-      ...[get(growth), get(room), get(growth), get(room), op("i32.lt_u"), op("select"), top, op("i32.add")],
-    ];
-    return [i32(LEAST_GROWTH[before]), call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
-  }
-
-  /** `[] -> [address]`: the same before {@link LAST_LIMIT}, but a little room is left in any case. */
-  #nextCallLimit(): Instr {
-    const [next, last] = [0, 1];
-    const body = (): Instr[] => [
-      ...[this.#allocator.top, i32(LEAST_GROWTH.call), op("i32.add"), tee(last)],
-      ...[i32(LAST_LIMIT), get(last), i32(LAST_LIMIT), op("i32.gt_u"), op("select"), set(last)],
-      ...[...this.#nextLimit("call"), tee(next), get(last), get(next), get(last), op("i32.lt_u"), op("select")],
-    ];
-    return call(this.#sink.helper("__next_call_limit", [], [I32], [I32, I32], body));
-  }
-
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */
   #moved(type: ValType): Instr[] {
     return [call(this.#types.isValue(type) ? this.#moveValue() : this.#move())];

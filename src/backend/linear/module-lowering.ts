@@ -35,6 +35,7 @@ import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
+import { RememberedObjects } from "./remembered-objects.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
 import { tidyFunctions } from "./tidy-functions.js";
@@ -147,7 +148,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       roots,
       this.#image,
       this.#caches,
-      typeof between === "object",
+      typeof between === "object" ? new RememberedObjects(this, this.#allocator) : undefined,
     );
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     this.allocating = new AllocatingCode(

@@ -101,12 +101,12 @@ describe("#9441 what a program keeps", () => {
   });
 
   it("is not what only a cache refers to", () => {
-    const { remember, waste, forgotten } = run("linear", (tx) => {
+    const { hold, remember, waste, forgotten } = run("linear", (tx) => {
       const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
       const fields = [{ name: "last", type: nullable(zeros), mutable: true }];
       const cache = tx.reserveType("cache", { kind: "struct", name: "cache", role: "cache", fields }).typeIndex;
       const site = tx.reserveGlobal("site", "site", nullable(cache), false);
-      const wasted = tx.reserveGlobal("wasted", "wasted", nullable(zeros), true);
+      const others = ["wasted", "held"].map((name) => tx.reserveGlobal(name, name, nullable(zeros), true));
       const read: NeutralInstr = { op: "global.get", index: 0 };
       const newZeros: NeutralInstr[] = [INPUT, { op: "sequence.new_default", type: zeros }];
       const fill = reserveBodies(tx, {
@@ -120,6 +120,7 @@ describe("#9441 what a program keeps", () => {
           ],
         ],
         waste: [...newZeros, { op: "global.set", index: 1 }, INPUT],
+        hold: [...newZeros, { op: "global.set", index: 2 }, INPUT],
         forgotten: [read, { op: "record.get", type: cache, field: 0 }, { op: "object.is_null" }],
       });
       tx.freezeReservations();
@@ -127,16 +128,81 @@ describe("#9441 what a program keeps", () => {
         { op: "object.null", type: zeros },
         { op: "record.new", type: cache },
       ]);
-      tx.fillGlobal(wasted, [{ op: "object.null", type: zeros }]);
+      for (const other of others) tx.fillGlobal(other, [{ op: "object.null", type: zeros }]);
       fill();
     });
-    const isForgotten = (megabytes: number): void => {
+    // Everything moves the first time. (#9665) Then the cache counts as older, until the heap has doubled.
+    hold!(1.5 * MEGABYTE);
+    for (let round = 0; round < 5; round++) {
       remember!(1);
-      for (const each of [megabytes, 0]) waste!((each * MEGABYTE) / 4);
-      expect(forgotten!(0)).toBe(1);
-    };
-    // Everything moves the first time. (#9665) Then the heap has not doubled, and the cache counts as older.
-    for (const megabytes of [40, 5, 5]) isForgotten(megabytes);
+      for (let i = 0; i < 6; i++) waste!(MEGABYTE / 4);
+      expect([round, forgotten!(0)]).toEqual([round, 1]);
+    }
+  });
+});
+
+/** (#9665) An older sequence can change in more than one way between two collections; each reference moves once. */
+describe("#9665 an older sequence keeps new objects", () => {
+  const build = (tx: PhysicalModuleReservations): void => {
+    const box = reserveRecord(tx, "box", [I32]);
+    const [zeros, boxes] = [I32, nullable(box)].map(
+      (element, index) =>
+        tx.reserveType(`all${index}`, { kind: "array", name: `all${index}`, element, mutable: true }).typeIndex,
+    ) as [number, number];
+    const types = [boxes, boxes, zeros, zeros];
+    const globals = types.map((type, index) =>
+      tx.reserveGlobal(`global${index}`, `global${index}`, nullable(type), true),
+    );
+    const [all, others] = [0, 1].map((index): NeutralInstr => ({ op: "global.get", index })) as [
+      NeutralInstr,
+      NeutralInstr,
+    ];
+    const newBox: NeutralInstr[] = [INPUT, { op: "record.new", type: box }];
+    const makeZeros: NeutralInstr[] = [INPUT, { op: "sequence.new_default", type: zeros }];
+    const fill = reserveBodies(tx, {
+      setUp: [
+        ...[0, 1].flatMap((index): NeutralInstr[] => [
+          ...[constant(0), { op: "record.new", type: box } as const, constant(10)],
+          ...[{ op: "sequence.new", type: boxes } as const, { op: "global.set", index } as const],
+        ]),
+        ...([...makeZeros, { op: "global.set", index: 2 }, INPUT] as const),
+      ],
+      waste: [...makeZeros, { op: "global.set", index: 3 }, INPUT],
+      put: [all, constant(0), ...newBox, { op: "sequence.set", type: boxes }, INPUT],
+      fill: [all, constant(4), ...newBox, constant(2), { op: "sequence.fill", type: boxes }, INPUT],
+      copy: [
+        ...[all, constant(4), all, constant(0), constant(2)],
+        ...[{ op: "sequence.copy", to: boxes, from: boxes } as const, INPUT],
+      ],
+      // Out of a sequence that is older, too.
+      bring: [
+        ...[others, constant(0), ...newBox, constant(2), { op: "sequence.fill", type: boxes } as const],
+        ...[all, constant(4), others, constant(0), constant(2)],
+        ...[{ op: "sequence.copy", to: boxes, from: boxes } as const, INPUT],
+      ],
+      at: [all, INPUT, { op: "sequence.get", type: boxes }, { op: "record.get", type: box, field: 0 }],
+    });
+    tx.freezeReservations();
+    globals.forEach((global, index) => tx.fillGlobal(global, [{ op: "object.null", type: types[index]! }]));
+    fill();
+  };
+
+  // Which boxes the elements 0, 4 and 5 are then: the first change makes 7, the second one 8.
+  it.each<[string, number[]]>([
+    ["put", [7, 0, 0]],
+    ["fill", [0, 7, 7]],
+    ["bring", [0, 7, 7]],
+    ["put, fill", [7, 8, 8]],
+    ["put, bring", [7, 8, 8]],
+    ["put, copy", [7, 7, 0]],
+    ["put, copy, fill", [7, 9, 9]],
+  ])("after %s", (changes, expected) => {
+    const program = run("linear", build);
+    program.setUp!(1.5 * MEGABYTE);
+    program.waste!(100);
+    changes.split(", ").forEach((change, index) => program[change]!(7 + index));
+    for (const size of [1.1 * MEGABYTE, 0]) program.waste!(Math.floor(size));
+    expect([0, 4, 5].map((index) => program.at!(index))).toEqual(expected);
   });
 });
 
@@ -343,7 +409,7 @@ const SOURCE = `
   function caught(n) { try { fail(n); } catch (error) { state.error = error; } return n; }
   function fill(n) { for (let i = 0; i < n; i++) older.push({ n: i, text: digits(i) }); return older.length; }
   function change(n) { older[(n * 397) % older.length] = { n: n, text: digits(n) }; return older.length; }
-  function queue(n) { line.push({ n: n }); if (line.length > 40) line.shift(); return line.length; }
+  function queue(n) { line.push({ n: n }); line[n % line.length] = { n: n + 1 }; if (line.length > 40) line.shift(); return line.length; }
   function copy(n) { cells[n % 3] = [n]; cells.copyWithin(3 + (n % 3), n % 3, 3); return cells.length; }
   function loop(n) {
     const cell = { next: first.next, n: n };

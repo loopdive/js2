@@ -438,18 +438,14 @@ export class ObjectLowering {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
-    const address = this.#locals.scratch("i32");
+    const [sequence, index] = [this.#locals.scratch("i32"), this.#locals.scratch("i32", 1)];
     const value = this.#locals.scratch(this.#kind(element), 2);
+    const written = this.#module.regions.written(sequence, value, element);
     const { elements } = this.#module.layouts.sequence(type);
-    // An address inside of the sequence says as well as its own whether a region made it.
-    const written = this.#module.regions.written(address, value, element, elements);
     stack.emit([
-      set(value),
-      ...this.#elementBase(type, inBounds),
-      tee(address),
-      ...written,
-      get(value),
-      ...store(elements),
+      ...[set(value), ...(inBounds ? [] : this.#testIndex(type))],
+      ...(written.length ? [set(index), set(sequence), ...written, get(sequence), get(index)] : []),
+      ...[...this.#elementBase(type, true), get(value), ...store(elements)],
     ]);
   }
 }
