@@ -781,24 +781,36 @@ export function buildBuiltinFunctionSlotDefinition(
   return { locals: [], body };
 }
 
-/** `js.object.built-in-name(value)`: the `initialName` of a built-in function, null for any other value. */
+/** The ids of the accessors `RegExp["$&"]`, `$+`, `` $` `` and `$'`, whose names a NativeFunction text cannot spell. */
+const PUNCTUATED_ACCESSOR = /\$[&+`']%$/;
+
+/**
+ * `js.object.built-in-name(value)`: the `initialName` of a built-in function, null for any other value and for a
+ * {@link PUNCTUATED_ACCESSOR}.
+ */
 export function buildBuiltInNameDefinition(
   d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">,
   initialName: FuncHandle,
 ): BuiltinFunctionDefinition {
-  // A built-in's ordinal is from 1 to the last before a source closure's; 0 is no function.
-  const isBuiltin: NeutralInstr[] = [
-    get(0),
-    call(d.match),
-    { op: "i32.const", value: 1 },
-    { op: "i32.sub" },
-    { op: "i32.const", value: sourceClosureOrdinal(d) - 1 },
-    { op: "i32.lt_u" },
-  ];
+  const ordinal = 1;
+  const without = d.entries.flatMap(({ id }, index) => (PUNCTUATED_ACCESSOR.test(id) ? [index + 1] : []));
   return {
-    locals: [],
+    locals: [{ name: "ordinal", type: { kind: "i32" } }],
     body: [
-      ...isBuiltin,
+      get(0),
+      call(d.match),
+      { op: "local.tee", index: ordinal },
+      // A built-in's ordinal is from 1 to the last before a source closure's; 0 is no function.
+      { op: "i32.const", value: 1 },
+      { op: "i32.sub" },
+      { op: "i32.const", value: sourceClosureOrdinal(d) - 1 },
+      { op: "i32.lt_u" },
+      ...without.flatMap((value): NeutralInstr[] => [
+        get(ordinal),
+        { op: "i32.const", value },
+        { op: "i32.ne" },
+        { op: "i32.and" },
+      ]),
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },

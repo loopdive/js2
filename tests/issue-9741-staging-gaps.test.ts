@@ -3,7 +3,13 @@
 // #9741 — General gaps that the staging tests of test262 showed: each program ended at a run-time abort, was refused or
 // answered something else, and agrees with node now.
 import { afterAll, describe, expect, it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import {
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  runPrepared,
+  yieldToRpc,
+} from "./helpers/prepared-node-agreement.js";
 import { agreesInTwoRealms, OTHER, stopOf } from "./helpers/two-realms.js";
 
 afterAll(yieldToRpc);
@@ -59,6 +65,17 @@ Object.defineProperty(Math.asin, "name", { value: "changed" });
   new Proxy(Array, {}), Object.getOwnPropertyDescriptor(Object.prototype, "__proto__").set,
 ].forEach((f) => t(() => Function.prototype.toString.call(f)));
 t(() => Map); t(() => "" + [].map);`));
+
+  // V8 writes `function get $&()`, which is no NativeFunction.
+  it("but a name that a NativeFunction cannot spell", async () =>
+    expect(
+      await runPrepared(
+        `var text = (key) => String(Object.getOwnPropertyDescriptor(RegExp, key).get);
+if (text("$1") !== "function get $1() { [native code] }") throw 1;
+for (var key of ["$&", "$+", "$\`", "$'"]) if (text(key) !== "function () { [native code] }") throw 2;`,
+        runnerOptions(),
+      ),
+    ).toBe("returned"));
 
   it("lists the keys of objects whose prototype chain is the realm's, and asks a built-in whether it is frozen", () =>
     agrees(`
