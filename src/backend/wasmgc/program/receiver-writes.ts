@@ -22,7 +22,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites, literalLocals, receiverPrologue } from "./receiver-helper-sites.js";
+import { inspectReceiverSites, literalOperands, receiverPrologue } from "./receiver-helper-sites.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 
@@ -140,6 +140,7 @@ export function planReceiverWrites(
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve: (key: number, parent: boolean) => number,
+  calls = inspectReceiverSites,
 ) {
   const setter = slots.records?.set;
   if (setter === undefined || mod.imports.length) return;
@@ -158,7 +159,7 @@ export function planReceiverWrites(
   for (const [index, fn] of mod.functions.entries()) {
     const saved = prologue?.(fn)?.index;
     if (saved === undefined) continue;
-    let literals: ReturnType<typeof literalLocals> | undefined;
+    const literalOf = literalOperands(fn);
     const predict = (ops: NeutralInstr[], i: number) => {
       const base = ops[i - 4],
         key = ops[i - 3],
@@ -172,10 +173,9 @@ export function planReceiverWrites(
         (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "object.null")
       )
         return;
-      if (key?.op === "global.get") return key.index;
-      if (key?.op === "local.get") return (literals ??= literalLocals(fn)).get(key.index);
+      return literalOf(key);
     };
-    inspectReceiverSites(fn, (ops, i, op) => {
+    calls(fn, (ops, i, op) => {
       if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== setter) return;
       const key = predict(ops, i);
       // The receiver read planner authenticated every global in indices.

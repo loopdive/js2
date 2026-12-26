@@ -11,7 +11,8 @@ import { ts } from "../../ts-api.js";
 import { insertion, nameMark, type TextEdit } from "../../shared/written-over-source.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { NamePlaces } from "./eval-name-places.js";
-import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
+import { optionalDeclaration, optionalStore } from "./optional-vars.js";
+import { namedAs, WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 /** A name of the built-in at a path (`Object.isExtensible`), whatever the program replaces it by. */
 export type HeldBuiltin = (path: string) => string;
@@ -40,6 +41,12 @@ export function declarationEdits(
   const edits: TextEdit[] = [];
   /** The names of the text's own that share a list with one from outside. */
   const own = new Set<string>();
+  /** The store of a function into the variable environment, where its name may mean another binding at the call. */
+  const storePast = (name: string, value: string): string | undefined => {
+    const place = places.get(name);
+    if (typeof place === "object") return optionalStore(place, value);
+    return place === "hidden" ? `${receiver}.${name} = ${value};` : undefined;
+  };
   const visit = (node: ts.Node): boolean => {
     if (ts.isFunctionDeclaration(node) && ts.isSourceFile(node.parent)) {
       const { text } = node.name!;
@@ -47,10 +54,9 @@ export function declarationEdits(
       if (!places.has(text) && !isStoredInto(sourceFile, text)) return true;
       functions.delete(text);
       const value = functionExpression(node, sourceFile);
-      const stored =
-        places.get(text) === "hidden"
-          ? `${receiver}.${text} = ({ ${text}: ${value} }).${text};`
-          : `${places.has(text) ? "" : "var "}${text} = ${value};`;
+      const named = namedAs(text).join(value);
+      const past = storePast(text, named);
+      const stored = past ?? `${places.has(text) ? "" : "var "}${text} = ${value};`;
       functions.set(text, stored);
       edits.push({ pos: node.getStart(sourceFile), end: node.end, text: ";" });
       return true;
@@ -79,11 +85,14 @@ export function declarationEdits(
     if (!written) return undefined;
     edits.push(...written);
     const { text } = row.declaration.name;
-    const target = places.get(text) === "hidden" ? `${receiver}.${text}` : text;
-    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${target} = ${WRITTEN_VALUE}; };`);
+    const store = storePast(text, WRITTEN_VALUE) ?? `${text} = ${WRITTEN_VALUE};`;
+    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${store} };`);
   }
   // A `var` that the text creates here is undefined, whatever its name meant before.
-  const reset = [...places].flatMap(([name, place]) => (place === "own-eval" ? [`${name} = void 0;`] : []));
+  const reset = [...places].flatMap(([name, place]) => {
+    if (typeof place === "object") return [optionalDeclaration(place)];
+    return place === "own-eval" ? [`${name} = void 0;`] : [];
+  });
   const globals = [...places].flatMap(([name, place]) => (place === "global" || place === "hidden" ? [name] : []));
   const checked = observesGlobalObject ? [...places.keys()] : globals;
   // §16.1.7 asks of every name whether it can be declared, then makes the functions, then the `var`s.

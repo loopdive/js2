@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9530) The private names whose every use reaches a struct: a field is then a slot like any other, and a method or a
- * getter a direct call. All other private elements stay in the lists of `private-elements.ts`, which take the record of
+ * (#9530) The private names whose every use reaches a struct: a field is then a slot like any other, and a method or an
+ * accessor a direct call. All other private elements stay in the lists of `private-elements.ts`, which take the record of
  * the class. The analysis knows a private element by its text, `#` included, among the ordinary keys.
  *
  * Which instances are structs depends on the names, and the names on the instances. So all start as fixed, and
  * {@link PrivateNames.release} gives up those that the facts found with them do not bear out, until none is left.
  */
 import type { ts } from "../../ts-api.js";
-import { isStoreTarget } from "../../shared/binding-writes.js";
+import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { isPrivateMethod, placementOf, type PrivateElementDeclaration } from "../../shared/class-syntax.js";
 import {
   isPrivateAccess,
@@ -23,11 +23,10 @@ import { isNullish } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedView } from "./sealed-facts.js";
 
-/** The one instance element that `name` refers to: none for a static one, or for a getter with a setter. */
-function elementOf(name: ts.PrivateIdentifier): ts.ClassElement | undefined {
-  const [element, ...others] = privateNameDeclaration(name)?.members ?? [];
-  const isOne = element && others.length === 0 && placementOf(element) === "instance";
-  return isOne && !api.isSetAccessorDeclaration(element) ? element : undefined;
+/** The instance element that `name` refers to, the first of a getter and a setter: none for a static one. */
+export function elementOf(name: ts.PrivateIdentifier): ts.ClassElement | undefined {
+  const [element] = privateNameDeclaration(name)?.members ?? [];
+  return element && placementOf(element) === "instance" ? element : undefined;
 }
 
 export class PrivateNames {
@@ -66,11 +65,15 @@ export class PrivateNames {
         const { types, open } = this.known.expression(node.expression);
         return !open && [...types].every(isNullish);
       }
-      const { receivers, getters, hasOtherReceivers } = access;
+      const { receivers, getters, setters, hasOtherReceivers } = access;
       const element = elementOf(node.name)!;
       if (hasOtherReceivers || !receivers.every(({ privateElements: own }) => own.has(element))) return false;
       if (api.isPropertyDeclaration(element)) return true;
-      if (api.isGetAccessorDeclaration(element)) return getters.size === receivers.length && !isStoreTarget(node);
+      if (api.isAccessor(element)) {
+        // Without the accessor that it needs, the access throws.
+        const runs = (accessors: ReadonlyMap<unknown, unknown>): boolean => accessors.size === receivers.length;
+        return (isStoreOnlyTarget(node) || runs(getters)) && (!isStoreTarget(node) || runs(setters));
+      }
       const { parent } = node;
       return api.isCallExpression(parent) && parent.expression === node && calls.has(parent);
     };

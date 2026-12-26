@@ -161,12 +161,8 @@ describe("#8958 what the rewrite of a text must not show", () => {
     expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
   });
 
-  // These abort rather than run the text with the wrong bindings.
+  // This aborts rather than run the text with the wrong bindings.
   it.each([
-    [
-      "a function is no value of a catch parameter",
-      `(function () { try { throw 1; } catch (e) { eval("function e() {}"); if (typeof e !== "number") return; } })();`,
-    ],
     [
       "a name of the rewrite is the program's",
       `(function () { var __js2wasm_inlined_completion = 5; return eval("if (1) 2"); })();`,

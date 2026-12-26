@@ -52,6 +52,7 @@ export class Names {
     private readonly index: ReturnType<typeof indexSources>,
     private readonly refine: (node: ts.Node, value: Known) => Known,
     private readonly isCompiled: boolean,
+    private readonly suppliedGlobals: ReadonlySet<string>,
   ) {
     this.#hiding = new Fact(flow.growth);
     this.#writing = new Fact(flow.growth);
@@ -222,13 +223,13 @@ export class Names {
 
   /**
    * (#9115) A name that neither the file, the language nor its environment declares: where the file is the whole program
-   * and creates no such global either, a read throws, unless the global object inherits it from `Object.prototype`.
+   * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const { outside, builtIns } = this.flow;
     const above = join(outside.anyObject, builtIns.prototype("Object"));
     const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
-    if (this.isCompiled && symbol === undefined) return inherited;
+    if (this.isCompiled && symbol === undefined && !this.suppliedGlobals.has(at.text)) return inherited;
     return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
   }
 

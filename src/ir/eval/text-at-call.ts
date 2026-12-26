@@ -6,6 +6,7 @@ import { ts } from "../../ts-api.js";
 import { collectPatternBindingNames, namesBeforeScript } from "../analysis/ast-scope.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import type { EvalRewrite } from "./eval-rewrite.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
 import { textMayName } from "./run-texts.js";
 
@@ -60,7 +61,7 @@ export function namesLaterParameter(call: ts.Node, text: string): boolean {
 export function bindsTheSameAtCall(
   call: ts.CallExpression,
   { script }: EvalTextSite,
-  fresh: ReadonlyMap<ts.Node, ReadonlySet<string>>,
+  { fresh, optional }: Pick<EvalRewrite, "fresh" | "optional">,
 ): boolean {
   if (ts.isExternalModule(call.getSourceFile()) || isInWithBody(call, true)) return false;
   const between = new Set(namesBeforeScript(call));
@@ -68,7 +69,7 @@ export function bindsTheSameAtCall(
   const inMethod = callerBody(call) || ts.findAncestor(call, ts.isPropertyDeclaration);
   if (inMethod) between.add("arguments");
   for (let body = callerBody(call); body; body = callerBody(body.parent.parent)) {
-    for (const name of fresh.get(body) ?? []) between.add(name);
+    for (const name of [...(fresh.get(body) ?? []), ...(optional?.namesOf(body) ?? [])]) between.add(name);
   }
   const differs = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && between.has(node.text)) ||
