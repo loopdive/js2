@@ -27,12 +27,12 @@ import {
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { makesRealms } from "../ir/realm/realm-entry.js";
+import { withEveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
 import { withDeferredModules } from "./deferred-modules.js";
 import { parseSloppyScript } from "../frontend/eval/script.js";
-import { makesRealms } from "../ir/realm/realm-entry.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
-import { withEveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
