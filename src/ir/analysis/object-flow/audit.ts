@@ -75,6 +75,14 @@ export class Audit {
     return value;
   }
 
+  /** The code stores the values where the analysis loses them, or code that it does not follow gets them. */
+  giving(_values: Known, _at: tsTypes.Node): void {}
+
+  /** What else an error can be that the engine makes where a promise is involved. */
+  shared(_at: tsTypes.Node): Known {
+    return NONE;
+  }
+
   /** The built-in function at `path` runs, or `new` on it. */
   running(_path: string, _self: Known, _args: Arguments, _at: tsTypes.Node): void {}
 

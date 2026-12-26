@@ -255,8 +255,10 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
-    for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
     const { code, origin } = object;
+    // What the object does, it does for the code that made it.
+    if (typeof origin.at !== "string") this.flow.at = origin.at;
+    for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
     const args = { listed: [], more: any };
@@ -264,15 +266,16 @@ export class Outside {
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;
     const result = code.call(join(self, holders ?? any), args, this.source);
-    if (typeof origin.at !== "string") this.flow.audit?.handOver(result, origin.at);
+    if (typeof origin.at !== "string") this.flow.audit?.giving(result, origin.at);
     this.handOut(result, self);
     this.giveAway(result);
   }
 
   /** The file makes objects with it, or gives it methods. */
   #isConstructor(object: AbstractObject): boolean {
+    if (!object.code?.construct) return false;
     const methods = this.flow.madeWith(object, "prototype")?.names() ?? [];
-    return object.code?.isClass === true || this.flow.functions.isConstructed(object) || methods.length > 1;
+    return object.code.isClass === true || this.flow.functions.isConstructed(object) || methods.length > 1;
   }
 
   /** Gives the objects that a function is stored in, and those that inherit from them. */

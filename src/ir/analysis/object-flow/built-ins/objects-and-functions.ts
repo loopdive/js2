@@ -48,8 +48,9 @@ function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, 
     define(machine, target, accessor, key, machine.read(descriptor, accessor, at));
 }
 
-function define({ outside }: Machine, target: Known, accessor: Accessor, key: Key, fn: Known): void {
-  for (const object of outside.changed(target, key)) object.define(accessor, key, present(fn));
+function define(machine: Machine, target: Known, accessor: Accessor, key: Key, fn: Known): void {
+  if (target.open && machine.audit?.tracksObjects) machine.keepUnknown(fn);
+  for (const object of machine.outside.changed(target, key)) object.define(accessor, key, present(fn));
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {

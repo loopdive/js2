@@ -208,6 +208,24 @@ describe("#9655 objects between boxes in one memory", () => {
 
     cases([
       [
+        "given by a generator in data of unknown shape",
+        "export function change(o) { const j = JSON.parse('{}'); j.k = function* () { yield o; }; for (const each of j.k()) each.x = 7; }",
+        APP("const o = { x: 3 }; change(o); return o.x === 3 ? 3 : 0;"),
+        copied(),
+      ],
+      [
+        "kept in data of unknown shape",
+        "export function change(o) { const j = JSON.parse('{}'); j.a = o; const k = Object.create(j); k.a.x = 7; }",
+        APP("const o = { x: 3 }; change(o); return o.x;"),
+        copied(),
+      ],
+      [
+        "made where instances of the package are made too",
+        "export class Model {} export function change(o) { o.x = 7; }",
+        'import { change, Model } from "./pkg.js"; const make = (p, x) => { const r = Object.create(p); r.x = x; return r; }; export function f() { make(Model.prototype, 1); const o = make({}, 3); change(o); return o.x; }',
+        "an instance of a class",
+      ],
+      [
         "while an iterator over it lives",
         "export function change(o) { o[0] = 7; }",
         APP("const o = [3]; const it = o.values(); change(o); return it.next().value;"),
@@ -275,6 +293,24 @@ describe("#9655 objects between boxes in one memory", () => {
     const read = "const o = { x: 3 }; change(o); return o.x;";
     const bytes = "const o = new Uint8Array([3]); change(o); return o[0];";
     cases([
+      [
+        "an object in data of unknown shape",
+        "export function change(o) { const j = JSON.parse('{}'); j.a = o; const k = { ...j }; k.a.x = 7; }",
+        APP("const o = { g() {}, x: 3 }; change(o); return o.x;"),
+        "a function",
+      ],
+      [
+        "an iterator that the maker still uses",
+        "export function change(o) { o.next(); }",
+        APP("const o = [1, 2].values(); change(o); return [...o];"),
+        "an iterator",
+      ],
+      [
+        "the error of a promise that both wait for",
+        "export async function change(p) { try { await p; } catch (e) { e.code = 'z'; } }",
+        APP("const p = (async () => { null.x; })(); change(p); return p;"),
+        changed,
+      ],
       ["a change through a proxy", "export function change(o) { new Proxy(o, {}).x = 1; }", APP(read), changed],
       [
         "what a trap of a proxy gives",

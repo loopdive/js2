@@ -105,9 +105,11 @@ An example, where `describe` of the package sets `order.price`: the app reads th
 `describe(order)` becomes `describe(copy(order))`.
 
 The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`). An object
-belongs to the box that makes it and to the boxes of its classes. A value without known objects, such as a typed array,
+belongs to the box that makes it and to the boxes of its classes: where a class of the app extends one of the package,
+the package may change its instances. A value without known objects, such as a typed array,
 belongs to every box whose code had it, and to all boxes where the analysis does not follow where it comes from. A
-function of the language counts as changing what it gets, unless a list says that it does not. So what the analysis does
+function of the language counts as changing what it gets, unless a list says that it does not. So does storing an object of
+another box in a value that is not known, such as the result of `JSON.parse`. So what the analysis does
 not know leads to a copy or an error. After the copies are in, the analysis runs again: what is still changed by another
 box is an error.
 
@@ -116,9 +118,16 @@ harmless functions, or in the compiler. Boxes with a memory each do not depend o
 
 Limits:
 
+- **A copy changes what a program does that means to be changed.** Where a package fills or sorts a list of the app in
+  place, or lends the app's callback an object to change, the change stays in the copy and the app does not see it. The
+  result lists all copies; with `refusesCopies` each is an error instead.
 - A copy holds plain data: numbers, strings, booleans, bigints, arrays, plain objects and typed arrays. A function, an
   instance of a class or a Map is an error at compile time where the program shows it, and otherwise a `TypeError` when
-  the copy is made. So are an object without a prototype and one with properties under symbols.
+  the copy is made. So are an object without a prototype, one with properties under symbols, and an array with holes or
+  with properties besides its elements. A copy is another object: `===` and the keys of a WeakMap tell them apart.
+- An error where a box takes values from an iterator of another box, matches with its regular expression (which keeps
+  `lastIndex`), or changes a field of an instance whose class belongs to the other box only.
+- An anonymous default export gets the name `js2$default`, which its property `name` shows.
 - An error where the analysis does not follow a value that a box changes: through a proxy, a reviver or replacer of JSON,
   `yield*`, a function reached through a namespace (`import * as name`), or a function of the other box that is called by
   one of the language, as in `list.forEach(describe)`. A namespace cannot go to another box.

@@ -69,6 +69,9 @@ const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
+/** Whose elements are numbers. */
+const TYPED_ARRAY = /^(Uint8|Int8|Uint16|Int16|Uint32|Int32|Float32|Float64|Uint8Clamped)Array$/;
+
 /** Names that some hosts give the global object. */
 const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
 export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
@@ -180,7 +183,8 @@ export class BuiltIns {
     });
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
     for (const method of ["next", "return", "throw"]) {
-      const call: Code["call"] = (_, args) => {
+      const call: Code["call"] = (self, args, from) => {
+        machine.audit?.iterating(self, from);
         if (method === "next") generator?.sent.add(argument(args, 0));
         else if (method === "return") iterator.elements.add(argument(args, 0));
         else machine.thrown.add(argument(args, 0));
@@ -399,7 +403,9 @@ export class BuiltIns {
       at,
       (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
     );
-    return join(machine.audit ? made : NONE, open(`result of the built-in ${path}`, at, from));
+    const result = open(`result of the built-in ${path}`, at, from);
+    const holdsNumbers = machine.audit?.tracksObjects && TYPED_ARRAY.test(path);
+    return join(machine.audit ? made : NONE, { ...result, open: { ...result.open!, holdsNumbers } });
   }
 
   /** The constructors of the file that `path` makes its result with. */

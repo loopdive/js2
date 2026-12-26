@@ -4,7 +4,8 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
-import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
+import { isPrimitive, join, type Known, NONE, STRING, UNDEFINED } from "./known.js";
+import { isFunction } from "./source-index.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 /** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
@@ -101,8 +102,10 @@ export class Statements {
   #try({ tryBlock, catchClause, finallyBlock }: ts.TryStatement): void {
     this.statement(tryBlock);
     if (catchClause?.variableDeclaration) {
-      const { thrown, builtIns } = this.evaluation.flow;
-      this.evaluation.stores.assign(catchClause.variableDeclaration.name, join(thrown, builtIns.error(catchClause)));
+      const { thrown, builtIns, audit } = this.evaluation.flow;
+      const shared = (audit && awaits(tryBlock) && audit.shared(catchClause)) || NONE;
+      const error = join(thrown, builtIns.error(catchClause), shared);
+      this.evaluation.stores.assign(catchClause.variableDeclaration.name, error);
     }
     if (catchClause) this.statement(catchClause.block);
     if (finallyBlock) this.statement(finallyBlock);
@@ -134,3 +137,9 @@ export class Statements {
     this.evaluation.constants.delete(symbol!);
   }
 }
+
+/** The code waits for a promise, apart from functions in it. */
+const awaits = (node: ts.Node): boolean =>
+  api.isAwaitExpression(node) ||
+  (api.isForOfStatement(node) && node.awaitModifier !== undefined) ||
+  (!isFunction(node) && api.forEachChild(node, awaits) === true);

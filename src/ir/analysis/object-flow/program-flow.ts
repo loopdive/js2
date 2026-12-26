@@ -20,6 +20,7 @@ import {
   keep,
   type Known,
   NONE,
+  NUMBER,
   INT32,
   objectPart,
   objectsOf,
@@ -40,6 +41,7 @@ import {
   Cell,
   Growth,
   INDEX,
+  isIndex,
   isIndexName,
   type Key,
   type Shape,
@@ -186,6 +188,9 @@ export class ProgramFlow implements Machine {
   }
 
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
+    const isIndexed = key !== ANY && isIndex(key);
+    if (of.open?.holdsNumbers && isIndexed)
+      return join(NUMBER, UNDEFINED, this.#lookUp({ types: of.types }, key, at, absent, self));
     const found = new Cell();
     found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
     this.audit?.reading(of, key, at);
@@ -206,8 +211,7 @@ export class ProgramFlow implements Machine {
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
       else if (type === "string" && key === "length") found.add(INT32);
-      else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
-        found.add(join(STRING, absent));
+      else if (type === "string" && isIndexed) found.add(join(STRING, absent));
       else {
         if (type === "string" && key === ANY) found.add(STRING);
         for (const prototype of objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!)))
@@ -239,8 +243,13 @@ export class ProgramFlow implements Machine {
     );
   }
 
+  keepUnknown(value: Known): void {
+    this.outside.handOut(value);
+    this.audit?.giving(value, this.at);
+  }
+
   store(into: Known, key: Key, value: Known): void {
-    if (into.open) this.outside.handOut(value);
+    if (into.open) this.keepUnknown(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     for (const object of this.outside.changed(into, key)) {

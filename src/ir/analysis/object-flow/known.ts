@@ -12,6 +12,8 @@ export interface Open {
   readonly reason: string;
   readonly at: ts.Node;
   readonly from: number;
+  /** It is a typed array, so that an index gives a number. Only an audit that tracks objects asks. */
+  readonly holdsNumbers?: boolean;
 }
 
 /**
@@ -47,7 +49,8 @@ const hasBox = ({ from }: Open): boolean => (from & BOXES) !== 0;
 export function wider(first: Open | undefined, second: Open | undefined): Open | undefined {
   if (!first || !second) return first ?? second;
   const from = first.from | second.from | (hasBox(first) === hasBox(second) ? 0 : BOXES);
-  return from === first.from ? first : { ...first, from };
+  const isLess = first.holdsNumbers === true && !second.holdsNumbers;
+  return from === first.from && !isLess ? first : { ...first, from, holdsNumbers: first.holdsNumbers && !isLess };
 }
 
 /** A primitive type or an object the file does not show, by name; or an object the file creates. */

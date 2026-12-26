@@ -41,6 +41,9 @@ export const copySource = (program: string): string => `export function ${COPY}(
   if (typeof value === "string") return String(value);
   ${/BigInt|\dn\b/.test(program) ? COPY_BIGINT : ""}if (copies.has(value)) return copies.get(value);
   ${typedArraysIn(program).map(copyTypedArray).join("")}if (Array.isArray(value)) {
+    // A hole, or a property besides the elements.
+    if (Object.keys(value).length !== value.length)
+      throw new TypeError("An array with more or less than its elements cannot be copied");
     const items = [];
     copies.set(value, items);
     for (let i = 0; i < value.length; i++) items.push(${COPY}(value[i], copies));

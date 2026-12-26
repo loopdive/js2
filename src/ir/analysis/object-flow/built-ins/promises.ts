@@ -14,7 +14,12 @@ function afterwards({ self, at, in: builtIns }: Call, fulfilled: Known, rejected
   const value = machine.settled(self, at);
   const results = [
     machine.call(fulfilled, UNDEFINED, { listed: [value] }, at),
-    machine.call(rejected, UNDEFINED, { listed: [join(machine.thrown, builtIns.error(at))] }, at),
+    machine.call(
+      rejected,
+      UNDEFINED,
+      { listed: [join(machine.thrown, builtIns.error(at), machine.audit?.shared(at) ?? NONE)] },
+      at,
+    ),
   ];
   return builtIns.promise(at, join(value, ...results));
 }

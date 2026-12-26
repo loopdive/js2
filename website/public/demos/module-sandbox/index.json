@@ -8,7 +8,7 @@
     "reportedTotal",
     "neverAnswers"
   ],
-  "loop": "(func $total (type $9) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$405)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 68776)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
+  "loop": "(func $total (type $9) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$406)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 68992)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
   "builds": {
     "javascript": {
       "files": [
@@ -233,8 +233,8 @@
       "files": [
         {
           "file": "merged.wasm",
-          "bytes": 260181,
-          "gzipBytes": 71774
+          "bytes": 261682,
+          "gzipBytes": 72062
         }
       ]
     }
@@ -246,20 +246,20 @@
     "samples": 9,
     "times": {
       "javascript": {
-        "cold": 1.34,
-        "warm": 1.64
+        "cold": 1.28,
+        "warm": 1.65
       },
       "separate": {
-        "cold": 20.5,
-        "warm": 2460
+        "cold": 20.3,
+        "warm": 2470
       },
       "joined": {
-        "cold": 18.5,
-        "warm": 2500
+        "cold": 16.5,
+        "warm": 2490
       },
       "merged": {
-        "cold": 1.41,
-        "warm": 1.93
+        "cold": 1.44,
+        "warm": 1.91
       }
     }
   },
@@ -270,42 +270,42 @@
     "times": {
       "sumNumbers": {
         "javascript": {
-          "cold": 1.1,
-          "warm": 0.657
+          "cold": 1,
+          "warm": 0.647
         },
         "merged": {
-          "cold": 3.58,
-          "warm": 0.67
+          "cold": 2.57,
+          "warm": 0.649
         }
       },
       "sumList": {
         "javascript": {
-          "cold": 1.1,
-          "warm": 0.744
+          "cold": 1.38,
+          "warm": 0.73
         },
         "merged": {
-          "cold": 3.05,
-          "warm": 2.84
+          "cold": 2.85,
+          "warm": 2.9
         }
       },
       "sumSales": {
         "javascript": {
-          "cold": 1.03,
+          "cold": 1.04,
           "warm": 1
         },
         "merged": {
-          "cold": 2.79,
+          "cold": 2.81,
           "warm": 2.64
         }
       },
       "sumPayments": {
         "javascript": {
-          "cold": 1.06,
-          "warm": 1.33
+          "cold": 1.02,
+          "warm": 1.32
         },
         "merged": {
-          "cold": 3.23,
-          "warm": 2.7
+          "cold": 2.7,
+          "warm": 2.65
         }
       }
     }

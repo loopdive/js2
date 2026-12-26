@@ -10,18 +10,17 @@ export function withDefaultName(file: string, source: string): string {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   if (usesReserved(tree)) throw new Error(`${file} uses a name that starts with ${RESERVED}`);
   for (const node of tree.statements) {
-    const start = valueWithoutName(node);
-    if (start === undefined) continue;
-    const value = source.slice(start, node.end);
-    return `${source.slice(0, node.getStart())}const ${NAME} =${value}; export default ${NAME};${source.slice(node.end)}`;
+    const [start, end] = [node.getStart(), node.end];
+    if (ts.isExportAssignment(node) && !ts.isIdentifier(node.expression)) {
+      const value = source.slice(node.expression.pos, end);
+      return `${source.slice(0, start)}const ${NAME} =${value}; export default ${NAME};${source.slice(end)}`;
+    }
+    if (ts.isClassDeclaration(node) && !node.name) {
+      const keyword = node.getChildren(tree).find(({ kind }) => kind === ts.SyntaxKind.ClassKeyword)!;
+      return `${source.slice(0, keyword.end)} ${NAME}${source.slice(keyword.end)}`;
+    }
   }
   return source;
-}
-
-/** Where the value behind `export default` starts. */
-function valueWithoutName(node: TS.Statement): number | undefined {
-  if (ts.isExportAssignment(node)) return ts.isIdentifier(node.expression) ? undefined : node.expression.pos;
-  return ts.isClassDeclaration(node) && !node.name ? node.modifiers?.end : undefined;
 }
 
 const usesReserved = (node: TS.Node): boolean =>

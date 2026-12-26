@@ -50,6 +50,11 @@ Acceptance:
 `tests/issue-9655-objects-at-the-border.test.ts`. The merged build of `/demos/module-sandbox/` holds against
 "Change an object it was given".
 
+Two reviews with fresh context tried about 1,000 programs. What they found is closed: an object that a box keeps in data
+of unknown shape and takes out again by copying, inheriting or iterating; a place that makes objects of different
+classes; an iterator that another box advances; the error of a promise that both wait for. Handed-out generator
+functions counted as constructors, so what they give was never looked at, also without an audit.
+
 ## Not done
 
 - No option on the command line: `compileIsolated` has none either.

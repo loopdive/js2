@@ -26,7 +26,7 @@ const MOST_BOXES = 31 - FIRST_BOX;
 
 const words = (text: string): ReadonlySet<string> => new Set(text.trim().split(/\s+/));
 
-/** Methods that change neither what they run on nor their arguments, whatever object of the language has them. */
+/** Methods that change neither what they run on nor their arguments. Those of an iterator take its values. */
 const READING = words(`
   at charAt charCodeAt codePointAt concat endsWith entries every filter find findIndex findLast findLastIndex flat
   flatMap forEach get getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime
@@ -50,8 +50,8 @@ const HARMLESS = [
   /^(TextEncoder\.prototype\.encode|TextDecoder\.prototype\.decode|new Text(En|De)coder)$/,
   /^(Array|Map|Set|String)\.prototype\.@@symbol$/,
 ];
-/** A spread or a loop takes the values out of these. */
-const ITERATOR = /^(Async)?Generator$|^Iterator</;
+/** A spread or a loop takes the values out of it. */
+export const isIterator = ({ name }: AbstractObject): boolean => /^(Async)?Generator$|^Iterator</.test(name);
 
 export class BoxAudit extends Audit {
   override readonly tracksObjects = true;
@@ -82,7 +82,17 @@ export class BoxAudit extends Audit {
 
   /** The boxes that may change the object; none for one that no code of the program makes. */
   ownersOf(object: AbstractObject): number {
-    return [...object.chain()].reduce((owners, { madeBy }) => (madeBy ? owners | this.bitOf(madeBy) : owners), 0);
+    return object.madeBy ? this.bitOf(object.madeBy) | this.#classesOf(object) : 0;
+  }
+
+  /** The boxes of its classes. A place can make objects of different classes: only a box that all have counts. */
+  #classesOf({ prototypes }: AbstractObject, below = new Set<AbstractObject>()): number {
+    if (prototypes.open || prototypes.types.size === 0) return 0;
+    const ofClass = (each: string | AbstractObject): number => {
+      if (typeof each === "string" || !each.madeBy || below.has(each)) return 0;
+      return this.bitOf(each.madeBy) | this.#classesOf(each, new Set([...below, each]));
+    };
+    return [...prototypes.types].reduce((common, each) => common & ofClass(each), BOXES);
   }
 
   override settle(): boolean {
@@ -111,6 +121,11 @@ export class BoxAudit extends Audit {
 
   // ── Changes ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  /** The engine makes one error for all that wait for a promise. */
+  override shared(at: tsTypes.Node): Known {
+    return open("error that others can have", at, BOXES);
+  }
+
   override change(changed: Known, _key: Key | undefined, at: tsTypes.Node): void {
     this.#changeAs(this.bitOf(at), changed, at);
   }
@@ -135,6 +150,11 @@ export class BoxAudit extends Audit {
     return this.#changes.get(at)!;
   }
 
+  /** What happens to a value in an object that is not known does not show. */
+  override giving(values: Known, at: tsTypes.Node): void {
+    this.handOver(values, at);
+  }
+
   override handOver(values: Known, at: tsTypes.Node): void {
     this.change(reachable(values), undefined, at);
   }
@@ -142,7 +162,8 @@ export class BoxAudit extends Audit {
   override running(path: string, self: Known, args: Arguments, at: tsTypes.Node): void {
     if (path === "Promise.allSettled") this.#settling.add(at);
     const method = /\.prototype\.(\w+)$/.exec(path)?.[1] ?? "";
-    if (READING.has(method) || HARMLESS.some((harmless) => harmless.test(path))) return;
+    const isReading = READING.has(method) && !path.startsWith("Iterator.");
+    if (isReading || HARMLESS.some((harmless) => harmless.test(path))) return;
     if (!path.startsWith("new ")) this.change(self, undefined, at);
     if (!FILLING.has(method)) this.handOver(argumentsFrom(args, 0), at);
   }
@@ -154,7 +175,9 @@ export class BoxAudit extends Audit {
   }
 
   override iterating({ types, open }: Known, at: tsTypes.Node): void {
-    const iterators = objectsOf({ types }).filter(({ name }) => ITERATOR.test(name));
+    // Code that is not known runs it: `giving` has reported that.
+    if (ts.isSourceFile(at)) return;
+    const iterators = objectsOf({ types }).filter(isIterator);
     if (iterators.length > 0 || open) this.change({ types: new Set(iterators), open }, undefined, at);
   }
 

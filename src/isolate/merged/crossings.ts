@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9655) Where values go from one box to another: the arguments and the results of calls. */
 import type * as TS from "typescript";
+import { isIterator } from "../../ir/analysis/object-flow/box-audit.js";
 import type { KnownTypes } from "../../ir/analysis/object-flow/known-types.js";
 import { ARRAY, BOXES, type Known, OBJECT, objectsOf } from "../../ir/analysis/object-flow/known.js";
 import type { AbstractObject } from "../../ir/analysis/object-flow/objects.js";
@@ -52,6 +53,7 @@ export const carries = ({ held }: Crossing, objects: ReadonlySet<AbstractObject>
 export function notCopied({ held }: Crossing): string | undefined {
   for (const object of objectsOf(held)) {
     if (object.code) return "a function";
+    if (isIterator(object)) return "an iterator";
     const isPlain = [...object.chain()].every((each) => each === object || each.isBuiltIn || !each.madeBy);
     if (!isPlain) return "an instance of a class";
     if (object.name !== OBJECT && object.name !== ARRAY) return `an object of the type ${object.name}`;
