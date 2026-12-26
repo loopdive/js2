@@ -62,10 +62,10 @@ calls every object temporary makes the test fail; WasmGC output byte-identical; 
 
 ## Result
 
-Measured on 2026-12-26 against main at 38b896af5 with PR 9528, linear memory, Node 22:
+Measured on 2026-12-26 against main at 0233303a0 with PR 9528, linear memory, Node 22:
 
-- Acorn parsing its own 230 kB in one call: 6,683,520 to 6,088,848 bytes, 8.9 % less. Median time 22.8 and 23.0 ms,
-  minimum 22.2 and 22.5 ms, which is no difference. 23 of 23 syntax trees exact.
+- Acorn parsing its own 230 kB in one call: 6,683,520 to 6,088,848 bytes, 8.9 % less. Median time 23.4 and 23.1 ms,
+  minimum 22.5 and 22.6 ms, which is no difference. 23 of 23 syntax trees exact.
 - WasmGC: 805 programs and Acorn byte-identical.
 
 Measured on 2026-12-25 against `claude/train-speed-2` at aedcbb7a7, which is on main since:
