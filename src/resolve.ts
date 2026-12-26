@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
+import { parseJsonConfigFileContent, readConfigFile, resolveModuleName, sys } from "./type-checker.js";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
@@ -179,10 +180,10 @@ export class ModuleResolver {
       return {};
     }
 
-    const configFile = ts.readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
+    const configFile = readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
     if (configFile.error || !configFile.config) return {};
 
-    const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, this.rootDir);
+    const parsed = parseJsonConfigFileContent(configFile.config, sys, this.rootDir);
     const result: Partial<ts.CompilerOptions> = {};
     if (parsed.options.paths) {
       result.paths = parsed.options.paths;
@@ -257,7 +258,7 @@ export class ModuleResolver {
     }
 
     // Use TypeScript's module resolution
-    const result = ts.resolveModuleName(specifier, resolutionContainingFile, this.compilerOptions, this.host);
+    const result = resolveModuleName(specifier, resolutionContainingFile, this.compilerOptions, this.host);
 
     let resolved: string | null = null;
     if (result.resolvedModule) {

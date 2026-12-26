@@ -5,6 +5,7 @@ import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checke
 import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { decodeMappings, type Mapping, transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
@@ -19,15 +20,6 @@ export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
 
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
-
-/** One entry of a source map's `mappings`; `ts.decodeMappings` is not part of TypeScript's declared API. */
-interface Mapping {
-  readonly generatedLine: number;
-  readonly generatedCharacter: number;
-  readonly sourceLine?: number;
-  readonly sourceCharacter?: number;
-}
-const { decodeMappings } = ts as unknown as { decodeMappings(mappings: string): Iterable<Mapping> };
 
 /** Whether a declaration only says that something is there. */
 export const isAmbient = (declaration: ts.Declaration): boolean =>
@@ -87,7 +79,7 @@ function plainExports(source: ts.SourceFile, checker: ts.TypeChecker): EditedTex
 
 function strip(source: ts.SourceFile, checker: ts.TypeChecker): Required<EditedText> {
   const typed = plainExports(source, checker);
-  const { outputText, sourceMapText } = ts.transpileModule(typed.text, {
+  const { outputText, sourceMapText } = transpileModule(typed.text, {
     fileName: source.fileName,
     compilerOptions: {
       target: ts.ScriptTarget.ESNext,

@@ -53,7 +53,7 @@ function writeAtomically(path, text) {
 function sourceHashes(src) {
   const hashes = {};
   for (const name of readdirSync(src, { recursive: true })) {
-    if (!name.endsWith(".ts") || name.endsWith(".d.ts") || NOT_PREBUILT.has(name)) continue;
+    if (!/\.[jt]s$/.test(name) || name.endsWith(".d.ts") || NOT_PREBUILT.has(name)) continue;
     hashes[name.split(sep).join("/")] = createHash("sha256")
       .update(readFileSync(join(src, name)))
       .digest("hex");

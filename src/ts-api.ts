@@ -144,13 +144,13 @@ export function isTs7Active(): boolean {
   return isTs7 && ts7EligibleForLane(currentTsFrontendLane());
 }
 
-function loadTs5Module(): typeof import("typescript") {
+function loadTs5Module(): typeof ts {
   // The default backend is already statically imported above. Returning it
   // directly keeps browser bundles away from the Node-only createRequire stub.
   return ts;
 }
 
-function loadTs7Module(): typeof import("typescript") {
+function loadTs7Module(): typeof ts {
   // TypeScript 7 GA is a devDependency under the `typescript7` npm alias
   // (`typescript7@npm:typescript@^7.1`). If the user opted in via --ts7 but the
   // package isn't installed, surface a clear error.
@@ -203,7 +203,7 @@ function loadTs7Module(): typeof import("typescript") {
     },
   };
 
-  return synthesized as unknown as typeof import("typescript");
+  return synthesized as unknown as typeof ts;
 }
 
 /**
@@ -217,7 +217,7 @@ function loadTs7Module(): typeof import("typescript") {
  * type-level access. Only swap to `tsRuntime` for code paths we explicitly
  * want the flag to control.
  */
-export const tsRuntime: typeof import("typescript") = isTs7 ? loadTs7Module() : loadTs5Module();
+export const tsRuntime: typeof ts = isTs7 ? loadTs7Module() : loadTs5Module();
 
 /**
  * Backend-agnostic `forEachChild` helper (#1290).

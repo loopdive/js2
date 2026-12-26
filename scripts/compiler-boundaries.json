@@ -88,6 +88,8 @@
         "src/frontend/builtins/contracts.ts",
         "src/frontend/builtins/prepare-string-output.ts",
         "src/frontend/typescript.ts",
+        "src/frontend/typescript-names.ts",
+        "src/frontend/typescript-syntax",
         "src/frontend/function-export-signature.ts"
       ],
       "required": true,
@@ -2249,6 +2251,10 @@
     }
   ],
   "nonModules": [
+    {
+      "path": "src/frontend/typescript-syntax/LICENSE.txt",
+      "reason": "Licence of TypeScript, for the copy of its parser beside it."
+    },
     {
       "path": "src/frontend/c/README.md",
       "reason": "Folder documentation; not implementation or type code."
@@ -7135,6 +7141,11 @@
     },
     {
       "path": "src/ts-api.ts",
+      "state": "unmigrated",
+      "layer": "frontend-ts"
+    },
+    {
+      "path": "src/type-checker.ts",
       "state": "unmigrated",
       "layer": "frontend-ts"
     },
