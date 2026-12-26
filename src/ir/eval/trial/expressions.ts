@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The expressions of a trial run (`trial-run.ts`). */
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isDirectEvalCall } from "../../../shared/body-references-own-this.js";
 import { ts } from "../../../ts-api.js";
-import { CONSTRUCTOR_NAMES, keywordOf } from "../function-kinds.js";
+import { CONSTRUCTOR_NAMES, type FunctionKeyword, keywordOf, keywordOfName } from "../function-kinds.js";
 import { builtInGlobal, callBuiltIn, type Caller, callMethod, callUnknown, iterated, joined } from "./built-ins.js";
 import { MAX_TEXT } from "./limits.js";
 import { binary, computed, unary } from "./operators.js";
 import type { Scope } from "./scope.js";
 import {
+  Bound,
   BuiltIn,
   Fn,
   isPrimitive,
@@ -25,20 +27,39 @@ import {
 export interface Run {
   /** Counts steps, one if not told otherwise; throws where the run has taken all it may. */
   step(count?: number): void;
-  /** `site` calls `callee`, which makes code of texts, or may. */
-  reach(site: ts.CallExpression | ts.NewExpression, callee: BuiltIn, args: readonly Value[], caller: Caller): void;
+  /** `site` calls `callee`, which makes code of texts, or may (`Reach`). */
+  reach(
+    site: ts.CallExpression | ts.NewExpression,
+    callee: BuiltIn,
+    args: readonly Value[],
+    caller: Caller,
+    isInner: boolean,
+  ): void;
   /** What the body of `fn` answers. */
   runFunction(fn: Fn, args: readonly Value[], receiver: Value): Value;
+  /** The function that the constructor of `keyword` makes of `texts`. */
+  functionOfTexts(keyword: FunctionKeyword, texts: readonly string[]): Value;
+  /** The value of the text of an `eval`, whose code runs in `scope`, or in the global one. */
+  runText(text: string, scope?: Scope): Value;
   /** Notes where a function was made, for the case that nothing calls it. */
   made(fn: Fn): Fn;
 }
+
+/** Whether `call`, `apply` and `bind` of `value` are those of functions. */
+const isCallable = (value: Value): value is Fn | BuiltIn | Bound =>
+  value !== GLOBAL_OBJECT && typeName(value) === "function";
 
 const GLOBAL_OBJECT = new BuiltIn("globalThis");
 
 export class Expressions implements Caller {
   readonly joining = new Set<List>();
+  /** The innermost call of the script itself that runs now. */
+  private site?: ts.CallExpression | ts.NewExpression;
 
-  constructor(private readonly run: Run) {}
+  constructor(
+    private readonly run: Run,
+    private readonly script: ts.SourceFile,
+  ) {}
 
   step(count: number): void {
     this.run.step(count);
@@ -191,7 +212,8 @@ export class Expressions implements Caller {
     const callee = skipOuterExpressions(node.expression);
     if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) {
       const fn = this.value(callee, scope);
-      return this.callAt(node, fn, this.listed(node.arguments, scope), undefined);
+      const args = this.listed(node.arguments, scope);
+      return this.callAt(node, fn, args, undefined, isDirectEvalCall(node) ? scope : undefined);
     }
     const receiver = this.value(callee.expression, scope);
     const name = ts.isPropertyAccessExpression(callee)
@@ -199,13 +221,14 @@ export class Expressions implements Caller {
       : this.value(callee.argumentExpression, scope);
     const fn = this.member(receiver, name, scope);
     const args = this.listed(node.arguments, scope);
-    if (receiver instanceof Fn || (receiver instanceof BuiltIn && receiver !== GLOBAL_OBJECT)) {
+    if (isCallable(receiver)) {
+      if (name === "bind") return new Bound(receiver, args[0], args.slice(1));
       if (name === "call") return this.callAt(node, receiver, args.slice(1), args[0]);
       if (name === "apply")
         return args[1] instanceof List ? this.callAt(node, receiver, args[1].elements, args[0]) : UNKNOWN;
     }
-    if (fn instanceof Fn || fn instanceof BuiltIn) return this.callAt(node, fn, args, receiver);
-    const result = typeof name === "string" ? callMethod(receiver, name, args, this) : UNKNOWN;
+    if (isCallable(fn)) return this.callAt(node, fn, args, receiver);
+    const result = typeof name === "string" ? this.within(node, () => callMethod(receiver, name, args, this)) : UNKNOWN;
     return result === UNKNOWN && !(receiver instanceof List) ? callUnknown(args, this) : result;
   }
 
@@ -214,14 +237,49 @@ export class Expressions implements Caller {
     callee: Value,
     args: readonly Value[],
     receiver: Value,
+    scope?: Scope,
   ): Value {
-    if (callee instanceof BuiltIn) this.run.reach(site, callee, args, this);
-    return this.call(callee, args, receiver);
+    if (site.getSourceFile() !== this.script)
+      // The text of a direct eval in another text has its code there.
+      return scope && callee instanceof BuiltIn
+        ? this.answered(callee, args, scope)
+        : this.call(callee, args, receiver);
+    return this.within(site, () => {
+      if (callee instanceof Fn) return this.run.runFunction(callee, args, receiver);
+      if (callee instanceof BuiltIn) this.run.reach(site, callee, args, this, false);
+      return this.answered(callee, args, scope);
+    });
+  }
+
+  /** What `answer` gives while `site` is the call that runs. */
+  private within(site: ts.CallExpression | ts.NewExpression, answer: () => Value): Value {
+    const before = this.site;
+    this.site = site;
+    try {
+      return answer();
+    } finally {
+      this.site = before;
+    }
   }
 
   call(callee: Value, args: readonly Value[], receiver?: Value): Value {
     if (callee instanceof Fn) return this.run.runFunction(callee, args, receiver);
-    return callee instanceof BuiltIn ? callBuiltIn(callee.path, args, this) : callUnknown(args, this);
+    if (callee instanceof BuiltIn && this.site) this.run.reach(this.site, callee, args, this, true);
+    return this.answered(callee, args);
+  }
+
+  /** `scope`: that of a direct eval. */
+  private answered(callee: Value, args: readonly Value[], scope?: Scope): Value {
+    if (callee instanceof Bound) return this.call(callee.target, [...callee.args, ...args], callee.receiver);
+    if (!(callee instanceof BuiltIn)) return callUnknown(args, this);
+    if (callee.path === "eval") return typeof args[0] === "string" ? this.run.runText(args[0], scope) : args[0];
+    const keyword = keywordOfName(callee.path);
+    return keyword ? this.functionOfTexts(keyword, args) : callBuiltIn(callee.path, args, this);
+  }
+
+  private functionOfTexts(keyword: FunctionKeyword, args: readonly Value[]): Value {
+    const texts = args.map((value) => this.text(value));
+    return texts.includes(UNKNOWN) ? UNKNOWN : this.run.functionOfTexts(keyword, texts as readonly string[]);
   }
 
   private constructed(node: ts.NewExpression, scope: Scope): Value {

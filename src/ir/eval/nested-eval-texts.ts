@@ -4,6 +4,7 @@
  * around its call, which an arrow function there has, and one by a name that holds `eval` the global scope alone.
  */
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
+import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { applyEdits, ownTextMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
@@ -28,7 +29,7 @@ const STRICT = '"use strict";';
 /**
  * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, and with the
  * literals of sloppy code alone in the spelling that all code has. A function that holds one answers the text it had
- * (`textMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
+ * (`ownTextMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
  * its mark from the caller, and a `"strict"` text runs in strict code.
  */
 export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
@@ -57,7 +58,8 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
 function writtenEval(call: ts.CallExpression, holders: ReadonlySet<string>, rewrite: EvalRewrite): string | undefined {
   const direct = directRun(call, rewrite);
   if (direct !== undefined) return rewrite.facts.mayReplaceEval ? guardedEvalCall(call, direct, false) : direct;
-  const held = mayCallHeldEval(call, holders) ? heldRun(call, rewrite) : undefined;
+  // A direct eval of a text without a run here has the scopes of its call.
+  const held = !isDirectEvalCall(call) && mayCallHeldEval(call, holders) ? heldRun(call, rewrite) : undefined;
   return held === undefined ? undefined : guardedEvalCall(call, held, false);
 }
 
