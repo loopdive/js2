@@ -6,13 +6,17 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { expected, program, runAll } from "./helpers/number-vector-programs.js";
+import { expected, hasOtherArrays, program, runAll } from "./helpers/number-vector-programs.js";
 import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 async function build(source: string) {
   const { values, binary } = await runAll(source, ["run"], "standalone");
-  // A realm array beside the vector may be a literal: only one that is pushed onto brings in the realm's methods.
-  return { value: values[0], vector: !binary.includes("Array.prototype.push") };
+  return {
+    value: values[0],
+    // A realm array beside the vector may be a literal: only one that is pushed onto brings in the realm's methods.
+    vector: !binary.includes("Array.prototype.push"),
+    otherArray: hasOtherArrays(binary),
+  };
 }
 
 const VECTORS: Record<string, string> = {
@@ -227,7 +231,7 @@ describe("#8369 number vectors", () => {
     const functions = `var total = 0; function add() { const b = []; b.push(total); total = b[0] + 1; return total; }
       function spoil() { total = "z"; }`;
     const body = `const a = []; a.push(add()); spoil(); const x = a[0]; return add() === "z1" ? x : 0;`;
-    expect(await build(`${functions}\n${program(body)}`)).toEqual({ value: 1, vector: false });
+    expect(await build(`${functions}\n${program(body)}`)).toMatchObject({ value: 1, otherArray: true });
   });
 
   it("reads an array empty before the loop that fills it, on the ordinary pipeline", async () => {
@@ -287,8 +291,8 @@ describe("#8369 number vectors", () => {
   });
 
   it.each(Object.entries(REALM_ARRAYS))("keeps the realm array for %s", async (_, body) => {
-    const { value, vector } = await build(program(body));
+    const { value, otherArray } = await build(program(body));
     expect(value).toBe(expected(program(body)));
-    expect(vector).toBe(false);
+    expect(otherArray).toBe(true);
   });
 });

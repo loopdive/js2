@@ -78,25 +78,11 @@ export interface SealedProgramStorage {
 }
 
 /**
- * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something:
- * the source makes objects with a constructor of the program.
- */
-const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker));
-
-const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
-  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
-
-/** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
-const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  api.isIdentifier(node) &&
-  !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
-
-/**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sources` stand in
- * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
- * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
- * Nor has a build that guards keys (#9190): the analysis does not know that such a key misses a built-in.
+ * What is known of the program's sealed constructors, its arrays and the values of its names; undefined where general
+ * objects make up too much of the program for structs to pay. `sources` stand in the order in which they run. (#9165)
+ * Several are analysed together, where the imports between them say all that each gets of the others. A library and a
+ * program on one (#8635) have none: the analysis would take the one for all of the program. Nor has a build that guards
+ * keys (#9190): the analysis does not know that such a key misses a built-in.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
@@ -110,15 +96,14 @@ export function sealedProgramFacts(
   exports: ModuleExports,
 ): SealedFacts | undefined {
   const entry = entrySource ?? sources[0];
-  if (libraryRole || guardsKeys || !entry || !sources.some((source) => mayHaveSealed(source, checker)))
-    return undefined;
+  if (libraryRole || guardsKeys || !entry) return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;
   const assumptions = { isCompiled: true, isScript, modules };
   const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
   const facts = known && sealedFacts(known);
-  return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
+  return facts?.areWorthStructs ? facts : undefined;
 }
 
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
@@ -126,8 +111,11 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
-): SealedProgram {
+  { codeStrictness, numberVectors: { isVector } }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors">,
+): SealedProgram | undefined {
+  const [owner] = identity.inventory.terminalUnits;
+  // A program without code: nothing runs that could have a struct.
+  if (!owner) return undefined;
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   /** The unit of the constructor, or the one around the literal. */
   const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
@@ -157,9 +145,9 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf);
+  const shapes = sealedShapes(facts, unitOf, owner.id);
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
-  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
+  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, isVector);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {

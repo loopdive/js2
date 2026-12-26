@@ -58,6 +58,11 @@ const MAKES_ANOTHER =
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
 
+/** The properties of a built-in through which a file can reach a prototype, and change what all objects under it find. */
+const LEADS_ON = ["constructor", "prototype"];
+/** Those of the global object. */
+const CONSTRUCTORS_BY_NAME = engineProperties("").filter((name) => engineProperty(name, "prototype") !== undefined);
+
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
 /** Constructors that a call without `new` runs too, or runs alike. */
@@ -110,7 +115,9 @@ export class BuiltIns {
   }
 
   globalObject(at: ts.Node): Known {
-    return this.machine.audit ? only(this.#object(GLOBAL_OBJECT)) : open("the global object", at);
+    const object = only(this.#object(GLOBAL_OBJECT));
+    // Without an audit, others may have changed what it holds.
+    return this.machine.audit ? object : join(open("the global object", at), object);
   }
 
   readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
@@ -230,9 +237,10 @@ export class BuiltIns {
       unspelled: () => {
         const { audit } = this.machine;
         if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        return NOTHING_OF_ITS_OWN.test(path)
-          ? undefined
-          : open("built-in property under a key that is not spelled", this.source);
+        if (NOTHING_OF_ITS_OWN.test(path)) return undefined;
+        const other = open("built-in property under a key that is not spelled", this.source);
+        const leadOn = path === GLOBAL_OBJECT ? CONSTRUCTORS_BY_NAME : LEADS_ON;
+        return join(other, ...leadOn.map((name) => this.#property(path, name) ?? NONE));
       },
     });
   }
@@ -244,7 +252,7 @@ export class BuiltIns {
     const values = engineProperties(path).filter((name) => engineProperty(path, name) !== "object");
     return join(
       only(this.#object(path + ANY_FUNCTION)),
-      ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
+      ...[...values, ...LEADS_ON].map((name) => this.#property(path, name) ?? NONE),
     );
   }
 

@@ -20,6 +20,7 @@ import type { RareArm } from "../../wasm/model/instructions.js";
 import { throwIfNullish } from "./present-values.js";
 import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
+import type { Access } from "./sealed-places.js";
 import type { MemberSite } from "./sealed-members.js";
 import { CARRIER, ELEMENTS_SLOT, F64, I32, OPTIONAL_NUMBER, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
 import {
@@ -323,6 +324,18 @@ export class ProvenArrayMember implements MemberSite {
     if (this.#isLength) array.setLength(numberOf(builder, value, false));
     else array.write(elementKey(builder, key!), arrayElements(builder, this.array, this.shapes).into(value));
   }
+}
+
+/** `arrays` without those that are number vectors (#8369): these have accesses, calls and makers of their own. */
+export function besideVectors(arrays: SealedArrays, isVector: (array: ts.Expression) => boolean): SealedArrays {
+  const others = <N extends ts.Node, V>(sites: ReadonlyMap<N, V>, arrayOf: (site: N) => ts.Expression) =>
+    new Map([...sites].filter(([site]) => !isVector(arrayOf(site))));
+  return {
+    exist: arrays.exist,
+    madeAt: (node) => (isVector(node) ? undefined : arrays.madeAt(node)),
+    accesses: others(arrays.accesses, (access) => (access as Access).expression),
+    calls: others(arrays.calls, ({ expression }) => (expression as Access).expression),
+  };
 }
 
 /** The call of a method on such an array, or undefined where it is another call. */

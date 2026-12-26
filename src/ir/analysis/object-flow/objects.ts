@@ -316,6 +316,11 @@ export class AbstractObject {
     return isStored || others || this.shape.inherent?.(name) !== undefined;
   }
 
+  /** Whether a store or `delete` changes what the object itself has under `name` from the start. */
+  isChanged(name: string): boolean {
+    return this.#properties.get(name) !== undefined || this.#hasAccessor(name) || this.isRemoved(name);
+  }
+
   /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
   release(anyHandedOut: AbstractObject): void {
     this.#anyHandedOut = anyHandedOut;

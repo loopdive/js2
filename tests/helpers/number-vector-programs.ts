@@ -15,11 +15,13 @@ export async function runAll(source: string, names: readonly string[], target: P
   return runProgram(typedEntryProgram(source, entries), names, { target });
 }
 
+/** Whether an array is no vector: it is the realm's, or (#9115) holds the elements beside such an array. */
+export const hasOtherArrays = (binary: Buffer): boolean => binary.includes(":array-create");
+
 /** The answers, and whether no array of the program is the realm's. */
 export async function buildAll(source: string, names: readonly string[], target: ProgramTarget) {
   const { values, binary } = await runAll(source, names, target);
-  // The name of the function that allocates an array of the realm.
-  return { values, vector: !binary.includes(":array-create") };
+  return { values, vector: !hasOtherArrays(binary) };
 }
 
 export async function build(source: string, target: ProgramTarget = "standalone") {

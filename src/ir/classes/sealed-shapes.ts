@@ -166,16 +166,16 @@ interface Target {
   shape(): StructShape;
 }
 
-/** The shapes of the sealed constructors, of which there is at least one. */
+/** The shapes of the sealed constructors and arrays; `parentId` owns those that belong to no one constructor. */
 export function sealedShapes(
   facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
   unitOf: (maker: SealedConstructor) => IrUnitId,
+  parentId: IrUnitId,
 ): SealedShapes {
   const {
     constructors,
     arrays: { exist },
   } = facts;
-  const parentId = unitOf(constructors[0]!);
   const header = shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [
     HEADER,
   ]);

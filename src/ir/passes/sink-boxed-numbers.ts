@@ -4,23 +4,26 @@ import { isNumberBox } from "../analysis/number-homes.js";
 import {
   collectTerminatorUses,
   directUses,
+  entryUses,
   flatMapArray,
   forEachNestedBuffer,
   mapNestedBuffers,
+  regionResults,
   type IrFunction,
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 
-type If = Extract<IrInstr, { kind: "if" | "if.stmt" }>;
-type Side = "then" | "else";
+type Code = readonly IrInstr[];
+/** The instructions that run each of their lists at most once: the arms of an `if`, the clauses of a `switch`, a block. */
+const RUNS_ARMS: ReadonlySet<IrInstr["kind"]> = new Set(["if", "if.stmt", "switch", "labeled.block"]);
 /** An instruction list, by where it is. */
 interface Place {
   readonly parent?: Place;
   readonly depth: number;
-  /** The `if` that the list is an arm of, which runs at most once per run of the parent. */
-  readonly arm?: { readonly of: If; readonly side: Side };
+  /** The place of the list among those of an instruction that runs each at most once per run of the parent. */
+  readonly arm?: { readonly of: IrInstr; readonly index: number; readonly others: readonly Code[] };
   /** The outermost place that arms alone lead up to. */
   readonly region?: Place;
 }
@@ -70,25 +73,34 @@ function recordUse(box: Box, place: Place): void {
   box.target = target ? common(target, reached) : reached;
 }
 
+/** Whether a run can enter none of the lists: no clause of the `switch` matches. */
+const canPassBy = (instr: IrInstr): boolean => instr.kind === "switch" && !instr.tests.includes(null);
+
 /** Finds the home and the target of each box in `ops`, the list at `place`. */
-function locate(ops: readonly IrInstr[], place: Place, boxes: ReadonlyMap<IrValueId, Box>): void {
+function locate(ops: Code, place: Place, boxes: ReadonlyMap<IrValueId, Box>): void {
   const use = (value: IrValueId, at: Place) => {
     const box = boxes.get(value);
     if (box) recordUse(box, at);
   };
   const below = { parent: place, depth: place.depth + 1 };
   for (const instr of ops) {
-    if (instr.kind === "if" || instr.kind === "if.stmt") {
-      use(instr.cond, place);
-      for (const side of ["then", "else"] as const) {
-        const arm = { ...below, arm: { of: instr, side }, region: regionOf(place) };
-        locate(instr[side], arm, boxes);
-        if (instr.kind === "if") use(instr[`${side}Value`], arm);
-      }
-      continue;
+    for (const value of entryUses(instr)) use(value, place);
+    const results = regionResults(instr);
+    if (RUNS_ARMS.has(instr.kind)) {
+      const lists: Code[] = [];
+      forEachNestedBuffer(instr, (list) => lists.push(list));
+      const paths = canPassBy(instr) ? [...lists, []] : lists;
+      lists.forEach((list, index) => {
+        const others = paths.filter((_, other) => other !== index);
+        const arm = { ...below, arm: { of: instr, index, others }, region: regionOf(place) };
+        locate(list, arm, boxes);
+        // What an arm answers is used at its end.
+        if (index in results) use(results[index]!, arm);
+      });
+    } else {
+      forEachNestedBuffer(instr, (list) => locate(list, below, boxes));
+      for (const value of results) use(value, below);
     }
-    for (const value of directUses(instr)) use(value, place);
-    forEachNestedBuffer(instr, (nested) => locate(nested, below, boxes));
     const box = instr.result === null ? undefined : boxes.get(instr.result);
     if (box) box.home = place;
   }
@@ -96,19 +108,17 @@ function locate(ops: readonly IrInstr[], place: Place, boxes: ReadonlyMap<IrValu
 
 /** `target`, or the first place above it, up to `home`, that some run of `home` passes by without a throw. */
 function sparing(target: Place | undefined, home: Place | undefined): Place | undefined {
-  while (target !== home && target?.arm) {
-    const { of, side } = target.arm;
-    if (!of[side === "then" ? "else" : "then"].some(({ kind }) => kind === "throw")) break;
+  while (target !== home && target?.arm?.others.every((other) => other.some(({ kind }) => kind === "throw")))
     target = target.parent;
-  }
   return target;
 }
 
 /**
- * (#9044) Moves the box of a number into the arm of an `if` that has all its uses. An access `a[i]` takes `i` as a number
- * where `a` is an object with elements, and as a value only on its general path: the frequent path then makes no box.
- * A box reads nothing but its operand, so it can move, and no path makes more of them than before: one that both arms
- * use stays in front of them, and none enters a loop. An arm whose other side throws gets none: that saves nothing.
+ * (#9044) Moves the box of a number into the arm of an `if`, or the clause of a `switch`, that has all its uses. An
+ * access `a[i]` takes `i` as a number where `a` is an object with elements, and as a value only on its general path: the
+ * frequent path then makes no box. A box reads nothing but its operand, so it can move, and no path makes more of them
+ * than before: one that both arms use stays in front of them, and none enters a loop. An arm whose other sides throw gets
+ * none: that saves nothing.
  */
 export function sinkBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
@@ -116,24 +126,24 @@ export function sinkBoxedNumbers(fn: IrFunction): IrFunction {
   if (boxes.size === 0) return fn;
   for (const { instrs } of fn.blocks) locate(instrs, { depth: 0 }, boxes);
   const leaving = new Set<IrInstr>();
-  const arriving = new Map<If, Record<Side, IrInstr[]>>();
+  const arriving = new Map<IrInstr, IrInstr[][]>();
   for (const { instr, home, target: deepest, usesLeft } of boxes.values()) {
     const target = sparing(deepest, home);
     if (usesLeft > 0 || !target?.arm || target === home) continue;
-    const { of, side } = target.arm;
-    if (!arriving.has(of)) arriving.set(of, { then: [], else: [] });
-    arriving.get(of)![side].push(instr);
+    const { of, index } = target.arm;
+    if (!arriving.has(of)) arriving.set(of, []);
+    (arriving.get(of)![index] ??= []).push(instr);
     leaving.add(instr);
   }
   if (leaving.size === 0) return fn;
   const moveInside = (instr: IrInstr): IrInstr => {
-    const inner = mapNestedBuffers(instr, move);
-    const boxed = arriving.get(instr as If);
-    if (!boxed) return inner;
-    const { then, else: otherwise } = inner as If;
-    return { ...(inner as If), then: [...boxed.then, ...then], else: [...boxed.else, ...otherwise] };
+    const boxed = arriving.get(instr);
+    let index = 0;
+    return mapNestedBuffers(instr, (list) => {
+      const first = boxed?.[index++];
+      return first ? [...first, ...move(list)] : move(list);
+    });
   };
-  const move = (ops: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(ops, (instr) => (leaving.has(instr) ? [] : moveInside(instr)));
+  const move = (ops: Code): Code => flatMapArray(ops, (instr) => (leaving.has(instr) ? [] : moveInside(instr)));
   return { ...fn, blocks: fn.blocks.map((block) => ({ ...block, instrs: move(block.instrs) })) };
 }

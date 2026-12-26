@@ -104,6 +104,7 @@ function kindOfName<Binding extends NumberBinding>(name: ts.Identifier, cx: Chec
   const binding = cx.scope.get(name.text);
   const held = binding?.asType ?? binding?.type;
   if (held?.kind === "string") return "short";
+  if (held?.kind === "dynamic") return "dynamic";
   const type = held && asVal(held);
   if (type?.kind === "i32") return "scalar";
   if (type?.kind === "f64") return "number";

@@ -283,6 +283,7 @@ export class ProgramFlow implements Machine {
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
         const isOwn = ownObjects(method).length > 0;
+        if (this.#isIteratedAnew(type)) values.push(open("iteration that the file changes", at));
         if (type.isIterable && !isOwn && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;
@@ -300,6 +301,14 @@ export class ProgramFlow implements Machine {
       }
     }
     return join(...values);
+  }
+
+  /** Whether the file changes the method that iterates `iterable`, or the `next` of the iterators of the language. */
+  #isIteratedAnew(iterable: AbstractObject): boolean {
+    return (
+      [...iterable.chain()].some((each) => each.isBuiltIn && each.isChanged(SYMBOL)) ||
+      objectsOf(this.builtIns.prototype("Iterator")).some((each) => each.isChanged("next"))
+    );
   }
 
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -12,7 +12,13 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
-import { type ArraySource, lowerArrayCall, makeProvenArray, ProvenArrayMember } from "./proven-array-sites.js";
+import {
+  type ArraySource,
+  lowerArrayCall,
+  makeProvenArray,
+  ProvenArrayMember,
+  besideVectors,
+} from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
@@ -172,8 +178,10 @@ export function sealedSites(
   shapes: SealedShapes,
   homes: SealedHomes,
   bodies: SealedBodies,
+  isVector: (array: ts.Expression) => boolean,
 ): SealedSites {
-  const { accesses, constructions, arrays } = facts;
+  const { accesses, constructions } = facts;
+  const arrays = besideVectors(facts.arrays, isVector);
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies);
   return {
     call: (call, builder, source) =>
@@ -224,7 +232,7 @@ export function sealedSites(
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
-    parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
+    parameterStorage: (parameter) => parameterStorage(parameter, facts, shapes),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
     construction(node) {

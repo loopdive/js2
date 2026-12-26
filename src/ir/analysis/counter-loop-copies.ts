@@ -26,10 +26,10 @@ const MAX_COPIED_NODES = 200;
 
 /**
  * What a lowering knows of the value a name has at the loop: a `number` the check can read, any other `scalar`, an array
- * of `numbers`, or a `short` value: a string, or an array whose elements are all in memory. Its `length` always passes (no
- * engine has memory for 2^30 elements).
+ * of `numbers`, a `short` value: a string, or an array whose elements are all in memory, or a `dynamic` one. The `length`
+ * of a short value always passes (no engine has memory for 2^30 elements).
  */
-export type NameKind = "number" | "scalar" | "numbers" | "short" | undefined;
+export type NameKind = "number" | "scalar" | "numbers" | "short" | "dynamic" | undefined;
 type KindOf = (name: ts.Identifier) => NameKind;
 
 /** A name that bounds a loop, by its Number or by its `length`. */
@@ -48,7 +48,7 @@ export interface CounterCheck {
 
 /** The check in front of `stmt`, for a loop that may be emitted twice and gains an int32 counter by it. */
 export function counterCheckOf(stmt: ts.ForStatement, kindOf: KindOf): CounterCheck | undefined {
-  if (!isPlanned(stmt)) return undefined;
+  if (!isPlanned(stmt) || !reachesElementsByCounter(stmt, kindOf)) return undefined;
   let bounds = boundsOfNest(stmt, kindOf);
   const isArray = (name: ts.Identifier): boolean => kindOf(name) === "numbers";
   if (bounds.some(({ name, length }) => length && isArray(name)) && !keepsLengths(stmt, checkOf(stmt, bounds), kindOf))
@@ -130,14 +130,21 @@ function copyableNodes(stmt: ts.ForStatement): number | undefined {
 
 const CHARACTER_READS = new Set(["charCodeAt", "codePointAt", "charAt", "at"]);
 
-/** Whether a counter of `stmt` that has no proof is part of an element's index or a character's. */
-function reachesElementsByCounter(stmt: ts.ForStatement): boolean {
+/**
+ * Whether a counter of `stmt` that has no proof is part of an element's index or a character's. The elements of a dynamic
+ * value do not count: the access takes the index as a Number, so an int32 would only be converted back. A plan asks
+ * without `kindOf`: it is made at the first loop of a function, where the names of the later ones have no kind yet.
+ */
+function reachesElementsByCounter(stmt: ts.ForStatement, kindOf?: KindOf): boolean {
   const counters = new Set(loopsIn(stmt).flatMap((loop) => (detectI32LoopVar(loop) ? [] : headNames(loop))));
   const mentions = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && counters.has(node.text)) ||
     forEachChild(node, (child) => mentions(child) || undefined) === true;
+  const isDynamic = (receiver: ts.Expression): boolean =>
+    ts.isIdentifier(receiver) && !isDeclaredInside(receiver, stmt) && kindOf?.(receiver) === "dynamic";
   const visit = (node: ts.Node): boolean => {
-    if (ts.isElementAccessExpression(node) && mentions(node.argumentExpression)) return true;
+    if (ts.isElementAccessExpression(node) && mentions(node.argumentExpression) && !isDynamic(node.expression))
+      return true;
     const isRead =
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&

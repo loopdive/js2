@@ -4035,7 +4035,6 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
 
 /** (#9115) The array `expr` makes, where the program uses it only as such and no vector stands for it. */
 function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
-  if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
   return cx.resolver?.sealedSites?.array(expr, cx.builder, {
     lower: (element) => lowerExpr(element, cx, irDynamic()),
     makeOrdinary: (length) =>

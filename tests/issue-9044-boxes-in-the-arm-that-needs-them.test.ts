@@ -35,6 +35,20 @@ const choose = (thenValue: number, elseValue: number, then: IrInstr[], otherwise
     result: asValueId(9),
     resultType: CARRIER,
   }) as IrInstr;
+/** A `switch` whose last clause is the default, or has a test too. */
+const clauses = (last: "default" | "tested", ...bodies: IrInstr[][]): IrInstr =>
+  ({
+    kind: "switch",
+    disc: NUMBER,
+    discSlot: 0,
+    tests: bodies.map((_, index) => (last === "default" && index === bodies.length - 1 ? null : index)),
+    bodies,
+    breakLabel: 0,
+    result: null,
+    resultType: null,
+  }) as unknown as IrInstr;
+const block = (body: IrInstr[]): IrInstr =>
+  ({ kind: "labeled.block", label: 0, body, result: null, resultType: null }) as unknown as IrInstr;
 const loop = (body: IrInstr[]): IrInstr =>
   ({ kind: "while.loop", result: null, resultType: null, condValue: COND, cond: [], body }) as unknown as IrInstr;
 
@@ -106,6 +120,26 @@ const MOVED: readonly (readonly [string, IrInstr[], IrInstr[], number?])[] = [
     [loop([box(), branch([read(BOX, 4)])])],
     [loop([branch([box(), read(BOX, 4)])])],
   ],
+  [
+    "the clause of a switch",
+    [box(), clauses("default", [read(OTHER, 4)], [read(BOX, 5)])],
+    [clauses("default", [read(OTHER, 4)], [box(), read(BOX, 5)])],
+  ],
+  [
+    "the only clause of a switch, which can match nothing",
+    [box(), clauses("tested", [read(BOX, 4)])],
+    [clauses("tested", [box(), read(BOX, 4)])],
+  ],
+  [
+    "a clause where all others throw, but none may match",
+    [box(), clauses("tested", [read(BOX, 4)], [fail()])],
+    [clauses("tested", [box(), read(BOX, 4)], [fail()])],
+  ],
+  [
+    "an arm in a block of a clause",
+    [box(), clauses("default", [block([branch([read(BOX, 4)])])], [])],
+    [clauses("default", [block([branch([box(), read(BOX, 4)])])], [])],
+  ],
 ];
 
 const KEPT: readonly (readonly [string, IrInstr[], number?])[] = [
@@ -113,6 +147,9 @@ const KEPT: readonly (readonly [string, IrInstr[], number?])[] = [
   ["it is used beside the arm", [box(), branch([read(BOX, 4)]), read(BOX, 5)]],
   ["the function returns it", [box(), branch([read(BOX, 4)])], BOX],
   ["a loop would make it again", [box(), loop([branch([read(BOX, 4)])])]],
+  ["two clauses of a switch use it", [box(), clauses("default", [read(BOX, 4)], [read(BOX, 5)])]],
+  ["nothing passes a block by", [box(), block([read(BOX, 4)])]],
+  ["every other clause throws", [box(), clauses("default", [read(BOX, 4)], [fail()])]],
   ["the other side throws", [box(), branch([read(BOX, 4)], [fail()])]],
   ["it stands where it is used, and the other side throws", [branch([box(), read(BOX, 4)], [fail()])]],
 ];

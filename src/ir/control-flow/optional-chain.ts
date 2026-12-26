@@ -89,8 +89,9 @@ function lowerLinks(
       const called = nativeClosureCall(value, receiver ?? host.builder.emitDynUndefined(), link.arguments, host);
       return lowerLinks(rest, called, undefined, host, onReceiver);
     }
-    if (rest.length === 0) onReceiver?.(value, host);
-    return lowerLinks(rest, readMember(link, value, host), value, host, onReceiver);
+    const object = host.builder.made(value);
+    if (rest.length === 0) onReceiver?.(object, host);
+    return lowerLinks(rest, readMember(link, object, host), object, host, onReceiver);
   };
   if (link.questionDotToken === undefined) return apply(cx);
   const { builder } = cx;
