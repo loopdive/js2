@@ -160,4 +160,14 @@ describe("#9547 defaults of parameters", { timeout: 120_000 }, () => {
       `class A { constructor(a = 4) { this.a = a; } m(k = 1) { return this.a + k; } } function test() { return "" + new A().m() + new A(undefined).m(2) + new A(1).m(); }`,
       ["A"],
     ));
+
+  it("of another type than what is given", () =>
+    check(
+      `class P { constructor(x = 1) { this.x = x + 1; } } class Q { constructor(x = "d") { this.x = x + "1"; } }
+       class R { constructor() { this.r = 1; } text(k = "d") { return k + "1"; } sum(k = 1) { return k + 1; } mixed(k = 1) { return k + 1; }
+         grow(k = "d") { k += "1"; return k; } both(k = "d") { return \`\${k}\` + (k < 5) + (k === 4) + (k == "4") + -k + (k * 2) + (k ? 1 : 0); } }
+       var r = new R();
+       function test() { return [new P("s").x, new Q(4).x, r.text(4), r.sum("s"), r.mixed(), r.mixed("s"), r.mixed(true), r.grow(4), r.both(4), r.both(0)].join(); }`,
+      ["P", "Q", "R"],
+    ));
 });

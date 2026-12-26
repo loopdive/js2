@@ -179,16 +179,19 @@ export class SealedMember implements MemberSite {
 
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     const { key, setters } = this.access;
-    const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
+    const set = (target: IrValueId) =>
+      builder.emitDynMemberSet(target, namedKey(builder, key), boxed(builder, value), sloppy);
     if (this.seesNullish(builder, receiver)) {
-      this.present().write(builder, throwIfNullish(builder, receiver, set), value, sloppy);
+      const present = throwIfNullish(builder, receiver, () => set(receiver));
+      this.present().write(builder, present, value, sloppy);
       return;
     }
     const { places, count } = this.placesOf(setters);
     const from = (index: number): void => {
       const place = places[index];
       if (!place) {
-        set();
+        // (#9589) An instance without a place has a getter alone, which lets nothing be stored.
+        set(this.prototypeOf(builder, receiver));
         return;
       }
       const isLast = this.isLast(index, count);

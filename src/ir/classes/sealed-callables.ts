@@ -27,7 +27,7 @@ import { isSuperCall } from "../objects/super-syntax.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
-/** (#9150) A constructor, method or (#9512) getter of a class too: `codeOf` a class is its constructor. */
+/** (#9150) A constructor, method or (#9512) accessor of a class too: `codeOf` a class is its constructor. */
 export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | ClassCode) & { readonly body: ts.Block };
 export type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
 

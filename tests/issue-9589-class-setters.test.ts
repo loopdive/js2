@@ -173,4 +173,25 @@ describe("#9589 setters of classes", { timeout: 120_000 }, () => {
        ${report("new A().a", "new B().y", "new A(7).x", "log")}`,
       ["A", "B"],
     ));
+
+  it("are missing beside a getter: the store does nothing, and in strict code it throws", () =>
+    agrees(
+      `class A { constructor() { this.n = 0; } get x() { return this.n + 1; } }
+       class B extends A { constructor() { super(); this.b = 1; } } class C { constructor() { this.x = 5; } }
+       class S { constructor() { this.s = 0; } get x() { return this.s; } set x(v) { this.s = v * 2; } }
+       var a = new A(), all = [new A(), new B(), new C(), new S()];
+       function plain(o) { o.x = 9; return o.x; } function strict(o) { "use strict"; o.x = 7; return o.x; }
+       function every(f) { return all.map(function (o) { try { return f(o); } catch (e) { return e instanceof TypeError; } }).join(); }
+       ${report("plain(a)", "a.x = 4", "a.x++", "a.x", "a.x += 3", "a.x ||= 8", "a.x &&= 6", "every(plain)", "every(strict)", "strict(a)", "plain(null)", "strict(undefined)")}`,
+      ["A", "B", "C", "S"],
+    ));
+
+  it("take other types than their getter gives", () =>
+    agrees(
+      `class A { constructor() { this.log = ""; } set v(x) { this.log = "set" + x; } get v() { return "got" + this.log; } }
+       class B { constructor() { this.n = 1; } set v(x) { this.n = x + 1; } get v() { return 0; } }
+       var a = new A(), b = new B(), c = new B();
+       ${report("a.v = 4", "a.v", "a.v = true", "a.v", 'b.v = "s"', "b.n", "b.v", "c.v = 2", "c.n", "c.v = null", "c.n")}`,
+      ["A", "B"],
+    ));
 });

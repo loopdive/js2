@@ -196,7 +196,7 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
   );
 }
 
-/** The same where no instance has its own property under `key`, and no accessor runs. */
+/** The settled prototypes where no instance has its own property under `key`, and no accessor runs. */
 const prototypesWith = (instance: AbstractObject, key: string): readonly AbstractObject[] | undefined =>
   fieldNames(instance)!.includes(key) || instance.runsCode(key) ? undefined : settledPrototypes(instance, key);
 
