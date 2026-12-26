@@ -40,6 +40,18 @@ class G extends new Proxy(new Proxy(bound, {}), {}) {}
 print([new G(4).a, new G() instanceof G].join());`,
   ],
   [
+    "an object that inherits from a function is not callable",
+    `function F() {} F.prototype = Function.prototype; var o = new F();
+function G() {} G.prototype = new Proxy(Function.prototype, {}); var q = new G();
+var made = Object.create(F);
+for (var v of [o, q, made]) {
+  print(typeof v.call + typeof v);
+  for (var run of [() => v(), () => v.call(), () => v.apply(null, []), () => v.bind(null), () => [1].map(v)])
+    try { print(run()); } catch (e) { print(e instanceof TypeError); }
+}
+var bound = F.bind(null); Object.setPrototypeOf(bound, new Proxy(F, {})); print(bound()); print(bound.call(1));`,
+  ],
+  [
     "a function that inherits from a proxy with traps",
     `function fn(a, b) { return this === undefined ? "u" : typeof this + a + b; }
 var log = [];
