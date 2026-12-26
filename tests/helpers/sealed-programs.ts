@@ -3,20 +3,32 @@
  * (#8948) Runs a program whose sealed constructors have structs, and compares its answer with the JS engine's. Without
  * structs the same program is what it was before, which the tests of those features cover.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
-import { compile } from "../../src/test262/test262-prepared-entry.js";
+import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 
 /** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
 type Claims = "real" | "none" | "no-calls" | "wrong";
 
-const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[], makers: [] as string[] };
+const structs = {
+  claims: "real" as Claims,
+  names: [] as string[],
+  calls: [] as string[],
+  makers: [] as string[],
+  hasArrays: false,
+};
 const { sealedFacts } = facts;
-vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
-  const real = sealedFacts(source, known);
+vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
+  const real = sealedFacts(known);
   if (structs.claims === "none") return { ...real, constructors: [] };
-  structs.names = real.constructors.map(({ layout }) => layout.name).sort();
+  // A program that would get few structs gets none (`sealed-program.ts`).
+  structs.names = real.areWorthStructs ? real.constructors.map(({ layout }) => layout.name).sort() : [];
+  structs.hasArrays = real.arrays.exist;
   if (structs.claims === "no-calls") {
     const constructions = new Map(
       [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
@@ -49,14 +61,20 @@ const READER = `
 var __text;
 export function unit(i: number): number { if (i === 0) __text = String(test()); return i < __text.length ? __text.charCodeAt(i) : -1; }`;
 
-async function compiled(source: string, claims: Claims, emitWat = false) {
+type Compiled = Awaited<ReturnType<typeof compile>>;
+
+async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>): Promise<Compiled> {
   structs.claims = claims;
   structs.names = [];
   structs.calls = [];
-  const result = await compile(source + READER, { ...OPTIONS, emitWat } as never);
+  structs.hasArrays = false;
+  const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
   return result;
 }
+
+const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
+  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, emitWat } as never));
 
 export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
   (await compiled(source, claims)).binary;
@@ -69,14 +87,18 @@ export async function textOf(source: string, name: string): Promise<string> {
 }
 
 /** What the compiled `test()` gives. */
-async function answerOf(source: string, claims: Claims): Promise<string> {
-  const binary = await binaryOf(source, claims);
+const answerOf = async (source: string, claims: Claims): Promise<string> => answerIn(await binaryOf(source, claims));
+
+async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
   let answer = "";
   for (let i = 0, code = unit(0); code >= 0; code = unit(++i)) answer += String.fromCharCode(code);
   return answer;
 }
+
+/** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
+export const hadArrays = (): boolean => structs.hasArrays;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
@@ -88,6 +110,34 @@ export const engineAnswerOf = (source: string): string => String(runInContext(`$
 /** The program answers as in the JS engine, with the instances of `sealed` as structs. */
 export async function check(source: string, sealed: readonly string[]): Promise<void> {
   expect(await run(source)).toEqual({ answer: engineAnswerOf(source), sealed });
+}
+
+/**
+ * (#9165) The same for modules by file name, of which `main.mjs` exports `test`. A typed entry stands before them, so
+ * each of them is a module that others import.
+ */
+export async function checkModules(
+  modules: Readonly<Record<string, string>>,
+  sealed: readonly string[],
+): Promise<void> {
+  const files = { ...modules, "entry.ts": `import { test } from "./main.mjs";${READER}` };
+  const { fileName: _, inferModuleStrictArguments: _script, ...options } = OPTIONS;
+  const { binary } = await compiledWith("real", () => compileMulti(files, "entry.ts", options as never));
+  expect({ answer: await answerIn(binary), sealed: structs.names }).toEqual({
+    answer: await engineAnswerOfModules(modules),
+    sealed,
+  });
+}
+
+async function engineAnswerOfModules(modules: Readonly<Record<string, string>>): Promise<string> {
+  const directory = mkdtempSync(join(tmpdir(), "js2-modules-"));
+  try {
+    for (const [name, text] of Object.entries(modules)) writeFileSync(join(directory, name), text);
+    const { test } = await import(/* @vite-ignore */ pathToFileURL(join(directory, "main.mjs")).href);
+    return String(test());
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
 }
 
 /** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */

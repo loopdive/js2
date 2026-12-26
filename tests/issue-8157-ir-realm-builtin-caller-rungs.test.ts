@@ -9,6 +9,7 @@ import { NAMED_BUFFER_GETTERS, NATIVE_GETTER_IDS } from "../src/ir/program/built
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { PROTO_GETTER_ID } from "../src/runtime/contracts/program-accessors.js";
 import { ERROR_STACK_GETTER_ID } from "../src/runtime/contracts/realm-error-family.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../src/runtime/contracts/realm-regexp-legacy.js";
 import { ITERATOR_GETTER_IDS } from "../src/shared/contracts/iterator-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../src/shared/contracts/realm-species.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -24,6 +25,7 @@ describe("#8157 — the caller's native getters", () => {
       ERROR_STACK_GETTER_ID,
       PROTO_GETTER_ID,
       ...NAMED_BUFFER_GETTERS.map(({ id }) => id),
+      ...REGEXP_LEGACY_STATIC_IDS,
     ]);
     const native = NATIVE_REALM_CATALOG.intrinsics
       .filter(({ callable }) => callable?.implementation === "native" && callable.initialName.startsWith("get "))

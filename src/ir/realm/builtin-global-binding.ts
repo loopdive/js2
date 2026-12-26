@@ -65,6 +65,7 @@ import {
 import {
   argumentKeys,
   askedMemberKey,
+  memberKey,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
@@ -240,6 +241,11 @@ interface BuiltinGlobalFacts {
 export interface GlobalNamesByKey {
   readonly stored: ReadonlySet<string>;
   readonly live: ReadonlySet<string>;
+  /**
+   * (#9588) Those a Script declares and the source reads both off another realm's global object, for whose sake the
+   * built-in is stored, and off the program's own, where the declaration's value belongs.
+   */
+  readonly contested: ReadonlySet<string>;
 }
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -298,6 +304,12 @@ function builtinGlobalFacts(
   const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
   const live = new Set(replaced.filter((name) => !declaredByScript(name)));
   const own = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
+  const ofOtherRealms = namesOfOtherRealms(sourceFiles);
+  const declaredBuiltins = new Set([...ofOtherRealms].filter((name) => !own.has(name) && declaredByScript(name)));
+  const contested =
+    declaredBuiltins.size > 0
+      ? namesBesideGlobalObject(checker, sourceFiles, declaredBuiltins, argumentKeys, memberKey, patternKeys)
+      : declaredBuiltins;
   const escaped = new Set([...found.escaped, ...own]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
@@ -427,7 +439,7 @@ function builtinGlobalFacts(
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
     // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
     // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
-    globalNames: { stored: new Set([...own, ...namesOfOtherRealms(sourceFiles)]), live },
+    globalNames: { stored: new Set([...own, ...ofOtherRealms]), live, contested },
   };
   byRepeated.set(repeated, facts);
   return facts;

@@ -1416,6 +1416,7 @@ function materializePhysicalProgram(
   const routed = routedCalls(runtime.prepared.functions, slots, invocationPack?.builtinCaller);
   if (realmInventory && record.nativeRealm)
     module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
+  if (link !== undefined && module.realmCopies) emissionFailed("a library's realm has no copies");
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);

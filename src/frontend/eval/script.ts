@@ -10,6 +10,8 @@ import { isResourceStatement } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { checkerAccepts } from "../../shared/typescript-syntax.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
+import { privateNameDeclaration, refersToPrivateName } from "../../shared/private-names.js";
+import { engineParses } from "./engine-parse.js";
 import {
   evalCallerCapabilities,
   SLOPPY_SCRIPT_GOAL,
@@ -91,12 +93,12 @@ export function htmlCommentsAsLineComments(text: string, startsLine: boolean): s
  * SyntaxError: a parse failure or an early error of the shared check.
  */
 export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boolean {
-  return (
-    hasParseDiagnostics(sourceFile) ||
-    hasUnfinishedVarList(sourceFile) ||
-    staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined
-  );
+  return hasErrorBesideOctals(sourceFile) || hasEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL);
 }
+
+/** An error that TypeScript's parse of the text does not report. */
+const hasEarlyError = (sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean =>
+  hasUnfinishedVarList(sourceFile) || staticEarlyError(sourceFile, goal) !== undefined;
 
 /**
  * An `import` or `export` declaration or `import.meta`, a `return` outside every function of the text, an `await`
@@ -159,6 +161,13 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
 /** The literals only sloppy code has: `010`, `"\010"`, `"\8"` and `08`. */
 const OCTAL_CODES: ReadonlySet<number> = new Set([1121, 1487, 1488, 1489]);
 
+const hasErrorBesideOctals = (sourceFile: ts.SourceFile): boolean =>
+  parseDiagnostics(sourceFile).some(({ code }) => !OCTAL_CODES.has(code));
+
+/** (#9563) The Script holds such a literal, which TypeScript reports wherever it stands. */
+export const hasOctalLiteral = (sourceFile: ts.SourceFile): boolean =>
+  parseDiagnostics(sourceFile).some(({ code }) => OCTAL_CODES.has(code));
+
 /** (#9279) A `#!` after the start of the file, where no token starts with it: the text is invalid whatever follows. */
 const MISPLACED_HASHBANG = 18026;
 
@@ -215,6 +224,7 @@ export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean 
 }
 
 function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean {
+  if (engineProvesError(sourceFile, goal)) return true;
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
   const beyondOctals = diagnostics.filter(({ code }) => !OCTAL_CODES.has(code));
@@ -225,8 +235,30 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
     );
   // A legacy octal literal in strict code (§12.9.3.1); the rules find one in a strict function of a sloppy text.
   if (diagnostics.length > 0 && goal.strict) return true;
-  return hasUnfinishedVarList(sourceFile) || staticEarlyError(sourceFile, goal) !== undefined;
+  return hasEarlyError(sourceFile, goal);
 }
+
+/** What an engine of 2022 may not know: decorators, `using`, forms of `import`, groups and the `v` flag of a RegExp. */
+const NEWER_SYNTAX = /@|\b(?:using|accessor|import)\b|\(\?[^:=!]|\/[a-z]*v/;
+
+/**
+ * (#9563) The engine that runs the compiler rejects the text, and either TypeScript's parse has an error as well or no
+ * syntax is new to the engine: one alone may be wrong about a form the other knows better. The engine does not see what
+ * the code around a direct eval allows. A character that Unicode has not assigned yet may become a letter.
+ */
+const engineProvesError = (sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean =>
+  !/\p{Cn}/u.test(sourceFile.text) &&
+  (!NEWER_SYNTAX.test(sourceFile.text) ||
+    hasErrorBesideOctals(sourceFile) ||
+    hasEarlyError(sourceFile, goal) ||
+    hasScriptOnlyEarlyError(sourceFile)) &&
+  !usesCaller(sourceFile, goal) &&
+  engineParses(sourceFile.text, goal.strict) === false;
+
+/** Whether the text has a form that only the code around it allows. */
+const usesCaller = (sourceFile: ts.SourceFile, { caller }: StaticEarlyErrorGoal): boolean =>
+  (caller.superProperty && /\bsuper\b/.test(sourceFile.text)) ||
+  refersToPrivateName(sourceFile, (name) => !privateNameDeclaration(name) && caller.declaresPrivateName(name));
 
 /** (#9378) What the caller of an eval may allow in its text, and what only some hosts have. */
 const DEPENDS_ON_CALLER = /\bsuper\b|\bnew\s*\.|#|\bimport\s*\./;
@@ -258,8 +290,7 @@ const hasUnfinishedVarList = (node: ts.Node): boolean =>
 export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean =>
   isReadAsScript(sourceFile) &&
   !hasScriptOnlyEarlyError(sourceFile) &&
-  staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) === undefined &&
-  !hasUnfinishedVarList(sourceFile) &&
+  !hasEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) &&
   // No check here compares a `var` with the names that the pattern of a `catch` around it binds.
   !/\bcatch\s*\(\s*[[{]/.test(sourceFile.text) &&
   checkerAccepts(sourceFile);

@@ -4,7 +4,7 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -43,7 +43,6 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
-  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -116,12 +115,7 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import {
-  defersTopLevelInit,
-  preparedBackendTarget,
-  rejectRemovedOptions,
-  resolveCompileTargetProfile,
-} from "./target-profile.js";
+import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
 import { needsConsolePrelude } from "./compiler/console-prelude.js";
 import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
@@ -855,15 +849,15 @@ function buildCodegenOptions(
   },
 ): CodegenOptions {
   rejectRemovedOptions(options);
+  if (options.hideTime && !options.hostServices)
+    throw new Error("Compile option hideTime needs the IR path: leave out ir: false.");
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
+  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone")
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
-  }
   if (options.standaloneGlobalThisImport !== undefined) {
     const { owns, get } = options.standaloneGlobalThisImport;
-    if ((owns !== undefined || get !== undefined) && (!owns || !get)) {
+    if ((owns !== undefined || get !== undefined) && (!owns || !get))
       throw new Error("standaloneGlobalThisImport.owns and get must be provided together and non-empty.");
-    }
     if (targetProfile.target !== "standalone") {
       throw new Error('Compile option standaloneGlobalThisImport requires target: "standalone".');
     }

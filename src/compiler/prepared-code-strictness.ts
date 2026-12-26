@@ -67,6 +67,7 @@ export function preparedSourceOptions(
     guardKeys,
     freezeBuiltIns,
     prefer,
+    laneWidth,
   }: Pick<
     CompileOptions,
     | "scriptGoal"
@@ -76,6 +77,7 @@ export function preparedSourceOptions(
     | "guardKeys"
     | "freezeBuiltIns"
     | "prefer"
+    | "laneWidth"
   >,
   lane: Parameters<typeof exportCarrierProjection>[0],
   entry?: ts.SourceFile,
@@ -89,6 +91,7 @@ export function preparedSourceOptions(
     guardsKeys: Boolean(guardKeys),
     freezesBuiltIns: Boolean(freezeBuiltIns),
     prefer,
+    laneWidth,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
 }
