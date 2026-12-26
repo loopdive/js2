@@ -48,22 +48,42 @@ export function withRealmCode(fileName: string, text: string, parse: ParseSloppy
   const texts = realmTexts(script);
   // The realm's `eval` runs a Script's text too, and does not see whose it is.
   const ofScripts = new Set(texts.flatMap(({ kind, pieces }) => (kind === "evalScript" ? pieces : [])));
+  // A Script's `const` is there for every later text of its realm.
+  const isAlone = (name: string) => new Set(texts.flatMap((t) => t.pieces.filter((p) => p.includes(name)))).size === 1;
   for (const { kind, pieces } of texts) {
     const arm =
       kind === "%eval%" || kind === "evalScript"
-        ? evalArm(bound, pieces, parse, !pieces.some((piece) => ofScripts.has(piece)))
+        ? evalArm(bound, pieces, parse, pieces.some((piece) => ofScripts.has(piece)) ? isAlone : undefined)
         : functionArm(bound, kind, pieces, parse);
     if (arm !== undefined) arms.add(arm);
   }
-  return arms.size === 0 ? text : text + realmCodeFunction([...arms]);
+  return withArms(text, [...arms]);
 }
 
 /** §19.2.1.1 PerformEval step 2: what is no string is the answer. */
 const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]} !== "string") return ${REALM_CODE_ARGUMENTS[0]};`;
+const HEAD = `\nfunction ${REALM_CODE}(${PARAMETERS.join(", ")}) {\n${EVAL_OF_VALUE}\n`;
+const END = `return ${STOP};\n}\n`;
 
 /** The function of the texts, which stands at the end of the Script. */
-export const realmCodeFunction = (arms: readonly string[]): string =>
-  `\nfunction ${REALM_CODE}(${PARAMETERS.join(", ")}) {\n${[EVAL_OF_VALUE, ...arms].join("\n")}\nreturn ${STOP};\n}\n`;
+export const realmCodeFunction = (arms: readonly string[]): string => `${HEAD}${arms.join("\n")}\n${END}`;
+
+/** The Script `text` whose function holds `arms` too. */
+export function withArms(text: string, arms: readonly string[]): string {
+  if (arms.length === 0) return text;
+  return text.includes(HEAD)
+    ? `${text.slice(0, -END.length)}${arms.join("\n")}\n${END}`
+    : text + realmCodeFunction(arms);
+}
+
+/** The test for a call of `kind` with `pieces`. */
+export const testOf = (kind: FunctionKind | "%eval%", pieces: readonly string[]): string =>
+  [
+    `kind === ${JSON.stringify(kind)}`,
+    // `eval` reads one argument.
+    ...(kind === "%eval%" ? [] : [`${REALM_CODE_COUNT} === ${pieces.length}`]),
+    ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
+  ].join(" && ");
 
 /** `if` the call is of `kind` with `pieces`, which `file` parses, `then`. */
 export function arm(
@@ -72,13 +92,7 @@ export function arm(
   file: ts.SourceFile,
   then: string,
 ): string {
-  const test = [
-    `kind === ${JSON.stringify(kind)}`,
-    // `eval` reads one argument.
-    ...(kind === "%eval%" ? [] : [`${REALM_CODE_COUNT} === ${pieces.length}`]),
-    ...pieces.map((piece, at) => `${REALM_CODE_ARGUMENTS[at]} === ${JSON.stringify(piece)}`),
-  ].join(" && ");
-  return `if (${test}) { ${holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
+  return `if (${testOf(kind, pieces)}) { ${holdsTaggedTemplate(file) ? onlyOnce(JSON.stringify([kind, ...pieces])) : ""}${then} }`;
 }
 
 /**
@@ -116,15 +130,16 @@ function functionArm(
 }
 
 /**
- * §19.2.1.1 PerformEval of an indirect eval of its one argument, where that is `var`s, (#9733) functions and expressions
- * ending in one. A `var` or a function is a property of the global object (CreateGlobalVarBinding), which a Script's own
- * (`declares`: not one) could not delete.
+ * §19.2.1.1 PerformEval of an indirect eval of its one argument, where that is declarations of variables, (#9733)
+ * functions and expressions ending in one. A `var` or a function is a property of the global object
+ * (CreateGlobalVarBinding). For a Script's text, whose own `var` it could not delete and whose `const` no other text may
+ * see, `isAlone` says whether no other has a name.
  */
 function evalArm(
   bound: ScriptNames,
   pieces: readonly string[],
   parse: ParseSloppyScript,
-  declares: boolean,
+  isAlone: ((name: string) => boolean) | undefined,
 ): string | undefined {
   const [text] = pieces;
   const file = text === undefined || pieces.length !== 1 ? undefined : parse(text);
@@ -134,23 +149,24 @@ function evalArm(
   const answers = last !== undefined && ts.isExpressionStatement(last);
   // The value of an expression before a last declaration is the text's.
   if (!answers && statements.some(ts.isExpressionStatement)) return undefined;
-  const isServed = (statement: ts.Statement): boolean =>
+  const isWritten = (statement: ts.Statement): boolean =>
     ts.isExpressionStatement(statement) ||
-    (declares && (declaresPlainVars(statement) || declaresPlainFunction(statement)));
-  if (!statements.every(isServed)) return undefined;
-  const declarations = statements.flatMap((statement) =>
-    ts.isVariableStatement(statement) ? (statement.declarationList.declarations as readonly PlainVar[]) : [],
-  );
+    declaresPlainLexicals(statement) ||
+    (!isAlone && (declaresPlainVars(statement) || declaresPlainFunction(statement)));
+  if (!statements.every(isWritten)) return undefined;
+  const lexicals = new Set(namesOf(statements.filter(declaresPlainLexicals)));
+  if (isAlone && ![...lexicals].every(isAlone)) return undefined;
   const functions = statements.filter(ts.isFunctionDeclaration);
   const functionNames = functions.map(({ name }) => name!.text);
-  const varNames = new Set(declarations.map(({ name }) => name.text));
+  const varNames = new Set(namesOf(statements.filter((statement) => !declaresPlainLexicals(statement))));
   const vars = new Set([...varNames, ...functionNames]);
   const declaresFunctionTwice = vars.size < varNames.size + functionNames.length;
-  if (declaresFunctionTwice || (functions.length > 0 && bound.has("Object"))) return undefined;
+  if (declaresFunctionTwice || (functions.length > 0 && (bound.has("Object") || lexicals.has("Object"))))
+    return undefined;
   // A `var` may not meet a lexical binding of the Script, and `in` would find what the global object inherits.
   if ([...vars].some((name) => bound.lexical.has(name) || bound.inherited.has(name) || name in Object.prototype))
     return undefined;
-  const reads = freeNames(file).filter(({ text: name }) => vars.has(name) || bound.has(name));
+  const reads = freeNames(file).filter(({ text: name }) => !lexicals.has(name) && (vars.has(name) || bound.has(name)));
   if (!reads.every(isPlainRead)) return undefined;
   const made = functions.map(
     (declared) => `${stopUnlessPlain(declared.name!)} ${storeOf(declared.name!, declared.getText(file))}`,
@@ -158,8 +174,9 @@ function evalArm(
   const run = statements.flatMap((statement) => {
     if (ts.isExpressionStatement(statement))
       return `${statement === last ? "return " : ""}(${withReads(file, statement.expression, reads)});`;
-    return declarations
-      .filter(({ initializer, parent }) => initializer && parent.parent === statement)
+    if (declaresPlainLexicals(statement)) return `${withReads(file, statement, reads)};`;
+    return plainVarsOf(statement)
+      .filter(({ initializer }) => initializer)
       .map(({ name, initializer }) => storeOf(name, withReads(file, initializer!, reads)));
   });
   const hoisted = [...vars].map((name) => {
@@ -167,7 +184,10 @@ function evalArm(
     // It stays absent where the global object is not extensible.
     return `${isAbsent} { globalThis.${name} = void 0; ${isAbsent} ${STOP}; }`;
   });
-  const code = [...hoisted, ...made, ...run, ...(answers ? [] : ["return void 0;"])];
+  // A Script's `const` may meet no name of its realm, and a second run would find it declared: that one stops in any realm.
+  const met = [...lexicals].map((name) => `if (${JSON.stringify(name)} in globalThis) ${STOP};`);
+  const alone = isAlone && lexicals.size > 0 ? [...met, onlyOnce(JSON.stringify(pieces))] : [];
+  const code = [...alone, ...hoisted, ...made, ...run, ...(answers ? [] : ["return void 0;"])];
   return arm("%eval%", pieces, file, code.join(" "));
 }
 
@@ -179,6 +199,19 @@ const stopUnlessPlain = ({ text }: ts.Identifier): string =>
 const storeOf = (name: ts.Identifier, value: string): string => `globalThis.${name.text} = (${value});`;
 
 type PlainVar = ts.VariableDeclaration & { readonly name: ts.Identifier };
+
+/** The variables of plain names that `statement` declares. */
+const plainVarsOf = (statement: ts.Statement): readonly PlainVar[] =>
+  ts.isVariableStatement(statement) ? (statement.declarationList.declarations as readonly PlainVar[]) : [];
+
+const namesOf = (statements: readonly ts.Statement[]): readonly string[] =>
+  statements.flatMap(plainVarsOf).map(({ name }) => name.text);
+
+/** `const` and `let` of plain names. */
+const declaresPlainLexicals = (statement: ts.Statement): boolean =>
+  ts.isVariableStatement(statement) &&
+  [ts.NodeFlags.Let, ts.NodeFlags.Const].includes(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+  statement.declarationList.declarations.every(({ name }) => ts.isIdentifier(name));
 
 /** `var`s of plain names, none of which names its function (§8.4.5 NamedEvaluation). */
 const declaresPlainVars = (statement: ts.Statement): boolean =>
@@ -204,7 +237,7 @@ const isPlainRead = (name: ts.Identifier): boolean =>
   ts.findAncestor(name, (node) => ts.isFunctionLike(node) || ts.isClassLike(node)) === undefined;
 
 /** The references of `file` to no binding below its top level. */
-function freeNames(file: ts.SourceFile): readonly ts.Identifier[] {
+export function freeNames(file: ts.SourceFile): readonly ts.Identifier[] {
   const names: ts.Identifier[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && !isNonReferenceName(node) && !resolvesBelowScript(node)) names.push(node);
@@ -217,20 +250,23 @@ function freeNames(file: ts.SourceFile): readonly ts.Identifier[] {
 /** The names a name of the function's own code may mean: the Script's, the function's and the built-ins' it stores to. */
 interface ScriptNames {
   readonly has: (name: string) => boolean;
+  /** Those but the stored members, which code that runs before the Script does not meet. */
+  readonly binds: (name: string) => boolean;
   /** The Script's `let`, `const` and classes. */
   readonly lexical: ReadonlySet<string>;
   /** The members it stores in a prototype. */
   readonly inherited: ReadonlySet<string>;
 }
 
-function namesAtItsEnd(script: ts.SourceFile): ScriptNames {
+export function namesAtItsEnd(script: ts.SourceFile): ScriptNames {
   const { names, exact } = scriptGlobalDeclarations(script);
   const lexical = new Set(scriptGlobalLexicalNames(script).map(({ text }) => text));
   const { stored, inherited } = storedMembers(script);
   // The compiler takes a built-in's plain name for the realm's own value, which `other.Map = f` replaces.
-  const replaced = [...stored].filter(realmOwnsGlobal);
-  const all = new Set([...names, ...lexical, ...replaced, REALM_CODE, "arguments", ...PARAMETERS]);
-  return { has: (name) => !exact || all.has(name), lexical, inherited };
+  const isReplaced = (name: string): boolean => stored.has(name) && realmOwnsGlobal(name);
+  const bound = new Set([...names, ...lexical, REALM_CODE, "arguments", ...PARAMETERS]);
+  const binds = (name: string): boolean => !exact || bound.has(name);
+  return { has: (name) => binds(name) || isReplaced(name), binds, lexical, inherited };
 }
 
 /** The literal member names that `script` writes, deletes or defines on any object, and those on a `prototype`. */
