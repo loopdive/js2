@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { numberComparisonOf, numberComparisonOperator } from "../../../shared/contracts/number-comparisons.js";
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -237,7 +238,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage<NeutralIns
         }
         return out;
       };
-      return { ...fn, body: rewrite(fn.body) };
+      return withBody(fn, rewrite(fn.body));
     }),
   };
   projected.functions.push(...extra);

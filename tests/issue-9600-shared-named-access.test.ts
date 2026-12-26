@@ -101,11 +101,15 @@ out += tries(sloppy, proxy, "refused") + tries(strict, proxy, "refused") + often
   ])("%s", (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
 
   it(
-    "shares a method's calls only from eight uses of its name on",
+    "shares a method's calls from the second on",
     async () => {
-      const cut = `function cut(o) { return o.slice(1); }\nfunction rest(o) { return o.slice(2); }\nvar out = String(cut([1, 2])) + rest("ab") + cut({ slice: String }) + typeof often_slice;`;
-      expect(await sharedCalls(`var often_slice;\n${cut}`, "cut")).toEqual([]);
-      expect(await sharedCalls(often("slice") + cut, "cut")).toEqual(["__call:1:slice"]);
+      const cut = `function cut(o) { return o.slice(1); }\nvar out = String(cut([1, 2])) + cut({ slice: String });`;
+      expect(await sharedCalls(cut, "cut")).toEqual([]);
+      expect(await sharedCalls(`function rest(o) { return o.slice(2); }\nrest("ab");\n${cut}`, "cut")).toEqual([
+        "__call:1:slice",
+      ]);
+      const has = `function has(o) { return o.has(1); }\nvar out = String(has(new Set([1]))) + has(new Map());`;
+      expect(await sharedCalls(`function also(o) { return o.has(2); }\nalso(new Set());\n${has}`, "has")).toEqual([]);
     },
     SLOW,
   );

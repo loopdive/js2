@@ -40,8 +40,8 @@ export const sourcesWithoutCode = (
 
 /**
  * The sources whose initializer has a prologue, and the `idle` ones, which own an initializer without code or prologue.
- * Every initializer installs the program's built-in caller, so one must exist: that of the first of `startupSources`, in
- * evaluation order, that runs code, else the entry's. (#9262) The same rule among the program's own sources says which one
+ * The first initializer installs the program's built-in caller, so one must exist: that of the first of `startupSources`,
+ * in evaluation order, that runs code, else the entry's. (#9262) The same rule among the program's own sources says which one
  * freezes the built-ins.
  */
 export function startupPrologues(

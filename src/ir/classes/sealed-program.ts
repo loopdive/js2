@@ -23,6 +23,7 @@ import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -105,7 +106,8 @@ export function programObjectFacts(
   const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy, prefer } = input;
   const entry = entrySource ?? ownSources(sourceFiles)[0];
   if (!nativeDynamicLane(policy) || libraryRole || !entry) return {};
-  const program = { sourceFiles, entry, isScript: entrySourceGoal === "script", guardsKeys, prefer };
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
+  const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
   const known = programTypes(program, checker, exports);
   if (!known) return {};
   const facts = sealedFacts(known.types);

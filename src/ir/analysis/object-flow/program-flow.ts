@@ -40,6 +40,7 @@ import {
   argumentsFrom,
   Cell,
   INDEX,
+  isIndex,
   isIndexName,
   type Key,
   type Run,
@@ -266,6 +267,7 @@ export class ProgramFlow implements Machine {
         key === "__proto__" ||
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
+      if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn(self));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
@@ -306,7 +308,8 @@ export class ProgramFlow implements Machine {
         if (type.isIterable) values.push(awaited(this.elements(iterable, at)));
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
-        const isOwn = ownObjects(method).length > 0;
+        // A value that the file stores on the prototype of a built-in is not listed next to the open part.
+        const isOwn = ownObjects(method).length > 0 || ownObjects(type.added(SYMBOL)).length > 0;
         if (type.isIterable && !isOwn && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;
