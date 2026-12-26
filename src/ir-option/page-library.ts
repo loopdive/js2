@@ -36,7 +36,7 @@ export const pageGlobal = (name: string): string => `${B}page_${name}`;
 function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
-  return `  get ${name}() { return ask(${operation("get")}, this.${B}id, ${key}, []); }
+  return `  get ${name}() { return askEmpty(${operation("get")}, this.${B}id, ${key}); }
   set ${name}(value) { assign(this, ${key}, value); }`;
 }
 
@@ -82,7 +82,7 @@ const PROMISES = `    case ${TAG.promise}:
 
 /** (#9760) What the page says one after the other, such as the entries of its `Headers`. */
 const ITERATORS = {
-  member: `  get [Symbol.iterator]() { return ask(${operation("get")}, this.${B}id, "${ITERATOR}", []); }
+  member: `  get [Symbol.iterator]() { return askEmpty(${operation("get")}, this.${B}id, "${ITERATOR}"); }
 `,
   helper: `
 class PageIterator extends Iterator {
@@ -90,7 +90,7 @@ class PageIterator extends Iterator {
     super();
     Object.defineProperty(this, "${B}id", { value: id });
   }
-  next() { return ask(${operation("call")}, this.${B}id, "next", []); }
+  next() { return askEmpty(${operation("call")}, this.${B}id, "next"); }
 }
 `,
   toPage: `  if (value instanceof PageIterator) return objectOf(value.${B}id);
@@ -176,7 +176,7 @@ class Tagged {
 /** The numbers of the texts that the page has read. */
 const sentTexts = new Map();
 /** The texts of the current request that get a number once the page has read them, each before its number. */
-let newTexts = [];
+let newTexts;
 let textCount = 0;
 const receivedTexts = [];
 
@@ -188,7 +188,7 @@ function writeText(text) {
   const known = sentTexts.get(text);
   if (known !== undefined) return writeHead(${TAG.knownText}, known);
   if (text.length <= ${KEPT_TEXT.longest} && textCount < ${KEPT_TEXT.most}) {
-    newTexts.push(text, textCount);
+    (newTexts ??= []).push(text, textCount);
     writeHead(${TAG.keptText}, textCount++);
     ${EXCHANGE_CALL}(+text.length);
   } else writeHead(${TAG.text}, text.length);
@@ -274,7 +274,7 @@ ${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
 /** Values of the page that a program reads by the name of `globalThis` or of a variable that holds it. */
 const mirror = (names: ReadonlySet<string>): string => `
 for (const name of ${JSON.stringify([...names])}) {
-  const value = ask(${operation("global")}, 0, name, []);
+  const value = askEmpty(${operation("global")}, 0, name);
   if (value !== undefined) globalThis[name] = value;
 }
 `;
@@ -318,7 +318,10 @@ const functions = [];
 const numbers = new Map();
 
 function run(operation, object, name, args) {
-${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const value = exchange(operation, object.${B}id, name, args.map(toPage));
+${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const id = object.${B}id;
+  // Each caller supplies its private rest array. Byte views keep their identity for copy-back.
+  for (let index = 0; index < args.length; index++) args[index] = toPage(args[index]);
+  const value = exchange(operation, id, name, args);
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
 
@@ -328,8 +331,8 @@ const isOwn = (value) => typeof value === "object" && value !== null && !(value 
 /** An object under a name that the page's object does not have stays the program's own, and the same. */
 function assign(object, name, value) {
   const id = object.${B}id;
-  const isOfPage = id !== undefined && (!isOwn(value) || ask(${operation("takes")}, id, name, []));
-  if (isOfPage) ask(${operation("set")}, id, name, [toPage(value)]);
+  const isOfPage = id !== undefined && (!isOwn(value) || askEmpty(${operation("takes")}, id, name));
+  if (isOfPage) askOne(${operation("set")}, id, name, toPage(value));
   else Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true });
 }
 
@@ -393,13 +396,33 @@ let lastReply = ${REPLY.none};
 
 const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
 
-/** Sends a request and reads the value of its reply, or throws it. */
+/** Convert arguments before starting the request. Conversion can itself call the page. */
+function askEmpty(operation, object, name) {
+  beginRequest(operation, object, name);
+  return fromPage(finishRequest());
+}
+
+function askOne(operation, object, name, value) {
+  beginRequest(operation, object, name);
+  write(value);
+  return fromPage(finishRequest());
+}
+
 function exchange(operation, object, name, values) {
+  beginRequest(operation, object, name);
+  for (let index = 0; index < values.length; index++) write(values[index]);
+  return finishRequest();
+}
+
+function beginRequest(operation, object, name) {
   if (object === undefined) throw new TypeError("Illegal invocation");
-  if (newTexts.length > 0) newTexts = [];
+  newTexts = undefined;
   ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
   writeText(name);
-  for (let index = 0; index < values.length; index++) write(values[index]);
+}
+
+/** Send the request and read the value of its reply, or throw it. */
+function finishRequest() {
   const texts = newTexts;
   lastReply = ${REPLY.lost};
   waiting++;
@@ -407,14 +430,16 @@ function exchange(operation, object, name, values) {
   waiting--;
   // The page may have called the program, whose requests are over.
   lastReply = ${REPLY.lost};
-  for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+  if (texts !== undefined) {
+    for (let index = 0; index < texts.length; index += 2) sentTexts.set(texts[index], texts[index + 1]);
+  }
   const value = head === ${TAG.thrown} ? read() : valueFrom(head);
   lastReply = ${REPLY.read};
   if (head === ${TAG.thrown}) throw fromPage(value);
   return value;
 }
 
-${[...globals].map((name) => `export ${replaced.has(name) ? "let" : "const"} ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
+${[...globals].map((name) => `export ${replaced.has(name) ? "let" : "const"} ${pageGlobal(name)} = askEmpty(${operation("global")}, 0, ${JSON.stringify(name)});`).join("\n")}
 ${[...realm].map(windowGlobal).join("\n")}
 ${[...replaced].map(replaceable).join("\n")}
 ${mirrored.size > 0 ? mirror(mirrored) : ""}${probed.size > 0 ? probes(probed) : ""}
@@ -423,13 +448,13 @@ function ${RUN_REALM_JOBS}() {}
 /** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${CALLED_BY_PAGE}(number) {
   try {
-    const [self, ...args] = ask(${operation("arguments")}, 0, "", []);
+    const [self, ...args] = askEmpty(${operation("arguments")}, 0, "");
     const called = functions[number];
     const answer = ${when("listeners", LISTENERS.called, "called.apply(self, args)")};
     // The page takes no object of the program as an answer.
-    ask(${operation("answer")}, 0, "", [toPage(typeof answer === "object" ? undefined : answer)]);
+    askOne(${operation("answer")}, 0, "", toPage(typeof answer === "object" ? undefined : answer));
   } catch (error) {
-    ask(${operation("throw")}, 0, "", [toPage(error)]);
+    askOne(${operation("throw")}, 0, "", toPage(error));
   } finally {
     if (waiting === 0) ${RUN_REALM_JOBS}();
   }

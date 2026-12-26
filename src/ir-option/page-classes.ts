@@ -14,7 +14,7 @@ function knowInstances(member, object, name) {
       const isPrototype = value instanceof PageObject && value.${B}id === undefined;
       if (this !== member || isPrototype) return Function.prototype[Symbol.hasInstance].call(this, value);
       return value instanceof PageObject
-        ? ask(${operation("instance")}, object.${B}id, name, [toPage(value)])
+        ? askOne(${operation("instance")}, object.${B}id, name, toPage(value))
         : name === "DOMException" && value instanceof Error && value.${B}dom === true;
     },
   });
@@ -46,14 +46,14 @@ const prototypes = [];
 
 /** The prototype of the page's object \`id\`, or the one that its class \`name\` gives to instances. */
 function prototypeOf(id, name) {
-  const number = ask(${operation("prototype")}, id, name, []);
+  const number = askEmpty(${operation("prototype")}, id, name);
   return number === null ? PageObject.prototype : (prototypes[number] ?? addPrototype(number));
 }
 
 function addPrototype(number) {
   const prototype = Object.create(prototypeOf(number, ""));
   prototypes[number] = prototype;
-  const [className, methods, others] = ask(${operation("members")}, number, "", []);
+  const [className, methods, others] = askEmpty(${operation("members")}, number, "");
   for (const name of methods) addMember(prototype, name, true);
   for (const name of others) addMember(prototype, name, false);
   if (className !== "") {
@@ -93,9 +93,9 @@ function becomeClass(member, name) {
  */
 export const probes = (probed: ReadonlyMap<string, ReadonlySet<string>>): string => `
 const lacks = (type, member) => {
-  if (!ask(${operation("has")}, ${WINDOW}, type, [])) return true;
-  const prototype = ask(${operation("prototype")}, ${WINDOW}, type, []);
-  return prototype === null || !ask(${operation("has")}, prototype, member, []);
+  if (!askEmpty(${operation("has")}, ${WINDOW}, type)) return true;
+  const prototype = askEmpty(${operation("prototype")}, ${WINDOW}, type);
+  return prototype === null || !askEmpty(${operation("has")}, prototype, member);
 };
 for (const [member, types] of ${JSON.stringify([...probed].map(([member, types]) => [member, [...types]]))})
   if (types.every((type) => lacks(type, member))) delete PageObject.prototype[member];
@@ -114,7 +114,7 @@ function addStatics(member, object, name) {
     Object.defineProperty(member, key, {
       configurable: true,
       set: (value) => Object.defineProperty(member, key, { value, writable: true, enumerable: true, configurable: true }),
-      get: () => ask(${operation("get")}, (holder ??= ask(${operation("class")}, object.${B}id, name, [])).${B}id, key, []),
+      get: () => askEmpty(${operation("get")}, (holder ??= askEmpty(${operation("class")}, object.${B}id, name)).${B}id, key),
     });
 }
 `,
@@ -142,7 +142,7 @@ const making = new Map();
 function elementClass(object, name) {
   const member = function () {
     if (new.target === undefined) throw new TypeError("Illegal constructor");
-    const element = making.get(new.target) ?? ask(${operation("element")}, numberOf(new.target), "", []);
+    const element = making.get(new.target) ?? askEmpty(${operation("element")}, numberOf(new.target), "");
     making.delete(new.target);
     return become(element, new.target);
   };
