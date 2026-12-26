@@ -2,7 +2,7 @@
 
 import { buildClosureMethodCallBody } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, NO_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -626,7 +626,7 @@ export function specializeTypedContextCalls(
         }
         return next;
       };
-      mod.functions[index] = { ...fn, body: rewrite(fn.body) };
+      mod.functions[index] = withBody(fn, rewrite(fn.body));
     }
   }
   layouts?.finish();

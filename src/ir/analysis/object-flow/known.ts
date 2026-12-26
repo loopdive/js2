@@ -56,6 +56,8 @@ export const OBJECT = "Record<string, any>";
 export const ARRAY = "any[]";
 
 export const NONE: Known = { types: new Set() };
+/** No value can be there. */
+export const isNothing = ({ types, open }: Known): boolean => types.size === 0 && !open;
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
 /** A number that is certainly an int32 and not -0; it can stand next to "number", which covers it. */

@@ -7,6 +7,7 @@ import {
   type IrBranch,
   type IrFunction,
   type IrInstr,
+  type IrInstrCall,
   type IrValueId,
 } from "../core/nodes.js";
 import { irValueTypes } from "./value-types.js";
@@ -14,15 +15,23 @@ import { irValueTypes } from "./value-types.js";
 type Origin = number | "unknown";
 type Call = { target: IrFunction; args: readonly IrValueId[]; result: IrValueId | null };
 
-/** The function of the program that a call names, where it passes as many operands as that has parameters. */
-export function directTargets(functions: readonly IrFunction[]) {
-  const targets = new Map<IrFunction["unitId"], IrFunction | undefined>();
-  for (const fn of functions) targets.set(fn.unitId, targets.has(fn.unitId) ? undefined : fn);
-  return (call: Extract<IrInstr, { kind: "call" }>) => {
+/** Resolve only unique nominal bindings with the declared parameter count. */
+export function indexCallUnits(functions: readonly IrFunction[]) {
+  const units = new Map<IrFunction["unitId"], IrFunction | undefined>();
+  for (const fn of functions) units.set(fn.unitId, units.has(fn.unitId) ? undefined : fn);
+  function unitOf(call: IrInstrCall) {
     const binding = call.target.binding;
-    const target = binding.kind === "unit" ? targets.get(binding.unitId) : undefined;
+    const target = binding.kind === "unit" ? units.get(binding.unitId) : undefined;
     return target?.params.length === call.args.length ? target : undefined;
-  };
+  }
+  return { units, unitOf };
+}
+
+// A shared dispatcher describes only the miss. Its return and escape
+// facts cannot justify an unconditional substitution at the caller.
+export function directTargets(functions: readonly IrFunction[]) {
+  const { unitOf } = indexCallUnits(functions);
+  return (call: IrInstrCall) => (call.sharedMethodArity === undefined ? unitOf(call) : undefined);
 }
 
 function callersOf(bodies: ReadonlyMap<IrFunction, { calls: readonly Call[] }>) {
@@ -117,8 +126,8 @@ function inspect(
 export function preparedReturnedArguments(
   functions: readonly IrFunction[],
   typesOf: typeof irValueTypes = irValueTypes,
+  resolve = directTargets(functions),
 ): ReadonlyMap<IrFunction, number> {
-  const resolve = directTargets(functions);
   const bodies = new Map(functions.map((fn) => [fn, inspect(fn, typesOf(fn), resolve)]));
   const callers = callersOf(bodies);
   const pending = new Set(functions);
@@ -334,8 +343,8 @@ const nonRetainingTests = new Set([
  * backward edges, even though neither is an unconditional identity result. */
 export function preparedParameterEscapes(
   functions: readonly IrFunction[],
+  resolve = directTargets(functions),
 ): ReadonlyMap<IrFunction, PreparedParameterEscapes> {
-  const resolve = directTargets(functions);
   const bodies = new Map(functions.map((fn) => [fn, escapeBody(fn, resolve)]));
   const results = new Map(functions.map((fn) => [fn, bodies.get(fn)!.summary]));
   const callers = callersOf(bodies);

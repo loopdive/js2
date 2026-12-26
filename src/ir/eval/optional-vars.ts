@@ -254,8 +254,7 @@ function editsOfAssignment(
 ): readonly TextEdit[] {
   const operator = operatorToken.getText().slice(0, -1);
   const isLogical = /^(?:&&|\|\||\?\?)$/.test(operator);
-  const isNamed = (operator === "" || isLogical) && isAnonymousFunctionDefinition(right);
-  const [open, close] = isNamed ? namedAs(name) : ["(", ")"];
+  const [open, close] = ((operator === "" || isLogical) && nameGiven(left, right)) || ["(", ")"];
   const before = isLogical ? `(${read} ${operator} ${store}(` : `${store}(${operator && `${read} ${operator} `}`;
   return [
     { pos: left.getStart(), end: right.getStart(), text: inPlaceOfName(left, before + open) },
@@ -263,16 +262,26 @@ function editsOfAssignment(
   ];
 }
 
-/** A target in a pattern, or of a loop, as a member whose setter is the store. */
-function editsOfTarget(name: ts.Identifier, store: string): readonly TextEdit[] | undefined {
+/** A target in a pattern, or of a loop, as a member whose setter is the store; its default keeps the name it gives. */
+function editsOfTarget(name: ts.Identifier, store: string): readonly TextEdit[] {
   const element = outermostParenthesized(name).parent;
-  if (ts.isBinaryExpression(element) && isAnonymousFunctionDefinition(element.right)) return undefined;
+  const isShorthand = ts.isShorthandPropertyAssignment(element);
   const target = `({ set to(${WRITTEN_VALUE}) { ${store}(${WRITTEN_VALUE}); } }).to`;
-  if (!ts.isShorthandPropertyAssignment(element)) return [{ pos: name.getStart(), end: name.end, text: target }];
-  if (element.objectAssignmentInitializer && isAnonymousFunctionDefinition(element.objectAssignmentInitializer))
-    return undefined;
-  return [insertion(name.end, `: ${target}`)];
+  const written = isShorthand
+    ? insertion(name.end, `: ${target}`)
+    : { pos: name.getStart(), end: name.end, text: target };
+  const [holder, start] = isShorthand
+    ? [name, element.objectAssignmentInitializer]
+    : ts.isBinaryExpression(element)
+      ? [element.left, element.right]
+      : [name];
+  const given = start && nameGiven(holder, start);
+  return given ? [written, insertion(start.getStart(), given[0]), insertion(start.end, given[1])] : [written];
 }
+
+/** What gives `value` the name of its `target`, where the assignment does (§13.15.2): a name in parentheses gives none. */
+const nameGiven = (target: ts.Expression, value: ts.Expression): readonly [string, string] | undefined =>
+  ts.isIdentifier(target) && isAnonymousFunctionDefinition(value) ? namedAs(target.text) : undefined;
 
 /** Whether a `with` around `name` may have an object that holds it: every one but `{}`. */
 const isInHoldingWith = (name: ts.Identifier): boolean =>

@@ -127,6 +127,7 @@ import {
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
   CREATE_INDEX_HELPER,
+  START_COROUTINE_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -238,6 +239,7 @@ import {
   sourceRealmSelector,
   globalObjectSelector,
 } from "./dynamic-realm-calls.js";
+import { requireCallable } from "./dynamic-builtin-methods.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
@@ -261,6 +263,7 @@ import {
   asyncFunction,
   asyncFunctionRejected,
   asyncFunctionStart,
+  sharedStartCoroutine,
   asyncOutcome,
   settledPromise,
 } from "./dynamic-async-functions.js";
@@ -441,6 +444,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
+  [START_COROUTINE_HELPER, sharedStartCoroutine],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
@@ -727,12 +731,16 @@ export function legalizeDynamicValues(
           forwarded.creations,
         );
         if (method !== undefined) return method;
-        // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
-        // (G1) a built-in's run-time abort. (#9577) Only where it runs: `typeof x === "number" ? x : x.cents()`.
+        // (#7354 F2) Without a source function no dispatcher exists: a call through a value is the TypeError, or (G1) a
+        // built-in's run-time abort.
         if (dispatched && !program.objects.functions)
-          return builders.abort(
+          return requireCallable(
+            objectStatics,
             instr,
-            `${instr.target.name} in a program that creates no function value`,
+            instr.args[1]!,
+            "Value is not callable",
+            (result) =>
+              builders.abort(instr, `${instr.target.name} in a program that creates no function value`, result),
             instr.result!,
           );
         // (#8720) A spread's list asks the realm's caller for each element. An abort, for a gap in a class member refuses

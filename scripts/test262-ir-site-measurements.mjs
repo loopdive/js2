@@ -21,12 +21,12 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
-import { MEASUREMENT_WORKFLOW, PRODUCER_JOB } from "./test262-ir-site-refresh.mjs";
+import { LINEAR_ARTIFACT, MEASUREMENT_WORKFLOW, PRODUCER_JOB } from "./test262-ir-site-refresh.mjs";
 
 export const IR_ARTIFACTS = {
   full: "test262-ir-standalone-measurement",
   edition: "test262-ir-standalone-edition-measurement",
-  linear: "test262-ir-linear-measurement",
+  linear: LINEAR_ARTIFACT,
 };
 const RESULTS = "benchmarks/results";
 /**
