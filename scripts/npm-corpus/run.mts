@@ -33,7 +33,7 @@ const OPTIONS = {
   out: { type: "string" },
   packages: { type: "string" },
   jobs: { type: "string", default: "2" },
-  "timeout-s": { type: "string", default: "180" },
+  "timeout-s": { type: "string", default: "600" },
   compare: { type: "string" },
   publish: { type: "boolean", default: false },
 } as const;

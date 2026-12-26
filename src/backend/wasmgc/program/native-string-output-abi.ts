@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../../../ir/program/native-string-value-demands.js";
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../../../ir/core/string-callables.js";
 import { IR_ASYNC_STRING_CONCAT_5_FN } from "../../../ir/core/async-callables.js";
@@ -146,7 +147,7 @@ export function nativeStringOutputAbiBindings(
   const bindings = new Map<string, NativeStringOutputAbiBinding>();
   const ownerTypes = new Map(projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
   for (const use of requirements.uses) {
-    const occurrence = requirements.demands.occurrences[use.occurrence]!;
+    const occurrence = occurrenceAt(requirements.demands, use.occurrence)!;
     const buffer = requirements.demands.buffers[occurrence.bufferIndex]!;
     if (buffer.view !== "projection") continue;
     const instruction = occurrence.instruction;

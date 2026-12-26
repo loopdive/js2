@@ -76,6 +76,7 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { hideShadowed } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
+import { guardedKey } from "./dynamic/guarded-keys.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -298,7 +299,7 @@ import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
-import { lowerBridgeCall } from "./realm/bridge-calls.js";
+import { lowerCompilerCall } from "./realm/compiler-calls.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
@@ -3280,10 +3281,7 @@ function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerC
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
-  if (isPatternDeclaration(d)) {
-    lowerDeclarationPattern(d, isConst, cx);
-    return;
-  }
+  if (isPatternDeclaration(d)) return void lowerDeclarationPattern(d, isConst, cx);
   if (!ts.isIdentifier(d.name)) {
     demoteToLegacy(
       "body-shape-rejected",
@@ -3297,6 +3295,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     const resource = lowerDynamicStoreOperand(d.initializer!, cx);
     disposal.resourceScopeOf(list, cx).add(list, resource);
     if (initializeEntryLexical(d, () => resource, cx)) return;
+    const home = cx.moduleBindings?.get(name);
+    if (home) return void storeModuleBinding(name, home, resource, cx);
     refuseRedeclaration(d, name, cx);
     return void bindLocalName(d, name, resource, true, cx);
   }
@@ -5522,9 +5522,15 @@ function dynamicMember(
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   if (sealed) return { target, key: lowerSiteKey(lhs.argumentExpression, cx), sloppy, sealed };
   const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
-  const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
-  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy };
+  const key = guardedKey(lhs.argumentExpression, boxDynamicStoreOperand(value, lhs.argumentExpression, cx), cx);
+  const convertsKey =
+    !cx.builder.isConstantText(key) && keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
+  return { target, key, convertsKey, sloppy };
 }
+
+/** The key of an element access, evaluated: the dynamic value its access converts. */
+const elementKey = (key: ts.Expression, cx: LowerCtx): IrValueId =>
+  emitIteratorKey(key, cx) ?? guardedKey(key, lowerDynamicStoreOperand(key, cx), cx);
 
 /** (#9115) The key at an access of a struct as the dynamic value, which only a key that is no index needs. */
 function lowerSiteKey(key: ts.Expression, cx: LowerCtx): IrValueId {
@@ -5732,7 +5738,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
     const carrier = memberCarrier(recv, lhs.expression, cx);
     const arg = lhs.argumentExpression;
     const sealed = cx.resolver?.sealedSites?.member(lhs);
-    const key = sealed ? lowerSiteKey(arg, cx) : (emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
+    const key = sealed ? lowerSiteKey(arg, cx) : elementKey(arg, cx);
     const result = lowerExpr(rhs, cx, irDynamic());
     const member: DynamicMember = { target: carrier, key, sloppy: cx.functionCodeStrict === false, sealed };
     const isPlain = storesPlainField(member, cx.builder.typeOf(result));
@@ -6128,7 +6134,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     if (!isStringLitKey) {
       const site = cx.resolver?.sealedSites?.member(expr);
       if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
-      return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
+      return cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
     }
     return dynamicNamedRead(expr, carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
@@ -6368,6 +6374,7 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
 function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjectLoweringHost {
   return {
     builder: cx.builder,
+    resolver: cx.resolver,
     ownerUnitId: cx.ownerUnitId,
     funcName: cx.funcName,
     dynamicCarrierIsExternref: () =>
@@ -6465,8 +6472,8 @@ function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): I
 }
 
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
-  const bridged = lowerBridgeCall(expr, cx, lowerExpr);
-  if (bridged !== undefined) return bridged;
+  const compilerCall = lowerCompilerCall(expr, cx, lowerExpr);
+  if (compilerCall !== undefined) return compilerCall;
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
@@ -11585,6 +11592,7 @@ const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost 
   builder: cx.builder,
   scope: cx.scope,
   functionCodeStrict: cx.functionCodeStrict,
+  resolver: cx.resolver,
 });
 
 /**

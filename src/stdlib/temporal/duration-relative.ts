@@ -10,8 +10,8 @@ import { compareISODateTime, requireISODateTimeWithinLimits } from "./iso-date-t
 import { indexOf } from "../shared/lists.js";
 import { abs, sign, truncate } from "../shared/mathematical.js";
 import type { DifferenceSettings, RoundSettings } from "./options.js";
-import { type RoundingMode, getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
-import type { PlainDateTimeSlots } from "./slots.js";
+import { getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
+import type { PlainDateTimeSlots, ZonedDateTimeSlots } from "./slots.js";
 import {
   type TimeDuration,
   add24HourDays,
@@ -47,24 +47,25 @@ const NO_TIME: TimeDuration = { seconds: 0, nanoseconds: 0 };
 
 /** The start of a relative duration. With a time zone, every date from it on must be an exact time. */
 export interface RelativeOrigin extends PlainDateTimeSlots {
-  readonly timeZone: string | undefined;
+  readonly zoned: ZonedDateTimeSlots | undefined;
 }
 
 /** The start `dateTime` without a time zone. */
 export function plainOrigin(dateTime: PlainDateTimeSlots): RelativeOrigin {
-  return { isoDate: dateTime.isoDate, time: dateTime.time, calendar: dateTime.calendar, timeZone: undefined };
+  return { isoDate: dateTime.isoDate, time: dateTime.time, calendar: dateTime.calendar, zoned: undefined };
 }
 
 /** The exact time `duration` after `origin`. */
 function epochAfter(origin: RelativeOrigin, duration: DurationRecord): EpochNanoseconds {
-  const { isoDate, time, calendar, timeZone } = origin;
+  const { isoDate, time, calendar, zoned } = origin;
   const later = calendarDateAdd(calendar, isoDate, duration, "constrain");
-  return timeZone === undefined ? getUTCEpochNanoseconds(later, time) : getEpochNanosecondsFor(timeZone, later, time);
+  if (zoned === undefined) return getUTCEpochNanoseconds(later, time);
+  return getEpochNanosecondsFor(zoned.timeZone, later, time);
 }
 
 /** Whether the length of `unit` depends on the date: that of a day does as soon as there is a time zone. */
 function hasIrregularLength(unit: TemporalUnit, origin: RelativeOrigin): boolean {
-  return isCalendarUnit(unit) || (unit === "day" && origin.timeZone !== undefined);
+  return isCalendarUnit(unit) || (unit === "day" && origin.zoned !== undefined);
 }
 
 /** `date` with `amount` of `unit` and nothing below that unit. */
@@ -110,7 +111,10 @@ function computeNudgeWindow(
 ): NudgeWindow {
   const start = withUnit(date, unit, lower);
   const end = withUnit(date, unit, lower + step);
-  return { lower, start, end, startEpoch: epochAfter(origin, start), endEpoch: epochAfter(origin, end), isShifted };
+  // The wall-clock time of the origin can occur twice, so its own exact time counts.
+  const isOrigin = origin.zoned !== undefined && durationSign(start) === 0;
+  const startEpoch = isOrigin ? origin.zoned.epochNanoseconds : epochAfter(origin, start);
+  return { lower, start, end, startEpoch, endEpoch: epochAfter(origin, end), isShifted };
 }
 
 /** The first steps of NudgeToCalendarUnit: the window that contains `destination`. */
@@ -179,12 +183,13 @@ function nudgeToZonedTime(
   const start = epochAfter(origin, date);
   const end = epochAfter(origin, nextDate);
   const time = roundTimeDuration(duration.time, increment, smallestUnit as TimeUnit, roundingMode);
-  // The specification rounds this once more. A day of 24 hours is a multiple of the increment, so nothing would change.
   const beyondDay = addTimeDuration(time, addTimeDuration(start, negateTimeDuration(end)));
   if (timeDurationSign(beyondDay) === -direction) {
     return { duration: { date, time }, epoch: addTimeDuration(start, time), didExpand: false };
   }
-  return { duration: { date: nextDate, time: beyondDay }, epoch: addTimeDuration(end, beyondDay), didExpand: true };
+  // The day may be no multiple of the increment.
+  const rest = roundTimeDuration(beyondDay, increment, smallestUnit as TimeUnit, roundingMode);
+  return { duration: { date: nextDate, time: rest }, epoch: addTimeDuration(end, rest), didExpand: true };
 }
 
 /** NudgeToDayOrTime. */
@@ -246,7 +251,7 @@ export function roundRelativeDuration(
   let nudged: NudgeResult;
   if (hasIrregularLength(smallestUnit, origin)) {
     nudged = nudgeToCalendarUnit(direction, duration.date, destination, origin, rounding);
-  } else if (origin.timeZone !== undefined) {
+  } else if (origin.zoned !== undefined) {
     nudged = nudgeToZonedTime(direction, duration, origin, rounding);
   } else {
     nudged = nudgeToDayOrTime(duration, destination, largestUnit, rounding);
@@ -267,7 +272,7 @@ export function differenceISODateWithRounding(
   const { largestUnit, smallestUnit, roundingIncrement } = settings;
   const date = calendarDateUntil(calendar, one, two, largestUnit);
   if (smallestUnit === finestUnit && roundingIncrement === 1) return date;
-  const origin = { isoDate: one, time: MIDNIGHT, calendar, timeZone: undefined };
+  const origin = { isoDate: one, time: MIDNIGHT, calendar, zoned: undefined };
   const destination = getUTCEpochNanoseconds(two, MIDNIGHT);
   return roundRelativeDuration({ date, time: NO_TIME }, destination, origin, largestUnit, settings).date;
 }
@@ -319,7 +324,6 @@ export function totalRelativeDuration(
   const direction = internalDurationSign(duration) < 0 ? -1 : 1;
   const window = findNudgeWindow(direction, duration.date, destination, origin, 1, unit);
   const { part, length } = progressInWindow(direction, window, destination);
-  // `length` is not zero: only a time zone that skips a whole day has an empty window, and UTC and the offsets skip nothing.
   return direction * nearestQuotient(abs(window.lower), part, length);
 }
 

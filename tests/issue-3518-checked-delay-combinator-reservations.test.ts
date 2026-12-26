@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceAt, occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { readFileSync } from "node:fs";
 import { nativeDelayCombinatorCensus } from "./helpers/native-delay-combinator-census.js";
 import { afterEach, expect, it } from "vitest";
@@ -152,7 +153,7 @@ for (const replay of [false, true])
           ),
           calls: views.flatMap((view) =>
             requirements.uses.flatMap((use) => {
-              const occurrence = demands.occurrences[use.occurrence]!,
+              const occurrence = occurrenceAt(demands, use.occurrence)!,
                 buffer = demands.buffers[occurrence.bufferIndex]!;
               if (buffer.view !== view) return [];
               if (occurrence.instruction.kind !== "call") throw new Error("checked use must be a call");
@@ -172,12 +173,7 @@ for (const replay of [false, true])
         expect(requirements.demands.owners.length).toBe(program.ir.functions.length);
         expect(requirements.uses.length).toBeGreaterThan(0);
         expect(
-          new Set(
-            requirements.uses.map(
-              (use) =>
-                requirements.demands.buffers[requirements.demands.occurrences[use.occurrence]!.bufferIndex]!.view,
-            ),
-          ),
+          new Set(requirements.uses.map((use) => occurrenceBuffer(requirements.demands, use.occurrence).view)),
         ).toEqual(new Set(["program", "projection"]));
 
         function setup() {

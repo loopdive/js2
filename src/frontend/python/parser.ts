@@ -53,11 +53,7 @@ class StatementParser extends ExpressionParser {
       return this.simple({ kind: "global", names, ...at });
     },
     import: (at) => this.simple({ kind: "import", module: this.name(), ...at }),
-    from: (at) => {
-      if (!this.accept("__future__") || !this.accept("import") || !this.accept("annotations"))
-        refuse("'from' is only supported for: from __future__ import annotations", at);
-      return this.simple({ kind: "future", ...at });
-    },
+    from: (at) => this.simple(this.importedNames(at)),
     break: (at) => this.simple({ kind: "break", ...at }),
     continue: (at) => this.simple({ kind: "continue", ...at }),
     pass: (at) => this.simple({ kind: "pass", ...at }),
@@ -78,6 +74,33 @@ class StatementParser extends ExpressionParser {
     if (!read) return this.simple(this.assignment());
     this.take();
     return read({ position: token.position });
+  }
+
+  private moduleName(): string {
+    let dots = "";
+    while (this.at(".") || this.at("...")) dots += this.take().text;
+    if (dots && this.at("import")) return dots;
+    const names = [this.name()];
+    while (this.accept(".")) names.push(this.name());
+    return dots + names.join(".");
+  }
+
+  private importedNames(at: Node): Statement {
+    const module = this.moduleName();
+    this.expect("import");
+    if (this.at("*")) refuse("'import *' is not supported", at);
+    const imported = () => {
+      const { position } = this.token;
+      const name = this.name();
+      return { name, local: this.accept("as") ? this.name() : name, position };
+    };
+    const isEnclosed = this.accept("(");
+    const names = isEnclosed ? this.listUntil(")", imported) : [imported()];
+    while (!isEnclosed && this.accept(",")) names.push(imported());
+    if (module !== "__future__") return { kind: "from", module, names, ...at };
+    if (names.length !== 1 || names[0]!.name !== "annotations")
+      refuse("of __future__ only the annotations are supported", at);
+    return { kind: "future", ...at };
   }
 
   private endsLine(): boolean {

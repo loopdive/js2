@@ -284,6 +284,7 @@ type InstrBase =
   | { op: "i32.load"; align: number; offset: number }
   | { op: "i32.load8_u"; align: number; offset: number }
   | { op: "i32.load8_s"; align: number; offset: number }
+  | { op: "i32.load16_s"; align: number; offset: number }
   | { op: "i32.load16_u"; align: number; offset: number }
   | { op: "i32.store"; align: number; offset: number }
   | { op: "i64.load"; align: number; offset: number }
@@ -305,6 +306,24 @@ type InstrBase =
   // f32 memory load/store and conversion (linear memory)
   | { op: "f32.load"; align: number; offset: number }
   | { op: "f32.store"; align: number; offset: number }
+  | { op: "f32.add" }
+  | { op: "f32.sub" }
+  | { op: "f32.mul" }
+  | { op: "f32.div" }
+  | { op: "f32.eq" }
+  | { op: "f32.ne" }
+  | { op: "f32.lt" }
+  | { op: "f32.le" }
+  | { op: "f32.gt" }
+  | { op: "f32.ge" }
+  | { op: "f32.neg" }
+  | { op: "f32.abs" }
+  | { op: "f32.sqrt" }
+  | { op: "f32.convert_i32_s" }
+  | { op: "f32.convert_i32_u" }
+  | { op: "f32.convert_i64_s" }
+  | { op: "f32.convert_i64_u" }
+  | { op: "i64.trunc_sat_f64_u" }
   | { op: "f32.demote_f64" }
   | { op: "f64.promote_f32" }
   // SIMD v128 instructions

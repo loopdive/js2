@@ -21,6 +21,7 @@ import { keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
+import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
@@ -72,7 +73,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
         (fused, onProject) =>
           specializeNumberRegions(
             mod,
-            outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+            keepSmallIntegers(mod, outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError)),
             onProject,
           ),
         compactRecordParentCache,
