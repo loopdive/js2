@@ -206,6 +206,11 @@ const READERS: Readonly<Record<string, Reader>> = {
   "Object.values": ([value]) => membersOf(value, (_, member) => member),
   "Reflect.apply": ([callee, receiver, args], caller) =>
     args instanceof List ? caller.call(callee, args.elements, receiver) : UNKNOWN,
+  // The object that a function of the program makes is not known.
+  "Reflect.construct": ([callee, args], caller) => {
+    const made = args instanceof List ? caller.call(callee, args.elements) : UNKNOWN;
+    return callee instanceof BuiltIn ? made : UNKNOWN;
+  },
 };
 
 /** The values that a loop over `value` takes. */

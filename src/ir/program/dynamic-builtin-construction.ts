@@ -49,7 +49,6 @@ import {
   crossesRealms,
   holdsFamily,
   isOrdinaryObject,
-  namesUnheldSymbol,
   reachesIteratorConstructor,
 } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
@@ -184,8 +183,7 @@ function iteratorConstruct(
 /**
  * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
  * a bound function: a TypedArray constructor, which any value may be, or one the program names; only `known` where the
- * call spells its target. RegExp's construction refuses a program that names a
- * `Symbol` it does not hold, so it is not served there.
+ * call spells its target.
  */
 export const constructBuiltin =
   (
@@ -208,7 +206,6 @@ export const constructBuiltin =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
       .filter((ctor) => (known ?? ctor).id === ctor.id)
-      .filter(({ family }) => family !== "regexp" || !namesUnheldSymbol(b.program.objects))
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)

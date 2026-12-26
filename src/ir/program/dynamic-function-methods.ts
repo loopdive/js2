@@ -85,7 +85,7 @@ function whereCallable(b: ObjectStaticBuilders, call: ReceiverSite, then: Arm, r
 /** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
 export function functionToString(b: ObjectStaticBuilders, site: ReceiverSite, result: IrValueId): IrInstr[] {
   const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
-  return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
+  return whereCallable(b, site, functionSourceText(b, site.instr, site.receiver, unknown), result);
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */

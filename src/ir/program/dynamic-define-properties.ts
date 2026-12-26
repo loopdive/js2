@@ -20,7 +20,7 @@ import { carried, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, isUncoercible, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
-import { byKernelObject, ownKeyList, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import { byKernelObject, ownKeyList, unlessStringObject } from "./own-property-guards.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { withProxies } from "./proxy-dispatch.js";
 
@@ -50,7 +50,7 @@ type DefineStep = (key: IrValueId, attributes: IrValueId) => Arm;
 const defineEach =
   (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, described: IrValueId, define: DefineStep): Arm =>
   (result) => [
-    ...forEachKey(b, instr, "defined key", ownKeyList(b, instr, b.program, described, "js.object.own-keys"), (key) => {
+    ...forEachKey(b, instr, "defined key", ownKeyList(described, "js.object.own-keys"), (key) => {
       const attributes = b.fresh();
       b.kinds.learn(attributes, ["object"]);
       return [
@@ -103,8 +103,8 @@ export function defineProperties(
   const each = (described: IrValueId) => defineEach(b, instr, object, described, define);
   const ofObject = (properties: IrValueId): Arm => {
     const defined = byTarget(describing(properties, each), ordinary(properties));
-    const listed = unlessStringObject(b, instr, b.program, properties, undefined, defined, indexed);
-    return unlessUnheldOwnKey(b, instr, b.program, properties, "every", listed);
+    // A key that the realm may lack of a built-in is not enumerable, and describes nothing.
+    return unlessStringObject(b, instr, b.program, properties, undefined, defined, indexed);
   };
   const ofPrimitive = (properties: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
     if (kind === "string") {

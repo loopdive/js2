@@ -607,6 +607,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
   "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
+  "js.object.built-in-name": declaration("js.object.built-in-name", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],

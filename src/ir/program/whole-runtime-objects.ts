@@ -92,6 +92,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   argumentsObjects: true,
   argumentLists: true,
   listsOwnKeys: true,
+  readsListedNames: true,
   queriesOwnKeys: true,
   readsDescriptors: true,
   realmFamilies: new Set(Object.keys(FAMILIES) as RealmFamily[]),

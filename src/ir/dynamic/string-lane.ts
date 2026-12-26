@@ -9,6 +9,12 @@ export const mayBeString = (type: ts.Type): boolean =>
   type.getSymbol()?.getName() === "String" ||
   (type.isUnion() && type.types.some(mayBeString));
 
+/** Whether `type` may be a string, a number or a Boolean, or an object of one. */
+export const mayBePrimitive = (type: ts.Type): boolean =>
+  (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 ||
+  mayBeString(type) ||
+  (type.isUnion() && type.types.some(mayBePrimitive));
+
 /** What `programObjects` asks `checker` about strings (`ProgramLane`). */
 export const stringLane = (
   checker: ts.TypeChecker,

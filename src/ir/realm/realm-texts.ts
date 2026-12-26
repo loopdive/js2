@@ -9,6 +9,7 @@ import { constantStringValue } from "../../shared/literal-string-value.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
 import { ts } from "../../ts-api.js";
+import { type FunctionKeyword, keywordOf } from "../eval/function-kinds.js";
 
 /** The start of the function a constructor of functions makes, by the constructor's catalog id. */
 export const FUNCTION_HEADS = {
@@ -16,7 +17,7 @@ export const FUNCTION_HEADS = {
   "%GeneratorFunction%": "function*",
   "%AsyncFunction%": "async function",
   "%AsyncGeneratorFunction%": "async function*",
-} as const;
+} as const satisfies Readonly<Record<string, FunctionKeyword>>;
 export type FunctionKind = keyof typeof FUNCTION_HEADS;
 /** `evalScript` is `$262`'s of a realm: it gives the text to that realm's `eval`, where a Script is due. */
 type TextKind = FunctionKind | "%eval%" | "evalScript";
@@ -30,22 +31,46 @@ const KINDS_OF_MEMBER: ReadonlyMap<string | undefined, readonly TextKind[]> = ne
 ]);
 
 /** One text: what takes it, and the strings it is given in. */
-interface RealmText {
+export interface RealmText {
   readonly kind: TextKind;
   readonly pieces: readonly string[];
 }
 
 /** The constant arguments of every call and `new` whose callee may be such a built-in of another realm. */
-export function realmTexts(script: ts.SourceFile): readonly RealmText[] {
-  const { kindsOf, constants } = builtinNames(script);
+export const realmTexts = (script: ts.SourceFile): readonly RealmText[] => [
+  ...textsGiven(script, constructedOrCalled, []),
+  ...reflectedTexts(script),
+];
+
+/** Those that `Reflect.construct` gives a constructor of functions, of a kind that `script` has. */
+const reflectedTexts = (script: ts.SourceFile): readonly RealmText[] =>
+  textsGiven(script, constructedByReflect, [["Function", ["%Function%"]]]).filter(
+    ({ kind }) => kind === "%Function%" || hasFunctionOf(kind, script),
+  );
+
+const hasFunctionOf = (kind: TextKind, node: ts.Node): boolean =>
+  (ts.isFunctionLike(node) && FUNCTION_HEADS[kind as FunctionKind] === keywordOf(node as ts.FunctionLikeDeclaration)) ||
+  ts.forEachChild(node, (child) => hasFunctionOf(kind, child)) === true;
+
+/** Names, each with the built-ins it may be. */
+type BuiltinNames = readonly (readonly [string, readonly TextKind[]])[];
+/** What a call or `new` calls, and its arguments. */
+type Given = readonly [ts.Expression, readonly ts.Expression[]];
+
+function textsGiven(
+  script: ts.SourceFile,
+  givenBy: (node: ts.CallExpression | ts.NewExpression) => Given | undefined,
+  globals: BuiltinNames,
+): readonly RealmText[] {
+  const { kindsOf, constants } = builtinNames(script, globals);
   const texts: RealmText[] = [];
   const known = (value: ts.Expression) => (ts.isIdentifier(value) ? constants.get(value.text) : undefined);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
-    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
-    const [callee, args] = constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
-    const kinds = kindsOf(callee);
-    const pieces = args.map((argument) => constantStringValue(argument, known));
+    const given = ts.isCallExpression(node) || ts.isNewExpression(node) ? givenBy(node) : undefined;
+    if (!given) return;
+    const kinds = kindsOf(given[0]);
+    const pieces = given[1].map((argument) => constantStringValue(argument, known));
     if (kinds.length === 0 || pieces.length > REALM_CODE_ARGUMENTS.length || pieces.includes(undefined)) return;
     texts.push(...kinds.map((kind) => ({ kind, pieces: pieces as string[] })));
   };
@@ -53,23 +78,26 @@ export function realmTexts(script: ts.SourceFile): readonly RealmText[] {
   return texts;
 }
 
-/** The target and the arguments of `Reflect.construct(target, [...])`. */
-function constructedByReflect(
-  node: ts.CallExpression | ts.NewExpression,
-): readonly [ts.Expression, readonly ts.Expression[]] | undefined {
+const constructedOrCalled = (node: ts.CallExpression | ts.NewExpression): Given =>
+  constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
+
+/** The target and the arguments of `Reflect.construct(target, [...])`; none where the source does not spell the list. */
+function constructedByReflect(node: ts.CallExpression | ts.NewExpression): Given | undefined {
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "construct") return undefined;
   const [target, list] = node.arguments ?? [];
-  return target && list && ts.isArrayLiteralExpression(list) ? [target, list.elements] : undefined;
+  if (!target || !list) return undefined;
+  return [target, ts.isArrayLiteralExpression(list) ? list.elements : []];
 }
 
 /**
- * The built-ins an expression may be: a member of their name, or a variable or parameter such a value is given to; and
- * the string each variable starts with. Both go by name alone: they say which texts to write, not what a call passes.
+ * The built-ins an expression may be: a member of their name, or a variable, parameter or property such a value is given
+ * to; and the string each variable starts with. `globals` are names of the program's own. Both go by name alone: they say
+ * which texts to write, not what a call passes.
  */
-function builtinNames(script: ts.SourceFile) {
+function builtinNames(script: ts.SourceFile, globals: BuiltinNames) {
   const constants = new Map<string, string>();
-  const names = new Map<string, readonly TextKind[]>();
+  const names = new Map(globals);
   const functions = new Map<string, ts.SignatureDeclaration>();
   const kindsOf = (value: ts.Expression): readonly TextKind[] => {
     const node = skipOuterExpressions(value);
@@ -80,8 +108,11 @@ function builtinNames(script: ts.SourceFile) {
   let changed = true;
   const give = (name: ts.Node | undefined, value: ts.Expression): void => {
     const kinds = kindsOf(value);
-    if (!name || !ts.isIdentifier(name) || kinds.length === 0 || names.has(name.text)) return;
-    names.set(name.text, kinds);
+    if (!name || !ts.isIdentifier(name)) return;
+    const had = names.get(name.text) ?? [];
+    const more = kinds.filter((kind) => !had.includes(kind));
+    if (more.length === 0) return;
+    names.set(name.text, [...had, ...more]);
     changed = true;
   };
   const visit = (node: ts.Node): void => {
@@ -93,6 +124,7 @@ function builtinNames(script: ts.SourceFile) {
       if (ts.isIdentifier(node.name) && constant !== undefined) constants.set(node.name.text, constant);
       give(node.name, node.initializer);
     }
+    if (ts.isPropertyAssignment(node)) give(node.name, node.initializer);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
       give(node.left, node.right);
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {

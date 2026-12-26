@@ -553,9 +553,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
       .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
-    ...(objects.methodValues.has(PROTO_KEY)
-      ? [identityRung(PROTO_GETTER_ID, protoGetter, {}), identityRung(PROTO_SETTER_ID, protoSetter, {})]
+    ...(objects.methodValues.has(PROTO_KEY) || objects.readsListedNames
+      ? [identityRung(PROTO_GETTER_ID, protoGetter, {})]
       : []),
+    ...(objects.methodValues.has(PROTO_KEY) ? [identityRung(PROTO_SETTER_ID, protoSetter, {})] : []),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {

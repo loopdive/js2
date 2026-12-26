@@ -781,6 +781,46 @@ export function buildBuiltinFunctionSlotDefinition(
   return { locals: [], body };
 }
 
+/** The ids of the accessors `RegExp["$&"]`, `$+`, `` $` `` and `$'`, whose names a NativeFunction text cannot spell. */
+const PUNCTUATED_ACCESSOR = /\$[&+`']%$/;
+
+/**
+ * `js.object.built-in-name(value)`: the `initialName` of a built-in function, null for any other value and for a
+ * {@link PUNCTUATED_ACCESSOR}.
+ */
+export function buildBuiltInNameDefinition(
+  d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">,
+  initialName: FuncHandle,
+): BuiltinFunctionDefinition {
+  const ordinal = 1;
+  const without = d.entries.flatMap(({ id }, index) => (PUNCTUATED_ACCESSOR.test(id) ? [index + 1] : []));
+  return {
+    locals: [{ name: "ordinal", type: { kind: "i32" } }],
+    body: [
+      get(0),
+      call(d.match),
+      { op: "local.tee", index: ordinal },
+      // A built-in's ordinal is from 1 to the last before a source closure's; 0 is no function.
+      { op: "i32.const", value: 1 },
+      { op: "i32.sub" },
+      { op: "i32.const", value: sourceClosureOrdinal(d) - 1 },
+      { op: "i32.lt_u" },
+      ...without.flatMap((value): NeutralInstr[] => [
+        get(ordinal),
+        { op: "i32.const", value },
+        { op: "i32.ne" },
+        { op: "i32.and" },
+      ]),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "externref" } },
+        then: [get(0), call(initialName)],
+        else: [{ op: "value.null" }],
+      },
+    ],
+  };
+}
+
 /** match authenticates the receiver and returns its entry ordinal, then one branch selects its layout. */
 function builtinMetadataSlot(
   d: BuiltinFunctionBodyOperands,

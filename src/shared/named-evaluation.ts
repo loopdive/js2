@@ -156,7 +156,10 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   ) {
     return "default";
   }
-  if ((ts.isVariableDeclaration(parent) || ts.isBindingElement(parent)) && parent.initializer === node) {
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isBindingElement(parent) || ts.isParameter(parent)) &&
+    parent.initializer === node
+  ) {
     return ts.isIdentifier(parent.name) ? parent.name.text : "";
   }
   // (#5144 cluster F) Shorthand DEFAULT in an object ASSIGNMENT pattern —

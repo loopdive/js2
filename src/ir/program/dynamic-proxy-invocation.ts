@@ -233,12 +233,12 @@ export function constructThroughProxies(
  * given, that where not IsConstructor(`callee`), asked in the running realm. (#8781) The shared construction runs in a
  * built-in callee's realm, whose copy of the kernel alone knows that realm's constructors.
  */
-function constructShared(
+export function constructShared(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
-  otherwise: Arm | undefined,
+  otherwise?: Arm,
 ): Arm {
   const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], r, CARRIER)];
   const completed = completedConstruction(b, instr, call);

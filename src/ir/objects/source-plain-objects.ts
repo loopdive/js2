@@ -145,7 +145,7 @@ import { makesRealms } from "../realm/realm-entry.js";
 import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { copiesDataProperties, destructuring } from "../bindings/destructuring-pattern-shape.js";
-import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { OWN_KEY_LISTS, ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
@@ -231,9 +231,12 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   let recompilesRegExp = false;
   const ofRegExp = new Set<string>();
   const regexpLegacy = regexpLegacySurvey();
+  const iteratorTexts = new Set<string>();
   return {
     ofPrototypes,
     regexpLegacy,
+    /** (#9741) The texts that name an iterator's gated method, which a computed key may be. */
+    iteratorTexts,
     stringStatics,
     rawJson: () => rawJson,
     recompilesRegExp: () => recompilesRegExp,
@@ -243,6 +246,7 @@ function methodNameSurvey(families: Set<RealmFamily>) {
     noteNode(node: ts.Identifier | ts.StringLiteralLike) {
       this.note(node.text);
       regexpLegacy.note(node);
+      if (ts.isStringLiteralLike(node) && isGatedIteratorName(node.text)) iteratorTexts.add(node.text);
     },
     note(name: string) {
       if (PROTOTYPE_METHOD_NAMES.has(name) || isNativeNumberDecimalFormatMethod(name)) ofPrototypes.add(name);
@@ -729,8 +733,8 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = readsGlobal("JSON");
   let argumentLists = readsGlobal("Reflect");
+  let listsOwnKeys = argumentLists;
   let replacesWithFunction = false;
-  let listsOwnKeys = false;
   let copiesProperties = false;
   // (#8162, #8582, #8990) A module namespace, the groups of `Object.groupBy` and an `import.meta` have no prototype.
   let rootless = lane.moduleNamespaces === true;
@@ -740,8 +744,7 @@ export function programObjects(
   let readsObjectValue = readsGlobal("Object");
   let withEnvironment = false;
   const [memberNames, lazyIteratorNames] = [new Set<string>(), new Set<string>()];
-  let storesAccessor = false;
-  let namesArrayIterationKind = false;
+  let [storesAccessor, namesArrayIterationKind] = [false, false];
   const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
   const newTargets = newTargetSurvey(globalConstructors);
@@ -944,6 +947,7 @@ export function programObjects(
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor, storesAccessor);
   const mayHoldStringObjects = wrappers.has("String");
+  if (computedRead) methodNames.iteratorTexts.forEach((name) => lazyIteratorNames.add(name));
   holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects, iteratorKey && computedRead);
   holdReadWrappers(wrappers, realmFamilies, callsStringMethods || iteratesString, readPrimitives);
   if (iterableCollections.size > 0) holdSetProtocol(realmFamilies, methodValues, memberNames);
@@ -958,6 +962,7 @@ export function programObjects(
       argumentsObjects,
       argumentLists,
       listsOwnKeys,
+      readsListedNames: computedRead && identifiers.has(OWN_KEY_LISTS["js.object.own-names"].method),
       iteratorKey,
       delegatesYield,
       ...iterators,

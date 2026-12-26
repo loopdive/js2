@@ -6,7 +6,8 @@
 import { ts } from "../../ts-api.js";
 import { REALM_CODE } from "../program/dynamic-realm-code.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
-import { freeNames, namesAtItsEnd, testOf, withArms } from "./realm-code-text.js";
+import { testOf, withArms } from "./realm-code-text.js";
+import { freeNames, namesAtItsEnd } from "./realm-script-names.js";
 
 /** The kind of a call that gives the realm of the global object `a` the library of every realm, and answers `a`. */
 const NEW_REALM = "new realm";

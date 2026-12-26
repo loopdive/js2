@@ -18,6 +18,7 @@ import {
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
   type RepeatedGlobals,
+  isInWithBody,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
@@ -320,7 +321,7 @@ export function scriptVarProperties({
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
     // The global lookup is valid outside object environments (#8135: a function or class in a `with` body would
     // capture one). Block, catch and function scopes may still shadow the property; require the exact write symbol.
-    if (isInWithBody(node)) return false;
+    if (isInWithBody(node, true)) return false;
     return (
       (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
       expected
@@ -383,10 +384,6 @@ const canBeProperty = (
 const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
   node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
-
-const isInWithBody = (node: ts.Node): boolean =>
-  ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
-  undefined;
 
 /**
  * Whether the global object may have `name` before any code runs as a property of its own. A `var` of a key it only

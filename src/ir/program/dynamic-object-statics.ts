@@ -301,7 +301,7 @@ export const ownPropertyKeys = (
     instr,
     object,
     (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, contract),
-    (ordinary) => ownKeyList(b, instr, b.program, ordinary, contract),
+    (ordinary) => ownKeyList(ordinary, contract),
     CARRIER,
   );
 
@@ -661,7 +661,7 @@ function ordinaryObjectStatic(
     case "keys":
       return byConverted(
         first,
-        (object) => ownKeyList(b, instr, b.program, object, ownKeyListOf("Object", name)!),
+        (object) => ownKeyList(object, ownKeyListOf("Object", name)!),
         (kind, r) => {
           if (isUncoercible(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           const length = b.fresh();
@@ -675,7 +675,7 @@ function ordinaryObjectStatic(
       return byConverted(
         first,
         (object) => (r) => {
-          const list = ownKeyList(b, instr, b.program, object, "js.object.own-keys");
+          const list = ownKeyList(object, "js.object.own-keys");
           return ownPropertyDescriptors(b, instr, list, ordinaryDescriptor(b, object), r);
         },
         (kind, r) =>
