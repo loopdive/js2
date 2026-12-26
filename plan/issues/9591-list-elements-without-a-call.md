@@ -32,10 +32,14 @@ related: [9045, 9115, 9151, 9165, 9512, 9530]
 ## Implementation Plan
 
 - `sealed-invocations.ts`: `formOf` takes a plain name too. All else exists: `steadyCall` asks whether the name always
-  means one function, `sealed-calls.ts` has the typed body and its call.
+  means one function, `sealed-calls.ts` has the typed body and its call. This holds in a program with a proven list or a
+  sealed constructor: without either there is no analysis.
+- `sealed-tail-calls.ts` (new): strict code gives up its frame for a call that it returns, which needs one form of the
+  result on both sides. A function that ends in the call of one without a typed body keeps its ordinary body.
 - `sealed-callables.ts`: `export` and `default` say nothing of a function's body.
 - `sealed-program.ts`: a list literal is a reason for the analysis, and proven arrays are a result without a
-  constructor. `sealedShapes` gets the unit that its common classes derive from.
+  constructor. `sealedShapes` gets the unit that owns its common classes. The analysis of a large program without a
+  class ends as soon as every list is given out.
 - Acceptance: same answers as the JS engine on both backends; Octane and Acorn no slower; no second mechanism for typed
   results.
 
@@ -46,4 +50,6 @@ related: [9045, 9115, 9151, 9165, 9512, 9530]
 ## Not done
 
 - A list that the program hands out, or uses otherwise than by index, `length`, `push` and `pop`, stays as it is.
-- A function with default or rest parameters, or one inside another function, has no typed body.
+- No typed body: a function with default or rest parameters, inside another function, in a `const` or `let`, an arrow
+  function, one that reads `arguments`, an async function, a generator.
+- A chain of 300 functions that each only call the next one takes the analysis 200 rounds (2 s), which then gives up.

@@ -1384,7 +1384,8 @@ function legalizeSourceDynamicValues(
 /**
  * A value `fn` returns lands without a conversion the source wrote: its logical result (named before legalization
  * lowers the carrier to its physical representation) is the carrier, or (#9045) has the type that the facts of sealed
- * instances prove for a function that direct calls run, and no annotation other than `any` types it;
+ * instances prove for a function that direct calls run, and no annotation other than `any` types it, or (#9591) it has no
+ * result there, since none of its returns with a value ever runs;
  * or (#8049) `owner` is a host-called declaration whose primitive signature presents a number, which converts the
  * returned value with ToNumber at that boundary.
  */
@@ -1395,7 +1396,7 @@ function returnLands(
   owner: ts.SignatureDeclaration,
   hasDirectBody: boolean,
 ): boolean {
-  if (fn.resultTypes.length !== 1) return false;
+  if (fn.resultTypes.length !== 1) return hasDirectBody;
   if (hasDirectBody || fn.resultTypes[0]?.kind === "dynamic") {
     const annotation = syntacticAnnotation(owner);
     return !annotation || annotatedAny(checker, annotation);

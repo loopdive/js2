@@ -159,6 +159,7 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
+  // Any unit that every program has will do.
   const [startup] = identity.moduleInitUnitIdBySourceFile.values();
   const shapes = sealedShapes(facts, unitOf, startup!);
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);

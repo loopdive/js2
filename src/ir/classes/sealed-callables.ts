@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9045) The functions of a program with sealed constructors that can have a body of their own for direct calls, with
+ * (#9045) The functions of a program with sealed constructors or proven arrays that can have a body of their own for direct calls, with
  * what reaches them over all of their calls. (#9117) A function object that a helper makes for each of its calls has a
  * body for each: one text is then several functions, told apart by the call.
  */
@@ -193,7 +193,7 @@ const readsThis = (fn: SealedFunction): boolean =>
 const startsWithFields = (fn: SealedFunction): boolean =>
   api.isConstructorDeclaration(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
 
-/** What a declaration can start with that says nothing of its body. */
+/** What a declaration can start with that says nothing of its body, unlike `async` and `static`. */
 const EXPORTING: ReadonlySet<ts.SyntaxKind> = new Set([api.SyntaxKind.ExportKeyword, api.SyntaxKind.DefaultKeyword]);
 
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
@@ -300,5 +300,5 @@ function nodesOf(
 }
 
 /** The same in the code itself and in the arrow functions in it, which share its `this` and its `arguments`. */
-const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): ts.Node[] =>
+export const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): ts.Node[] =>
   nodesOf(code, isSuch, (node) => api.isFunctionLike(node) && !api.isArrowFunction(node));

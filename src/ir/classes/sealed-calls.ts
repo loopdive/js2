@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9045) Direct calls in a program with sealed constructors. A function that a proven call reaches
+ * (#9045) Direct calls in a program with sealed constructors or proven arrays. A function that a proven call reaches
  * (`sealed-callables.ts`) has its body in a function of its own, which takes `this` and the parameters and gives the
  * result in the types that all calls and returns agree on. Such a call goes there. The function object keeps an entry
  * with the dynamic contract of every other one, which takes the values out of their dynamic form and calls the body.

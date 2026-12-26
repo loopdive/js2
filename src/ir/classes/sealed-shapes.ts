@@ -161,7 +161,8 @@ interface Target {
   shape(): StructShape;
 }
 
-/** The shapes of the sealed constructors. `parentId` is the unit that the classes of no single one derive from. */
+/** The shapes of the sealed constructors. `parentId`: the unit that owns the classes of
+ * the arrays, and those that several constructors share. */
 export function sealedShapes(
   facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
   unitOf: (maker: SealedConstructor) => IrUnitId,

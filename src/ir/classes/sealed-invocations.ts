@@ -2,7 +2,7 @@
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
  * prototypes, where it was before the first instance and stays. (#9117) Also a function that the program keeps at one
- * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
+ * place for good (`Vector.prototype.add(a, b)`, or (#9591) `add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -58,6 +58,8 @@ export function sealedInvocations(
   constructors: SealedConstructors,
   accessAt: (node: Access) => SealedAccess | undefined,
   callables: Callables,
+  /** (#9591) Whether a call of the function by its name can run its body for direct calls. */
+  tailsStayDirect: (fn: AbstractObject) => boolean,
 ): SealedInvocations {
   /** Whether it is the `arguments` of the function around it, which is no arrow function's. */
   const isOwnArguments = (node: ts.Expression | undefined): boolean => {
@@ -76,8 +78,8 @@ export function sealedInvocations(
 
   /** `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
-    if (!isAccess(callee))
-      return api.isIdentifier(callee) ? { callee, self: undefined, args, isPlain: true } : undefined;
+    if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
+    if (!isAccess(callee)) return undefined;
     const path = builtInAt(callee);
     const [self, ...others] = args;
     const method = skipOuterExpressions(callee.expression);
@@ -136,8 +138,7 @@ export function sealedInvocations(
     if (!callable) return undefined;
     // The holder of a method that is at its place for good has no effect to keep.
     const isNeeded = !isPlain || callable.self !== undefined;
-    // A name before the parentheses hands on no object.
-    if (isNeeded && !self) return undefined;
+    if (isPlain && !self && (isNeeded || !tailsStayDirect(fn))) return undefined;
     return {
       targets: [{ receivers: [], callable }],
       mayLackMethod: false,

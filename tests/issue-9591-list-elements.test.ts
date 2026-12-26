@@ -45,6 +45,15 @@ const CASES: Readonly<Record<string, string>> = {
     function r(...all) { return all.length; } function test() { return [n(1, 2, 3), g(1), f(...xs), d(), d(1), r(1, 2)].join(); }`,
   "an exception": `function f(a) { if (a) throw new TypeError("x"); return 3; }
     function test() { try { f(1); } catch (e) { return e.name + f(0); } }`,
+  "a return that no run gets to": `const a = [1, 2.5]; function f(c) { if (c) return; return; return a.length; }
+    function g(c) { if (c) return; return; return { x: a[0] }; }
+    function test() { return String(f(0)) + g(1) + a[1]; }`,
+  "an index that is never there": `const a = [1, 0]; function none(k) { throw new Error("no " + k); } var nothing;
+    function get(k) { let v = a[none(k)]; if (v === undefined) v = false; return v; }
+    function set(k) { let v = a[nothing[0]]; v ||= true; return v; }
+    function test() { try { get("x"); } catch (e) { try { set("x"); } catch (o) { return e.message + o.name; } } }`,
+  "`call` without arguments": `const a = [1, 0]; function f(x) { return x === undefined ? 5 : a[x]; }
+    function test() { return f.call() + "," + f.call(null, 0); }`,
   recursion: `function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } function test() { return fib(15); }`,
 };
 
@@ -71,10 +80,31 @@ describe("#9591 functions called by name, and lists", { timeout: 120_000 }, () =
     expect(text.match(/\bcall\b/g)).toHaveLength(1);
   });
 
-  it("keeps the stack of a strict call at the end of a function", async () => {
-    const source = `"use strict"; function even(n) { if (n === 0) return true; return odd(n - 1); }
-      function odd(n) { if (n === 0) return false; return even(n - 1); } function test() { return even(300000); }`;
-    expect((await run(source)).answer).toBe("true");
+  /** `even` and `odd` call each other last. Where one has no body for direct calls, neither may use one. */
+  const PARTNERS: Readonly<Record<string, string>> = {
+    "typed too": `function odd(n) { if (n === 0) return 2; return even(n - 1); }`,
+    "one that asks for its arguments": `function odd(n) { const one = arguments.length; if (n === 0) return 2; return even(n - one); }`,
+    "one with a default": `function odd(n, by = 1) { if (n === 0) return 2; return even(n - by); }`,
+    "behind another one": `function odd(n) { if (n === 0) return 2; return next(n - 1); } function next(n, by = 1) { return even(n - by); }`,
+  };
+  it.each(Object.entries(PARTNERS))(
+    "keeps the stack of a strict call at the end of a function: %s",
+    async (_name, odd) => {
+      const source = `"use strict"; const a = [1.5]; function even(n) { if (n === 0) return a[0]; return odd(n - 1); } ${odd}
+      function test() { return even(300000); }`;
+      const answers = await Promise.all(["standalone", "linear"].map((target) => run(source, "real", { target })));
+      expect(answers.map(({ answer }) => answer)).toEqual(["1.5", "1.5"]);
+    },
+  );
+
+  it("makes a body for direct calls only where it can run", async () => {
+    const source = `const a = [1, 2]; function plain(i) { return a[i]; } function counted() { return a[arguments.length]; }
+      function preset(i = 1) { return a[i]; } function changed(i) { return a[i]; }
+      function test() { const sum = plain(0) + counted(1) + preset() + changed(0); changed = plain; return sum; }`;
+    const direct: string[] = [];
+    for (const name of ["plain", "counted", "preset", "changed"])
+      if ((await textOf(source, `${name}__body_0`)) !== "") direct.push(name);
+    expect(direct).toEqual(["plain"]);
   });
 
   it("works for exported functions, a default one too", () =>

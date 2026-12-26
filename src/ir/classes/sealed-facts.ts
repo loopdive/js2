@@ -23,6 +23,7 @@ import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } fr
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 import { PrivateNames } from "./sealed-private-names.js";
+import { tailCallsStayDirect } from "./sealed-tail-calls.js";
 
 /** A member access that instances of sealed constructors reach. */
 export interface SealedAccess {
@@ -214,7 +215,14 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     return calls.get(here);
   };
   const callables = sealedCallables(known, layouts, code, callAt);
-  const invocations = sealedInvocations(known, layouts, constructors, accessAt, callables);
+  const invocations = sealedInvocations(
+    known,
+    layouts,
+    constructors,
+    accessAt,
+    callables,
+    tailCallsStayDirect(known, code),
+  );
 
   const constructionAt = (node: ts.NewExpression): SealedConstruction | undefined => {
     const instance = instanceAt(node);

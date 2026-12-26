@@ -9,7 +9,7 @@ import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
+import { type ElementKind, mayBeProven, type ProvenArrays } from "./proven-arrays.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
@@ -163,7 +163,8 @@ const MOST_ROUNDS = 200;
 
 /**
  * Whether going on with an unfinished analysis can give enough layouts: not where three quarters of the constructors of
- * a large program are refused already, since the sites of the others then mix with ordinary objects.
+ * a large program are refused already, since the sites of the others then mix with ordinary objects. One without any
+ * needs a list.
  */
 export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean {
   let rounds = 0;
@@ -172,7 +173,7 @@ export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside
     if (!hasRunFromOutside || flow.growth.count < SMALL) return true;
     const instances = instancesOf(flow);
     const possible = instances.filter((object) => refusalOf(object) === undefined);
-    return instances.length === 0 || possible.length * 4 > instances.length;
+    return instances.length === 0 ? [...flow.objects()].some(mayBeProven) : possible.length * 4 > instances.length;
   };
 }
 
