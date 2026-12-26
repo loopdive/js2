@@ -12,6 +12,8 @@
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
+import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
+import { COMMONJS_BODY } from "./ir/text/source-units.js";
 import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
@@ -309,4 +311,27 @@ export function __cjs_load() {
   return __cjs_exports;
 }
 `;
+}
+
+const declaredNames = (statement: ts.Statement): readonly (ts.Node | undefined)[] =>
+  ts.isVariableStatement(statement)
+    ? statement.declarationList.declarations.map(({ name }) => name)
+    : ts.isFunctionDeclaration(statement)
+      ? [statement.name]
+      : [];
+
+/** What only a file has that js2 made of a CommonJS module: `rewriteCjsRequire` or one of the loaders above. */
+const COMMONJS_MARKS: ReadonlySet<string> = new Set([DEFAULT_EXPORT, LOADER_EXPORT]);
+
+/** (#9710) Whether `name` is the `module` or `exports` that js2 gives a CommonJS module, and no parameter of its own. */
+export function isModuleObject(name: ts.Identifier): boolean {
+  if (name.text !== "module" && name.text !== "exports") return false;
+  const hasParameter = (node: ts.Node): node is ts.SignatureDeclaration =>
+    ts.isFunctionLike(node) && node.parameters.some(({ name: of }) => ts.isIdentifier(of) && of.text === name.text);
+  const owner = ts.findAncestor(name, hasParameter);
+  if (owner && !(owner.name && ts.isIdentifier(owner.name) && owner.name.text === COMMONJS_BODY)) return false;
+  return name
+    .getSourceFile()
+    .statements.flatMap(declaredNames)
+    .some((of) => of !== undefined && ts.isIdentifier(of) && COMMONJS_MARKS.has(of.text));
 }

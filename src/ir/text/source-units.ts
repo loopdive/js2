@@ -132,7 +132,7 @@ const ASSIGNED_TO = /([\p{ID_Continue}$.#]+)\s*[:=]\s*\(?\s*$/u;
 const LONGEST_NAME = 200;
 
 /** The function that the compiler puts around the code of a CommonJS module. */
-const COMMONJS_BODY = "__cjs_body";
+export const COMMONJS_BODY = "__cjs_body";
 
 /** `C.m`, `C.#m` and `new C`: the inventory puts the class, `ownerLength` long, and the kind of a member before its name. */
 function memberName({ kind, displayName }: IrUnitRecord, ownerLength: number, owner: string): string {
