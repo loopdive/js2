@@ -69,7 +69,7 @@ import {
   deriveNativeVectorResourcePlan,
   type NativeVectorResourcePlan,
 } from "../../../ir/program/native-vector-resources.js";
-import { NATIVE_STRING_MAX_LENGTH } from "../../../ir/core/string-runtime.js";
+import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../../../shared/contracts/longest-string.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import type {
   PhysicalModuleReservations,
@@ -1019,7 +1019,7 @@ function fillRealmRegExp(
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
     longestString: () => ({
       units: NATIVE_STRING_MAX_LENGTH,
-      exceeded: realmThrow("RangeError", "Invalid string length"),
+      exceeded: realmThrow("RangeError", STRING_TOO_LONG),
     }),
     indices: buildsMatchIndices(pack.requirements),
   });

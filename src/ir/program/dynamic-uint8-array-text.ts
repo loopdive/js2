@@ -19,7 +19,7 @@ import {
   type Uint8ArrayTextAlphabet,
 } from "../../shared/contracts/uint8-array-text.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
+import { NATIVE_STRING_MAX_LENGTH, STRING_TOO_LONG } from "../../shared/contracts/longest-string.js";
 import type { IrType } from "../core/types.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
@@ -315,7 +315,7 @@ const to =
           booleanOf("f64.lt", longest, length, tooLong),
           b.branch(
             tooLong,
-            (s) => rangeErrorAnswer(b, instr, "Invalid string length", s),
+            (s) => rangeErrorAnswer(b, instr, STRING_TOO_LONG, s),
             (s) => [realmCall("js.object.uint8-array-encode", [receiver, alphabet, omitPadding], s)],
             r,
             CARRIER,

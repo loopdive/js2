@@ -3323,6 +3323,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/shared/contracts/longest-string.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/agent-entries.ts",
       "state": "clean",
       "layer": "foundation"

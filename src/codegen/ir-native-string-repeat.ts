@@ -13,7 +13,8 @@
  * lazily built providers, not in the kernels: the native-string prelude is throw-free, and a throw there would
  * register the error constructor import and the exception tag in every module that uses a string.
  */
-import { IR_STRING_REPEAT_FN, NATIVE_STRING_MAX_LENGTH } from "../ir/string-runtime.js";
+import { IR_STRING_REPEAT_FN } from "../ir/string-runtime.js";
+import { NATIVE_STRING_MAX_LENGTH } from "../shared/contracts/longest-string.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import {

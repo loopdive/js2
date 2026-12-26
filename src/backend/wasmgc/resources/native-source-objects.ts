@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { STRING_TOO_LONG } from "../../../shared/contracts/longest-string.js";
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
 import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import {
@@ -720,7 +721,7 @@ const ROWS = {
   "js.object.regexp-exec": regexpVmRow("exec", ["index", "input", "groups"]),
   "js.object.regexp-split": regexpVmRow("split"),
   "js.object.regexp-global": regexpVmRow("global"),
-  "js.object.regexp-replace": regexpVmRow("replace", ["Invalid string length"]),
+  "js.object.regexp-replace": regexpVmRow("replace", [STRING_TOO_LONG]),
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
