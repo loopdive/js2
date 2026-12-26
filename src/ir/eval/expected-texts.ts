@@ -4,10 +4,7 @@
 import { usesTypeScriptSyntax } from "../../shared/typescript-syntax.js";
 import { ts } from "../../ts-api.js";
 
-/** Each text that runs joins the program, once for every site that expects it. Test262's list of intrinsics has 84. */
-const MAX_TEXTS = 128;
-
-export interface ExpectedTexts<T> {
+interface ExpectedTexts<T> {
   /** The condition that the value at the call is `text`. */
   readonly is: (text: T) => string;
   /** What runs it; undefined where nothing there means the same. */
@@ -22,7 +19,7 @@ export interface ExpectedTexts<T> {
 export function whereExpected<T>(guesses: readonly T[], { is, run, isRejected, throws }: ExpectedTexts<T>): string {
   const distinct = [...new Map(guesses.map((text) => [is(text), text])).entries()];
   const rejected = distinct.filter(([, text]) => isRejected(text));
-  const valid = distinct.filter((guess) => !rejected.includes(guess)).slice(0, MAX_TEXTS);
+  const valid = distinct.filter((guess) => !rejected.includes(guess));
   const thrown = rejected.length > 0 ? throws() : undefined;
   return [
     whereItRuns(rejected.map(([condition]) => condition).join(" || "), thrown),

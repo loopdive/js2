@@ -110,6 +110,8 @@ export interface NativeBuiltinFunctionRequirements {
    * (`freeze`, `seal`, `isFrozen`, `isSealed`) and (#8005) for Reflect.ownKeys.
    */
   readonly completeOwnKeys?: true;
+  /** (#9011) The program lists the string keys of any object, the global object's too. */
+  readonly listsStringKeys?: true;
   /** (#9218) The program makes further realms, whose functions this realm's lookups can meet. */
   readonly makesRealms?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
@@ -216,6 +218,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     "makesRealms",
     "completeOwnNames",
     "completeOwnKeys",
+    "listsStringKeys",
     "nonExtensibleObjects",
     "forInKeys",
     "brandsBuiltIns",

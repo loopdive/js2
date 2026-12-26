@@ -33,6 +33,7 @@ import {
   sg,
   src,
   fixedArray,
+  countSameUnits,
   spells,
   type RxEnv,
 } from "./env.js";
@@ -223,11 +224,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
       ...whileLoop("names", lt(get(P), get(N)), [
         ...set(RLEN_, tab(get(P))),
         ...if_(allOf(eq(get(RLEN_), get(VLEN)), or(tab(add(get(P), c(2))), eqz(get(VALUE_ONLY)))), [
-          ...set(I, c(0)),
-          ...whileLoop("chars", lt(get(I), get(VLEN)), [
-            ...if_(ne(tab(add(add(get(P), c(3)), get(I))), src(E, add(get(VSTART), get(I)))), brk("chars")),
-            ...inc(I),
-          ]),
+          ...countSameUnits(E, get(TAB), add(get(P), c(3)), get(VSTART), get(VLEN), I),
           ...if_(eq(get(I), get(VLEN)), ret(tab(add(get(P), c(1))))),
         ]),
         ...set(P, add(add(get(P), c(3)), get(RLEN_))),

@@ -12,7 +12,7 @@ import { COLLECTION_ITERATOR_KINDS, ITERATOR_OBJECTS, type IteratorObjectKind } 
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { isPromise } from "./dynamic-promise-jobs.js";
 import { copyIterator, iteratorKind } from "./dynamic-iterator-objects.js";
-import { byLink } from "./dynamic-proxy.js";
+import { byLink } from "./prototype-chain-links.js";
 import { hasBrand, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";

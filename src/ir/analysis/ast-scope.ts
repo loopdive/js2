@@ -37,7 +37,6 @@ import {
   annexBDeclaringRange,
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   hasDynamicScope,
   identifierWritesOf,
