@@ -5,7 +5,15 @@
  * 1 with `caps` filled on the first match. Mirrors `search` in
  * `src/codegen/regex/vm.ts`.
  */
-import { REGEX_ANCHORED_LITERAL_ALTS_MARKER, ReOp } from "../../contracts/regexp-bytecode.js";
+import {
+  counterLoopInstrs,
+  whileLoopInstrs,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  i32Const as n,
+} from "./emit-idioms.js";
+import { INSTR_WIDTH, REGEX_ANCHORED_LITERAL_ALTS_MARKER, ReOp } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REGEXP_RUN_BUDGET_EXHAUSTED, type RegExpVmBody } from "./regexp-vm-bodies.js";
@@ -227,112 +235,94 @@ function rawLiteralAltSearch(operands: Operands): NeutralInstr[] {
   ];
 }
 
-/** Reads the first non-SAVE instruction into `STICKY` (anchored head) and `LEADCH` (literal head). */
-function detectLeadingOp(operands: Operands): NeutralInstr[] {
-  const { i32ArrayTypeIdx: i32Arr } = operands;
-  return [
-    // (#3673 round 20) Start-anchored fast-out: when the program's first
-    // non-SAVE instruction is `BOL` with multiline=0, a match can only ever
-    // begin where `^` holds — every later start position fails the assertion
-    // immediately, so the position scan is pure overhead (acorn's anchored
-    // keyword tests paid ~word-length VM attempts per `.test`). Detecting it
-    // here (two or three array reads per call) needs no compile-time plumbing
-    // and is conservative: any other leading op (SPLIT for `^a|b`, CHAR, …)
-    // leaves the scan untouched. Equivalent by construction: with a
-    // multiline=0 BOL head, run(i) for i>start fails BOL exactly as the scan
-    // would discover, one attempt at `start` decides the result.
-    { op: "i32.const", value: -1 },
-    { op: "local.set", index: LEADCH }, // (#3673 round 29) filter disabled by default
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: PC },
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: PC },
-            { op: "i32.const", value: 2 },
-            { op: "i32.add" },
-            { op: "local.get", index: PROG },
-            { op: "sequence.length" },
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            { op: "local.get", index: PROG },
-            { op: "local.get", index: PC },
-            { op: "sequence.get", type: i32Arr },
-            { op: "i32.const", value: ReOp.SAVE },
-            { op: "i32.ne" },
-            { op: "br_if", depth: 1 },
-            { op: "local.get", index: PC },
-            { op: "i32.const", value: 3 },
-            { op: "i32.add" },
-            { op: "local.set", index: PC },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    { op: "local.get", index: PC },
-    { op: "i32.const", value: 1 },
+/**
+ * A leading CHAR can skip mismatching units in a non-sticky scan. A non-multiline BOL
+ * admits only position zero. After any initial SAVEs, also recognize ^a|^b|^c (#9728):
+ * follow the right side of each SPLIT only if its left starts with that assertion.
+ * A CHAR reached on the right is never a filter for the whole expression.
+ */
+function detectLeadingOp({ i32ArrayTypeIdx: type }: Operands): NeutralInstr[] {
+  // PC and I are word offsets. Branch targets are instruction indices. I is free
+  // until scanPositions initializes it. Only inspect complete bytecode triples.
+  const word = (at: number, offset = 0): NeutralInstr[] => [
+    get(PROG),
+    get(at),
+    ...(offset ? [n(offset), { op: "i32.add" } as const] : []),
+    { op: "sequence.get", type },
+  ];
+  const outside = (at: number): NeutralInstr[] => [
+    get(at),
+    n(2),
     { op: "i32.add" },
-    { op: "local.get", index: PROG },
+    get(PROG),
     { op: "sequence.length" },
-    { op: "i32.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: PROG },
-        { op: "local.get", index: PC },
-        { op: "sequence.get", type: i32Arr },
-        { op: "i32.const", value: ReOp.BOL },
-        { op: "i32.eq" },
-        { op: "local.get", index: PROG },
-        { op: "local.get", index: PC },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "sequence.get", type: i32Arr },
-        { op: "i32.eqz" }, // operand a == 0 ⇒ not multiline
-        { op: "i32.and" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "i32.const", value: 1 },
-            { op: "local.set", index: STICKY },
-          ],
-        },
-        // (#3673 round 29) UNANCHORED first-literal prefilter. When the first
-        // non-SAVE op is `CHAR c`, every match MUST begin with `c`, so start
-        // positions whose code unit differs cannot match — the full VM attempt
-        // there is pure overhead. Record `c` in LEADCH; the scan loop below
-        // advances past non-`c` positions with one `array.get` each instead of
-        // a `__regex_run` call. Deliberately narrow: only plain `CHAR` (not
-        // `CHARI`, whose ASCII fold would need two comparisons, and not
-        // `CLASS`, which needs a table walk); `-1` disables the filter, so
-        // every other program keeps the exact round-20 behavior.
-        { op: "local.get", index: PROG },
-        { op: "local.get", index: PC },
-        { op: "sequence.get", type: i32Arr },
-        { op: "i32.const", value: ReOp.CHAR },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "local.get", index: PROG },
-            { op: "local.get", index: PC },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "sequence.get", type: i32Arr },
-            { op: "local.set", index: LEADCH },
-          ],
-        },
-      ],
-    },
+    { op: "i32.ge_u" },
+  ];
+  const anchored = (at: number): NeutralInstr[] => [
+    ...word(at),
+    n(ReOp.BOL),
+    { op: "i32.eq" },
+    ...word(at, 1),
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+  ];
+  const stop = (): PlainInstr => ({ op: "br_if", depth: 1 });
+  return [
+    n(-1),
+    set(LEADCH),
+    n(0),
+    set(PC),
+    ...whileLoopInstrs<NeutralInstr>([
+      ...outside(PC),
+      stop(),
+      ...word(PC),
+      n(ReOp.SAVE),
+      { op: "i32.ne" },
+      stop(),
+      get(PC),
+      n(INSTR_WIDTH),
+      { op: "i32.add" },
+      set(PC),
+    ]),
+    ...outside(PC),
+    { op: "i32.eqz" },
+    ifEmpty<NeutralInstr>([
+      ...word(PC),
+      n(ReOp.CHAR),
+      { op: "i32.eq" },
+      ifEmpty<NeutralInstr>([...word(PC, 1), set(LEADCH)]),
+      // Limit speculative work for long alternations that might match immediately.
+      // The literal-alternation matcher has already finished using ALT_INDEX.
+      n(0),
+      set(ALT_INDEX),
+      ...counterLoopInstrs<NeutralInstr>({
+        i: ALT_INDEX,
+        bound: [n(16)],
+        body: [
+          ...anchored(PC),
+          ifEmpty<NeutralInstr>([n(1), set(STICKY), { op: "br", depth: 2 }]),
+          ...word(PC),
+          n(ReOp.SPLIT),
+          { op: "i32.ne" },
+          stop(),
+          ...word(PC, 1),
+          n(INSTR_WIDTH),
+          { op: "i32.mul" },
+          set(I),
+          ...outside(I),
+          stop(),
+          ...anchored(I),
+          { op: "i32.eqz" },
+          stop(),
+          ...word(PC, 2),
+          n(INSTR_WIDTH),
+          { op: "i32.mul" },
+          set(PC),
+          ...outside(PC),
+          stop(),
+        ],
+      }),
+    ]),
   ];
 }
 

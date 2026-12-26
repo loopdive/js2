@@ -25,6 +25,7 @@ export interface Finished {
   readonly status: number | null;
 }
 export interface NativeProgram {
+  readonly file: string;
   run(args?: readonly string[], input?: string): Finished;
   remove(): void;
 }
@@ -33,6 +34,7 @@ export function nativeProgram(binary: Uint8Array, options?: NativeOptions): Nati
   const file = join(folder, "program");
   buildExecutable(binary, file, options);
   return {
+    file,
     run: (args = [], input = "") => {
       const { stdout, stderr, status } = spawnSync(file, args, { input });
       return { stdout, stderr: String(stderr), status };
