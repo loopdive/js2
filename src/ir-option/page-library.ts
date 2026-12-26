@@ -24,7 +24,9 @@ import {
   TEXT_CALLS,
   VALUE_BRIDGE_PREFIX as B,
 } from "../shared/contracts/value-bridge-abi.js";
-import { INSTANCES, LISTENERS, probes, PROTOTYPE, STATICS, SUBCLASSES } from "./page-classes.js";
+import { pageObjects } from "./page-objects.js";
+import { errorsOf } from "./page-errors.js";
+import { INSTANCES, LISTENERS, probes, PROTOTYPES, STATICS, SUBCLASSES } from "./page-classes.js";
 
 /** A name that is a method on some of the page's objects only is a property: its value may be a method. */
 export type MemberKind = "method" | "property";
@@ -74,7 +76,8 @@ export type LibraryPart =
   | "names"
   | "listeners"
   | "iterators"
-  | "conversions";
+  | "conversions"
+  | "bigints";
 
 const PROMISES = `    case ${TAG.promise}:
       return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
@@ -111,6 +114,18 @@ function addConversions(entries, value) {
   if (toPrimitive) entries.push("${CONVERSION}toPrimitive", (hint) => value[Symbol.toPrimitive](hint));
   return entries;
 }
+`;
+
+/** Only a program that names them has any. Another one gets the digits as a text. */
+const BIGINTS = {
+  toPage: `  if (typeof value === "bigint") return new Tagged(${TAG.bigint}, String(value));
+`,
+  fromPage: `    case ${TAG.bigint}: return BigInt(value.content);
+`,
+};
+
+/** `formData.forEach(callback, self)`: the page would call back with a copy of `self`. */
+const BOUND_CALLBACK = `  if (name === "forEach" && typeof args[0] === "function") args = [args[0].bind(args[1])];
 `;
 
 /** Bytes cross as they are, and the page writes into a copy of those it is given. */
@@ -152,7 +167,7 @@ function readBytes(tag, length) {
 `;
 
 /** How the program's side of `page-abi.ts` sends values and reads them. Nothing here runs code of the program. */
-const LINE = (parts: ReadonlySet<LibraryPart>): string => `
+const LINE = (parts: ReadonlySet<LibraryPart>, prototyped: boolean): string => `
 /** The compiler puts the import in place of a call of this, whose argument it must see to be a number. */
 function ${EXCHANGE_CALL}(number) { return number; }
 ${TEXT_CALL_TYPES}
@@ -245,108 +260,19 @@ function valueFrom(head) {
     case ${TAG.keptText}: return readKeptText(content);
     case ${TAG.knownText}: return receivedTexts[content];
     case ${TAG.list}: return readList(content);
-    case ${TAG.object}: return objectOf(content);
+    case ${TAG.object}: return ${prototyped ? "objects[content] ?? new Tagged(tag, content)" : "objectOf(content)"};
     case ${TAG.method}: return new Tagged(tag, [content, read()]);
     case ${TAG.promise}:
     case ${TAG.iterator}:
     case ${TAG.function}: return new Tagged(tag, content);
     case ${TAG.bytes}:
     case ${TAG.buffer}: return readBytes(tag, content);
+    case ${TAG.bigint}: return ${parts.has("bigints") ? "new Tagged(tag, read())" : "read()"};
     case ${TAG.error}:
     case ${TAG.record}: return new Tagged(tag, read());
   }
 }
 ${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
-
-/** A class of the program may have members with the names of the page's. */
-const ADDED_BY_CLASS = `function isAdded(target, key) {
-  for (let at = target; at !== PageObject.prototype; at = Object.getPrototypeOf(at))
-    if (Object.hasOwn(at, key)) return true;
-  return false;
-}`;
-
-/** (#9760) What the program puts into the prototype of the page's classes stands for the page's member. */
-const REPLACED_IN_PROTOTYPE = `const ofPage = Object.getOwnPropertyDescriptors(PageObject.prototype);
-function isReplaced(key) {
-  const now = Object.getOwnPropertyDescriptor(PageObject.prototype, key);
-  return now !== undefined && (now.value !== ofPage[key].value || now.get !== ofPage[key].get);
-}`;
-
-/**
- * How a program finds the page's members by their names. The names that it writes out are accessors, which cost nothing
- * else. One that has a name only at run time asks the page about each, through a proxy.
- */
-const OBJECTS = {
-  byWrittenName: (accessors: string): string => `
-class PageObject {
-  constructor(id) { this.${B}id = id; }
-${accessors}
-}
-
-const pageObject = (id) => new PageObject(id);
-`,
-  byAnyName: (members: PageNames["members"], accessors: string, iterable: string, isExtended: boolean): string => `
-class PageObject {
-  constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
-${accessors}
-${iterable}}
-
-/** The names that are written out, as far as they are known: whether each is a method. */
-const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
-const methods = new Map();
-
-/** The function that calls the page's method \`name\` of its \`this\`, which is never the global object. */
-function methodNamed(name) {
-  "use strict";
-  let known = methods.get(name);
-  if (known === undefined) {
-    known = function (...args) { return run(${operation("call")}, this, name, args); };
-    methods.set(name, known);
-  }
-  return known;
-}
-
-/** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
-const isKept = (target, key) =>
-  typeof key === "symbol" ||
-  (key in target && ((key !== "toString" && !written.has(key)) || isAdded(target, key)${accessors ? " || (written.has(key) && isReplaced(key))" : ""}));
-${accessors ? REPLACED_IN_PROTOTYPE : ""}
-
-/** Whether the program gave \`key\` to the object${isExtended ? " or to the class it wrote for it" : ""}. */
-${isExtended ? ADDED_BY_CLASS : "const isAdded = Object.hasOwn;"}
-
-const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
-
-/** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
-const stores = [];
-const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
-
-/** The target has the number of the page's object and the properties that the program added. */
-const traps = {
-  get(target, key, receiver) {
-    if (isKept(target, key)) return Reflect.get(target, key, receiver);
-    return written.get(key) && !isStore(target) ? methodNamed(key) : askAbout(${operation("get")}, target, key);
-  },
-  set(target, key, value, receiver) {
-    const isOfPage = !isKept(target, key) && ((written.get(key) === false && !isOwn(value)) || askAbout(${operation("takes")}, target, key));
-    if (!isOfPage) return Reflect.set(target, key, value, receiver);
-    ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
-    return true;
-  },
-  has: (target, key) => (isKept(target, key) ? key in target : askAbout(${operation("has")}, target, key)),
-  deleteProperty: (target, key) =>
-    isKept(target, key) ? Reflect.deleteProperty(target, key) : askAbout(${operation("delete")}, target, key),
-  ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
-  getOwnPropertyDescriptor(target, key) {
-    if (isKept(target, key)) return Reflect.getOwnPropertyDescriptor(target, key);
-    if (!askAbout(${operation("owns")}, target, key)) return undefined;
-    return { value: askAbout(${operation("get")}, target, key), writable: true, enumerable: true, configurable: true };
-  },
-};
-
-const pageObject = (id) => new Proxy(new PageObject(id), traps);
-`,
-};
 
 /** Values of the page that a program reads by the name of `globalThis` or of a variable that holds it. */
 const mirror = (names: ReadonlySet<string>): string => `
@@ -379,9 +305,10 @@ export function pageLibrary(names: PageNames): string {
   const memberSetup = [
     when("classes", INSTANCES.member),
     when("statics", STATICS.member),
-    hasPrototypes ? PROTOTYPE : "",
+    hasPrototypes ? PROTOTYPES.member : "",
   ].join("");
   const helpers = [
+    hasPrototypes ? PROTOTYPES.helper : "",
     when("classes", INSTANCES.helper),
     when("statics", STATICS.helper(statics)),
     when("subclasses", SUBCLASSES.helper(memberSetup)),
@@ -390,15 +317,15 @@ export function pageLibrary(names: PageNames): string {
     when("conversions", CONVERSIONS),
   ].join("");
   return `
-${parts.has("names") ? OBJECTS.byAnyName(members, hasPrototypes ? prototype : "", iterable, isExtended) : OBJECTS.byWrittenName(prototype + "\n" + iterable)}
+${pageObjects({ members, accessors: prototype, iterable, hasNames: parts.has("names"), hasPrototypes })}
 
-${LINE(parts)}
+${LINE(parts, hasPrototypes)}
 const objects = [];
 const functions = [];
 const numbers = new Map();
 
 function run(operation, object, name, args) {
-${when("listeners", LISTENERS.options)}  const value = exchange(operation, object.${B}id, name, args.map(toPage));
+${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const value = exchange(operation, object.${B}id, name, args.map(toPage));
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
 
@@ -415,7 +342,7 @@ function assign(object, name, value) {
 
 /** A function of the page, which may be a class. */
 function method(object, name) {
-${when("subclasses", SUBCLASSES.element)}  const member = function (...args) {
+${when("subclasses", SUBCLASSES.element)}${hasPrototypes ? PROTOTYPES.known : ""}  const member = function (...args) {
     const value = run(new.target ? ${operation("new")} : ${operation("call")}, object, name, args);
     return ${when("subclasses", SUBCLASSES.result, "value")};
   };
@@ -423,7 +350,7 @@ ${memberSetup}  return member;
 }
 ${helpers}
 function objectOf(id) {
-  return (objects[id] ??= pageObject(id));
+  return (objects[id] ??= ${hasPrototypes ? 'pageObject(id, prototypeOf(id, ""))' : "pageObject(id)"});
 }
 
 function numberOf(value) {
@@ -437,11 +364,10 @@ function numberOf(value) {
 
 /** \`value\` as \`write\` takes it. This may run code of the program, such as getters. */
 function toPage(value) {
-  if (typeof value === "bigint") throw new TypeError("The IR path does not hand a BigInt to the page yet");
-  if (typeof value === "symbol") return null;
-  if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
+${when("bigints", BIGINTS.toPage)}  if (typeof value === "symbol") return null;
+${hasPrototypes ? PROTOTYPES.toPage : ""}  if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(toPage);
-  if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
+  if (value instanceof Error) return errorToPage(value);
 ${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}${when("iterators", ITERATORS.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
   return new Tagged(${TAG.record}, ${when("conversions", "addConversions(entries, value)", "entries")});
 }
@@ -452,23 +378,16 @@ function recordOf(entries) {
   return record;
 }
 
-const errors = { TypeError, RangeError, SyntaxError };
-
-function errorOf([name, message, dom]) {
-  const error = new (errors[name] ?? Error)(String(message));
-  if (error.name !== name) error.name = name;
-${when("classes", INSTANCES.error)}  return error;
-}
-
+${errorsOf(when("classes", INSTANCES.error))}
 /** A value that \`read\` got, as the program knows it. */
 function fromPage(value) {
   if (typeof value !== "object" || value === null || value instanceof PageObject) return value;
   if (Array.isArray(value)) return value.map(fromPage);
 ${when("bytes", BYTES.fromPage)}  switch (value.tag) {
-    case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
+${hasPrototypes ? `    case ${TAG.object}: return objectOf(value.content);\n` : ""}    case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
     case ${TAG.function}: return functions[value.content];
     case ${TAG.error}: return errorOf(value.content);
-${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
+${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}${when("bigints", BIGINTS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
   }
   throw new TypeError("The IR path does not take this value from the page yet");
 }
@@ -483,6 +402,7 @@ const ask = (operation, object, name, values) => fromPage(exchange(operation, ob
 
 /** Sends a request and reads the value of its reply, or throws it. */
 function exchange(operation, object, name, values) {
+  if (object === undefined) throw new TypeError("Illegal invocation");
   if (newTexts.length > 0) newTexts = [];
   ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
   writeText(name);

@@ -16,7 +16,7 @@ import {
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { type ElementDescription, ProgramElements } from "./page-elements.js";
-import { hostError } from "./thrown-value.js";
+import { PageErrors } from "./page-errors.js";
 import { pageExchange } from "./page-line.js";
 import {
   conversionKey,
@@ -29,6 +29,8 @@ import {
   isHolder,
   isList,
   keyOf,
+  isClassPrototype,
+  membersOf,
   isRecord,
   tagOf,
   takesValue,
@@ -116,6 +118,7 @@ export class PageHost {
   /** What stands for the program's objects that listen to events. */
   private readonly listeners: EventListenerObject[] = [];
   private readonly elements = new ProgramElements();
+  private readonly errors = new PageErrors();
   /** The calls the page is making, the innermost last; `args` starts with the call's `this`. */
   private readonly calls: { readonly args: readonly unknown[]; finish(): unknown }[] = [];
   /** How many requests are being answered: the program waits for each. */
@@ -209,6 +212,15 @@ export class PageHost {
       }
       case "element":
         return this.toProgram(this.elements.make(request[1]));
+      case "prototype": {
+        const [, id, member] = request;
+        const prototype = member
+          ? this.receiver(id, member)[member].prototype
+          : Object.getPrototypeOf(this.objects[id]);
+        return isClassPrototype(prototype) ? this.numberOf(prototype) : null;
+      }
+      case "members":
+        return membersOf(this.objects[request[1]]!);
       case "instance": {
         const [, id, member, value] = request;
         return this.fromProgram(value) instanceof this.receiver(id, member)[member];
@@ -288,11 +300,11 @@ export class PageHost {
     return number;
   }
 
-  /** Whether the program may have `object`: not a window, and no node of the page outside its element. */
+  /** Whether the program may have `object`: in an element, no other window and no node of the page around it. */
   private isReachable(object: Holder): boolean {
-    if (object === this.document || object === this.window) return true;
+    if (this.isWhole || object === this.document || object === this.window) return true;
     // An event names the storage of the page.
-    if (tagOf(object) === "Storage" && !this.isWhole) return this.numbers.has(object);
+    if (tagOf(object) === "Storage") return this.numbers.has(object);
     return this.part?.isNode(object) ? this.part.holds(object) : object.window !== object;
   }
 
@@ -301,11 +313,11 @@ export class PageHost {
       const number = this.functionNumbers.get(value);
       return number === undefined ? undefined : { f: number };
     }
-    if (!isHolder(value))
-      return typeof value === "bigint" || typeof value === "symbol" ? String(value) : (value as Wire);
+    if (typeof value === "bigint") return { n: String(value) };
+    if (!isHolder(value)) return typeof value === "symbol" ? String(value) : (value as Wire);
     if (isList(value)) return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
     if (isBytes(value)) return { b: copyOfBytes(value) };
-    if (isError(value)) return { e: [String(value.name), String(value.message), tagOf(value) === "DOMException"] };
+    if (isError(value)) return { e: this.errors.toProgram(value) };
     if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
     if (isIterator(value)) return { i: this.numberOf(value) };
     if (!this.numbers.has(value) && isRecord(value))
@@ -318,10 +330,8 @@ export class PageHost {
     if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
     if ("l" in wire) return (this.listeners[wire.l] ??= { handleEvent: this.functionOf(wire.l) as EventListener });
-    if ("e" in wire) {
-      const [name, message] = wire.e as readonly [string, string, boolean];
-      return hostError(name, message);
-    }
+    if ("e" in wire) return this.errors.fromProgram(wire.e);
+    if ("n" in wire) return BigInt(wire.n);
     if ("b" in wire) return wire.b;
     if ("r" in wire) return this.recordOf(wire.r);
     return (wire as readonly Wire[]).map((entry) => this.fromProgram(entry));

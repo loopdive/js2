@@ -7465,6 +7465,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-errors.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -7534,6 +7539,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/page-errors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
       "path": "src/ir-option/page-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7543,6 +7556,14 @@
     },
     {
       "path": "src/ir-option/page-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/page-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",

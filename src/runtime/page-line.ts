@@ -11,6 +11,7 @@ import {
   TAG,
   TAGS,
   type Wire,
+  type WireError,
 } from "../shared/contracts/page-abi.js";
 
 const disagree = (): never => {
@@ -96,7 +97,9 @@ function requestReader(): (numbers: readonly number[]) => Wire[] {
       case TAG.listener:
         return { l: value() as number };
       case TAG.error:
-        return { e: value() as unknown as readonly [string, string, boolean] };
+        return { e: value() as unknown as WireError };
+      case TAG.bigint:
+        return { n: value() as string };
       case TAG.bytes:
         return { b: bytes(content) };
       case TAG.buffer:
@@ -175,6 +178,9 @@ function replyWriter(): ReplyWriter {
     else if ("e" in wire) {
       head(TAG.error, 0);
       list(wire.e);
+    } else if ("n" in wire) {
+      head(TAG.bigint, 0);
+      text(wire.n);
     } else if ("b" in wire) bytes(wire.b);
     else if ("r" in wire) {
       head(TAG.record, 0);

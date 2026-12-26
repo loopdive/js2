@@ -10,11 +10,27 @@ export const isHolder = (value: unknown): value is Holder =>
 /** Lists the page keeps up to date; a program gets the entries of now, as an array. */
 const LISTS = new Set(["NodeList", "HTMLCollection", "DOMRectList", "FileList", "RadioNodeList"]);
 
-/** Whether `value` is a record of data, such as parsed JSON, and no object with a class or with functions. */
+/**
+ * Whether `value` is a record of data, such as parsed JSON, and no object with a class or with functions. The window of
+ * a page of another origin does not show its class.
+ */
 export function isRecord(value: Holder): boolean {
+  if (value.window === value) return false;
   const prototype = Object.getPrototypeOf(value);
   const isPlain = prototype === null || Object.getPrototypeOf(prototype) === null;
   return isPlain && !Object.values(value).some((entry) => typeof entry === "function");
+}
+
+/** Whether `value` is the prototype of a class, and not the one that every object has. */
+export const isClassPrototype = (value: unknown): value is Holder =>
+  isHolder(value) && Object.getPrototypeOf(value) !== null;
+
+/** The names of the methods that `prototype` has itself, and those of its other members. */
+export function membersOf(prototype: Holder): [methods: string[], others: string[]] {
+  const members = Object.entries(Object.getOwnPropertyDescriptors(prototype));
+  const names = (areMethods: boolean): string[] =>
+    members.filter(([, { value }]) => (typeof value === "function") === areMethods).map(([name]) => name);
+  return [names(true), names(false)];
 }
 
 export const tagOf = (value: Holder): string => Object.prototype.toString.call(value).slice(8, -1);

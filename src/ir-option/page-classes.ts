@@ -11,7 +11,8 @@ export const INSTANCES = {
 function knowInstances(member, object, name) {
   Object.defineProperty(member, Symbol.hasInstance, {
     value(value) {
-      if (this !== member) return Function.prototype[Symbol.hasInstance].call(this, value);
+      const isPrototype = value instanceof PageObject && value.${B}id === undefined;
+      if (this !== member || isPrototype) return Function.prototype[Symbol.hasInstance].call(this, value);
       return value instanceof PageObject
         ? ask(${operation("instance")}, object.${B}id, name, [toPage(value)])
         : name === "DOMException" && value instanceof Error && value.${B}dom === true;
@@ -24,12 +25,69 @@ function knowInstances(member, object, name) {
 `,
 };
 
-/** All classes of the page share one prototype here, which has the members of them all, also those a program adds. */
-export const PROTOTYPE = `  member.prototype = PageObject.prototype;
-`;
+/**
+ * For a program that uses prototypes. Each prototype of the page has one here, with those of the known members that are
+ * its own, so that a change to it reaches the objects of its class and no others. The last one,
+ * `PageObject.prototype`, has them all: for objects without a class, and for members that an object has itself.
+ */
+export const PROTOTYPES = {
+  /** A class of the page's window is the same function at each read. */
+  known: `  const isClass = object.${B}id === ${WINDOW} && /^[A-Z]/.test(name);
+  if (isClass && classes.has(name)) return classes.get(name);
+`,
+  member: `  member.prototype = isClass ? ofClass(member, name) : PageObject.prototype;
+`,
+  toPage: `  if (value instanceof PageObject && value.${B}id === undefined) return pagePrototype(value);
+`,
+  helper: `
+const classes = new Map();
+const prototypes = [];
+
+/** The prototype of the page's object \`id\`, or the one that its class \`name\` gives to instances. */
+function prototypeOf(id, name) {
+  const number = ask(${operation("prototype")}, id, name, []);
+  return number === null ? PageObject.prototype : (prototypes[number] ?? addPrototype(number));
+}
+
+function addPrototype(number) {
+  const prototype = Object.create(prototypeOf(number, ""));
+  prototypes[number] = prototype;
+  const [methods, others] = ask(${operation("members")}, number, "", []);
+  const add = (name, change) => {
+    const member = Object.getOwnPropertyDescriptor(PageObject.prototype, name);
+    if (member !== undefined && name !== "constructor") Object.defineProperty(prototype, name, change(name, member));
+  };
+  for (const name of methods) add(name, asMethod);
+  for (const name of others) add(name, (_name, member) => member);
+  return prototype;
+}
+
+/** Some of the page's objects have a method under the name \`member\`, others a value. */
+function asMethod(name, member) {
+  if (member.get === undefined) return member;
+  const value = function (...args) { return run(${operation("call")}, this, name, args); };
+  return { value, writable: true, configurable: true };
+}
+
+/** The page's object for a prototype, also for that of the program's own class. */
+function pagePrototype(prototype) {
+  let at = prototype;
+  while (at !== PageObject.prototype && !prototypes.includes(at)) at = Object.getPrototypeOf(at);
+  return at === PageObject.prototype ? null : objectOf(prototypes.indexOf(at));
+}
+
+function ofClass(member, name) {
+  classes.set(name, member);
+  const prototype = prototypeOf(${WINDOW}, name);
+  if (prototype !== PageObject.prototype && !Object.hasOwn(prototype, "constructor"))
+    Object.defineProperty(prototype, "constructor", { value: member, writable: true, configurable: true });
+  return prototype;
+}
+`,
+};
 
 /**
- * `'name' in X.prototype` is how a program asks what its page can do. The shared prototype loses a name that none of
+ * `'name' in X.prototype` is how a program asks what its page can do. The last prototype loses a name that none of
  * the asked classes has. Its objects get by without: a program that looks for names asks the page about each.
  */
 export const probes = (probed: ReadonlyMap<string, ReadonlySet<string>>): string => `
@@ -82,6 +140,7 @@ const elementNames = new Map();
 const making = new Map();
 
 function elementClass(object, name) {
+  const isClass = true;
   const member = function () {
     if (new.target === undefined) throw new TypeError("Illegal constructor");
     const element = making.get(new.target) ?? ask(${operation("element")}, numberOf(new.target), "", []);

@@ -202,7 +202,9 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (probe && isPageClass(probe.ofClass)) addTo(probed, probe.name, probe.ofClass.text);
     if (passesOptions(node)) parts.add("listeners");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
+    if (ts.isBigIntLiteral(node)) parts.add("bigints");
     if (ts.isIdentifier(node)) {
+      if (/bigint/i.test(node.text)) parts.add("bigints");
       if (isUint8(node.text)) parts.add("bytes");
       if (node.text === "handleEvent") parts.add("listeners");
       if (CONVERTED.has(node.text)) parts.add("conversions");

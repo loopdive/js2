@@ -62,7 +62,7 @@ export const TAG = {
   promise: 12,
   /** The number of a function of the program. */
   function: 13,
-  /** A list follows: name, message, and whether it is a `DOMException`. */
+  /** A {@link WireError} follows. */
   error: 14,
   /** How many bytes of a `Uint8Array` follow. */
   bytes: 15,
@@ -78,10 +78,21 @@ export const TAG = {
   listener: 20,
   /** The number of an iterator of the page. */
   iterator: 21,
+  /** A text with the digits of a `BigInt` follows. */
+  bigint: 22,
 } as const;
 
 /** Which texts get a number, and how many numbers there are in each direction. */
 export const KEPT_TEXT = { longest: 40, most: 4096 } as const;
+
+/**
+ * How many errors each side keeps, so that one that comes back is the same object. The two sides number them apart: the
+ * program's are even, the page's odd.
+ */
+export const KEPT_ERRORS = 256;
+
+/** An error, by its number. The rest is for a side that does not have it any more, or whose error says something else. */
+export type WireError = readonly [name: string, message: string, isDOMException: boolean, number: number];
 
 /**
  * (#9441) A module that moves its objects has this global: how many of its calls wait for the page, which may call the
@@ -119,8 +130,9 @@ export type Wire =
   | { readonly f: number }
   /** An object of the program that listens to events. */
   | { readonly l: number }
-  /** An error: its name and message, and whether it is a `DOMException`. */
-  | { readonly e: readonly [name: string, message: string, dom: boolean] }
+  | { readonly e: WireError }
+  /** The digits of a `BigInt`. */
+  | { readonly n: string }
   | { readonly b: ArrayBuffer | Uint8Array }
   /** A plain object, copied. */
   | { readonly r: Readonly<Record<string, Wire>> };
@@ -144,6 +156,8 @@ export const OPERATIONS = [
   "class",
   "define",
   "element",
+  "prototype",
+  "members",
 ] as const;
 
 /** An operation as the program sends it. */
@@ -186,7 +200,14 @@ export type PageRequest =
   /** Registers a class of the program, its function `type`, as the custom element `member`. */
   | readonly [operation: "define", registry: number, member: string, type: number, description: Wire, options: Wire]
   /** A new element of such a class, for the class's own constructor. */
-  | readonly [operation: "element", type: number, member: string];
+  | readonly [operation: "element", type: number, member: string]
+  /**
+   * The number of the object's prototype, or of the one that its member, a class, gives to instances. Null for that of
+   * an object without a class.
+   */
+  | readonly [operation: "prototype", object: number, member: string]
+  /** The names of the methods that such a prototype has itself, and those of its other members. */
+  | readonly [operation: "members", prototype: number, member: string];
 
 /**
  * What the request answers or throws. `written` has the bytes after a call, for each argument that has any, and false
