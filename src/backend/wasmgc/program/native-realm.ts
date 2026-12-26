@@ -380,14 +380,16 @@ function beginRealm(
     { vectors, vectorPlan, strings: strings.strings, ...(errorCreate ? { errorCreate } : {}) },
     declareNativeInvocationSubstrateResources(shared, vectors.base ? { vectorBaseKey: vectors.base.key } : {}),
   );
-  const catalog = requirements.description.catalog,
-    held = heldCatalogRows(requirements.description),
-    entryOf = realmEntryOf(requirements.description, heldValueIds(requirements.description));
+  const { description } = requirements,
+    { catalog, features, globalKeys } = description,
+    held = heldCatalogRows(description),
+    entryOf = realmEntryOf(description, heldValueIds(description));
+  const uses = (...names: readonly string[]) => features.some((feature) => names.includes(feature));
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
   // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
   // through the dispatcher is the run-time abort, whatever its catalog implementation
   // (`NativeBuiltinFunctionBehavior`).
-  const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
+  const functions = description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
       call = row?.callable;
@@ -401,7 +403,7 @@ function beginRealm(
       index >= catalog.bootstrap.length || behavior === "function-prototype" || behavior === "throw-type-error";
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
-    const properties = familyProperties(row, entryOf, seedsAccessors(row, requirements.description));
+    const properties = familyProperties(row, entryOf, seedsAccessors(row, description));
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -423,7 +425,6 @@ function beginRealm(
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
-  const { features, globalKeys } = requirements.description;
   const readsStrings = features.some((feature) => stringCursorFeatures.has(feature));
   const builtinRows = {
     key: key + ":builtins",
@@ -946,6 +947,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
+    ...(k.regexpCompiler?.globals ?? []),
     ...(k.regexpLegacy?.globals ?? []),
     ...(k.regexpShared ? [k.regexpShared.made] : []),
     ...(k.promises?.globals ?? []),

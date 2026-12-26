@@ -354,29 +354,37 @@ function storedGlobalKeys(
 }
 
 /**
- * (#9011) `body` for every own string key of the global object, which `object` leaves, with the key in `key`: the
- * realm's globals, then what the program declares, then what the storage holds beside them, as they are created.
+ * (#9011) `body` for every own key of the global object, which `object` leaves, as `eachOwnKey` runs it: for the realm's
+ * globals, then for what the program declares, then for what the storage holds beside them, as they are created. (#9394)
+ * A walk that reads the attributes skips the realm's globals, which are not enumerable.
  */
-export function eachGlobalObjectName(
-  d: ArgumentVectorTypes & GlobalObjectNameOperands & { readonly globalObject: GlobalObjectOperands },
+export function eachGlobalObjectKey(
+  d: OwnKeyWalkOperands & GlobalObjectNameOperands & { readonly globalObject: GlobalObjectOperands },
   object: readonly NeutralInstr[],
-  { walk, keys, key }: { readonly walk: TableWalkLocals; readonly keys: number; readonly key: number },
+  { walk, keys, key, word }: Omit<OwnKeyWalkLocals, "index"> & { readonly walk: TableWalkLocals },
   body: () => NeutralInstr[],
 ): NeutralInstr[] {
   const undetermined = (): NeutralInstr[] => abortUnmodelledRow(d, [...object, { op: "value.to_object" }]);
   const named = (name: NeutralInstr[]): NeutralInstr[] => [...name, { op: "local.set", index: key }, ...body()];
   return [
-    ...eachRealmGlobalKey(d, walk, undetermined(), named),
+    ...(word === undefined
+      ? eachRealmGlobalKey(d, walk, undetermined(), named)
+      : ([
+          { op: "i32.const", value: flags.enumerable },
+          { op: "local.set", index: word },
+        ] satisfies NeutralInstr[])),
     ...eachEnumerableGlobalKey(d, walk, undetermined(), named),
-    ...storedGlobalKeys(d, object, keys),
-    { op: "local.set", index: keys },
-    ...argumentVectorEach(d, [{ op: "local.get", index: keys }], walk.position, 1, [
-      ...argumentVectorElement(d, [{ op: "local.get", index: keys }], [{ op: "local.get", index: walk.position }]),
-      { op: "local.set", index: key },
-      ...mayHaveUnstoredKey(d.globalObject, key),
-      { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: body() },
-    ]),
+    ...eachOwnKey(
+      d,
+      object,
+      { keys, index: walk.position, key, word },
+      [
+        ...mayHaveUnstoredKey(d.globalObject, key),
+        { op: "i32.eqz" },
+        { op: "if", blockType: { kind: "empty" }, then: body() },
+      ],
+      storedGlobalKeys(d, object, keys),
+    ),
   ];
 }
 

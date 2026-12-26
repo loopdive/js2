@@ -800,6 +800,10 @@ export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly Own
 export const WHOLE_KEY_LIST_CONTRACTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
   (contract) => OWN_KEY_LISTS[contract].keys !== "enumerable-strings",
 );
+/** (#9011) The lists the names of an object are part of. */
+export const STRING_KEY_LISTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
+  (contract) => OWN_KEY_LISTS[contract].keys !== "symbols",
+);
 /** The own-key list `owner.method` answers, if it answers one. */
 export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
   OWN_KEY_LIST_CONTRACTS.find(
