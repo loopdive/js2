@@ -93,11 +93,11 @@ const PROGRAMS: readonly (readonly [name: string, source: string, sealed: readon
      class W { constructor(x) { if (x > 1) { this.a = x; this.b = 1; } else { this.b = 2; this.a = x; } } sum() { return this.a + this.b; } }
      class L { constructor(x) { this.x = x; } add(k) { if (k) this.one = k; else this.two = k; return this.x; } }
      class U { constructor(x) { this.x = x; } add(k) { this.late = k ? k : undefined; return this.x; } }
-     class K { constructor(x) { this.k = x; } sum() { return this.k + this.k + this.k + this.k; } }
+     class K { constructor(x) { this.k = x; } sum() { return this.k + this.k + this.k + this.k; } twice() { return this.k * this.k + this.k * this.k + this.k * this.k + this.k * this.k; } }
      class M { constructor(x) { this.m = x; } sum() { return this.m + this.m; } }
      const e = new M(5); console.log(e.sum(), new Map([[e, [e]]]), new Set([e]));
      const w = new W(1), l = new L(1), u = new U(1); l.add(0); l.add(1); u.add(0);
-     console.log(new K(1).sum() + new K(2).sum(), "%s", new T(4)); console.log("%s", new T(4), new T(5), new S(1)); console.log(w, new W(2), w.sum(), l, u, new U(2));`,
+     console.log(new K(1).sum() + new K(2).twice(), "%s", new T(4)); console.log("%s", new T(4), new T(5), new S(1)); console.log(w, new W(2), w.sum(), l, u, new U(2));`,
     ["K"],
   ],
   [
