@@ -29,6 +29,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
+import type { KeptProperty } from "./kept-properties.js";
 import type { NameOfOneRun } from "./names-of-one-run.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -146,12 +147,8 @@ export function prepareSealedProgram(
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   /** The unit of the constructor, or the one around the literal. */
   const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit
-      ? identity.unitIdByDeclaration.get(unit)!
-      : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
+    const own = isLiteral ? undefined : codeOf(declaration);
+    return own ? identity.unitIdByDeclaration.get(own)! : unitAround(declaration, identity);
   };
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
@@ -171,9 +168,15 @@ export function prepareSealedProgram(
         ),
       );
     }
+  const propertyHomes = homesOfProperties(facts, identity, storage);
+  const homesByStore = new Map(
+    [...propertyHomes].flatMap(([{ stores }, home]) => stores.map((store) => [store as ts.Node, home] as const)),
+  );
   const sealedHomes: SealedHomes = {
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
+    property: (property) => propertyHomes.get(property),
+    stored: (access) => homesByStore.get(access),
   };
   const oneRunHomes = homesOfOneRun(facts.oneRun, identity, storage);
   const shapes = sealedShapes(facts, unitOf);
@@ -244,6 +247,33 @@ function bodyIdentities(
 
 const isClosure = (fn: ts.Node): boolean =>
   api.isFunctionExpression(fn) || (api.isFunctionDeclaration(fn) && !api.isSourceFile(fn.parent));
+
+/** The unit whose code `node` is part of. */
+function unitAround(
+  node: ts.Node,
+  { unitIdByDeclaration, moduleInitUnitIdBySourceFile }: IrPlanningIdentityContext,
+): IrUnitId {
+  const unit = api.findAncestor(node, (each) => unitIdByDeclaration.has(each));
+  return unit ? unitIdByDeclaration.get(unit)! : moduleInitUnitIdBySourceFile.get(node.getSourceFile())!;
+}
+
+/** (#9690) The globals of the properties that the program uses as variables. */
+function homesOfProperties(
+  facts: SealedFacts,
+  identity: IrPlanningIdentityContext,
+  storage: SealedProgramStorage,
+): ReadonlyMap<KeptProperty, IrGlobalRef> {
+  if (storage.sourceMapRequest) return new Map();
+  const read = [facts, ...facts.bodies.values()].flatMap(({ keptReads }) => [...keptReads.values()]);
+  return new Map(
+    [...new Set(read)].flatMap((property, ordinal) => {
+      const [span] = property.stores;
+      const spec = { name: property.key, role: "kept-property", ordinal, span: span! };
+      const home = addGlobal(unitAround(span!, identity), spec, identity, storage);
+      return home ? [[property, home.binding.globalRef] as const] : [];
+    }),
+  );
+}
 
 /** The globals of the names, by the body of their function. Each of their declarations stores there. */
 function homesOfOneRun(

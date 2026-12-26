@@ -19,7 +19,7 @@ import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering
 import type { SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
-import { kept, type MemberSite, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
+import { kept, KeptMember, type MemberSite, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
 import { slotOf, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
@@ -110,6 +110,8 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
+  /** (#9690) To run behind the store of a plain assignment to `access`: a global that holds the property forgets it. */
+  forget(access: ts.Node, builder: IrFunctionBuilder): void;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9433) The object that the literal makes, where it is a struct. `lower` gives the value of a property. */
@@ -172,7 +174,14 @@ export function sealedSites(
       const access = accesses.get(node);
       if (access) return new SealedMember(access, shapes, homes);
       const array = arrays.accesses.get(node);
-      return array && new ProvenArrayMember(node, array, shapes);
+      if (array) return new ProvenArrayMember(node, array, shapes);
+      const property = facts.keptReads.get(node);
+      const home = property && homes.property(property);
+      return home && new KeptMember(property.key, home);
+    },
+    forget(access, builder) {
+      const home = homes.stored(access);
+      if (home) builder.emitGlobalSet(home, builder.emitDynUndefined());
     },
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);

@@ -23,11 +23,11 @@ import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
 import type { Access } from "./sealed-places.js";
 import { chainedResults, commonStorage } from "./sealed-results.js";
-import { DYNAMIC, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { DYNAMIC, type SealedShapes, type SlotStorage, type StructShape } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
 
 /** The types of a function's own body. */
 export interface SealedSignature {
@@ -111,16 +111,17 @@ export interface SealedCallSource {
   throwNotCallable(): IrValueId;
 }
 
-/** The value before the dot of a method call, once the [[Get]] of the method has thrown for undefined and null. */
+/** The value before the dot of a method call, an instance of `target`, once the [[Get]] of the method has thrown for undefined and null. */
 export function receiverOf(
   access: Access,
   { mayBeNullish }: Pick<SealedCall, "mayBeNullish">,
+  target: StructShape,
   builder: IrFunctionBuilder,
   { value, readMethod }: SealedCallSource,
 ): IrValueId {
   const receiver = value(access.expression);
   if (!mayBeNullish) return receiver;
-  return throwIfNullish(builder, receiver, () => readMethod(spelledKey(access)!, receiver));
+  return throwUnlessInstance(builder, receiver, target, () => readMethod(spelledKey(access)!, receiver));
 }
 
 /** Lowers a call whose function is known, or gives undefined where it is not. */
@@ -160,7 +161,7 @@ export function sealedCallLowering(
     const own = ownInputs.get(builder);
     if (!known || ((known.args === "own" || known.self === "own") && !own)) return undefined;
     const { access, lacksMethod } = known;
-    const receiver = access && receiverOf(access, known, builder, source);
+    const receiver = access && receiverOf(access, known, shapes.root, builder, source);
     // The arguments can store the method, which is too late for this call.
     const isAbsent =
       lacksMethod === "until stored" ? emitNullishTest(builder, methodAt(access!, builder, receiver!)) : undefined;

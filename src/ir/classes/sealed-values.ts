@@ -21,7 +21,9 @@ import {
   type OptionalNumberStorage,
   PROTOTYPE_SLOT,
   type ReferenceStorage,
+  referenceTo,
   type SlotStorage,
+  type StructShape,
 } from "./sealed-shapes.js";
 
 /** What a site's value is outside its slot: the slot's own type, a number for an int32, or the dynamic value. */
@@ -357,6 +359,12 @@ export function isInstance(builder: IrFunctionBuilder, value: IrValueId, shape: 
 /** `value` as the instance that a test has shown it to be. */
 export const instanceOf = (builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId =>
   builder.emitFrameHeld(referenceOf(builder, value)?.content ?? value, { kind: "class", shape });
+
+/** `value`, which a test has shown to be an instance of `target`, as a reference that later accesses know. */
+export function shownInstance(builder: IrFunctionBuilder, value: IrValueId, target: StructShape): IrValueId {
+  const storage = referenceTo(target.shape.classId, () => target, "never");
+  return fromContent(builder, builder.emitFrameHeld(value, storage.type), storage);
+}
 
 /** `value`, which the facts say is an instance of `shape`. Where it is none, the program ends here. */
 export function provenInstance(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {

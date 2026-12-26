@@ -21,6 +21,7 @@ import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
+import { splitVariables } from "../passes/split-variables.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
@@ -81,7 +82,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   const validateStep = (fn: IrFunction): IrFunction => (choices.validatesSteps ? validate(fn) : fn);
   /** The number passes, over what `prepare` makes of a function. */
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
-    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(splitVariables(prepare(fn)))) : fn;
   const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {

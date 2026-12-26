@@ -120,6 +120,12 @@ export interface Shape {
   readonly isBuiltIn?: boolean;
 }
 
+/** What the source says of a store: the text of the literal that it stores, or the access that it is an assignment to. */
+export interface StoreSource {
+  readonly constant?: string;
+  readonly access?: ts.PropertyAccessExpression;
+}
+
 /** What has been found so far, and when the code runs that is walked. */
 export interface Progress {
   readonly growth: Growth;
@@ -153,6 +159,8 @@ export class AbstractObject {
   readonly #removed = new Set<Key>();
   /** The literal that all stores of a property have in common. */
   readonly #constants = new Map<string, string>();
+  /** The accesses that store a property, or undefined where something else does too. */
+  readonly #accesses = new Map<string, Set<ts.PropertyAccessExpression> | undefined>();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
@@ -204,14 +212,21 @@ export class AbstractObject {
     return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
   }
 
-  /** `constant`: the text of the literal that is stored. */
-  store(key: Key, value: Known, run: Run, constant?: string): void {
-    if (typeof key === "string") this.#keepConstant(key, constant);
+  store(key: Key, value: Known, run: Run, { constant, access }: StoreSource = {}): void {
+    if (typeof key === "string") {
+      this.#keepConstant(key, constant);
+      this.#noteAccess(key, access);
+    }
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === INDEX ? this.elements : this.#others).add(value);
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
+  }
+
+  #noteAccess(name: string, access: ts.PropertyAccessExpression | undefined): void {
+    const accesses = this.#accesses.has(name) ? this.#accesses.get(name) : new Set<ts.PropertyAccessExpression>();
+    this.#accesses.set(name, access && accesses?.add(access));
   }
 
   #keepConstant(name: string, constant: string | undefined): void {
@@ -334,6 +349,13 @@ export class AbstractObject {
   /** (#9454) The one object that every store under `name` gives. */
   onlyStoredObject(name: string): AbstractObject | undefined {
     return this.#isOnlyFromStores(name) ? oneObject(this.#properties.get(name) ?? NONE) : undefined;
+  }
+
+  /** The accesses that store `name`, where this is one object and only they give or take the property. */
+  onlyStoringAccesses(name: string): Iterable<ts.PropertyAccessExpression> | undefined {
+    return this.#isOnlyFromStores(name) && !this.#always.has(name) && !this.isRemoved(name)
+      ? this.#accesses.get(name)
+      : undefined;
   }
 
   /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */

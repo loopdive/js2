@@ -7,12 +7,14 @@
  * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
+import type ts from "typescript";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
+import type { KeptProperty } from "./kept-properties.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
@@ -22,7 +24,6 @@ import {
   instanceOf,
   intoContent,
   isInstance,
-  isReference,
   provenInstance,
   unboxed,
   valueType,
@@ -45,6 +46,9 @@ const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, 
 export interface SealedHomes {
   prototype(maker: SealedConstructor): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
+  property(property: KeptProperty): IrGlobalRef | undefined;
+  /** The global of the property that the assignment to `access` gives a value. */
+  stored(access: ts.Node): IrGlobalRef | undefined;
 }
 
 /** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
@@ -97,8 +101,7 @@ export class SealedMember implements MemberSite {
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { key, hasOtherReceivers } = this.access;
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
-    if (this.seesNullish(builder, receiver))
-      return this.present().read(builder, throwIfNullish(builder, receiver, get));
+    if (this.isNullishOrProven()) return this.present().read(builder, this.instance(builder, receiver, get));
     const slots = this.slots();
     const found = slots.length > 0 ? this.fields(builder, receiver, slots) : this.inherited(builder, receiver);
     const isComplete = found.length === this.count;
@@ -150,8 +153,8 @@ export class SealedMember implements MemberSite {
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     const { key } = this.access;
     const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
-    if (this.seesNullish(builder, receiver)) {
-      this.present().write(builder, throwIfNullish(builder, receiver, set), value, sloppy);
+    if (this.isNullishOrProven()) {
+      this.present().write(builder, this.instance(builder, receiver, set), value, sloppy);
       return;
     }
     const slots = this.slots();
@@ -176,10 +179,15 @@ export class SealedMember implements MemberSite {
     from(0);
   }
 
-  /** Whether the receiver can be null or undefined and is known as a reference, so that a test here shows it. */
-  private seesNullish(builder: IrFunctionBuilder, receiver: IrValueId): boolean {
+  /** Whether the receiver can be null or undefined, but nothing else that is no instance. */
+  private isNullishOrProven(): boolean {
     const { mayBeNullish, hasOtherReceivers } = this.access;
-    return mayBeNullish && !hasOtherReceivers && isReference(builder, receiver);
+    return mayBeNullish && !hasOtherReceivers;
+  }
+
+  /** The receiver, once `operation` has thrown for null and undefined. */
+  private instance(builder: IrFunctionBuilder, receiver: IrValueId, operation: () => void): IrValueId {
+    return throwUnlessInstance(builder, receiver, this.shapes.commonOf(this.access.receivers), operation);
   }
 
   /** The access of a receiver that is neither. */
@@ -216,6 +224,24 @@ export class SealedMember implements MemberSite {
       return prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
     const own = () => prototypeSlot(builder, receiver, header);
     return builder.emitIfElseValue(builder.emitClassInstanceOf(receiver, header), own, () => receiver, irDynamic());
+  }
+}
+
+/** (#9690) The read of a property that a global holds from the first read until the next store. */
+export class KeptMember implements MemberSite {
+  constructor(
+    private readonly key: string,
+    private readonly home: IrGlobalRef,
+  ) {}
+
+  read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
+    return kept(builder, this.home, () => builder.emitDynMemberGet(receiver, namedKey(builder, this.key)));
+  }
+
+  readDynamic = this.read;
+
+  write(): never {
+    throw new Error("a store in a kept property is a plain assignment");
   }
 }
 

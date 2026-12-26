@@ -6138,6 +6138,14 @@
       "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
     },
     {
+      "path": "src/ir/passes/split-variables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9686",
+      "nextBoundary": "The pass reads only the IR core, as split-numbers.ts does, and moves with it."
+    },
+    {
       "path": "src/ir/passes/split-numbers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9849,6 +9857,14 @@
       "destination": "frontend-ts",
       "owner": "9045",
       "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/kept-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9690",
+      "nextBoundary": "The properties that a program uses as variables (#9690); moves with sealed-program.ts."
     },
     {
       "path": "src/ir/classes/names-of-one-run.ts",

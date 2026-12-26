@@ -49,7 +49,7 @@ export const copiesInto =
     instr.kind === "slot.write" && slots.has(instr.slotIndex);
 
 /** What the instructions of `fn` do with the slots of unknown type that they only read and write. */
-function slotAccesses(fn: IrFunction) {
+export function slotAccesses(fn: IrFunction) {
   const slots = new Set((fn.slots ?? []).filter(({ type }) => type.kind === "externref").map(({ index }) => index));
   const reads = new Map<IrValueId, number>();
   const writes: IrInstrSlotWrite[] = [];
@@ -64,7 +64,7 @@ function slotAccesses(fn: IrFunction) {
 }
 
 /** The entries of `rows` by what `keyOf` answers. */
-function grouped<K, T>(rows: Iterable<T>, keyOf: (row: T) => K): (key: K) => readonly T[] {
+export function grouped<K, T>(rows: Iterable<T>, keyOf: (row: T) => K): (key: K) => readonly T[] {
   const groups = new Map<K, T[]>();
   for (const row of rows) {
     const key = keyOf(row);

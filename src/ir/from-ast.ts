@@ -14192,7 +14192,11 @@ function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueI
   const { right } = expr;
   const left = peelParensExpr(expr.left);
   if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
-  if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
+  if (ts.isPropertyAccessExpression(left)) {
+    const value = lowerPropertyAssignment(expr, cx);
+    cx.resolver?.sealedSites?.forget(left, cx.builder);
+    return value;
+  }
   if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);
   if (isAssignmentPattern(left)) {
     if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return null;

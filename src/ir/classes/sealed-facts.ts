@@ -15,6 +15,7 @@ import { type ArrayKind, provenArrays } from "../analysis/object-flow/proven-arr
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
+import { type KeptProperty, keptReads } from "./kept-properties.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
@@ -78,6 +79,8 @@ export interface SealedView {
   readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
   typeOf(expression: ts.Expression): FieldType;
+  /** (#9690) The reads that a global answers. */
+  readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name or the property gives, where it is a constant of the program. */
@@ -223,6 +226,7 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
     return object && constructors.of(object);
   };
 
+  const keptRead = keptReads(known);
   const instanceTestAt = sealedInstanceTests(known, constructors);
 
   /** (#9674) Whether no call gives the parameter a value. The stores alone do not say then what it starts with. */
@@ -258,6 +262,7 @@ export function sealedFacts(types: KnownTypes, hasGlobals = true): SealedFacts {
         ),
         calls: found(calls, here(arrayCallAt)),
       },
+      keptReads: found(accesses, here(keptRead)),
       typeOf,
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),

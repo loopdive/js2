@@ -4,7 +4,7 @@ import ts from "typescript";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
 import { arrayElements } from "./proven-array-elements.js";
 import { growingArray, provenArray } from "./proven-array-forms.js";
 import { elementKey, isNumberAlone, lengthKey } from "./proven-array-keys.js";
@@ -28,7 +28,9 @@ export class ProvenArrayMember implements MemberSite {
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
   #arrayAt = (builder: IrFunctionBuilder, receiver: IrValueId, generic: () => void): IrValueId =>
-    this.array.mayBeNullish ? throwIfNullish(builder, receiver, generic) : receiver;
+    this.array.mayBeNullish
+      ? throwUnlessInstance(builder, receiver, this.shapes.arrayOf(this.array), generic)
+      : receiver;
 
   /** Null stays what it is, and does not become 0. */
   #genericKey(builder: IrFunctionBuilder, key: IrValueId | undefined): IrValueId {
@@ -76,7 +78,13 @@ export function lowerArrayCall(
 ): IrValueId | undefined {
   const known = calls.get(call);
   if (!known) return undefined;
-  const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
+  const receiver = receiverOf(
+    call.expression as ts.PropertyAccessExpression,
+    known,
+    shapes.arrayOf(known),
+    builder,
+    source,
+  );
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));
   const array = growingArray(builder, receiver, known, shapes, elements);

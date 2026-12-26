@@ -131,7 +131,7 @@ export class Definitions {
 
   /** Creates a property with its object; `isAlways` where nothing can see the object without it. */
   define(target: Known, keys: readonly Key[], value: Known, isAlways: boolean, constant?: string): void {
-    for (const key of keys) this.evaluation.flow.store(target, key, value, constant);
+    for (const key of keys) this.evaluation.flow.store(target, key, value, { constant });
     const [name] = keys;
     if (isAlways && keys.length === 1 && typeof name === "string")
       for (const object of objectsOf(target)) object.always(name);

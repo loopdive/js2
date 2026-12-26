@@ -40,7 +40,7 @@ export class Stores {
 
   #storeField(node: ts.PropertyAccessExpression, value: Known): void {
     const into = this.#storedIn(node);
-    this.evaluation.flow.store(into, node.name.text, value);
+    this.evaluation.flow.store(into, node.name.text, value, { access: node });
     const certainty = this.#certaintyOf(node);
     if (certainty === undefined || node.name.text === "__proto__") return;
     // A store in undefined or null throws, and nothing runs after it.
