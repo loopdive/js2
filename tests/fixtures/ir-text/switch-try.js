@@ -12,22 +12,19 @@ function classify(code) { //| func @classify(%0: externref code) -> externref {
     switch (code) {       //|   body {
                           //|     slot.write %0 $__switch_number_value
                           //|     %3: i32 = const i32 0
-                          //|     slot.write %3 $__switch_number_key
                           //|     %4: externref = slot.read $__switch_number_value
                           //|     %5: bool = intrinsic js.value.is_number (%4)
-                          //|     if.stmt %5
+                          //|     %6: i32 = if %5
                           //|     then {
-                          //|       %6: externref = slot.read $__switch_number_value
-                          //|       %7: f64 = intrinsic js.number.unbox (%6)
-                          //|       %8: i32 = unary i32.trunc_sat_f64_s %7
-                          //|       %9: f64 = unary f64.convert_i32_s %8
-                          //|       %10: i32 = binary f64.eq %7, %9
-                          //|       %11: i32 = select %10, %8, %3
-                          //|       slot.write %11 $__switch_number_key
+                          //|       %7: externref = slot.read $__switch_number_value
+                          //|       %8: f64 = intrinsic js.number.unbox (%7)
+                          //|       %9: i32 = unary i32.trunc_sat_f64_s %8
+                          //|       %10: f64 = unary f64.convert_i32_s %9
+                          //|       %11: i32 = binary f64.eq %8, %10
+                          //|       %12: i32 = select %11, %9, %3
                           //|     } else {
-                          //|     }
-                          //|     %12: i32 = slot.read $__switch_number_key
-                          //|     switch %12 breakLabel=0 discSlot=$__switch_disc tests=[1, 2, null]
+                          //|     } thenValue=%12 elseValue=%3
+                          //|     switch %6 breakLabel=0 discSlot=$__switch_disc tests=[1, 2, null]
                           //|     bodies[0] {
       case 1:
       case 2:
@@ -51,45 +48,14 @@ function classify(code) { //| func @classify(%0: externref code) -> externref {
     text += "!";          //|   } finallyBody {
                           //|     %18: externref = slot.read $text
                           //|     %19: string = string.const "!"
-                          //|     %20: bool = intrinsic js.value.is_string (%18)
-                          //|     %21: string = if %20
-                          //|     then {
-                          //|       %22: string = intrinsic js.value.as_string (%18)
-                          //|     } else {
-                          //|       %23: bool = intrinsic js.value.is_number (%18)
-                          //|       %24: string = if %23
-                          //|       then {
-                          //|         %25: f64 = intrinsic js.number.unbox (%18)
-                          //|         %26: string = call @async.number.to-string (%25)
-                          //|       } else {
-                          //|         %27: bool = intrinsic js.value.is_boolean (%18)
-                          //|         %28: string = if %27
-                          //|         then {
-                          //|           %29: bool = intrinsic js.value.to_boolean (%18)
-                          //|           %30: string = if %29
-                          //|           then {
-                          //|             %31: string = string.const "true"
-                          //|           } else {
-                          //|             %32: string = string.const "false"
-                          //|           } thenValue=%31 elseValue=%32
-                          //|         } else {
-                          //|           %33: bool = intrinsic js.extern.is_undefined (%18)
-                          //|           %34: string = if %33
-                          //|           then {
-                          //|             %35: string = string.const "undefined"
-                          //|           } else {
-                          //|             %36: string = string.const "null"
-                          //|           } thenValue=%35 elseValue=%36
-                          //|         } thenValue=%30 elseValue=%34
-                          //|       } thenValue=%26 elseValue=%28
-                          //|     } thenValue=%22 elseValue=%24
-                          //|     %37: string = string.concat %21, %19 concatMode=immutable
-                          //|     %38: externref = coerce.to_externref %37
-                          //|     slot.write %38 $text
+                          //|     %20: string = intrinsic js.value.as_string (%18)
+                          //|     %21: string = string.concat %20, %19 concatMode=immutable
+                          //|     %22: externref = coerce.to_externref %21
+                          //|     slot.write %22 $text
                           //|   }
   }
-  return text;            //|   %39: externref = slot.read $text
-                          //|   return %39
+  return text;            //|   %23: externref = slot.read $text
+                          //|   return %23
                           //| }
 }
 classify(2);              //| func @<module-init>() {
