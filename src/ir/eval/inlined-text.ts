@@ -49,7 +49,7 @@ export function inlinedText(
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
-  const places = placeNames(call, site, freshBefore, facts, atScript);
+  const places = placeNames(call, site, freshBefore, rewrite, atScript);
   const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
     places &&
