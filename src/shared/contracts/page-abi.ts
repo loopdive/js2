@@ -76,6 +76,8 @@ export const TAG = {
   negative: 19,
   /** In a request: an object of the program that listens to events. The value that follows is its number. */
   listener: 20,
+  /** The number of an iterator of the page. */
+  iterator: 21,
 } as const;
 
 /** Which texts get a number, and how many numbers there are in each direction. */
@@ -111,6 +113,8 @@ export type Wire =
   | { readonly o: number; readonly m?: string }
   /** A promise of the page. */
   | { readonly p: number }
+  /** An iterator of the page. */
+  | { readonly i: number }
   /** A function of the program. */
   | { readonly f: number }
   /** An object of the program that listens to events. */
@@ -147,6 +151,9 @@ export const operation = (name: (typeof OPERATIONS)[number]): number => OPERATIO
 
 /** What became of the reply before a request: there was none, the program read it, or it stopped before the end. */
 export const REPLY = { none: 0, read: 1, lost: 2 } as const;
+
+/** The member `Symbol.iterator`, whose name is no text. */
+export const ITERATOR = "@@iterator";
 
 /** `object` is 0 and `member` is empty where they say nothing. */
 export type PageRequest =

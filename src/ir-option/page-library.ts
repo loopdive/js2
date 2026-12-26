@@ -5,6 +5,7 @@
  */
 import {
   EXCHANGE_CALL,
+  ITERATOR,
   KEPT_TEXT,
   NEXT,
   operation,
@@ -70,10 +71,37 @@ export type LibraryPart =
   | "promises"
   | "bytes"
   | "names"
-  | "listeners";
+  | "listeners"
+  | "iterators"
+  | "conversions";
 
 const PROMISES = `    case ${TAG.promise}:
       return new Promise((...settle) => ask(${operation("settle")}, value.content, "", settle.map(toPage)));
+`;
+
+/** (#9760) What the page says one after the other, such as the entries of its `Headers`. */
+const ITERATORS = {
+  member: `  get [Symbol.iterator]() { return ask(${operation("get")}, this.${B}id, "${ITERATOR}", []); }
+`,
+  helper: `
+class PageIterator extends Iterator {
+  constructor(id) { super(); this.${B}id = id; }
+  next() { return ask(${operation("call")}, this.${B}id, "next", []); }
+}
+`,
+  fromPage: `    case ${TAG.iterator}: return new PageIterator(value.content);
+`,
+};
+
+/** (#9760) The page has a copy of an object without its class. Where it needs a text or a number, the object says which. */
+const CONVERSIONS = `
+function addConversions(entries, value) {
+  if (value.toString !== Object.prototype.toString && !Object.hasOwn(value, "toString"))
+    entries.push("toString", () => value.toString());
+  if (value.valueOf !== Object.prototype.valueOf && !Object.hasOwn(value, "valueOf"))
+    entries.push("valueOf", () => value.valueOf());
+  return entries;
+}
 `;
 
 /** Bytes cross as they are, and the page writes into a copy of those it is given. */
@@ -211,6 +239,7 @@ function valueFrom(head) {
     case ${TAG.object}: return objectOf(content);
     case ${TAG.method}: return new Tagged(tag, [content, read()]);
     case ${TAG.promise}:
+    case ${TAG.iterator}:
     case ${TAG.function}: return new Tagged(tag, content);
     case ${TAG.bytes}:
     case ${TAG.buffer}: return readBytes(tag, content);
@@ -247,11 +276,11 @@ ${accessors}
 
 const pageObject = (id) => new PageObject(id);
 `,
-  byAnyName: (members: PageNames["members"], accessors: string, isExtended: boolean): string => `
+  byAnyName: (members: PageNames["members"], accessors: string, iterable: string, isExtended: boolean): string => `
 class PageObject {
   constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
 ${accessors}
-}
+${iterable}}
 
 /** The names that are written out, as far as they are known: whether each is a method. */
 const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
@@ -337,6 +366,7 @@ export function pageLibrary(names: PageNames): string {
   // The program's `define` stands for the registry's.
   const members = new Map([...used].filter(([name]) => !(isExtended && name === "define")));
   const prototype = accessors(members) + when("subclasses", SUBCLASSES.define);
+  const iterable = when("iterators", ITERATORS.member);
   const hasPrototypes = isExtended || parts.has("prototypes");
   const memberSetup = [
     when("classes", INSTANCES.member),
@@ -348,9 +378,11 @@ export function pageLibrary(names: PageNames): string {
     when("statics", STATICS.helper(statics)),
     when("subclasses", SUBCLASSES.helper(memberSetup)),
     when("listeners", LISTENERS.helper),
+    when("iterators", ITERATORS.helper),
+    when("conversions", CONVERSIONS),
   ].join("");
   return `
-${parts.has("names") ? OBJECTS.byAnyName(members, hasPrototypes ? prototype : "", isExtended) : OBJECTS.byWrittenName(prototype)}
+${parts.has("names") ? OBJECTS.byAnyName(members, hasPrototypes ? prototype : "", iterable, isExtended) : OBJECTS.byWrittenName(prototype + "\n" + iterable)}
 
 ${LINE(parts)}
 const objects = [];
@@ -403,14 +435,8 @@ function toPage(value) {
   if (Array.isArray(value)) return value.map(toPage);
   if (value instanceof Error) return new Tagged(${TAG.error}, [String(value.name), String(value.message), false]);
 ${when("listeners", LISTENERS.toPage)}${when("bytes", BYTES.toPage)}  const entries = Object.keys(value).flatMap((key) => [key, toPage(value[key])]);
-  return new Tagged(${TAG.record}, [...entries, ...conversions(value)]);
+  return new Tagged(${TAG.record}, ${when("conversions", "addConversions(entries, value)", "entries")});
 }
-
-/** (#9760) The page has a copy of \`value\` without its class. Where it needs a text or a number, \`value\` says which. */
-const conversions = (value) =>
-  ["toString", "valueOf"]
-    .filter((name) => !Object.hasOwn(value, name) && value[name] !== Object.prototype[name])
-    .flatMap((name) => [name, () => value[name]()]);
 
 function recordOf(entries) {
   const record = {};
@@ -434,7 +460,7 @@ ${when("bytes", BYTES.fromPage)}  switch (value.tag) {
     case ${TAG.method}: return method(objectOf(value.content[0]), value.content[1]);
     case ${TAG.function}: return functions[value.content];
     case ${TAG.error}: return errorOf(value.content);
-${when("promises", PROMISES)}    case ${TAG.record}: return recordOf(value.content);
+${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
   }
   throw new TypeError("The IR path does not take this value from the page yet");
 }

@@ -56,7 +56,17 @@ export function givenAway() {
   stream.getReader().read().then(({ done, value }) => { chunk = [done, ...value].join(); });
   return [whole.length, part.length, kept.length].join();
 }
-export const read = () => chunk;`;
+export const read = () => chunk;
+export function iterated() {
+  const headers = new Headers({ a: "1" }), out = [];
+  headers.append("b", "2");
+  for (const [name, value] of headers) out.push(name + value);
+  for (const [name, value] of headers.entries()) out.push(name + value);
+  out.push([...headers.keys()], Array.from(headers.values()), new Map(headers).size);
+  out.push(new URLSearchParams("x=1").entries().next().value, headers.keys().map((name) => name + name).toArray());
+  out.push([Symbol.iterator in Object(headers), typeof headers[Symbol.iterator], typeof document.body[Symbol.iterator]]);
+  return out.join();
+}`;
 
 describe.each(["standalone", "linear"] as const)("#9760 objects for the page on %s", (target) => {
   it("converts an object as the program does", { timeout: 240_000 }, async () => {
@@ -67,6 +77,7 @@ describe.each(["standalone", "linear"] as const)("#9760 objects for the page on 
     expect(api.details!()).toBe("text");
     expect(api.replaced!()).toBe("inputinput,77,true");
     expect(api.ownGlobals!()).toBe("true,true,1,1,true,true,true");
+    expect(api.iterated!()).toBe("a1,b2,a1,b2,a,b,1,2,2,x,1,aa,bb,true,function,undefined");
     expect(api.givenAway!()).toBe("0,0,1");
     await vi.waitFor(() => expect(api.read!()).toBe("false,1,2,3"));
   });

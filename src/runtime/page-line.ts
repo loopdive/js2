@@ -170,6 +170,7 @@ function replyWriter(): ReplyWriter {
       head(wire.m === undefined ? TAG.object : TAG.method, wire.o);
       if (wire.m !== undefined) text(wire.m);
     } else if ("p" in wire) head(TAG.promise, wire.p);
+    else if ("i" in wire) head(TAG.iterator, wire.i);
     else if ("f" in wire) head(TAG.function, wire.f);
     else if ("e" in wire) {
       head(TAG.error, 0);

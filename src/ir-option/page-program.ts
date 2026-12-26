@@ -5,7 +5,7 @@ import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/provided-global-name.js";
-import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
+import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import {
   CALLED_BY_PAGE,
   type LibraryPart,
@@ -16,6 +16,9 @@ import {
 } from "./page-library.js";
 import { runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
+
+/** What gives an object a text or a number of its own. */
+const CONVERTED = new Set(["toString", "valueOf", "Date"]);
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
@@ -42,15 +45,17 @@ interface PageMember {
 function pageMembers(library: ts.SourceFile): Map<string, PageMember> {
   const interfaces = library.statements.filter(ts.isInterfaceDeclaration).filter(isDomDeclaration);
   const all = new Map<string, PageMember>();
-  for (const member of interfaces.flatMap(({ members }) => [...members])) {
-    if (!member.name || !ts.isIdentifier(member.name)) continue;
-    const kind = kindOf(member);
-    const known = all.get(member.name.text);
-    all.set(member.name.text, {
+  const add = (name: string, kind: MemberKind, text: string): void => {
+    const known = all.get(name);
+    all.set(name, {
       kind: (known?.kind ?? kind) === kind ? kind : "property",
-      declared: `${known?.declared ?? ""}${member.getText(library)}\n`,
+      declared: `${known?.declared ?? ""}${text}\n`,
     });
-  }
+  };
+  for (const member of interfaces.flatMap(({ members }) => [...members]))
+    if (member.name && ts.isIdentifier(member.name)) add(member.name.text, kindOf(member), member.getText(library));
+  // TypeScript declares these apart, in lib.dom.iterable.
+  for (const name of ["entries", "keys", "values"]) add(name, "method", `${name}(): Iterator`);
   return all;
 }
 
@@ -59,6 +64,7 @@ function addParts(parts: Set<LibraryPart>, text: string): void {
   if (/\bPromise\b/.test(text)) parts.add("promises");
   // A stream stays an object of the page.
   if (/\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""))) parts.add("bytes");
+  if (/\b(?:Headers|FormData|URLSearchParams|Iterator)\b/.test(text)) parts.add("iterators");
 }
 
 const isWindow = (node: ts.Node): boolean => ts.isIdentifier(node) && (node.text === "window" || node.text === "self");
@@ -80,6 +86,14 @@ function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undef
   if (!ts.isBindingElement(node) || !ts.isObjectBindingPattern(node.parent)) return undefined;
   const name = node.propertyName ?? node.name;
   return ts.isIdentifier(name) ? name : undefined;
+}
+
+/** Whether `node` reads a member of a built-in, such as `Object.keys`. */
+function isOfRealm(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  const { text } = node.expression;
+  const isBuiltIn = text !== "globalThis" && GLOBAL_VALUE_NAMES.has(text);
+  return isBuiltIn && checker.getSymbolAtLocation(node.expression)?.declarations?.every(isAmbient) === true;
 }
 
 /** Whether `node` names an entry of a page's object that takes any name, such as `dataset`. */
@@ -166,7 +180,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
   const needsNames = runTimeNames(checker, (name) => all.has(name));
   const visit = (node: ts.Node): void => {
-    const name = memberName(node)?.text;
+    const name = isOfRealm(node, checker) ? undefined : memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
       const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
@@ -185,6 +199,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (ts.isIdentifier(node)) {
       if (isUint8(node.text)) parts.add("bytes");
       if (node.text === "handleEvent") parts.add("listeners");
+      if (CONVERTED.has(node.text)) parts.add("conversions");
     }
     ts.forEachChild(node, visit);
   };

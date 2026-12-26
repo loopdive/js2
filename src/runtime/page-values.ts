@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9298) Which kind of value the page hands to a program. */
+import { ITERATOR } from "../shared/contracts/page-abi.js";
 
 export type Holder = Record<string, any>;
 
@@ -46,5 +47,12 @@ export const isGivenAway = (bytes: ArrayBuffer | Uint8Array): boolean =>
 /** The bytes as they are now. Throws where the page gave them away. */
 export const copyOfBytes = (bytes: ArrayBuffer | Uint8Array): ArrayBuffer | Uint8Array =>
   ArrayBuffer.isView(bytes) ? bytes.slice() : bytes.slice(0);
+
+/** The page's own iterators, such as a "Headers Iterator", are none of its classes. */
+export const isIterator = (value: Holder): boolean => tagOf(value).endsWith(" Iterator");
+
+/** The key of the member that the program calls `member`. */
+export const keyOf = (member: string): string =>
+  member === ITERATOR ? (Symbol.iterator as unknown as string) : member;
 
 export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));

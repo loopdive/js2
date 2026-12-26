@@ -22,9 +22,11 @@ import {
   type Holder,
   isBytes,
   isGivenAway,
+  isIterator,
   isError,
   isHolder,
   isList,
+  keyOf,
   isRecord,
   tagOf,
   takesValue,
@@ -221,23 +223,22 @@ export class PageHost {
   }
 
   private read(id: number, member: string): Wire {
-    const value = this.receiver(id, member)[member];
+    const value = this.receiver(id, member)[keyOf(member)];
     const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
     return isMethod ? { o: id, m: member } : this.toProgram(value);
   }
 
   private run([operation, id, member, ...wires]: CallRequest): PageReply {
     const receiver = this.receiver(id, member);
+    const key = keyOf(member);
     const args = wires.map((wire) => this.fromProgram(wire));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-    if (typeof receiver[member] !== "function") {
+    if (typeof receiver[key] !== "function") {
       const owner = receiver === this.given ? "what the program has of its window" : "the page's object";
       throw new TypeError(`${member} is not a function of ${owner}`);
     }
-    const value = this.toProgram(
-      operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
-    );
+    const value = this.toProgram(operation === "new" ? Reflect.construct(receiver[key], args) : receiver[key](...args));
     const written = args.map((arg) =>
       isHolder(arg) && isBytes(arg) ? !isGivenAway(arg) && { b: copyOfBytes(arg) } : null,
     );
@@ -304,6 +305,7 @@ export class PageHost {
     if (isBytes(value)) return { b: copyOfBytes(value) };
     if (isError(value)) return { e: [String(value.name), String(value.message), tagOf(value) === "DOMException"] };
     if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
+    if (isIterator(value)) return { i: this.numberOf(value) };
     if (!this.numbers.has(value) && isRecord(value))
       return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
     return this.isReachable(value) ? { o: this.numberOf(value) } : null;
