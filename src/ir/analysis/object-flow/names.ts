@@ -11,6 +11,7 @@ import {
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
+import { Fact } from "./facts.js";
 import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -31,10 +32,8 @@ export class Names {
   readonly #globalWrites = new Set<string>();
   /** Names whose value code can take without spelling them, and since when. */
   readonly #hidden = new Map<ts.Symbol, number>();
-  /** The first `var` at the top of the file that stores in the name, which holds undefined before. */
-  readonly #vars = new Map<ts.Symbol, ts.VariableDeclaration>();
-  /** Those of them that code reads before. */
-  readonly #readBefore = new Set<ts.Symbol>();
+  /** The first `var` at the top of the file that stores in the name, and undefined once code reads it before. */
+  readonly #vars = new Map<ts.Symbol, { readonly declaration: ts.VariableDeclaration; readonly before: Cell }>();
   /** The `let`, `const` and classes at the top of the file. */
   readonly #lexical = new Map<ts.Symbol, ts.Declaration>();
   /** For each place that reads one of them, whether it can run before the declaration has, which throws. */
@@ -42,6 +41,10 @@ export class Names {
   readonly #atTop = new Map<string, ts.Symbol>();
   /** Those of them that are properties of the global object. */
   readonly #properties = new Map<string, ts.Symbol>();
+  /** That `#hidden` has changed, `#globalWrites`, or which names have a cell. */
+  readonly #hiding: Fact;
+  readonly #writing: Fact;
+  readonly #bound: Fact;
 
   constructor(
     private readonly flow: ProgramFlow,
@@ -50,6 +53,9 @@ export class Names {
     private readonly refine: (node: ts.Node, value: Known) => Known,
     private readonly isCompiled: boolean,
   ) {
+    this.#hiding = new Fact(flow.growth);
+    this.#writing = new Fact(flow.growth);
+    this.#bound = new Fact(flow.growth);
     for (const declaration of index.declarations) {
       const { name } = declaration;
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
@@ -72,7 +78,7 @@ export class Names {
       if (!api.isVariableDeclaration(variable)) continue;
       if (index.startsUndefined(variable)) this.#start(symbol, UNDEFINED);
       else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
-        this.#vars.set(symbol, variable);
+        this.#vars.set(symbol, { declaration: variable, before: flow.cell() });
     }
   }
 
@@ -84,6 +90,7 @@ export class Names {
   bind(symbol: ts.Symbol | undefined, value: Known): void {
     if (!symbol) return;
     this.#cell(symbol).add(value);
+    this.#hiding.read();
     const since = this.#hidden.get(symbol);
     if (since !== undefined) this.#give(value, since);
   }
@@ -106,9 +113,9 @@ export class Names {
     if (!symbol || !declaration)
       return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
     const first = this.#vars.get(symbol);
-    const isBefore = first !== undefined && this.flow.clock.isBefore(first, at);
+    const isBefore = first !== undefined && this.flow.clock.isBefore(first.declaration, at);
     const lexical = this.#lexical.get(symbol);
-    if (isBefore) this.#readBefore.add(symbol);
+    if (isBefore) first.before.add(UNDEFINED);
     if (lexical) this.#lexicalReads.set(at, this.#lexicalReads.get(at) || this.flow.clock.isBefore(lexical, at));
     const value = isBefore ? join(this.#cell(symbol), UNDEFINED) : this.#cell(symbol);
     // The checker does not say what a name inside `with` declares.
@@ -120,7 +127,9 @@ export class Names {
   declared(declaration: ts.NamedDeclaration): Known | undefined {
     const symbol = declaration.name && this.checker.getSymbolAtLocation(declaration.name);
     const value = symbol && this.#cells.get(this.#key(symbol));
-    return value && this.#readBefore.has(symbol) ? join(value, UNDEFINED) : value;
+    if (!value) this.#bound.read();
+    const { before } = (symbol && this.#vars.get(symbol)) ?? {};
+    return value && before ? join(value, before) : value;
   }
 
   /** What stores in the name, where one place does. The initializer of a `let` or `const` is no store. */
@@ -163,6 +172,7 @@ export class Names {
       api.findAncestor(target, runsApart) !== own ||
       isInside(target, (loop as ts.ForStatement).statement) ||
       isInside(target, (loop as ts.ForStatement).condition!);
+    this.#hiding.read();
     return !this.#hidden.has(symbol) && !(this.index.stores.get(symbol) ?? []).some(isElsewhere);
   }
 
@@ -192,7 +202,7 @@ export class Names {
       if (!symbol || this.#hidden.get(symbol) === BEFORE_THE_FILE) continue;
       this.#hidden.set(symbol, BEFORE_THE_FILE);
       this.#start(symbol, open("property of the global object", at));
-      this.flow.growth.count++;
+      this.#hiding.changed();
     }
   }
 
@@ -200,7 +210,9 @@ export class Names {
   writeGlobal(name: string, value: Known): void {
     this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
     this.flow.outside.handOut(value);
+    if (this.#globalWrites.has(name)) return;
     this.#globalWrites.add(name);
+    this.#writing.changed();
   }
 
   /**
@@ -215,12 +227,16 @@ export class Names {
     return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
   }
 
-  isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);
+  isGlobalWritten(name: string): boolean {
+    this.#writing.read();
+    return this.#globalWrites.has(name);
+  }
 
   #cell(symbol: ts.Symbol): Cell {
     const key = this.#key(symbol);
     if (!this.#cells.has(key)) {
       this.#cells.set(key, this.flow.cell());
+      this.#bound.changed();
       this.#cells.get(key)!.add(this.#first.get(symbol) ?? NONE);
     }
     return this.#cells.get(key)!;

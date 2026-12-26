@@ -105,7 +105,7 @@ describe("#8134 — a rejected literal eval text throws a SyntaxError at its sit
     ["a zero-width joiner in an identifier", "eval('a\\u200Db = 1;');", false],
     ["`async` compared, not a generic arrow function", "eval('(async<a,b>(/ /))/2');", false],
     ["the same with a character no token holds in the pattern", "eval('(async/**/<a,b>(/\\u20ac/))/2');", false],
-    ["a stray `#`", "eval('a # b');", false],
+    ["a stray `#`", "eval('a # b');", true],
     ["an escaped `let`", "eval('l\\\\u0065t\\na');", false],
     ["a Script's `await` identifier", "eval('async function await() {}\\nawait instanceof Function;');", false],
   ])("%s: rejected %s", (_, source, rejected) => {
@@ -130,9 +130,9 @@ describe("#8134 — a rejected literal eval text throws a SyntaxError at its sit
     expect(init).not.toThrow(WebAssembly.Exception);
   });
 
-  it("a site whose eval may not be the realm's refuses the program at select", async () => {
-    const errors = await errorsOf(`eval = function () {};\n${expectsSyntaxError("eval('a +');")}`);
-    expect(errors).toEqual(["ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>"]);
+  it("a site whose eval the program replaced calls the replacement (#9563)", async () => {
+    expect(await runs(`eval = function () {};\n${expectsSyntaxError("eval('a +');")}`)).toBe("threw");
+    expect(await runs(`${expectsSyntaxError("eval('a +');")}\neval = function () {};`)).toBe("returned");
   });
 
   it("a shadowed eval is no site", async () => {

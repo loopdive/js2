@@ -15,7 +15,8 @@ import { ts } from "../../ts-api.js";
 import { type EvalRewrite, heldAtScriptStart } from "./eval-rewrite.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
 import { functionConstructor, functionOfHeld, keywordOfConstructor } from "./function-constructor-calls.js";
-import { argumentTexts, type FunctionKeyword, type FunctionSite } from "./function-site-texts.js";
+import type { FunctionKeyword } from "./function-kinds.js";
+import { argumentTexts, type FunctionSite } from "./function-site-texts.js";
 import { hidesGlobal } from "./sloppy-function-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 

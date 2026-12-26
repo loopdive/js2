@@ -16,7 +16,17 @@ import {
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
 import { pageExchange } from "./page-line.js";
-import { copyOfBytes, type Holder, isBytes, isError, isHolder, isList, isRecord, tagOf } from "./page-values.js";
+import {
+  copyOfBytes,
+  type Holder,
+  isBytes,
+  isError,
+  isHolder,
+  isList,
+  isRecord,
+  tagOf,
+  takesValue,
+} from "./page-values.js";
 import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
@@ -165,17 +175,33 @@ export class PageHost {
         return this.read(request[1], request[2]);
       case "set": {
         const [, id, member, value] = request;
-        const receiver = this.receiver(id, member);
-        const isOutside = receiver === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
-        if (isOutside) throw this.outside(member);
-        receiver[member] = this.fromProgram(value);
+        this.changed(id, member)[member] = this.fromProgram(value);
         return null;
       }
+      case "delete":
+        // Deleting what the document has changes nothing, but here it may be a stand-in.
+        return request[1] === DOCUMENT || Reflect.deleteProperty(this.changed(request[1], request[2]), request[2]);
+      case "has":
+        return request[2] in this.receiver(request[1], request[2]);
+      case "takes":
+        return takesValue(this.receiver(request[1], request[2]), request[2]);
+      case "owns":
+        return Object.prototype.propertyIsEnumerable.call(this.receiver(request[1], request[2]), request[2]);
+      case "keys":
+        return Object.keys(request[1] === WINDOW && !this.isWhole ? this.given : this.object(request[1]));
       case "instance": {
         const [, id, member, value] = request;
         return this.fromProgram(value) instanceof this.receiver(id, member)[member];
       }
     }
+  }
+
+  /** The holder of a member that the program changes. */
+  private changed(id: number, member: string): Holder {
+    const receiver = this.receiver(id, member);
+    const isOutside = receiver === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
+    if (isOutside) throw this.outside(member);
+    return receiver;
   }
 
   private read(id: number, member: string): Wire {

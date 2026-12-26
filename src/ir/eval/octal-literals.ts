@@ -3,23 +3,17 @@
  * The literals only sloppy code has (B.1.1, B.1.2: `010`, `09`, `"\01"`) with the spelling all code has: TypeScript
  * reports them in every file, so no text with one could join the program.
  */
-import { applyEdits, type TextEdit } from "../../shared/written-over-source.js";
+import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 
-/** The sloppy text `text` with the literals respelled, but for those that the `toString` of a function answers. */
-export function withoutOctalLiterals(text: string): string {
-  if (!/(?<![\w$.])0\d|\\\d/.test(text)) return text;
-  const sourceFile = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const edits: TextEdit[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-    const spelled = respelled(node);
-    if (spelled !== undefined) edits.push({ pos: node.getStart(sourceFile), end: node.end, text: spelled });
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-  return applyEdits(text, edits);
-}
+/** Whether `text` may have one. */
+export const mayHaveOctalLiteral = (text: string): boolean => /(?<![\w$.])0\d|\\\d/.test(text);
+
+/** The other spelling of the literal `node`; undefined where it has none, or stands in strict code. */
+export const respelledOctal = (node: ts.Node): string | undefined => {
+  const spelled = respelled(node);
+  return spelled === undefined || isStrictContext(node) ? undefined : spelled;
+};
 
 function respelled(node: ts.Node): string | undefined {
   if (ts.isStringLiteral(node) && /\\[1-9]|\\0\d/.test(node.getText())) {
