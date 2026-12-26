@@ -69,7 +69,6 @@ import { classInitializerCode, classInitializerOf } from "../classes/class-initi
 import { isLiteralFunctionSite, type LiteralDynamicCodeReceipt } from "../eval/literal-dynamic-code.js";
 import { literalFunctionDeclaration } from "../eval/function-site-texts.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
-import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowering.js";
@@ -90,8 +89,6 @@ export interface SourceUnitLowering {
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
   readonly dynamicContracts: ProgramDynamicContracts;
-  /** (#8372) The program's one `Object.create(null)` source proof, on the native dynamic lane. */
-  readonly objectCreate: ReturnType<typeof prepareObjectCreateProof> | undefined;
   readonly signatures: ReadonlyMap<
     IrUnitId,
     { readonly params: readonly IrType[]; readonly returnType: IrType | null }
@@ -432,7 +429,7 @@ function lowerUnitOnce(
     );
   const sourceRoots = population ?? (initializer ? classInitializerCode(initializer) : declaration);
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
-  Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
+  Object.assign(resolver, prepareSourceBuiltinResolvers(lowering));
   const signature = lowering.signatures.get(unit.id);
   const own = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
@@ -590,17 +587,13 @@ function logicalNumberVector(element: ValType): IrVecLowering | null {
 }
 
 /** Combine source-owned call/read plans; no physical provider is selected here. */
-function prepareSourceBuiltinResolvers(
-  { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
-  roots: ts.FunctionLikeDeclaration | readonly ts.Node[],
-) {
+function prepareSourceBuiltinResolvers({ input, dynamicContracts: provenance }: SourceUnitLowering) {
   return {
     ...provenance.conversions,
     preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
     preparedRealmLiteral: provenance.preparedRealmLiteral,
-    ...(objectCreate
+    ...(nativeDynamicLane(input.policy)
       ? {
-          ...objectCreate.resolver(roots),
           resolveVecForElement: logicalNumberVector,
           elementExists: provenance.numberVectors.hasElement,
           numberVectors: provenance.numberVectors,

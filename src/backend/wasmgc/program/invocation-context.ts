@@ -20,7 +20,8 @@ export function liftInvocationContext<
   const slots = mod.invocationContext;
   if (!slots) return mod;
   const plan = planInvocationContext(mod, slots, profile);
-  if (!plan || !plan.functionMasks.some(Boolean)) return mod;
+  // Where no function needs a field, an adapter with a private copy (`local`) still saves and restores it for nothing.
+  if (!plan || !(plan.functionMasks.some(Boolean) || plan.local.some(Boolean))) return mod;
   const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
   const signature = physicalFunctionSignatures(entries, "expected invocation function signature");
   const types = [...plan.types];
