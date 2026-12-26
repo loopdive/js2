@@ -39,8 +39,13 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
     if (instr.kind === "coerce.to_externref") {
       if (!isPlainCarrier(instr.resultType)) return;
       const boxed = boxes.get(instr.value);
-      if (boxed) boxes.set(instr.result, boxed);
-      else if (typesOf().get(instr.value)?.kind === "string") box(instr.result, instr.value, "string");
+      if (boxed) {
+        boxes.set(instr.result, boxed);
+        // Keep the original SSA carrier visible to the later box-sinking pass.
+        // A copy in front of a guard would otherwise pin its box on both paths.
+        if (boxed.kind === "number" && isPlainCarrier(typesOf().get(instr.value)))
+          rename.set(instr.result, rename.get(instr.value) ?? instr.value);
+      } else if (typesOf().get(instr.value)?.kind === "string") box(instr.result, instr.value, "string");
       return;
     }
     if (

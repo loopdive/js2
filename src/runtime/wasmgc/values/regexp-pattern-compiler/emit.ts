@@ -11,7 +11,14 @@
  * change is involved. (The compile-time literal-alternation trie is a pure
  * speed optimisation and is not reproduced.)
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
+import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
+  ReOp,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+} from "../../../contracts/regexp-bytecode.js";
 import {
   ERR_UNSUPPORTED,
   F_CI,
@@ -93,6 +100,8 @@ import { isAsciiLetter } from "./core.js";
 
 const emit = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => call(E.fn.emit, ST, c(op), a, b);
 const emitV = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => drop(emit(E, op, a, b));
+/** `bit` where the state's `flag` is set, else 0. */
+const bitWhere = (E: RxEnv, flag: number, bit: number): X => sel(I32, sg(E, flag), c(bit), c(0));
 const progOperand = (pc: X, slot: X): X => add(mul(pc, c(3)), slot);
 const patchAt = (E: RxEnv, pc: X, slot: X, value: X): X => as(E, sg(E, F_PROG), progOperand(pc, slot), value);
 const patch = (E: RxEnv, pc: X, slot: number, value: X): X => patchAt(E, pc, c(slot), value);
@@ -161,7 +170,12 @@ function defineEmitNode(E: RxEnv): void {
       // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [
         ...if_(allOf(sg(E, F_CI), or(sg(E, F_UMODE), sg(E, F_WIDE))), bail(E, ERR_UNSUPPORTED)),
-        ...emitV(E, ReOp.BACKREF, get(A), sg(E, F_CI)),
+        ...emitV(
+          E,
+          ReOp.BACKREF,
+          get(A),
+          or(bitWhere(E, F_CI, BACKREF_FOLDS), bitWhere(E, F_UMODE, BACKREF_CODE_POINTS)),
+        ),
       ]),
       ...on(K_LOOK, [
         ...set(PC, emit(E, ReOp.LOOKAROUND, c(0), or(get(A), shl(nf(E, get(N), N_B), c(1))))),

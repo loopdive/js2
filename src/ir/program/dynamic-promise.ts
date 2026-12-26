@@ -155,9 +155,9 @@ function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, 
  * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`, with the
  * derived promise's `capability`: PerformPromiseThen's reaction ({@link reactTo}).
  */
-function performThen(
+export function performThen(
   b: ObjectStaticBuilders,
-  { instr, receiver: promise, args }: BuiltinCall,
+  { instr, receiver: promise, args }: Pick<BuiltinCall, "instr" | "receiver" | "args">,
   state: IrValueId,
   capability: IrValueId,
   result: IrValueId,

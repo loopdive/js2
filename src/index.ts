@@ -292,6 +292,8 @@ import type { BuildPreference, LaneWidth } from "./shared/contracts/build-prefer
  * and metadata needed to instantiate, type, and debug it.
  */
 export interface CompileResult {
+  /** Optional Wasm companion. Instantiate the pair with instantiateLinkedProject. */
+  regExpModule?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** WAT text representation (debug) */
@@ -507,6 +509,11 @@ export type { WasmBranchProfile } from "./emit/branch-hints.js";
 export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
+  /**
+   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as a native program does that was built with
+   * wgpu-native. Without it `navigator.gpu` is something the program asks for and the host does not have.
+   */
+  webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
@@ -1258,7 +1265,7 @@ import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
-import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
+import { instantiateLinkedProviders, instantiateLinkedConsumer } from "./linked-provider-runtime.js";
 
 /**
  * Compile TypeScript source to Wasm GC binary.
@@ -1376,13 +1383,7 @@ export async function instantiateLinkedProject(
   if (!result.success)
     throw new Error(`Cannot instantiate a failed compile: ${result.errors.map((e) => e.message).join("; ")}`);
   const rootImports: WebAssembly.Imports = imports ? { ...imports } : buildHostImportObject(result);
-  const providerExports = instantiateLinkedProviders(result.linkedModules ?? [], rootImports);
-  const instance = new WebAssembly.Instance(
-    new WebAssembly.Module(result.binary as unknown as BufferSource),
-    rootImports,
-  );
-  wireCompiledInstance(rootImports, instance, providerExports.size > 0);
-  return { instance, providers: providerExports };
+  return instantiateLinkedConsumer(result, rootImports);
 }
 
 /**

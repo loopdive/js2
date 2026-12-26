@@ -2,7 +2,7 @@
 // The setters of %IteratorPrototype%'s `constructor` and @@toStringTag (SetterThatIgnoresPrototypeProperties) on the
 // Prepared path.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const program = (
   key: string,
@@ -29,11 +29,12 @@ it.each([`list[key("fl", "at")] = 1;`, `(function () { "use strict"; heir[key("f
   "a frozen Array.prototype stops an inherited write of a key it leaves out: %s",
   { timeout: 60_000 },
   (body) =>
-    abortsAtRunTime(
-      `${write} Object.freeze(Array.prototype); ${body} var out = "";`,
+    agreesWithNode(
+      `${write} Object.freeze(Array.prototype); var out = "written"; try { ${body} } catch (e) { out = e.name; }
+out += [Object.keys(list), Object.keys(heir)].join();`,
+      true,
       runnerOptions(),
-      undefined,
-      () => "",
+      freshRealmOut,
     ),
 );
 it("any other key, and the same key past an extensible prototype, is written", { timeout: 60_000 }, () =>

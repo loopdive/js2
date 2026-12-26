@@ -37,6 +37,37 @@ dump artifacts into `node_modules`.
 js2wasm src/main.ts -o dist/
 ```
 
+### `--regexp-link separate` and `--regexp-link static`
+
+```sh
+js2wasm example.ts --ir --target standalone --regexp-link separate -o dist
+```
+
+On standalone WasmGC and Linear Memory, the compiler turns eligible RegExp
+literals into Wasm functions. A program with no RegExp, or only direct matchers
+with no need for a safety search, produces just `example.wasm` as executable code.
+With `separate`, the runtime pattern compiler, interpreter and linear safety search
+go into `example.regexp.wasm` only when needed. Ship the pair from the same build.
+Its types, memory and function table are specific to the program. Editing the
+source can change whether a companion is necessary. Use a clean output directory.
+
+```js
+import { instantiateFromUrl } from "./dist/example.imports.js";
+
+const regExpModule = await (await fetch("./dist/example.regexp.wasm")).arrayBuffer();
+const { instance } = await instantiateFromUrl("./dist/example.wasm", {}, { regExpModule });
+```
+
+The example above is for a build that emitted a companion. Omit the fetch and
+the third argument for single-file builds. With the compiler API, pass
+`regExpLink: "separate"` to `compile` and give the result to
+`instantiateLinkedProject(result)`. It installs the optional module before startup.
+Matching runs entirely in Wasm.
+
+The default `static` keeps a single deployable binary. Use it with hosts that
+start a Wasm file directly. Separate linking requires an import-free standalone
+IR program and introduces some additional code for linking.
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
@@ -367,6 +398,7 @@ directories.
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
   stops with an error that says so.
+- `--native-webgpu <dir>` gives it [WebGPU for calculations](#--native-webgpu-dir).
 - Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
@@ -374,6 +406,32 @@ directories.
 - It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
   `--package-linking`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
+
+### `--native-webgpu <dir>`
+
+Gives a native program the standard `navigator.gpu`, so that it calculates on the graphics processor:
+
+```bash
+js2wasm app.js --native-webgpu ./wgpu-native
+```
+
+`<dir>` is an unpacked [release of wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) (tested with version 29) for
+the machine you are on, with `include` and `lib`. The program loads its library (`libwgpu_native.so` or `.dylib`) from the folder that it is in
+itself, or from `<dir>`: ship the two files together.
+
+- It has buffers, shaders in WGSL, bind groups, compute pipelines and passes, the queue, features, limits and error
+  scopes. The parts for drawing are missing: textures, samplers, render pipelines and queries throw an error that says so.
+- Nothing moves to the graphics processor by itself. WGSL has no 64 bit floating-point numbers, so results of ordinary
+  JavaScript would change.
+- `requestAdapter()` gives `null` where the machine has no graphics processor that the library can use.
+- `mapAsync()` and `onSubmittedWorkDone()` wait for the graphics processor, and timers run after them.
+- Mistakes are reported as in a browser, to an error scope or to `uncapturederror`. What nobody listens for is written to
+  the standard error output.
+- Memory on the graphics processor is freed by `destroy()` of the buffer or the device, and by nothing else. Bind groups
+  and pipelines stay until the program ends, so make them once and not in every step.
+- Without the option a program that names `navigator` does not compile, and with it one that names more of `navigator`
+  than `gpu`.
+- Such a program takes one to three minutes to build.
 
 ### `--utf8-storage`
 

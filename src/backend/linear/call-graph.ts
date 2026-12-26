@@ -47,12 +47,12 @@ export class CallGraph {
     return { functions, any };
   }
 
-  /** The `targets` and every function whose calls may lead to one of them. */
-  reaching(targets: readonly number[]): ReadonlySet<number> {
+  /** The `targets` and every function whose calls may lead to one of them. None of `except` is one, nor leads to one. */
+  reaching(targets: readonly number[], except: ReadonlySet<number> = new Set()): ReadonlySet<number> {
     const reaching = new Set<number>();
     const pending = targets.length ? [...targets, ...this.#callingAny] : [];
     for (let index = pending.pop(); index !== undefined; index = pending.pop()) {
-      if (reaching.has(index)) continue;
+      if (reaching.has(index) || except.has(index)) continue;
       reaching.add(index);
       pending.push(...this.#callers[index]!);
     }

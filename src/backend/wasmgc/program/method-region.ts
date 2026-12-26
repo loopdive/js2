@@ -6,7 +6,6 @@ import {
   localSet as set,
   localTee as tee,
   i32Const as n,
-  recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -143,7 +142,6 @@ export function methodGroup(
   const exit: NeutralInstr[] = [];
   const initialSize = locals.length;
   for (const { pair, use, base, read, proof } of rows) {
-    const { tag } = proof;
     // Same invariant as boundFieldValue. The sentinel, deleted entry and
     // accessor have a null payload. A sealed closure type proves non-null.
     const mask = use.check[1],
@@ -155,21 +153,7 @@ export function methodGroup(
       bits.value !== 0
     )
       return;
-    warm.push(
-      ...load(slotOf(pair.inherited)),
-      tee(cell),
-      read,
-      tee(temp),
-      { op: "object.is", type: tag.type },
-      eqz,
-      miss,
-      get(temp),
-      { op: "object.as", type: tag.type },
-      recordGet(tag.type, tag.field),
-      n(tag.tag),
-      { op: "i32.ne" },
-      miss,
-    );
+    warm.push(...load(slotOf(pair.inherited)), tee(cell), read, tee(temp), ...proof.guard(temp));
     // The rejection path should not emit the original fast probes again.
     // Keep the surrounding blocks so the existing rejection depths still apply.
     const fallback = resolveInheritedPair(pair, lookup, rewrite, use);

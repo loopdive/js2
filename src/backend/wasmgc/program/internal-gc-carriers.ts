@@ -27,6 +27,7 @@ import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
+import { populateLiteralTables } from "./literal-tables.js";
 import { postponeFunctionObjects } from "./pending-function-objects.js";
 import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
@@ -55,7 +56,9 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
   const project = (module: M) => {
-    const physical = fuseBoundTypeTests(projectMethodSubtypes(singletonReads?.(module) ?? module));
+    const reads = singletonReads?.(module) ?? module;
+    const literals = realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
     return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
   };
   const finish = (module: M) =>

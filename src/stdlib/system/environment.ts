@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The arguments and the environment that a WASI host started the program with. */
-import { BYTES, BYTES_SIZE, WORDS, check, loadBytes, loadWord } from "./memory.js";
+import { BYTES, BYTES_SIZE, WORDS, check, loadBytes, __js2b_load_word } from "./memory.js";
 import { decode } from "./text-coding.js";
 
 function __js2b_args_get(places: number, _bytes: number): number {
@@ -19,7 +19,7 @@ function __js2b_environ_sizes_get(count: number, _size: number): number {
 /** The texts that end with a zero: the host writes their addresses, then the texts. */
 function hostTexts(what: string, errno: number, fill: (places: number, bytes: number) => number): string[] {
   check(errno, what);
-  const [count, size] = [loadWord(WORDS), loadWord(WORDS + 4)];
+  const [count, size] = [__js2b_load_word(WORDS), __js2b_load_word(WORDS + 4)];
   const bytes = BYTES + 4 * count;
   if (4 * count + size > BYTES_SIZE) throw new RangeError(`${what} has ${size} bytes, more than there is room for`);
   check(fill(BYTES, bytes), what);

@@ -2,6 +2,7 @@
 
 /** Runtime side of #2527's separately compiled npm provider graph. */
 
+import { linkRegExpModule } from "./runtime/regexp-link.js";
 import type { CompileResult, LinkedModuleArtifact } from "./index.js";
 import { RUNTIME_RECGROUP_ABI_VERSION } from "./emit/canonical-recgroup.js";
 import {
@@ -361,4 +362,13 @@ export function wireCompiledInstance(
   };
   (hooks.__setInstance ?? hooks.setInstance)?.(instance);
   if (linked) registerLinkedConsumerModule(instance.exports as Record<string, Function>, imports);
+}
+
+/** Link the optional matcher before any top-level user code can run. */
+export function instantiateLinkedConsumer(result: CompileResult, rootImports: WebAssembly.Imports) {
+  const providerExports = instantiateLinkedProviders(result.linkedModules ?? [], rootImports);
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes(result.binary)), rootImports);
+  if (result.regExpModule) linkRegExpModule(instance, wasmBytes(result.regExpModule));
+  wireCompiledInstance(rootImports, instance, providerExports.size > 0);
+  return { instance, providers: providerExports };
 }
