@@ -71,6 +71,14 @@ const isNewObject = (value: ts.Expression): boolean =>
   ts.isArrayLiteralExpression(value) ||
   ts.isNewExpression(value);
 
+/** The variables that the static blocks of the classes in `node` set: `static { isKeyObject = (key) => #slots in key; }`. */
+function setByClasses(node: ts.Node, isInBlock = false): string[] {
+  const own = isInBlock && isAssignment(node) && ts.isIdentifier(node.left) ? [node.left.text] : [];
+  const isBlock = isInBlock || ts.isClassStaticBlockDeclaration(node);
+  ts.forEachChild(node, (child) => void own.push(...setByClasses(child, isBlock)));
+  return own;
+}
+
 /** What `node` asks for as `internalBinding('x')`, or `library.internalBinding("x")` in js2's own part. */
 function askedBinding(node: ts.Node): string | undefined {
   if (!ts.isCallExpression(node)) return undefined;
@@ -129,6 +137,7 @@ class Outliner {
     for (const node of nodes) this.scan(node, uses);
     const unit = { range, uses, within };
     this.units.push(unit);
+    for (const name of nodes.flatMap((node) => setByClasses(node))) Outliner.file(this.byName, name, unit);
     return unit;
   }
 

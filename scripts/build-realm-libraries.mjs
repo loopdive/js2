@@ -71,7 +71,7 @@ const LIBRARIES = {
     WEB_STREAMS: ["streams"],
     WEB_BLOBS: ["blob"],
     WEB_FORMS: ["form-data"],
-    WEB_CRYPTO: ["digests", "crypto"],
+    WEB_CRYPTO: [...["block-hasher", "sha1", "sha256", "hmac"].map((name) => `../digests/${name}`), "crypto"],
     WEB_MESSAGES: ["body", "request", "response"],
   },
   lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },

@@ -3,7 +3,10 @@
  * The global `crypto` (Web Cryptography API): (#9387) random values and UUIDs of the host's secure generator, and
  * (#9351) `crypto.subtle` for digests and HMAC, where another algorithm is an error that names it.
  */
-import { DIGESTS, type Digest, equalBytes, hmac } from "./digests.js";
+import type { MakeHasher } from "../digests/block-hasher.js";
+import { hashOf, Hmac } from "../digests/hmac.js";
+import { sha1 } from "../digests/sha1.js";
+import { sha256 } from "../digests/sha256.js";
 import { DOMException } from "./dom-exception.js";
 import { argumentCount, bytesOf, defineClass, defineGlobal, isObject, OWN } from "./values.js";
 
@@ -31,6 +34,14 @@ const kindOf = Object.getOwnPropertyDescriptor(
 const isIntegerArray = (value: unknown): value is Uint8Array =>
   /^(Uint|Int|BigInt|BigUint)\d+(Clamped)?Array$/.test(`${kindOf.call(value)}`);
 
+/** Whether both hold the same bytes, in a time that does not tell where they differ. */
+function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let index = 0; index < a.length; index++) difference |= a[index]! ^ b[index]!;
+  return difference === 0;
+}
+
 const hexText = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 type Algorithm = string | { readonly name: string; readonly hash?: Algorithm };
@@ -39,6 +50,16 @@ const nameOf = (algorithm: Algorithm): string => `${isObject(algorithm) ? algori
 
 const notSupported = (name: string): DOMException =>
   new DOMException(`Unrecognized algorithm name: js2 has no ${name}`, "NotSupportedError");
+
+interface Digest {
+  readonly name: string;
+  readonly make: MakeHasher;
+}
+
+const DIGESTS: readonly Digest[] = [
+  { name: "SHA-1", make: sha1 },
+  { name: "SHA-256", make: sha256 },
+];
 
 function digestOf(algorithm: Algorithm): Digest {
   const wanted = nameOf(algorithm);
@@ -96,7 +117,9 @@ class CryptoKey {
   static mac(key: CryptoKey, usage: string, data: unknown): Uint8Array<ArrayBuffer> {
     if (!key.#usages.includes(usage))
       throw new DOMException(`Unable to use this key to ${usage}`, "InvalidAccessError");
-    return hmac(key.#digest, key.#secret, dataOf(data));
+    const code = Hmac.of(key.#digest.make, key.#secret);
+    code.update(dataOf(data));
+    return code.finish();
   }
 
   static secretOf(key: CryptoKey): Uint8Array<ArrayBuffer> {
@@ -115,7 +138,7 @@ class SubtleCrypto {
   }
 
   async digest(algorithm: Algorithm, data: unknown): Promise<ArrayBuffer> {
-    return digestOf(algorithm).hash(dataOf(data)).buffer;
+    return hashOf(digestOf(algorithm).make, dataOf(data)).buffer;
   }
 
   async importKey(

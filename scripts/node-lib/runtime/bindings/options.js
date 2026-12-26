@@ -5,6 +5,10 @@
 module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
   return {
     "--abort-on-uncaught-exception": false,
+    "--force-fips": false,
+    "--secure-heap": 0,
+    "--secure-heap-min": 2,
+    "--tls-cipher-list": undefined,
     "--async-context-frame": true,
     "--diagnostic-dir": "",
     "--disable-warning": [],
