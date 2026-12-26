@@ -4,8 +4,8 @@ title: "Functions called by name have typed bodies, and lists are known without 
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: s
 feasibility: hard
@@ -45,7 +45,17 @@ related: [9045, 9115, 9151, 9165, 9512, 9530]
 
 ## Result
 
-@RESULT@
+2026-12-26, against 3c6616a29b on the same machine (Node 22, 4 cores, `wasm-opt -O3`):
+
+- A read of a list element from another file, `.tmp/v.mts`: WasmGC 7 to 10 ns before, 2.0 after; linear memory 10.5
+  before, 2.6 after. No call is left in the loop.
+- `check:speed`: same code for Acorn on both backends; Octane between 1.05 times as fast and 1.02 times as long (noise).
+- test262: 359 files on the IR path, 358 pass before and after, the same ones.
+- 240 random programs of lists and functions, and 22 of several modules, answer as before; the review ran 900 more.
+- A program of 50 to 150 lists and as many functions compiles about twice as long as before (review, 1.5 s to 2.9 s for
+  50), since each function has a typed body beside its entry. he.js, neo-async and lodash core do not.
+- The review found three programs that broke: a return behind a `return`, an index that throws, and strict tail calls
+  between a function with a typed body and one without. All are fixed and in the tests.
 
 ## Not done
 
