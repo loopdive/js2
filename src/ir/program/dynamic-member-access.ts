@@ -46,6 +46,7 @@ import {
   propertyKeyKinds,
   type CarrierKind,
   type ProgramObjects,
+  type SharedNames,
 } from "./dynamic-value-kinds.js";
 import {
   symbolDescriptiveString,
@@ -115,7 +116,7 @@ export interface MemberAccessBuilders
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
   /** (#9600) The names whose accesses have shared functions. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
   readonly guardsKeys: boolean;
   /** (#9262) Whether the program's start freezes the built-ins. */
@@ -791,7 +792,7 @@ function settleWrite(
  * Boolean into the call's result. An object's or a function's is the realm's OrdinaryDelete; in strict code a `false`
  * answer is a TypeError. A number's or a Boolean's wrapper owns no property, and a string's owns only its `length` and
  * indices, which no delete removes, so every other key answers `true`. (#7489) A sloppy function's own `caller` is the
- * realm's, so its delete is OrdinaryDelete too. Deleting a function's own `arguments` remains unsupported.
+ * realm's, so its delete is OrdinaryDelete too. Deleting a sloppy function's own `arguments` remains unsupported.
  */
 export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict: boolean): IrInstr[] {
   const [recv, operand] = instr.args as [IrValueId, IrValueId];
@@ -805,12 +806,12 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
   const access: Access = {
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
-    missing: (kind) =>
-      kind === "function" && name === "arguments" ? "a sloppy function's own arguments object" : undefined,
+    missing: () => undefined,
     nullish: (_kind, r, throwTypeError) => throwTypeError(TO_OBJECT, r),
     unread: (r) => booleanConst(false, r),
     object: (r, _abort, throwTypeError) => remove("object", r, throwTypeError),
-    function: (r, throwTypeError) => remove("function", r, throwTypeError),
+    function: (r, throwTypeError, abort) =>
+      accessFunctionArguments(b, recv, name, r, (s) => remove("function", s, throwTypeError), abort, BOOLEAN),
     primitive: (kind, r, throwTypeError) => {
       const absent: Arm = (s) => [booleanConst(true, s)];
       if (kind !== "string") return absent(r);
@@ -915,9 +916,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         if (kind !== "function") return access(property, t);
         const ordinary = (u: IrValueId) => access(property, u);
         const functionArguments = (u: IrValueId) =>
-          deleting
-            ? abort("member delete 'arguments' of a function needs its own arguments object", u)
-            : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
+          accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
         return byLiteral(b, instr, key, [["arguments", functionArguments]], ordinary, resultType)(t);
       };
       const slow: Arm = (t) =>

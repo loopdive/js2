@@ -455,6 +455,12 @@ export const iteratesByProtocol = (
   objects.realmFamilies.has("typedArray") ||
   holdsIteratorFamily(objects.realmFamilies);
 
+/** The names whose accesses share functions: of a member read, and of a method that is called. */
+export interface SharedNames {
+  readonly reads: ReadonlySet<string>;
+  readonly methods: ReadonlySet<string>;
+}
+
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
   /** Program-private call target and the retained lowering products that use it. */
@@ -483,7 +489,7 @@ export interface LegalizationProgram {
    */
   readonly sharedToPrimitive?: boolean;
   /** (#9600) The names whose accesses the sites share functions for (`dynamic-shared-named-access.ts`); none if left out. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
    * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,
@@ -587,6 +593,14 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
 
 /**
+ * (#9756) Whether a function of the program may inherit from a proxy: a class that extends one, or a changed prototype.
+ * Such a function answers the tests of both kinds, and the proxy's comes first.
+ */
+export const linksFunctionsToProxies = (program: LegalizationProgram): boolean =>
+  holdsFamily(program, "proxy") && (program.objects.setsPrototypeOf || program.objects.derivedClasses === true);
+const PROXY_FIRST: readonly CarrierKind[] = ["proxy", ...KIND_ORDER.filter((kind) => kind !== "proxy")];
+
+/**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
  * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
  * ordinary objects, (F1) the function kind only where it creates function values or (G1) may hold a built-in one (a
@@ -595,7 +609,7 @@ export const holdsRealmObject = (program: LegalizationProgram): boolean =>
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
-  return KIND_ORDER.filter(
+  return (linksFunctionsToProxies(program) ? PROXY_FIRST : KIND_ORDER).filter(
     (kind) =>
       (kind !== "object" ||
         program.objects.present ||
@@ -620,13 +634,15 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
- * The kinds of a value that was made as an ordinary object: (#9401) where the program may give it a proxy or (#9722) a
- * function as its prototype, that makes it a value of the proxy kind, at any time after.
+ * The kinds of a value that was made as an ordinary object or (#9756) a function: (#9401) where the program may give it a
+ * proxy or (#9722) an object a function as its prototype, that makes it a value of the proxy kind, at any time after.
  */
 export const madeObjectKinds = ({ objects }: Pick<LegalizationProgram, "objects">): readonly CarrierKind[] =>
   (objects.setsPrototypeOf || objects.linksFresh) && objects.realmFamilies.has("proxy")
     ? ["proxy", "object"]
     : ["object"];
+export const madeFunctionKinds = (program: LegalizationProgram): readonly CarrierKind[] =>
+  linksFunctionsToProxies(program) ? ["proxy", "function"] : ["function"];
 
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
@@ -635,9 +651,9 @@ export const madeObjectKinds = ({ objects }: Pick<LegalizationProgram, "objects"
  * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7579) an array literal's
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
- * access boxes the externref it holds without one) and (#9209) a new promise, (L0a) the carrier the realm's
- * `js.object.get` or a promise's result answered, (#7354 Fa)
+ * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a module's namespace holds it
+ * as an externref) and (#9209) a new promise, (L0a) the carrier the realm's `js.object.get` or a promise's result answered,
+ * (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */

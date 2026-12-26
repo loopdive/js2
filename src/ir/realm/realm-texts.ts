@@ -5,6 +5,7 @@
  * (`realm-code-text.ts`), and its call stops the program.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { classHeritage } from "../../shared/class-syntax.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
@@ -18,6 +19,7 @@ export const FUNCTION_HEADS = {
   "%AsyncGeneratorFunction%": "async function*",
 } as const;
 export type FunctionKind = keyof typeof FUNCTION_HEADS;
+const isFunctionKind = (kind: TextKind): kind is FunctionKind => kind in FUNCTION_HEADS;
 /** `evalScript` is `$262`'s of a realm: it gives the text to that realm's `eval`, where a Script is due. */
 type TextKind = FunctionKind | "%eval%" | "evalScript";
 
@@ -42,6 +44,10 @@ export function realmTexts(script: ts.SourceFile): readonly RealmText[] {
   const known = (value: ts.Expression) => (ts.isIdentifier(value) ? constants.get(value.text) : undefined);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
+    // (#9756) A `super()` passes what the program knows at run time only: of its texts, the one of no arguments is written.
+    const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
+    if (heritage)
+      texts.push(...kindsOf(heritage).flatMap((kind) => (isFunctionKind(kind) ? { kind, pieces: [] } : [])));
     if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
     const [callee, args] = constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
     const kinds = kindsOf(callee);
@@ -79,7 +85,10 @@ function builtinNames(script: ts.SourceFile) {
   };
   let changed = true;
   const give = (name: ts.Node | undefined, value: ts.Expression): void => {
-    const kinds = kindsOf(value);
+    // (#9756) The program's own `Function` is one of a realm too, once a call through a variable takes it.
+    const given = skipOuterExpressions(value);
+    const isFunction = ts.isIdentifier(given) && given.text === "Function";
+    const kinds = isFunction ? KINDS_OF_MEMBER.get(given.text)! : kindsOf(given);
     if (!name || !ts.isIdentifier(name) || kinds.length === 0 || names.has(name.text)) return;
     names.set(name.text, kinds);
     changed = true;

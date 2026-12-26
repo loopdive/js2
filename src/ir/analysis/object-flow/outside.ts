@@ -211,6 +211,7 @@ export class Outside {
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
+        this.flow.builtIns.handedOut(object);
       });
       this.#handedOut.get(object)!.add(self);
     }

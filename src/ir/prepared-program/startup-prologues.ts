@@ -40,12 +40,12 @@ export const sourcesWithoutCode = (
 
 /**
  * The sources whose initializer has a prologue, and the `idle` ones, which own an initializer without code or prologue.
- * Every initializer installs the program's built-in caller, so one must exist: that of the first of `startupSources`, in
- * evaluation order, that runs code, else the entry's. (#9262) The same rule among the program's own sources says which one
+ * The first initializer installs the program's built-in caller, so one must exist: that of the first of `startupSources`,
+ * in evaluation order, that runs code, else the entry's. (#9262) The same rule among the program's own sources says which one
  * freezes the built-ins.
  */
 export function startupPrologues(
-  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "templateSites" | "resolver">,
+  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "homeSites" | "resolver">,
   startupSources: readonly ts.SourceFile[],
   { entrySource, freezesBuiltIns }: { readonly entrySource: ts.SourceFile; readonly freezesBuiltIns?: boolean },
   { evaluatedClass, initializedWithoutCode }: StartupInventoryOptions,
@@ -56,7 +56,7 @@ export function startupPrologues(
   if (contracts.resolver.realmBuiltinCaller?.() === true) sources.add(firstOf(startupSources));
   if (freezesBuiltIns) sources.add(firstOf(ownSources(startupSources)));
   // The homes need an initializer that owns them, and no work of it: that of a source with code has no prologue for them.
-  for (const site of contracts.templateSites)
+  for (const site of contracts.homeSites)
     if (initializedWithoutCode.has(site.getSourceFile())) sources.add(site.getSourceFile());
   return { sources, idle: [...initializedWithoutCode].filter((source) => !sources.has(source)) };
 }

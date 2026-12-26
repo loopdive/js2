@@ -23,7 +23,10 @@ import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { argumentOf, attempt, plainError, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
+import { sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { sharedCall } from "./shared-function-family.js";
+import { START_COROUTINE_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 type AwaitClosure = "awaitFulfilled" | "awaitRejected";
@@ -119,13 +122,22 @@ const awaitClosure =
 export const asyncFunctionStart = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   startCoroutine(b, instr, instr.args[0]!, instr.result!);
 
-/** AsyncFunctionStart (§27.7.5.1) of `coroutine` with a new promise of %Promise%, into `result`. */
-export function startCoroutine(
+/** AsyncFunctionStart (§27.7.5.1) of `coroutine` with a new promise of %Promise%, into `result`: (#9778) shared. */
+export const startCoroutine = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   coroutine: IrValueId,
   result: IrValueId,
-): IrInstr[] {
+): IrInstr[] =>
+  sharesConverting(b.program)
+    ? [sharedCall(instr, START_COROUTINE_HELPER, [coroutine], result, CARRIER)]
+    : startInPlace(b, instr, coroutine, result);
+
+/** The body of the shared {@link startCoroutine}. */
+export const sharedStartCoroutine = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  startInPlace(b, instr, instr.args[0]!, instr.result!);
+
+function startInPlace(b: ObjectStaticBuilders, instr: IrInstr, coroutine: IrValueId, result: IrValueId): IrInstr[] {
   const [promise, absent, state] = [b.fresh(), b.fresh(), b.fresh()];
   const resolving = createResolvingFunctions(b, instr, promise);
   return [

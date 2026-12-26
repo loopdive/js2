@@ -3,6 +3,7 @@
 // (#8869) What `new` on the constructors of the language makes, and what they store in it.
 import { type Known, NUMBER, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
 import { argument } from "../objects.js";
+import { BUFFERS_AND_VIEWS } from "./buffers-and-views.js";
 import { type Call, first, insert, PROMISE } from "./calls.js";
 import { KEYS } from "./collections.js";
 
@@ -10,6 +11,8 @@ export interface Constructor {
   /** The type to show for its objects. */
   readonly makes: string;
   readonly isIterable?: boolean;
+  /** (#9765) What a typed array holds. */
+  readonly element?: Known;
   /** Runs on the new object. */
   readonly fill?: (call: Call) => void;
 }
@@ -64,6 +67,7 @@ const CONSTRUCTORS: Record<string, Constructor> = {
   String: { makes: "String", fill: (call) => insert(call, STRING) },
   WeakMap: { makes: "WeakMap<any, any>", fill: fillMap },
   WeakSet: { makes: "WeakSet<any>", fill: fillSet },
+  ...BUFFERS_AND_VIEWS,
 };
 
 export const constructorAt = (path: string): Constructor | undefined =>

@@ -6,7 +6,6 @@ import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.j
 import { ts } from "../../ts-api.js";
 import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
-import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
   createsFunctionObjects,
   nativeDynamicLane,
@@ -81,7 +80,7 @@ import { postStartupCallableUnits } from "./program-startup-proof.js";
 import { prepareSourceDirectCalls, receiverlessFunctions } from "./program-source-direct-calls.js";
 import { prepareSourceFunctionSignatures } from "./program-source-signatures.js";
 import { declarationValues, isFunctionDeclarationValue } from "../functions/function-declaration-values.js";
-import { templateHomes } from "../arrays/template-homes.js";
+import { siteHomes } from "../modules/site-homes.js";
 import { scriptBlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -1425,7 +1424,7 @@ function prepareInitializedSources(
       },
       identity,
     );
-    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, templateSites } = dynamicContracts;
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, homeSites } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     const undefinedStores = prepareSourceGlobals(
@@ -1464,7 +1463,7 @@ function prepareInitializedSources(
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
-          templateSites: templateSites.filter((site) => site.getSourceFile() === sourceFile),
+          homeSites: homeSites.filter((site) => site.getSourceFile() === sourceFile),
         }),
       );
     }
@@ -1510,8 +1509,8 @@ function prepareInitializedSources(
       dynamicContracts,
       globalByDeclaration,
     );
-    const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
-    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...templates.values()]);
+    const homes = siteHomes(homeSites, startup, identity.sourceIdBySourceFile);
+    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...homes.values()]);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
@@ -1538,9 +1537,6 @@ function prepareInitializedSources(
       identity,
       allocations,
       dynamicContracts,
-      objectCreate: nativeDynamicLane(input.policy)
-        ? prepareObjectCreateProof(input.checker, input.sourceFiles)
-        : undefined,
       signatures,
       bodyResults,
       globals,
@@ -1556,7 +1552,7 @@ function prepareInitializedSources(
       closureCallableParameters,
       functionValues: values.filter(isFunctionDeclarationValue),
       blockFunctionVars,
-      templateHomes: templates,
+      siteHomes: homes,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
       nativeFamily,
