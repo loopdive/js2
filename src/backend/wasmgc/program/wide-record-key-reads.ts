@@ -25,7 +25,7 @@ export function wideKeyReader(
   calls: { readonly slot: number; readonly get: number },
   general: GeneralRead,
 ): WasmFunction<NeutralInstr> {
-  const { at, locals, body, trySlots, remember } = placeAccess(d, KEY_PLACE);
+  const { at, locals, body, tryRows, remember } = placeAccess(d, KEY_PLACE);
   const ask = (funcIdx: number): NeutralInstr[] => [
     get(OBJECT),
     get(KEY),
@@ -40,7 +40,7 @@ export function wideKeyReader(
     locals: [...locals, ...table.locals],
     body: body(
       [
-        ...trySlots([...loadRow(d, at.owner, at.slot), { op: "return" }]),
+        ...tryRows([...loadRow(d, at.owner, [get(at.row)]), { op: "return" }]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),

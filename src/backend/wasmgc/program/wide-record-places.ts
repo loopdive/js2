@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9496, #9525) The slots of a literal key in wide records, where it has no field of its own. Every key remembers the two slots it was found in last, and a
-// shape knows the key of each slot, so one comparison replaces the search by hash. Objects of different constructors
-// share the answer where they hold the key in the same slot.
+// (#9496, #9525, #9685) The rows of a literal key in wide records, where it has no field of its own. Every key remembers the
+// two rows it was found in last, and a shape knows the key of each row, so one comparison replaces the search by hash.
+// Objects of different constructors share the answer where they hold the key in the same row.
 import {
   globalGet,
   i32Const as n,
+  i32Local,
   ifEmpty,
   localGet as get,
   localSet as set,
@@ -29,7 +30,7 @@ import { literalName } from "./literal-property-key.js";
 import { type SetSites, setKeys } from "./operand-start.js";
 import { literalKeyOperands } from "./receiver-helper-sites.js";
 import { accessLocals, block } from "./wide-record-access.js";
-import { FIXED, PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { hasRow, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 const miss = { op: "br_if", depth: 0 } as const;
 const eqz = { op: "i32.eqz" } as const;
@@ -49,25 +50,26 @@ export const loadWideRecord = (d: WideLayout, owner: number, shape: number): Neu
   miss,
 ];
 
-/** The code that asks the place in parameter `place` for the slot of the key in parameter 1 of the object in parameter 0. */
+/** The code that asks the place in parameter `place` for the row of the key in parameter 1 of the object in parameter 0. */
 export function placeAccess(d: WideLayout, place: number) {
   const first = place + 1;
   const { at, locals } = accessLocals(d, first);
   const { at: own, locals: ownLocals } = localSlotTable(first + locals.length, {
     shape: { name: "shape", type: nullableRef(d.shape) },
     keys: { name: "keys", type: nullableRef(d.keys) },
+    row: i32Local("row"),
   });
-  const slotIn = (field: number): NeutralInstr[] => [get(place), recordGet(d.place, field)];
+  const rowIn = (field: number): NeutralInstr[] => [get(place), recordGet(d.place, field)];
   const tryPlace = (field: number, hit: readonly NeutralInstr[]): NeutralInstr =>
     block([
-      ...slotIn(field),
-      tee(at.slot),
+      ...rowIn(field),
+      tee(own.row),
       get(own.keys),
       { op: "sequence.length" },
       { op: "i32.ge_u" },
       miss,
       get(own.keys),
-      get(at.slot),
+      get(own.row),
       { op: "sequence.get", type: d.keys },
       get(1),
       { op: "object.same" },
@@ -76,15 +78,15 @@ export function placeAccess(d: WideLayout, place: number) {
       ...hit,
     ]);
   return {
-    at: { ...at, shape: own.shape },
+    at: { ...at, shape: own.shape, row: own.row },
     locals: [...locals, ...ownLocals],
     /** `access` returns or leaves to `general`. An object that is no record goes to `ordinary` without a second test. */
     body: (access: NeutralInstr[], general: NeutralInstr[], ordinary: NeutralInstr[]): NeutralInstr[] => [
       block([...loadWideRecord(d, at.owner, own.shape), ...access, ...general, { op: "return" }]),
       ...ordinary,
     ],
-    /** Runs `hit`, which returns, with the slot in `at.slot` if one of the two is the key's. */
-    trySlots: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
+    /** Runs `hit`, which returns, with the row in `at.row` if one of the two is the key's. */
+    tryRows: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
       get(own.shape),
       recordGet(d.shape, SHAPE.keys),
       set(own.keys),
@@ -92,10 +94,10 @@ export function placeAccess(d: WideLayout, place: number) {
       tryPlace(PLACE.before, hit),
     ],
     remember: [
-      ...[get(at.slot), n(FIXED), { op: "i32.ge_u" } as const],
+      ...hasRow(at.slot),
       ifEmpty<NeutralInstr>([
-        ...[get(place), ...slotIn(PLACE.last), recordSet(d.place, PLACE.before)],
-        ...[get(place), get(at.slot), recordSet(d.place, PLACE.last)],
+        ...[get(place), ...rowIn(PLACE.last), recordSet(d.place, PLACE.before)],
+        ...[get(place), ...rowOf(at.slot), recordSet(d.place, PLACE.last)],
       ]),
     ] satisfies NeutralInstr[],
   };
@@ -111,7 +113,6 @@ export interface GeneralAccess {
 export interface PlacedAccess {
   readonly index: number;
   readonly withPlace: number;
-  /** What the access gives. */
   readonly kind: "read" | "write";
   /** The key of the call at `i`, if its other operands are those that `withPlace` stands for. */
   keyOf(ops: readonly NeutralInstr[], i: number, sites: SetSites): NeutralInstr | undefined;
@@ -126,7 +127,7 @@ export interface PlacedKey {
   write: number;
 }
 
-/** Every access of a literal key asks the slots of its last accesses first. `keys` has the literals by their globals. */
+/** Every access of a literal key asks the rows of its last accesses first. `keys` has the literals by their globals. */
 export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: WideLayout,
@@ -141,8 +142,8 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
     const known = keys.get(key);
     if (known !== undefined) return known;
     const init: NeutralInstr[] = [
-      n(FIXED),
-      n(FIXED),
+      n(0),
+      n(0),
       objectNull(d.shape),
       objectNull(d.shape),
       { op: "record.new", type: d.place },

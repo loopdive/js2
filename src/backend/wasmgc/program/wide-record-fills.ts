@@ -76,20 +76,20 @@ export function wideFiller(
   const { at, locals } = localSlotTable(fill + 1, {
     owner: { name: "owner", type: nullableRef(d.record) },
     to: { name: "to", type: nullableRef(d.shape) },
-    row: { name: "row", type: nullableRef(d.values) },
+    values: { name: "values", type: nullableRef(d.values) },
   });
   const learned = (field: keyof typeof FILL): NeutralInstr[] => [get(fill), recordGet(d.fill, FILL[field])];
-  const fillRow: NeutralInstr[] = [
+  const fillValues: NeutralInstr[] = [
     ...[...learned("first"), recordGet(d.shape, SHAPE.room), { op: "sequence.new_default", type: d.values } as const],
-    set(at.row),
+    set(at.values),
     ...others.flatMap((value, position): NeutralInstr[] => [
-      ...[get(at.row), n(position), get(value)],
+      ...[get(at.values), n(position), get(value)],
       { op: "sequence.set", type: d.values },
     ]),
-    ...[get(at.owner), get(at.row), recordSet(d.record, d.valuesField)],
+    ...[get(at.owner), get(at.values), recordSet(d.record, d.valuesField)],
   ];
   return {
-    name: "__fill_wide_record_" + fixed.length,
+    name: "__fill_wide_record_" + fixed.map((slot) => slot ?? "x").join("_"),
     typeIdx,
     exported: false,
     locals,
@@ -104,7 +104,7 @@ export function wideFiller(
         ),
         ...[...learned("to"), set(at.to)],
         ...fixed.flatMap((slot, i) => (slot === undefined ? [] : setFixed(d, at.owner, slot, get(1 + i)))),
-        ...(others.length ? fillRow : []),
+        ...(others.length ? fillValues : []),
         ...publishShape(d, at.owner, [get(at.to)]),
         n(1),
         { op: "return" },
@@ -152,7 +152,7 @@ export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<Ne
         ...loadWideRecord(d, at.owner, at.to),
         ...[get(fill), recordGet(d.fill, FILL.keys), tee(at.keys), { op: "sequence.length" } as const, tee(at.slot)],
         ...[...of(at.to, "count"), { op: "i32.ne" } as const, miss],
-        ...[get(at.to), set(at.from)],
+        ...[get(at.to), tee(at.from), set(at.first)],
         ...whileLoopInstrs<NeutralInstr>([
           get(at.slot),
           eqz,
@@ -163,7 +163,9 @@ export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<Ne
           ...[...of(at.from, "top"), ...of(at.to, "top"), ...unlessShared],
           ...[...of(at.from, "protoSeq"), ...of(at.to, "protoSeq"), ...unlessEqual],
           ...[...of(at.from, "topSeq"), ...of(at.to, "topSeq"), ...unlessEqual],
-          ...[get(at.from), tee(at.first), recordGet(d.shape, SHAPE.parent), set(at.from)],
+          ...[...of(at.from, "slot"), n(FIXED), { op: "i32.eq" } as const],
+          ifEmpty<NeutralInstr>([get(at.from), set(at.first)]),
+          ...[...of(at.from, "parent"), set(at.from)],
         ]),
         // The filler writes without a look at the room.
         ...[...of(at.first, "room"), ...of(at.to, "rows"), { op: "i32.lt_u" } as const, miss],

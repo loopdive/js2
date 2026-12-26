@@ -37,7 +37,7 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly shapes: number;
   readonly values: number;
   readonly record: number;
-  /** The keys of one shape by their slots. */
+  /** The keys of one shape by their rows. */
   readonly keys: number;
   /** Where a key was found last (`wide-record-places.ts`). */
   readonly place: number;
@@ -52,14 +52,14 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly store: number;
 }
 
-/** How many keys have a field of their own. Their slots are the first ones, and the array has the values of the others. */
+/** How many keys have a field of their own. Their slots are the first ones. Any other slot is that of a row of the array. */
 export const FIXED = 18;
 
-/** The two slots where the key was found last, and the shape that an object got with the key last. */
+/** The two rows where the key was found last, and the shape that an object got with the key last. */
 export const PLACE = { last: 0, before: 1, next: 2, array: 3 } as const;
 
 /**
- * The shape a new record has, the first and the last one it gets, what these knew of the prototypes when the fill learned
+ * The shape a new record has, the one that gives its first row (the last one if none does), the last one it gets, what these knew of the prototypes when the fill learned
  * them, the keys, and how often all this may still change.
  */
 export const FILL = { from: 0, first: 1, to: 2, top: 3, protoSeq: 4, topSeq: 5, keys: 6, left: 7 } as const;
@@ -69,24 +69,24 @@ export const SHAPE = {
   parent: 0,
   key: 1,
   count: 2,
-  /** The slot of the key, and how many keys have their values in the array. */
-  slot: 13,
-  rows: 14,
   /** The keys by their hashes, made at the first search. */
   table: 3,
   /** The child that was asked for last, the newest child, and the child before this one. */
   last: 4,
   first: 5,
   sibling: 6,
-  /** The room that objects which start with this shape needed. */
+  /** The room that objects needed whose first row this shape gives. */
   room: 7,
   /** The prototype the first object of the tree had, and what `wideAppends` remembers about it. */
   proto: 8,
   top: 9,
   protoSeq: 10,
   topSeq: 11,
-  /** All keys by their slots, null for a fixed one that the shape lacks. */
+  /** The keys that have a row, by their rows. */
   keys: 12,
+  /** The slot of the key, and how many keys have a row. */
+  slot: 13,
+  rows: 14,
 } as const;
 
 const FIRST_ROOM = 4;
@@ -188,7 +188,7 @@ export const rootShape = (d: WideLayout, sibling: NeutralInstr, proto: NeutralIn
     count: [n(0)],
     sibling: [sibling],
     proto: [proto],
-    keys: [n(FIXED), { op: "sequence.new_default", type: d.keys }],
+    keys: [n(0), { op: "sequence.new_default", type: d.keys }],
     slot: [n(0)],
     rows: [n(0)],
   });
@@ -196,20 +196,24 @@ export const rootShape = (d: WideLayout, sibling: NeutralInstr, proto: NeutralIn
 /** The shape of `parent` with one key more, which gets `slot`. The local `keys` is free to use. */
 export function childShape(d: WideLayout, parent: number, key: number, slot: number, keys: number): NeutralInstr[] {
   const ofParent = (field: keyof typeof SHAPE): NeutralInstr[] => [get(parent), recordGet(d.shape, SHAPE[field])];
-  const rows: NeutralInstr[] = [...ofParent("rows"), get(slot), n(FIXED), { op: "i32.ge_u" }, { op: "i32.add" }];
-  return [
-    ...[...rows, n(FIXED), { op: "i32.add" } as const],
+  const rows: NeutralInstr[] = [...ofParent("rows"), ...hasRow(slot), { op: "i32.add" }];
+  const withKey: NeutralInstr[] = [
+    ...rows,
     { op: "sequence.new_default", type: d.keys },
     tee(keys),
     n(0),
     ...ofParent("keys"),
     n(0),
-    ...[...ofParent("rows"), n(FIXED), { op: "i32.add" } as const],
+    ...ofParent("rows"),
     { op: "sequence.copy", to: d.keys, from: d.keys },
     get(keys),
-    get(slot),
+    ...rowOf(slot),
     get(key),
     { op: "sequence.set", type: d.keys },
+  ];
+  return [
+    ...hasRow(slot),
+    ifEmpty<NeutralInstr>(withKey, [...ofParent("keys"), set(keys)]),
     ...newShape(d, {
       parent: get(parent),
       key: get(key),
@@ -334,18 +338,18 @@ export const storeWideValue = (d: WideLayout, owner: number, slot: number, value
   { op: "call", funcIdx: d.store },
 ];
 
-const inArray = (slot: number): NeutralInstr[] => [get(slot), n(FIXED), { op: "i32.sub" }];
+export const hasRow = (slot: number): NeutralInstr[] => [get(slot), n(FIXED), { op: "i32.ge_u" }];
+export const rowOf = (slot: number): NeutralInstr[] => [get(slot), n(FIXED), { op: "i32.sub" }];
 
-/** The value of a slot behind the fixed ones. */
-export const loadRow = (d: WideLayout, owner: number, slot: number): NeutralInstr[] => [
+export const loadRow = (d: WideLayout, owner: number, row: readonly NeutralInstr[]): NeutralInstr[] => [
   ...valuesOf(d, owner),
-  ...inArray(slot),
+  ...row,
   { op: "sequence.get", type: d.values },
 ];
 
-export const storeRow = (d: WideLayout, owner: number, slot: number, value: number): NeutralInstr[] => [
+export const storeRow = (d: WideLayout, owner: number, row: readonly NeutralInstr[], value: number): NeutralInstr[] => [
   ...valuesOf(d, owner),
-  ...inArray(slot),
+  ...row,
   get(value),
   { op: "sequence.set", type: d.values },
 ];
@@ -370,7 +374,7 @@ export const wideLoad = (d: WideLayout, typeIdx: number): WasmFunction<NeutralIn
   typeIdx,
   exported: false,
   locals: [],
-  body: [...bySlot(1, (i) => [get(0), recordGet(d.record, d.fixedField + i)]), ...loadRow(d, 0, 1)],
+  body: [...bySlot(1, (i) => [get(0), recordGet(d.record, d.fixedField + i)]), ...loadRow(d, 0, rowOf(1))],
 });
 
 /** (record, slot, value) */
@@ -379,7 +383,7 @@ export const wideStore = (d: WideLayout, typeIdx: number): WasmFunction<NeutralI
   typeIdx,
   exported: false,
   locals: [],
-  body: [...bySlot(1, (i) => setFixed(d, 0, i, get(2))), ...storeRow(d, 0, 1, 2)],
+  body: [...bySlot(1, (i) => setFixed(d, 0, i, get(2))), ...storeRow(d, 0, rowOf(1), 2)],
 });
 
 /** The record becomes an ordinary object for good. The table is published last. */
@@ -440,22 +444,21 @@ export function publishShape(d: WideLayout, owner: number, next: readonly Neutra
 export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const [owner, next, value] = [0, 1, 2];
   const { at, locals } = localSlotTable(3, {
-    row: { name: "row", type: nullableRef(d.values) },
+    values: { name: "values", type: nullableRef(d.values) },
     slot: i32Local("slot"),
-    /** The position of the value in the array. */
-    position: i32Local("position"),
+    row: i32Local("row"),
     room: i32Local("room"),
     start: { name: "start", type: nullableRef(d.shape) },
   });
-  const publishRow: NeutralInstr[] = [get(owner), get(at.row), recordSet(d.record, d.valuesField)];
-  // The next object that starts like this one gets the room at once.
+  const publishValues: NeutralInstr[] = [get(owner), get(at.values), recordSet(d.record, d.valuesField)];
+  // The next object that starts like this one gets the room at once: the array is made at the first key with a row.
   const rememberRoom: NeutralInstr[] = [
     get(next),
     set(at.start),
     ...whileLoopInstrs<NeutralInstr>([
       get(at.start),
-      recordGet(d.shape, SHAPE.count),
-      n(1),
+      recordGet(d.shape, SHAPE.slot),
+      n(FIXED),
       { op: "i32.eq" },
       { op: "br_if", depth: 1 },
       get(at.start),
@@ -473,8 +476,8 @@ export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<Neutral
     ifEmpty<NeutralInstr>([get(at.start), get(at.room), recordSet(d.shape, SHAPE.room)]),
   ];
   const grow: NeutralInstr[] = [
-    get(at.position),
-    get(at.position),
+    get(at.row),
+    get(at.row),
     n(1),
     { op: "i32.shr_u" },
     { op: "i32.add" },
@@ -482,13 +485,13 @@ export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<Neutral
     { op: "i32.add" },
     tee(at.room),
     { op: "sequence.new_default", type: d.values },
-    tee(at.row),
+    tee(at.values),
     n(0),
     ...valuesOf(d, owner),
     n(0),
-    get(at.position),
+    get(at.row),
     { op: "sequence.copy", to: d.values, from: d.values },
-    ...publishRow,
+    ...publishValues,
     ...rememberRoom,
   ];
   return {
@@ -497,19 +500,19 @@ export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<Neutral
     exported: false,
     locals,
     body: [
-      ...[get(next), recordGet(d.shape, SHAPE.slot), tee(at.slot), n(FIXED), { op: "i32.ge_u" } as const],
+      ...[get(next), recordGet(d.shape, SHAPE.slot), set(at.slot), ...hasRow(at.slot)],
       ifEmpty<NeutralInstr>([
-        ...[...inArray(at.slot), set(at.position)],
-        ...[...valuesOf(d, owner), tee(at.row), { op: "object.is_null" } as const],
+        ...[...rowOf(at.slot), set(at.row)],
+        ...[...valuesOf(d, owner), tee(at.values), { op: "object.is_null" } as const],
         ifEmpty<NeutralInstr>(
           [
             get(next),
             recordGet(d.shape, SHAPE.room),
             { op: "sequence.new_default", type: d.values },
-            set(at.row),
-            ...publishRow,
+            set(at.values),
+            ...publishValues,
           ],
-          [get(at.position), get(at.row), { op: "sequence.length" }, { op: "i32.ge_u" }, ifEmpty<NeutralInstr>(grow)],
+          [get(at.row), get(at.values), { op: "sequence.length" }, { op: "i32.ge_u" }, ifEmpty<NeutralInstr>(grow)],
         ),
       ]),
       ...storeWideValue(d, owner, at.slot, value),

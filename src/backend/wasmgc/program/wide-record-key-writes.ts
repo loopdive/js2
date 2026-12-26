@@ -35,7 +35,7 @@ export function wideKeyWriter(
   general: GeneralAccess,
   array: number | undefined,
 ): WasmFunction<NeutralInstr> {
-  const { at, locals, body, trySlots, remember } = placeAccess(d, KEY_PLACE);
+  const { at, locals, body, tryRows, remember } = placeAccess(d, KEY_PLACE);
   const next = (field: keyof typeof SHAPE): NeutralInstr[] => [get(at.next), recordGet(d.shape, SHAPE[field])];
   /** Leaves where the shape that `candidate` gives is not certain to be the object's shape with the key. */
   const appendBy = (candidate: NeutralInstr[], follows: NeutralInstr[]): NeutralInstr =>
@@ -67,7 +67,7 @@ export function wideKeyWriter(
       [
         appendBy([get(at.shape), recordGet(d.shape, SHAPE.last)], []),
         appendBy([get(KEY_PLACE), recordGet(d.place, PLACE.next)], [...next("parent"), get(at.shape), ...unlessSame]),
-        ...trySlots([...storeRow(d, at.owner, at.slot, VALUE), ...done]),
+        ...tryRows([...storeRow(d, at.owner, [get(at.row)], VALUE), ...done]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),

@@ -112,8 +112,8 @@ describe("#9597 the first assignments of a constructor in one step", () => {
         );
         return calls.filter((called) => called?.startsWith("__fill_wide_record"));
       };
-      expect(await fillersOf(PROGRAM, "Node")).toEqual(["__fill_wide_record_7"]);
-      expect(await fillersOf(PROGRAM, "Mixed")).toEqual(["__fill_wide_record_3"]);
+      expect(await fillersOf(PROGRAM, "Node")).toEqual([expect.stringMatching(/^__fill_wide_record(_(\d+|x)){7}$/)]);
+      expect(await fillersOf(PROGRAM, "Mixed")).toEqual([expect.stringMatching(/^__fill_wide_record(_(\d+|x)){3}$/)]);
       expect(await fillersOf(PROGRAM, "Late")).toEqual([]);
       expect(await fillersOf(PROGRAM.replace(names, ""), "Node")).toEqual([]);
     },

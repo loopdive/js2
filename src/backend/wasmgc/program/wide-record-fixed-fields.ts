@@ -52,7 +52,9 @@ function fixedAccess(
     name: `__${kind}_fixed_field_${fixed}`,
     typeIdx: general.typeIdx,
     exported: false,
-    locals: [{ name: "found", type: kind === "read" ? { kind: "anyref" } : nullableRef(d.record) }],
+    locals: [
+      kind === "read" ? { name: "value", type: { kind: "anyref" } } : { name: "record", type: nullableRef(d.record) },
+    ],
     body: [
       block([...guard, ...hit, { op: "return" }]),
       ...Array.from({ length: arity }, (_, i) => get(i)),

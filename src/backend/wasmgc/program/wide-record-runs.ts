@@ -207,18 +207,22 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   /** The fillers by the slots that they fill. */
   const fillers = new Map<string, { readonly slots: readonly (number | undefined)[]; readonly index: number }>();
   const slotsOf = (run: Run) => run.keys.map((key) => fixed.get(key));
+  const widths = new Set<number>();
   for (const run of runs) {
     const slots = run && slotsOf(run);
-    if (slots && !fillers.has(slots.join())) fillers.set(slots.join(), { slots, index: fillers.size });
+    if (!slots) continue;
+    widths.add(slots.length);
+    if (!fillers.has(slots.join())) fillers.set(slots.join(), { slots, index: fillers.size });
   }
   if (!fillers.size) return mod;
 
   const firstType = indexPhysicalTypes(mod.types).entries.length;
   const firstFunction = mod.functions.length;
   const learner = fillers.size;
+  const typeOf = new Map([...widths].map((width, i) => [width, firstType + i]));
   const helpers = [
-    ...[...fillers.values()].map(({ slots, index }) => wideFiller(d, firstType + index, slots)),
-    wideFillLearner(d, firstType + learner),
+    ...[...fillers.values()].map(({ slots }) => wideFiller(d, typeOf.get(slots.length)!, slots)),
+    wideFillLearner(d, firstType + widths.size),
   ];
   const call = (helper: number): NeutralInstr => ({ op: "call", funcIdx: firstFunction + helper });
   const globals = [...mod.globals];
@@ -240,7 +244,7 @@ export function fillRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   });
   return {
     ...mod,
-    types: [...mod.types, ...[...fillers.values()].map(({ slots }) => fillerType(d, slots.length)), learnerType(d)],
+    types: [...mod.types, ...[...widths].map((width) => fillerType(d, width)), learnerType(d)],
     globals,
     functions: [...functions, ...helpers],
   };

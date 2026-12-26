@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watFunction } from "./helpers/wat-functions.js";
+import { watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -71,6 +71,10 @@ each(function (o) { o.f0 += 1; o.f1++; o.f2 ??= "d"; o.f4 ||= "e"; o.f3 &&= "f";
 [null, undefined].forEach(function (o) { try { t4(o); } catch (e) { put(e.name); } });`,
   ],
   [
+    "rows after a field, more of them than an array has at first",
+    `for (var i = 0; i < 40; i++) { var o = make(3, i); all.concat("p1,p2,p3,p4,p5,p6,p7,p8,p9".split(",")).forEach(function (k, j) { if (j > 6 + (i % 5)) o[k] = j; }); o.r0 = i; put(o.p9 + o.r0 + o.r5 + o.f5); if (i % 9 === 0) dump(o); }`,
+  ],
+  [
     "many keys, and many objects at a time",
     `var many = []; for (var i = 0; i < 300; i++) { var o = make(i % 4, i); if (i % 5 === 0) o.f6 = i; if (i % 7 === 0) o.r4 = i; many.push(o); }
 var sum = 0; many.forEach(function (o) { sum += (o.f0 || 0) + (o.f6 || 0) + (o.r4 || 0) + (o.f5 || 0) + (o.r2 || 0); }); put(sum);
@@ -90,8 +94,11 @@ describe("#9685 fields for the keys that a program names most", () => {
     async () => {
       const result = await compileAfterRpc(PROGRAM, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-      expect(watFunction(result.wat!, "__fill_wide_record_4")).not.toContain("array.new_default");
-      expect(watFunction(result.wat!, "__fill_wide_record_5")).toContain("array.new_default");
+      const fillers = watFunctionNames(result.wat!).filter((name) => name?.startsWith("__fill_wide_record"));
+      const makesArray = (name: string) => watFunction(result.wat!, name).includes("array.new_default");
+      // An x stands for a key without a field.
+      expect(fillers.filter(makesArray)).toEqual(fillers.filter((name) => name.includes("x")));
+      expect(new Set(fillers.map(makesArray))).toEqual(new Set([true, false]));
       expect(result.wat).toContain("__read_fixed_field_17");
       expect(result.wat).not.toContain("__read_fixed_field_18");
     },
