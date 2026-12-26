@@ -50,7 +50,9 @@ Two compiles side by side, Node 24, instructions before the middle end:
 | hono bundle, 44 KB | 276,310 | 231,446 (16 % fewer) |
 | Acorn | 119,077 | 116,145 (2 % fewer) |
 
-Speed: every Octane program and Acorn within 6 % of before (`benchmarks/speed-guard`). A first version shared every
+Speed: every Octane program and Acorn within 3 % of before (`benchmarks/speed-guard`), but for Splay, which read from 6 % faster
+to 17 % slower. Its own functions are the same in both builds, and timed each in a process of its own (6 runs) the new build
+is as fast or faster. A first version shared every
 method from the second call on; loops over `has`, `set`, `add`, `delete`, `at` and `hasOwnProperty` of an unknown value
 then took 1.3 to 2.4 times as long, so those keep the limit of eight. `slice`, `substring`, `pop`, `shift`,
 `endsWith` and `trim` took the same time either way.
