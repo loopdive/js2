@@ -139,7 +139,7 @@ import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
-import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
+import { realmCopySlots, routedCalls } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -1412,9 +1412,7 @@ function materializePhysicalProgram(
   }
 
   // (#8781) The functions that run in their callee's realm, where the program makes realms.
-  const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
-    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
-  );
+  const routed = routedCalls(runtime.prepared.functions, slots, invocationPack?.builtinCaller);
   if (realmInventory && record.nativeRealm)
     module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
 

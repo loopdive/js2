@@ -6,7 +6,7 @@
 import { ts } from "../typescript.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isResourceStatement } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { checkerAccepts } from "../../shared/typescript-syntax.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
@@ -107,10 +107,15 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
  * `eval("return;")` (parse-failure-5.js).
  */
 export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
-  const declaresResource = sourceFile.statements.some(
-    (statement) => ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList),
-  );
+  const declaresResource = sourceFile.statements.some(isResourceStatement);
   return ts.isExternalModule(sourceFile) || declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
+}
+
+/** `text` parsed as sloppy code, if it is a Script without a static SyntaxError and TypeScript parses it as the spec does. */
+export function parseSloppyScript(text: string): ts.SourceFile | undefined {
+  if (hasHtmlLikeComment(text)) return undefined;
+  const { sourceFile } = parseEvalSource(text, false, false);
+  return sloppyScriptHasStaticSyntaxError(sourceFile) || hasScriptOnlyEarlyError(sourceFile) ? undefined : sourceFile;
 }
 
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
