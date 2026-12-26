@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9164, #8903) §22.1.3.15 String.prototype.normalize. */
-import { NORMALIZATION_FORMS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -8,6 +7,9 @@ import { rangeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
 import { byLiteral } from "./string-operands.js";
+
+/** The forms, each at its number: 1 for one that stays decomposed, plus 2 for one of compatibility. */
+const NORMALIZATION_FORMS = ["NFC", "NFD", "NFKC", "NFKD"] as const;
 
 /**
  * ToString of the receiver and of the form (absent or `undefined`, "NFC"), a RangeError for no form, then the string in

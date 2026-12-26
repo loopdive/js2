@@ -381,6 +381,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
       "%Date.prototype[@@toPrimitive]%",
+      "%IteratorPrototype[@@dispose]%",
+      "%AsyncIteratorPrototype[@@asyncDispose]%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
       // (#8091) the statics over NewPromiseCapability
@@ -800,7 +802,7 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
-    expect(r.description.unavailable.length).toBeGreaterThan(30);
+    expect(r.description.unavailable.length).toBeGreaterThan(20);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
   });
   it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {

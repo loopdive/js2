@@ -230,8 +230,6 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
 export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
 export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
-/** (#9723) The forms of String.prototype.normalize, each at its number: 1 for one that stays decomposed, plus 2 for one of compatibility. */
-export const NORMALIZATION_FORMS = ["NFC", "NFD", "NFKC", "NFKD"] as const;
 /** (#8588) The `mode` operand of `js.object.number-format-exact`: which digits the method's argument counts. */
 export const NUMBER_FORMAT_MODE: Readonly<Record<NativeNumberDecimalFormatMethod, number>> = {
   toFixed: 0,
@@ -715,20 +713,34 @@ const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([
   [DATE_PROTOTYPE_ID, DATE_TO_PRIMITIVE_ID],
   [SYMBOL_PROTOTYPE_ID, SYMBOL_TO_PRIMITIVE_ID],
 ]);
-/** The row of the `@@toPrimitive` of `owner`, held with itself. */
-const toPrimitiveRow = (owner: string, id: string, requires: string): NativeRealmIntrinsic => ({
-  ...callable(id, "[Symbol.toPrimitive]", 1, `${owner} [ @@toPrimitive ]`, [requires], [], false, "native"),
+/** (#8791) §27.1.3.15, §27.1.4.2: what a resource that is an iterator is disposed by. */
+export const ITERATOR_DISPOSE_ID = "%IteratorPrototype[@@dispose]%";
+export const ASYNC_ITERATOR_DISPOSE_ID = "%AsyncIteratorPrototype[@@asyncDispose]%";
+const ITERATOR_DISPOSERS: ReadonlyMap<string, string> = new Map([[ITERATOR_PROTOTYPE_ID, ITERATOR_DISPOSE_ID]]);
+const ASYNC_ITERATOR_DISPOSERS: ReadonlyMap<string, string> = new Map([
+  [ASYNC_ITERATOR_PROTOTYPE_ID, ASYNC_ITERATOR_DISPOSE_ID],
+]);
+/** The row of the function `id` that `owner` holds under the well-known `symbol`, held with itself. */
+const symbolKeyedRow = (
+  id: string,
+  owner: string,
+  symbol: WellKnownSymbolName,
+  length: number,
+  requires: readonly string[],
+): NativeRealmIntrinsic => ({
+  ...callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires, [], false, "native"),
   heldWith: id,
 });
 /**
- * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
- * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
- * the key.
+ * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key
+ * (`ProgramObjects.symbolKeys`), by symbol, each with its owner: elsewhere their owners are unheld for the key.
  */
 export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
   ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
   ["unscopables", UNSCOPABLES_OBJECTS],
   ["toPrimitive", TO_PRIMITIVE_METHODS],
+  ["dispose", ITERATOR_DISPOSERS],
+  ["asyncDispose", ASYNC_ITERATOR_DISPOSERS],
 ]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
@@ -750,17 +762,21 @@ type SymbolKeyedOwners = readonly [
   owners: ReadonlyMap<string, string>,
   property: (value: string) => NativeRealmProperty,
 ];
+/** The methods of `owners` under the well-known `symbol`: writable and configurable. */
+const methodsUnder = (symbol: WellKnownSymbolName, owners: ReadonlyMap<string, string>): SymbolKeyedOwners => [
+  owners,
+  (method) => symbolKeyed(reference("", method), `Symbol.${symbol}`),
+];
 /** (#8565, #8898) A stack's prototype, which holds the function object of its disposer under the disposer's symbol. */
-const DISPOSERS = Object.values(DISPOSABLE_STACKS).map(
-  ({ prototype, disposer, symbol }): SymbolKeyedOwners => [
-    new Map([[intrinsicId(prototype), realmMethodId(prototype, disposer)]]),
-    (method) => symbolKeyed(reference("", method), `Symbol.${symbol}`),
-  ],
+const STACK_DISPOSERS = Object.values(DISPOSABLE_STACKS).map(({ prototype, disposer, symbol }) =>
+  methodsUnder(symbol, new Map([[intrinsicId(prototype), realmMethodId(prototype, disposer)]])),
 );
 const SYMBOL_KEYED_OWNERS: readonly SymbolKeyedOwners[] = [
   [SPECIES_ROWS, (getter) => symbolKeyed(accessor("", getter), "Symbol.species")],
-  [DEFAULT_ITERATORS, (iterator) => symbolKeyed(reference("", iterator), "Symbol.iterator")],
-  ...DISPOSERS,
+  methodsUnder("iterator", DEFAULT_ITERATORS),
+  ...STACK_DISPOSERS,
+  methodsUnder("dispose", ITERATOR_DISPOSERS),
+  methodsUnder("asyncDispose", ASYNC_ITERATOR_DISPOSERS),
   [UNSCOPABLES_OBJECTS, (names) => symbolKeyed(reference("", names, false), "Symbol.unscopables")],
   [TO_PRIMITIVE_METHODS, (method) => symbolKeyed(reference("", method, false), "Symbol.toPrimitive")],
 ];
@@ -1667,7 +1683,7 @@ function generatorObjectRows(
     ...members(`${name}Prototype`, methods),
   ];
 }
-/** (#8386) §27.1.3, §27.4, §27.6.1: %AsyncIteratorPrototype%, whose one own property is @@asyncIterator, and the rows of its heirs. */
+/** (#8386) §27.1.3, §27.4, §27.6.1: %AsyncIteratorPrototype%, with its own @@asyncIterator, and the rows of its heirs. */
 const asyncGeneratorRows = (): NativeRealmIntrinsic[] =>
   [
     ordinaryObject(
@@ -1997,7 +2013,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
-    toPrimitiveRow("Date.prototype", DATE_TO_PRIMITIVE_ID, "OrdinaryToPrimitive"),
+    symbolKeyedRow(DATE_TO_PRIMITIVE_ID, "Date.prototype", "toPrimitive", 1, ["OrdinaryToPrimitive"]),
+    symbolKeyedRow(ITERATOR_DISPOSE_ID, "%IteratorPrototype%", "dispose", 0, ["GetMethod", "Call"]),
+    symbolKeyedRow(ASYNC_ITERATOR_DISPOSE_ID, "%AsyncIteratorPrototype%", "asyncDispose", 0, ["GetMethod", "Call"]),
     ...promiseRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
@@ -2032,9 +2050,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
-    // (#8994) Here, not beside Date.prototype's, so no earlier row moves.
-    toPrimitiveRow("Symbol.prototype", SYMBOL_TO_PRIMITIVE_ID, "ThisSymbolValue"),
-    // (#8570) After them, so no earlier row moves.
+    // (#8994, #8570) From here on after them, so no earlier row moves.
+    symbolKeyedRow(SYMBOL_TO_PRIMITIVE_ID, "Symbol.prototype", "toPrimitive", 1, ["ThisSymbolValue"]),
     ...weakHolderRows(),
     ...disposableStackRows("disposableStack"),
     ...BIGINT_ELEMENTS.flatMap(elementArrayRows),
@@ -2206,6 +2223,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   throwTypeError,
   // (#9445) The second %RegExp% selector certifies that the source reads none of its legacy statics.
   REGEXP_ID,
+  // (#8791) %IteratorPrototype%[Symbol.dispose] and its async sibling.
+  ITERATOR_DISPOSE_ID,
+  ASYNC_ITERATOR_DISPOSE_ID,
 ]);
 export const REGEXP_WITHOUT_STATICS_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(REGEXP_ID);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);

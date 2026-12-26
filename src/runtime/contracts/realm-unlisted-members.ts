@@ -23,7 +23,6 @@ import {
   lazyIteratorPrototypeId,
 } from "./iterator-objects.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK_TRACE_LIMIT } from "./realm-error-family.js";
-import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
   readonly properties: readonly NativeRealmProperty[];
@@ -40,24 +39,13 @@ const method =
       rows: [heldAlone(callable(id, name, length, `${owner}.${name}`, requires))],
     };
   };
-const symbolMethod =
-  (owner: string) =>
-  (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
-    const id = `%${owner}[@@${symbol}]%`;
-    return {
-      properties: [symbolKeyed(reference("", id), `Symbol.${symbol}`)],
-      rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
-    };
-  };
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
-  "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [
     method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
     { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
-  "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
 };
 
 /** The properties the catalog row `owner` leaves out. */
