@@ -438,14 +438,15 @@ export function inlineIntoFunction(
  * `IrFunctionBuilder.declareSlot` guarantees) — the site then stays a call and
  * nothing is appended. Each inlined copy gets its own slots, mirroring the
  * fresh SSA ids: two inlined copies must never share mutable state, and
- * without the remap the callee's slot 0 aliased the caller's slot 0.
+ * without the remap the callee's slot 0 aliased the caller's slot 0. The dot keeps a
+ * copy from passing for a variable of the source (`slow-causes.ts`).
  */
 function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number | null {
   const defs = callee.slots ?? [];
   if (defs.some((def, i) => def.index !== i)) return null;
   const offset = callerSlots.length;
   for (const { index, name, type, typeRef } of defs)
-    callerSlots.push({ index: offset + index, name: `${callee.name}$${name}`, type, typeRef });
+    callerSlots.push({ index: offset + index, name: `${callee.name}.${name}`, type, typeRef });
   return offset;
 }
 
@@ -510,7 +511,13 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   return { source: callee, ...body, operations, size, hasLoop, callsFunctions, hasPredicate };
 }
 
-/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or as the choice between numbers and a call. */
+/** They stand around what a function of `float` calculates with `double`, and take one machine instruction each. */
+const FLOAT_WIDTH_CONVERSIONS: ReadonlySet<string> = new Set(["f32.demote_f64", "f64.promote_f32"]);
+
+/**
+ * Asked for each instruction of a body in order: whether the limit leaves it out, as a constant, a change of a float's
+ * width or the choice between numbers and a call.
+ */
 function freeOperations(): (instr: IrInstr) => boolean {
   const constants = new Set<IrValueId>();
   const numberTests = new Set<IrValueId>();
@@ -519,6 +526,7 @@ function freeOperations(): (instr: IrInstr) => boolean {
       constants.add(instr.result!);
       return true;
     }
+    if (instr.kind === "unary" && FLOAT_WIDTH_CONVERSIONS.has(instr.op)) return true;
     if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
     return (
       instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"

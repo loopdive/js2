@@ -1,10 +1,10 @@
 ---
 id: 3977
 title: "Run lit's own unit tests against compiled lit, and stop measuring the `lit` tarball's four-line barrel"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-01
-updated: 2026-08-20
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -179,3 +179,7 @@ DOGFOOD_LIT_UPSTREAM=1 pnpm exec vitest run tests/dogfood/lit-upstream-suite.tes
   invalid module.
 - #3775 — same failure family (`global.set` against a wrong index, invisible to
   construct-level reduction).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-20. The open points above are unchanged.

@@ -136,13 +136,20 @@ export function sealedCallables(
     return own && before && { ...own, parameters: before.parameters, before };
   };
 
+  /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
+  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean => {
+    if (!leadingSuper(fn)) return true;
+    const parent = parentOf(made);
+    return parent !== undefined && of(parent) !== undefined;
+  };
+
   const of = (made: AbstractObject): SealedCallable | undefined => {
     if (found.has(made)) return found.get(made);
     found.set(made, undefined); // for a function that hands its arguments on to itself
     const { at, context } = made.origin;
     const fn = codeOf(at as ts.Node);
     if (api.isClassLike(fn)) found.set(made, constructorOf(made, fn));
-    else if (isTypable(fn, known, code)) {
+    else if (isTypable(fn, known, code) && hasCallableParent(made, fn)) {
       const callable = contexts.within(context, () => describe(fn, context));
       const before = startsWithFields(fn) ? fieldsOf(fn.parent as ts.ClassDeclaration) : undefined;
       found.set(made, callable && { ...callable, before });

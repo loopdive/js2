@@ -101,6 +101,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
+import type { LocalDeclaration } from "./source-dynamic-locals.js";
 import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -506,7 +507,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
-    readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
+    readonly localNeedsDynamicCarrier?: (declaration: LocalDeclaration) => boolean;
     readonly vectorNumberStaysDynamic?: (expression: ts.Expression) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
@@ -936,6 +937,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       ...stringLane(checker),
+      storedGlobals: globalNames.stored,
       globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, heldNames),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
@@ -1305,12 +1307,14 @@ function varOfRealmGlobalRefusal(
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
   const scripts = startupSources.filter((source) => goalOf(source) !== "module");
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
-  const propertyVar = scripts
-    .flatMap(scriptVarEntries)
-    .find(({ name }) => unbacked.includes(name.text) || live.has(name.text));
+  const topLevelName = (): ts.BindingName | undefined =>
+    scriptVarOfRealmGlobal(sources, repeated)?.name ??
+    scripts.flatMap(scriptVarEntries).find(({ name }) => unbacked.includes(name.text) || live.has(name.text))?.name;
+  // The top level of every source asks for it, on the native dynamic lane.
+  let topLevel: { readonly name: ts.BindingName | undefined } | undefined;
   return (declaration, aborted) => {
-    const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? propertyVar)?.name;
-    const name = bare ?? earlyRead(declaration, aborted);
+    const refused = declaration ? undefined : (topLevel ??= { name: topLevelName() }).name;
+    const name = refused ?? earlyRead(declaration, aborted);
     if (!name) return;
     const text = name.getText();
     throw ownRefusal(

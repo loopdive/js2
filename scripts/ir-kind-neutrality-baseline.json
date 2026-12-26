@@ -6,11 +6,11 @@
     "jsInCore": 0
   },
   "counts": {
-    "total": 106,
-    "neutral": 60,
+    "total": 111,
+    "neutral": 65,
     "js": 43,
     "unresolved": 3,
-    "core": 63,
+    "core": 68,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -94,6 +94,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferSet",
       "why": "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
       "evidence": ["src/ir/core/nodes.ts#485e9afa13f2"]
+    },
+    "buffer.value": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferValue",
+      "why": "The address of a vector that the program allocates once over the memory of a buffer. It reads no element and creates no object, so nothing of a language can be observed.",
+      "evidence": ["src/ir/core/nodes.ts#d0064270b087"]
     },
     "call": {
       "verdict": "neutral",
@@ -548,6 +555,34 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrLoopParam",
       "why": "A value that a loop carries from one pass to the next, of any IR type.",
       "evidence": ["src/ir/core/nodes.ts#f7e6c2f10b21"]
+    },
+    "memory.bulk": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryBulk",
+      "why": "Copies or fills a stretch of the same memory, as `memmove` and `memset` of C do.",
+      "evidence": ["src/ir/core/nodes.ts#ab169eb513b1"]
+    },
+    "memory.grow": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryGrow",
+      "why": "More of the same memory, for the allocator that the program brings along.",
+      "evidence": ["src/ir/core/nodes.ts#c8ba16e56bc0"]
+    },
+    "memory.load": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryLoad",
+      "why": "A read from an address that the program computed itself. JavaScript has no addresses; C has.",
+      "evidence": ["src/ir/core/nodes.ts#7effeb4c91d1"]
+    },
+    "memory.store": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrMemoryStore",
+      "why": "The store that belongs to `memory.load`.",
+      "evidence": ["src/ir/core/nodes.ts#a813c94b55bc"]
     },
     "object.get": {
       "verdict": "neutral",

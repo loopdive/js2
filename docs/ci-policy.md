@@ -76,7 +76,13 @@ classic endpoint (`gh api repos/loopdive/js2wasm/branches/main/protection`) answ
 
 ### Optional / informational checks (NOT required to merge)
 
-None of these runs on a pull request any more (#7558): the `ci.yml` jobs
+**What a pull request runs before the queue (#9619):** the cheap gate also runs the ratchets of the queue's `ir` and
+`ratchets` lanes (`scripts/hooks/quality-ratchets.sh --all`, under a minute), and, unless the PR is a draft,
+`quality-lane (root-tests, n/3)` runs the root test files the PR changes on its merge with main. Neither is a verdict
+of its own in the ruleset, but the enqueue sweep skips a PR with a red one and waits for a running one. The push hook
+runs the same checks; many clones do not have it installed.
+
+None of the following runs on a pull request (#7558): the `ci.yml` jobs
 run in `merge_group` and on push, the path-filtered lanes on push to `main`
 only (detected after merge). A failure here does not block a merge.
 
@@ -712,6 +718,11 @@ inline gate from #1951). Its rule is:
 > **defer** ⟸ the queue is _positively_ busy **and** the artifact is
 > _positively_ fresh. Everything else proceeds.
 
+With `--wait-minutes` (#9610, used by `benchmark-refresh.yml`) a push past the
+staleness floor waits until the oldest merge group is at most two minutes old, which
+is right after a round has landed. On 2026-12-25 at 22:49Z a push in the middle of a
+round threw away 15 minutes of checks of eight PRs.
+
 Two design points that are easy to get wrong:
 
 - **Fail-open is correct here, and it is not a violation of "a detector must be
@@ -828,6 +839,48 @@ If a single kick does not re-fire the runs, the historical last resort is
 admin-merging a few green low-risk PRs (repeated pushes to `main` rebuild
 all groups on fresh bases) — **not** a ruleset disable/re-enable, which can
 deepen the wedge. See the `project_dev_session_infra_gotchas` fix ladder.
+
+### Conflicts are found before the queue (#9584)
+
+A PR that conflicts with one ahead of it used to sit in the queue unbuilt, with its
+branch locked, until the other one landed; only then was the conflict visible.
+The sweep now merges a ready PR with the queued ones that share a file with it, and
+leaves it out while one conflicts: `skip (conflicts-with-queued:#9405 (shared: …))`.
+It writes a comment on the PR, once per head, also for a conflict with `main`.
+
+**What to do:** merge the PR named there into your branch at once and push. Your PR is
+then queued right behind it and lands in the same round.
+
+### The labels `priority` and `queue-check` (#9498)
+
+**`priority`** — while an open PR carries it, `auto-enqueue` leaves every other PR
+that conflicts with it out of the queue (#9579: a real merge conflict between the
+two heads; sharing a file is not enough). All other PRs keep landing, and labelled
+PRs go first. The log of the sweep names the PR waited for:
+`skip (waits-for-priority:#9337 (they conflict; shared: …))`.
+
+- It counts while the PR is **open**, also as a draft or on `hold`: a PR that fell out
+  of the queue is overtaken exactly then. Take the label off a PR that is not
+  going to land soon.
+- To push to a queued PR, set `hold` (it takes the PR out of the queue) instead of
+  closing it: a closed PR holds nobody back.
+- It does not remove PRs that are queued already, and an enqueue by hand is not checked.
+
+**`queue-check`** — runs the queue's own checks on a PR before it is queued: `CI` with
+every ratchet and changed test file, and test262 against main as the queue compares
+it. `scripts/queue-check.mjs` merges the PR into the current main on the branch
+`queue-check/<PR>` and starts both workflows there. The results are the statuses
+`queue check: CI` and `queue check: test262` on the PR's head. The label comes off at once;
+set it again for another check.
+
+- Set it **while the PR is a draft or on `hold`**, so that it is not queued meanwhile.
+  Pending or red statuses also keep `auto-enqueue` away until the next push.
+- A check takes as many runners as one queue entry (about 260 runner-minutes), so
+  use it for a PR that combines others or changes much of the compiler.
+- GitHub lets no workflow token push a changed workflow file. For such a PR run
+  `node scripts/queue-check.mjs start <PR>` with your own login; a cloud session may not do
+  it (its GitHub proxy refuses to create branches and statuses).
+- It proves the state it tested. The queue still tests the final merge.
 
 ### `needs-manual-enqueue` — a PR that will never auto-enqueue (#3584)
 
@@ -1190,15 +1243,13 @@ run on `pull_request` with their former `types:`:
 - `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs
   carry the guard
   `github.event.pull_request.head.repo.full_name == github.repository`.
-  - A fork PR is not armed. The auto-enqueue sweep still enqueues it.
   - The retarget helper refuses a fork child before it takes the
     `stack-retarget-pending` label, so no label waits on a release that a fork
     cannot run.
 - `auto-arm-merge` also runs on `synchronize`. GitHub runs no `pull_request`
   workflow while a PR has a merge conflict, so the push that resolves the
-  conflict re-enforces a `hold` added meanwhile. As a side effect, every push
-  re-arms an unheld PR, including one a human disarmed without a label. `hold`
-  is the sanctioned way to stop a PR.
+  conflict re-enforces a `hold` added meanwhile. It only takes held PRs and drafts
+  out of the queue; since #9584 it arms no auto-merge.
 - A PR with a merge conflict gets no `cla-check` until it merges `main`, which
   it must do before the queue anyway.
 - `tests/issue-7917-no-pull-request-target.test.ts` pins all of this.

@@ -15,6 +15,8 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9423]
 related: [9110, 9133, 9150, 9165, 9173, 9178, 9205, 9224, 9277, 9305, 9309, 9320, 9373, 9383]
+import-cycles-allow:
+  - frontend->ir: 52 # 2026-12-25 (#9445): 45 on main with the Python import (#9504), 7 more by the C frontend (#9535), whose own grant counts from before
 ---
 
 # #9445: speed trains 2 and 3
@@ -101,6 +103,38 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
   `markLibrarySource` forgets the parts.
 - `issue-8084`: both classes of the program are structs now. A read by a computed key keeps them general objects.
 - `issue-7874`, `issue-8218`, `issue-8317`, `issue-3525`: they expected refusals or a signature that the trains in front changed.
-- `prepared-in-operator`: `"__proto__" in object` is answered now, as Node does. The row expected the refusal.
+- `prepared-in-operator`: `"__proto__" in object` is answered now, as Node does; the row is the one of #9322.
 - **#9488, #9469 and #9486** are merged in at their heads. Temporary records (#9239) go through the same two
   helpers as the records of more than 999 fields, and a region forgets its weak caches before its free records.
+- **#9478, #9414 and #9476**: `keyPathReaches` of #9478 is in `unmodelled-keys.ts` now. #9414 and #9469 both added the role `cache`; it is
+  one role with both rules. #9414 knew arrays only: of a record it empties the references and leaves the numbers.
+- **#9504 with #9424**: Python modules are read after `ses` is provided, and both rules for the types of a JavaScript form apply.
+- **#9535 with #9373**: the operators of numbers with a width are rows of `NUMBER_OPERATORS` too, made from
+  `machine-operators.ts`; `runtime/operator-kinds.ts` said the same a second time and is gone. An operator that both had stands
+  in `machine-operators.ts` alone, with its folding in `fold-machine-operators.ts`.
+- **#9205 with #9471**: a function object is made at the first read and stays, and with it the memory of the first call from the
+  host, once. The memory test starts with a small call.
+- **#9472 (typed arrays in module variables) with 9225**: both ways to read a module variable meet in `lowerPassedBuffer`. Its answer
+  is compared with `undefined`: the first value of a function has the id 0.
+- **#9545 (legacy statics of %RegExp%)**: on main plus #9545 alone, Acorn on linear memory grew with every parse the host called for
+  (32 MB, then 96 MB after 14). A realm that holds a static remembers the text of its last match, and Acorn counted as one because
+  it makes patterns, has a field `input` and spells the text `constructor`. A name read of `this` alone counts now only where the
+  source hands %RegExp% on, and a second selector of %RegExp% tells the realm that the source reads none of the statics.
+  `issue-9445-parser-gives-memory-back` holds that. `issue-3518-native-realm-requirements` and `issue-8157` know the new getters.
+- **#9165, right behind the train**: `const same = imported` counted as an unknown value, because the initializer of a variable was
+  taken for its name. A program that converts `same` to a string trapped: the class kept its fixed fields. Found and fixed by
+  the lane of #9622; a row in `issue-9165-sealed-classes-of-modules` holds it.
+- **#9190, right behind the train**: `standaloneSourceAnalysis` dropped `guardsKeys`, so a guarded build took types from the
+  object flow. 30 programs with guarded keys answered the same with and without it: the flow proves something only for a key
+  that is spelled as a constant, and the guard lets those through. The option arrives again; found by the lane of #9652.
+
+## npm packages (2026-12-26)
+
+PR 9155 lets programs of several modules reach the object flow, so npm packages got there for the first time. is-regex,
+react and qs then stopped with a stack overflow, and programs with Node's library (picocolors) took minutes. Repairs, with
+`tests/issue-9445-analysis-ends.test.ts`:
+
+- What stands for all objects that outside code has can be handed out itself. It no longer refers to itself (`release`).
+- A RegExp method that is a setter writes `lastIndex` inside `runs.run`, which knows what is running already.
+- The analysis gives up after 200,000 calls, and the program compiles without structs. Counted on 2026-12-26: Octane up to
+  5,270, Acorn 30,795, is-regex over 28 million.

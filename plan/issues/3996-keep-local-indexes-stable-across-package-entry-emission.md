@@ -1,10 +1,11 @@
 ---
 id: 3996
 title: "codegen: keep local indexes stable across package-entry emission"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-07-30
-updated: 2026-08-09
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -194,3 +195,7 @@ Metadata below the title is newly assigned and is a **starting estimate, not a
 measurement** — `priority`, `horizon` and `feasibility` were not stated in the
 original and have not been validated against the corpus. Re-derive before
 scheduling.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4313 (`9268d5a5da`, 2026-08-11).

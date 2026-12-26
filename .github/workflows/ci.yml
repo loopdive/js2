@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
@@ -13,6 +14,11 @@ on:
   # commit: dispatch on a scratch branch, or push to an open PR again afterwards, since a red check there makes the PR
   # UNSTABLE and auto-enqueue skips it.
   workflow_dispatch:
+    inputs:
+      queue_check:
+        description: "(#9498) Run what a merge-queue run does and report it to the PR. Started by the label queue-check, see scripts/queue-check.mjs."
+        type: boolean
+        default: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -28,12 +34,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # (#7558) The merge queue is the only authoritative gate: on `pull_request`
-  # this workflow runs NOTHING. `changes` and `quality-lane` are its two root
-  # jobs besides the push-only cache job, and carry the same one condition,
-  # `github.event_name != 'pull_request'`;
-  # every other job needs one of them, so it is skipped by the `needs` cascade
-  # (`quality` repeats the condition next to its always()).
+  # (#7558) The merge queue is the only authoritative gate. On `pull_request`
+  # this workflow runs only the changed root test files (`quality-lane`, #9619).
+  # `changes` is skipped there, and with it every job that needs it; `quality`
+  # repeats the condition next to its always().
   # A job skipped by its `if:` or by a skipped need still publishes a
   # `skipped` check run, and a
   # skipped required check (`quality`, `equivalence-gate`) satisfies the
@@ -127,23 +131,22 @@ jobs:
   # changed root test files are split over three shards because one PR can
   # change several slow ones. `speed` (#9322) takes ~4 min and only runs for a
   # changed compiler; the test262 run beside it takes longer.
+  #
+  # (#9619) A pull request that is not a draft runs the root-tests shards, on its merge with main: three of four red
+  # queue entries failed there, and each cost the entries behind it a round. The sweep waits for them.
   quality-lane:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     strategy:
       # A failed queue lane already prevents the group from landing.
       # Keep full diagnostics on main and on manual runs.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        include:
-          - lane: lint
-          - lane: ir
-          - lane: guards
-          - lane: ratchets
-          - { lane: root-tests, shard: 1/3 }
-          - { lane: root-tests, shard: 2/3 }
-          - { lane: root-tests, shard: 3/3 }
-          - lane: speed
+        # A pull request runs only the root-tests shards.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' &&
+          '[{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]' ||
+          '[{"lane":"lint"},{"lane":"ir"},{"lane":"guards"},{"lane":"ratchets"},{"lane":"speed"},{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -175,7 +178,7 @@ jobs:
           echo "✓ ${{ github.event_name }} ref already includes base by construction"
 
       - name: Fetch main history without blobs (#7563)
-        if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && github.event_name == 'merge_group'))
+        if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && github.event_name != 'push'))
         # The root-test selector diffs against the merge-base with a FRESH
         # origin/main, so every queue run covers everything between main and
         # its own commit — including the PRs ahead of it in the same group,
@@ -194,7 +197,7 @@ jobs:
 
       - name: Select changed root test files (#3008/#7558)
         id: root_tests
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && github.event_name == 'merge_group'
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && github.event_name != 'push'
         # A failed merge-base or diff fails this step (fail closed). Each shard
         # selects the same list and runs every third file of it (#7563).
         # (#7707) `--list` runs node (scripts/lib/prepared-agreement-pins.mjs)
@@ -1156,7 +1159,7 @@ jobs:
     needs: [changes, quality-lane]
     if: |
       !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code == 'true' &&
-      (github.event_name != 'merge_group' ||
+      ((github.event_name != 'merge_group' && !inputs.queue_check) ||
       (needs.changes.outputs.root_suite_seeded == 'true' && needs.quality-lane.result == 'success'))
     concurrency:
       group: root-suite-${{ github.event_name == 'push' && 'main' || github.run_id }}
@@ -1275,3 +1278,27 @@ jobs:
         env:
           MERGE_PARTIALS_DIR: equivalence-partials
         run: node scripts/equivalence-gate.mjs
+
+  report-queue-check:
+    name: report the queue check (#9498)
+    needs: [quality, equivalence-gate]
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.queue_check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # is the other workflow still running?
+      contents: write # delete the branch once both workflows have reported
+      statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/queue-check.mjs
+            scripts/lib/open-pr-issue-files.mjs
+          sparse-checkout-cone-mode: false
+      - name: Set the status of the PR's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/queue-check.mjs report ci.yml

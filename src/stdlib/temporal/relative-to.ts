@@ -9,13 +9,15 @@ import { type ISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import { getDateTimeSlots } from "./iso-date-time.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
 import { type PlainDateSlots, type ZonedDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
-import { interpretISODateTimeOffset, toTemporalTimeZoneIdentifier } from "./time-zone.js";
+import { type OffsetRules, interpretISODateTimeOffset, toTemporalTimeZoneIdentifier } from "./time-zone.js";
 import { interpretParsedOffset } from "./to-temporal-zoned-date-time.js";
 
 /** The start of a duration: a date, or a zoned date-time. */
 export type RelativeTo =
   | { readonly plain: PlainDateSlots; readonly zoned: undefined }
   | { readonly plain: undefined; readonly zoned: ZonedDateTimeSlots };
+
+const RELATIVE_TO_RULES: OffsetRules = { disambiguation: "compatible", offsetOption: "reject" };
 
 function plainRelativeTo(isoDate: ISODate, calendar: string): RelativeTo {
   return { plain: { isoDate, calendar }, zoned: undefined };
@@ -28,11 +30,12 @@ function toRelativeTo(value: PropertyBag): RelativeTo {
   const slots = getDateTimeSlots(value);
   if (slots !== undefined) return plainRelativeTo(slots.isoDate, slots.calendar);
   const calendar = getTemporalCalendarIdentifierWithISODefault(value);
-  const fields = prepareCalendarFields(value, ZONED_DATE_TIME_FIELDS);
+  const fields = prepareCalendarFields(calendar, value, ZONED_DATE_TIME_FIELDS);
   const { isoDate, time } = interpretTemporalDateTimeFields(calendar, fields, "constrain");
   const { offset, timeZone } = fields;
   if (timeZone === undefined) return plainRelativeTo(isoDate, calendar);
-  const epochNanoseconds = interpretISODateTimeOffset(isoDate, time, offset, timeZone, "reject");
+  const clock = { time, offsetNanoseconds: offset, isToTheMinute: false };
+  const epochNanoseconds = interpretISODateTimeOffset(isoDate, clock, timeZone, RELATIVE_TO_RULES);
   return { plain: undefined, zoned: { epochNanoseconds, timeZone, calendar } };
 }
 
@@ -49,6 +52,6 @@ export function getTemporalRelativeToOption(options: PropertyBag): RelativeTo | 
   }
   const timeZone = toTemporalTimeZoneIdentifier(annotations.timeZone);
   const calendar = toAnnotatedCalendar(annotations.calendar);
-  const epochNanoseconds = interpretParsedOffset(parsed, timeZone, "reject");
+  const epochNanoseconds = interpretParsedOffset(parsed, timeZone, RELATIVE_TO_RULES);
   return { plain: undefined, zoned: { epochNanoseconds, timeZone, calendar } };
 }

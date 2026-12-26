@@ -74,3 +74,9 @@ The Octane modules (richards, deltablue, raytrace) are identical to the byte wit
 `class`. `tests/issue-9025-class-instance-records.test.ts` checks the general path for classes, which its program no
 longer took; it now spells `caller`, of which the analysis says nothing. `tests/issue-8839-type-view.test.ts` expected
 the types from before 9099.
+
+## Heirs of a function or a built-in class (2026-12-25)
+
+A class two steps below a function, a built-in class or a class without a constructor was refused ("super used with no class 'this'
+binding"): the class between had a body for direct calls, in which its own `super(…)` could be no direct call. `sealed-callables.ts` now
+gives a constructor with `super(…)` a body only where its parent has one.

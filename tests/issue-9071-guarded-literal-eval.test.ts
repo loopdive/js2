@@ -33,6 +33,9 @@ describe("#9071 the call asks the global eval where it runs", () => {
       do { eval("i++") } while (i < 3)
       eval("i += 10")
       print([i, evil].join()); print("end");`,
+    "whose text is a SyntaxError": `
+      function named(run) { try { run(); return "no error"; } catch (e) { return e.name; } }
+      print(named(function () { eval("yield 1"); })); print(named(() => (function* () { eval("yield 1"); })().next()));`,
   });
 });
 
@@ -48,8 +51,6 @@ it.each([
     "a var of the caller, where the program replaced eval",
     `var g = this, x = 5; g["ev" + "al"] = function () {}; (function () { eval("var x = 1"); return x; })();`,
   ],
-  ["a yield in a generator", `(function* () { eval("yield 1"); })().next();`],
-  ["a yield in a function", `(function () { eval("yield 1"); })();`],
   ["a for await in an async function", `(async function () { eval("for await (var q of [1]);"); })();`],
 ])("%s", async (_title, source) => {
   await expect(runPreparedScript(source, "test.js", TEST262_SCRIPT)).rejects.toThrow("RuntimeError");

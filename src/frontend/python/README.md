@@ -1,0 +1,134 @@
+# `src/frontend/python/`: Python on the shared IR
+
+A second source language on the IR of the Prepared path, as a proof of concept
+([#9491](../../../plan/issues/9491-python-frontend-poc.md)). It produces a
+`TypedIrProgramInput` (`src/ir/program/input-contracts.ts`), the point where the
+compiler stops knowing the source language, and does not load TypeScript.
+
+Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory).
+
+## What is shared, and what is not
+
+| Part | Python | JavaScript |
+| --- | --- | --- |
+| Tokens, syntax tree, types, scopes | this folder | TypeScript, `src/ir/from-ast.ts` |
+| Instructions of the core (`src/ir/core/nodes.ts`) | the same | the same |
+| Instructions of `src/ir/core/dialect/js.ts` | none | yes |
+| Verifier, optimizer, WasmGC and linear backends, emitter | the same | the same |
+| Structs of instances (`IrClassShape`, `class.new`, `class.get`, `class.set`) | the same | the same, for sealed classes |
+| Strings, number vectors, shortest number text, output, `fmod` | the same | the same |
+| Meaning of `//`, `%`, `/`, `str(float)`, indexes, truth | `numbers.ts`, `containers.ts`, `prelude.ts` | the JavaScript dialect and runtime |
+
+Python's own rules are built from core instructions, and those that need a
+function of their own are written in Python (`prelude.ts`). No instruction kind
+was added for Python.
+
+## The rule
+
+A program does what CPython 3.13 does, or the compiler refuses it with the
+line and the reason. Known differences:
+
+- An `int` is exact up to ±(2^53 − 1). Beyond that it raises `OverflowError`,
+  where Python goes on with a longer integer.
+- Recursion that is too deep is a host error, not `RecursionError`.
+- A list literal has at most 10,000 elements. A chain of many hundred `elif`
+  can end the compiler with a stack overflow.
+- The host has to start the module before it calls a function. A function it
+  calls reads a module variable that was never assigned as zero or a trap, not
+  as `NameError`.
+- Without `from __future__ import annotations`, a class whose annotation Python
+  would evaluate too early is refused; Python raises `NameError` there.
+- The text of an instance whose `__repr__` comes back to the same list ends in a
+  host error; Python writes `[...]` there.
+- An `AttributeError` comes without Python's hint "Did you mean".
+- On linear memory nothing is freed yet, so a program that makes instances
+  without end runs out of memory.
+- The code has to be valid Python; not every syntax error is reported.
+
+Types come from the annotations of parameters and results and from the first
+assignment of a variable or field, and do not change after that.
+
+## Classes
+
+An instance is a struct with typed fields, the one that JavaScript's sealed
+classes use too. The fields are those that `__init__` assigns to its first
+parameter and those the class declares (`x: int`); each has to have its value
+before other code can see the instance. A field that `__init__` of one class
+needs before `__init__` of another gave it a type has to be declared.
+
+A value of the type `C` can always be None, whether the annotation says
+`C | None` or `C`, because Python does not check annotations either: the access
+to an attribute checks it and raises Python's `AttributeError`.
+
+Supported: `int`, `float`, `bool`, `str`, lists of numbers,
+strings, lists and instances; functions with constant defaults, module variables;
+classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
+`raise` of a built-in exception; f-strings without a format; `print`, `len`,
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
+Not supported: inheritance, other special methods, class variables, properties,
+decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
+generators, slices, and everything else.
+
+## Importing a Python file into TypeScript
+
+```ts
+import { mean, Point } from "./stats.py";
+```
+
+Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
+file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
+TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+
+| Python | TypeScript | At the border |
+| --- | --- | --- |
+| `int`, `float` | `number` | an `int` has to be a whole number up to ±(2^53 − 1) |
+| `bool`, `str` | `boolean`, `string` | a string with characters beyond U+FFFF is refused |
+| `list[T]` | `T[]` | copied: a change on one side does not reach the other |
+| a class | a class | the same object on both sides; fields are accessors |
+| `None` | `null` | `undefined` means None too |
+| an exception | an `Error` | with Python's name and message |
+
+A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
+Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
+then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
+accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of them. The `name` of an imported function
+or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
+Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments and
+callbacks.
+
+## Using TypeScript from an imported Python file
+
+```python
+from helpers import shout, Counter
+```
+
+This takes the exported functions and classes of `helpers.ts` beside the Python file
+([#9520](../../../plan/issues/9520-python-uses-typescript.md)); `.a.b` and `a.b` mean `a/b.ts`, `..a` means `../a.ts`,
+and `as` gives another name. `src/compiler/python-typescript.ts` reads their types from the text, without
+TypeScript's checker, so parameters and results need a written type. The table above holds in this direction too, except:
+
+- `number` is `float`. An `int` or a list of `int` can stand where TypeScript wants a `number`.
+- `void` is None. A result of another type than the declared one raises a `TypeError`.
+- A class that a signature names has to be an export of the same file and imported in the same statement, and takes no
+  instance of a subclass that Python knows as another class. Python can call its public methods, read and set its public
+  fields and accessors, and make instances; `toString()` is its `str`. What the class inherits or what has a type
+  without a counterpart is not there for Python. `is` and `==` compare the objects of TypeScript.
+- A parameter whose default is a number, a string or a truth value has that default; Python cannot name the
+  other optional ones, nor rest parameters.
+- An error that TypeScript throws goes through the Python code unchanged.
+- The imported file starts before any of the Python file's own code runs, as with every `import` in JavaScript.
+
+Not supported: constants, type aliases, `T | null` for anything but a class, lists of `boolean`, default exports, re-exports, generic functions and overloads, `import helpers`, and importing
+one Python file from another.
+
+## Modules
+
+`tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
+`lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
+`containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
+`builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
+`module.ts`; types: `types.ts`,
+`classes.ts`) → `code.ts`, the code of one
+module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
+TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).
+`src/compiler/python-program.ts` compiles and runs it.

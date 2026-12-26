@@ -123,7 +123,7 @@ const CONSTRUCTION_SOURCE = `
   // OUTSIDE it: a non-ASCII class under \`i\` + a quantifier (since #6677 the
   // runtime compiles \`[a-z]+\`; non-ASCII case folding is what it still
   // refuses). Construction must still succeed and report the source verbatim.
-  var hard: any = new RegExp(joinParts(["[\u00e0-\u00ff]", "+"]), joinParts(["i"]));
+  var hard: any = new RegExp(joinParts(["(\u00e0)", "\\\\1"]), joinParts(["i", "u"]));
   // A NUL code unit inside a runtime pattern must survive as one unit — the
   // C-string truncation the issue suspected would drop it here if it existed.
   var nul: any = new RegExp(joinParts(["a", String.fromCharCode(0), "b"]), joinParts([""]));
@@ -179,11 +179,11 @@ describe("#4654 — construction-time contract the adapter's RegExp arm rests on
   });
 
   it("a runtime pattern OUTSIDE the grammar still constructs and still reports its source", () => {
-    // `[à-ÿ]+` — six code units, first is `[`. If construction ever started
+    // `(à)\1` — five code units, first is `(`. If construction ever started
     // refusing, the adapter's reconstruction arm would lose every pattern that
     // is not in the runtime grammar and #4654's rows would come back.
-    expect(ex.hardSourceLen!()).toBe(6);
-    expect(ex.hardSourceUnit0!()).toBe(0x5b);
+    expect(ex.hardSourceLen!()).toBe(5);
+    expect(ex.hardSourceUnit0!()).toBe(0x28);
   });
 
   it("…and refuses at MATCH time, catchably", () => {

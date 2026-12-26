@@ -104,6 +104,16 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       undefined,
     ],
     [
+      "heirs of a function, of a built-in class and of a class without a constructor",
+      `function F(a) { this.a = a; } class G {} function S(x) { this.x = x; }
+       var s = new S(9); s.x = s.x + s.x + s.x; s.x = s.x + s.x + s.x;
+       class F1 extends F { constructor(a) { super(a); this.b = a; } } class F2 extends F1 { constructor(a) { super(a); this.c = a; } }
+       class L1 extends Array { constructor(a) { super(); this.b = a; } } class L2 extends L1 { constructor(a) { super(a); this.c = a; } }
+       class G1 extends G { constructor(a) { super(); this.b = a; } } class G2 extends G1 { constructor(a) { super(a); this.c = a; } }`,
+      "[new F2(1).a, new F2(2).b, new F2(3).c, new L2(4).b, new L2(5).c, new L2(6).length, new G2(7).b, new G2(8).c, s.x]",
+      ["S"],
+    ],
+    [
       "`super` after another statement",
       `class A { constructor(a) { this.a = a; } } class B extends A { constructor(a) { var t = a + 1; super(t); this.b = t; } }`,
       "[new B(1).a, new B(1).b]",

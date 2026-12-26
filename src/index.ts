@@ -104,9 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
+  | { type: "page_exchange" | "random_bits" | "monotonic_now" | "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -338,6 +336,8 @@ export interface CompileResult {
   capabilityProviderDiagnostics?: readonly import("./capability-registry.js").CapabilityProviderDiagnostic[];
   /** Stable provider/capability/value-boundary explanation derived from the frozen compile plan (#4382/#4398). */
   explanation?: import("./compile-explain.js").CompileExplanationV1;
+  /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
+  performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** C header file content (only present when abi: "c") */
   cHeader?: string;
   /** WIT interface definition (only present when wit option is enabled) */
@@ -533,6 +533,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
+  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
+  performanceReport?: boolean;
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -1244,7 +1246,9 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
+import { printConsoleOutput } from "./runtime/console-output.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
+import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
@@ -1277,9 +1281,8 @@ async function onChosenPath(
   options: CompileOptions | undefined,
   direct: () => CompileResult | Promise<CompileResult>,
 ): Promise<CompileResult> {
-  if (!usesIrPath(options)) return withImportObject(await direct());
-  // Loaded on demand: the legacy compiler needs nothing of it.
-  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
+  const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
   return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 
@@ -1308,7 +1311,9 @@ function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
     !result.success ||
     (result.imports.length === 0 && result.stringPool.length === 0 && (result.linkedModules?.length ?? 0) === 0)
   ) {
-    return {};
+    const imports: WebAssembly.Imports = {};
+    defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => printConsoleOutput(instance.exports));
+    return imports;
   }
   const built = buildCompiledImportsRuntime(result);
   const imports = {
@@ -1317,36 +1322,22 @@ function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
     string_constants: built.string_constants,
     string_constants16: built.string_constants16,
   } as unknown as WebAssembly.Imports;
-  // (#1712) Expose the runtime's exports hook. Without it, the host runtime's
-  // callback state is never wired on this convenience path. Non-enumerable so
-  // WebAssembly.instantiate never treats these helpers as import namespaces.
-  if (built.setExports) {
-    Object.defineProperty(imports, "__setExports", {
-      value: built.setExports,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-  if (built.setInstance) {
-    Object.defineProperty(imports, "__setInstance", {
-      value: built.setInstance,
-      enumerable: false,
-      configurable: true,
-    });
-  }
+  // (#1712) Without the exports hooks the host runtime's callback state is never wired on this convenience path.
+  if (built.setExports) defineHook(imports, "__setExports", built.setExports);
+  defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => {
+    built.setInstance?.(instance);
+    printConsoleOutput(instance.exports);
+  });
   if (built.startImportCounting && built.takeImportCounts) {
-    Object.defineProperty(imports, "__startImportCounting", {
-      value: built.startImportCounting,
-      enumerable: false,
-      configurable: true,
-    });
-    Object.defineProperty(imports, "__takeImportCounts", {
-      value: built.takeImportCounts,
-      enumerable: false,
-      configurable: true,
-    });
+    defineHook(imports, "__startImportCounting", built.startImportCounting);
+    defineHook(imports, "__takeImportCounts", built.takeImportCounts);
   }
   return imports;
+}
+
+/** Non-enumerable, so that `WebAssembly.instantiate` never takes a hook for an import namespace. */
+function defineHook(imports: WebAssembly.Imports, name: string, value: Function): void {
+  Object.defineProperty(imports, name, { value, enumerable: false, configurable: true });
 }
 
 function withImportObject(result: CompileResult): CompileResult {

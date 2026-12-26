@@ -575,8 +575,7 @@ on([ts.SyntaxKind.ForInStatement], (ctx, node) => {
             }
           }
         }
-        // for-in/for-of with multiple lexical bindings is always a SyntaxError
-        if (isLexical && init.declarations.length > 1) {
+        if (init.declarations.length > 1) {
           ctx.addError(node, "Only a single declaration is allowed in a for-in statement");
         }
         // ES spec: It is a Syntax Error if BoundNames of ForDeclaration
