@@ -5,12 +5,12 @@
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
-import { get, I32, i32, op, set, trapIf, when } from "./emit.js";
+import { get, I32, i32, op, readGlobal, set, trapIf, when, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 
 const PAGE_BITS = 16;
 /** Memory grows by this many pages more than it must, so that growth stays rare. */
-const SPARE_PAGES = 256;
+const SPARE_PAGES = 16;
 
 export class BumpAllocator {
   readonly #sink: ModuleSink;
@@ -36,12 +36,12 @@ export class BumpAllocator {
     return (this.#index ??= this.#sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init }));
   }
   get #setTop(): Instr {
-    return { op: "global.set", index: this.#top() };
+    return writeGlobal(this.#top());
   }
 
   /** `[] -> [address]`: the header of the next block goes there. */
   get top(): Instr {
-    return { op: "global.get", index: this.#top() };
+    return readGlobal(this.#top());
   }
   /**
    * `__alloc: [payload bytes] -> [payload address]`, aligned to eight. The memory is zero. A payload must stay below
@@ -68,6 +68,10 @@ export class BumpAllocator {
   /** `[] -> []`: free every block from the address `from` pushes on. */
   release(from: readonly Instr[]): Instr[] {
     return [...from, i32(0), this.top, ...from, op("i32.sub"), op("memory.fill"), ...from, this.#setTop];
+  }
+  /** `[] -> []`: the same where there are any. */
+  releaseAny(from: Instr): Instr[] {
+    return [this.top, from, op("i32.ne"), when(this.release([from]))];
   }
 }
 

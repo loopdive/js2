@@ -364,7 +364,6 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   - `language/import/import-defer/`, off the IR path only
   - anything `classifyTestScope` calls a **proposal**, unless
     `TEST262_INCLUDE_PROPOSALS=1`
-  - one feature: `IsHTMLDDA`
 
   Everything else runs and counts: `eval`, `with`, top-level await, Proxy,
   SharedArrayBuffer, Temporal, WeakRef, FinalizationRegistry, dynamic

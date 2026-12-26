@@ -22,9 +22,10 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
 
 /**
  * What a text answers for itself: a RegExp literal with match indices, a protocol of RegExp that the source may replace
- * (`Symbol.match`), and (#9225) whether its agent may block, which only the host's text for that says.
+ * (`Symbol.match`), and (#9225) whether its agent may block, which only the host's text for that says,
+ * and (#9722) whether it makes the object that emulates `undefined`.
  */
-type OwnObjectFacts = "namesSymbol" | "isCommand" | "yieldsToHost" | "cannotBlock";
+type OwnObjectFacts = "namesSymbol" | "isCommand" | "yieldsToHost" | "cannotBlock" | "emulatesUndefined";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {
@@ -112,7 +113,9 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   createsFromPrototype: true,
   moduleNamespaces: true,
   setsPrototypeOf: true,
+  linksFresh: true,
   recompilesRegExp: true,
   resizableBuffers: true,
+  immutableBuffers: true,
   onlyRegExpPatterns: false,
 };

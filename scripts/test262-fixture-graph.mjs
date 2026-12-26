@@ -7,7 +7,12 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { moduleBesideScript, typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.ts";
+import {
+  moduleBesideScript,
+  typedModuleEncoding,
+  typedModuleName,
+  typedModuleSource,
+} from "../src/shared/contracts/typed-module.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(ROOT, "test262");
@@ -155,7 +160,7 @@ function maskText(source, quotes) {
 export function staticFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const declaration =
-    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1(?!\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(?:json|text)\3)/gms;
+    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1(?!\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(?:json|text|bytes)\3)/gms;
   const specifiers = [];
   let match;
   while ((match = declaration.exec(masked)) !== null) specifiers.push(match[2]);
@@ -184,10 +189,10 @@ export function typedFixtureRequests(source) {
   const masked = maskCommentsAndTemplates(source);
   const requests = [];
   for (const [, , specifier, , type] of masked.matchAll(
-    /\b(?:from|import)\s*(['"])(\.\.?\/[^'"]*)\1\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(json|text)\3/g,
+    /\b(?:from|import)\s*(['"])(\.\.?\/[^'"]*)\1\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(json|text|bytes)\3/g,
   ))
     requests.push({ specifier, type, dynamic: false });
-  const spelled = new Set([...masked.matchAll(/(['"])(json|text)\1/g)].map((match) => match[2]));
+  const spelled = new Set([...masked.matchAll(/(['"])(json|text|bytes)\1/g)].map((match) => match[2]));
   for (const [, , specifier] of masked.matchAll(/\bimport\s*\(\s*(['"])([^'"]*_FIXTURE(?:\.(?!js\b)\w+)?)\1\s*,/g))
     for (const type of spelled) requests.push({ specifier, type, dynamic: true });
   return requests;
@@ -320,7 +325,7 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
     const name = type === undefined ? fixturePath : typedModuleName(fixturePath, type);
     if (visited.has(name)) return;
     visited.add(name);
-    const text = exists ? fs.readFileSync(absolute, "utf8") : null;
+    const text = exists ? fs.readFileSync(absolute, typedModuleEncoding(type)) : null;
     files[`./${name}`] = exists && type !== undefined ? typedModuleSource(fixturePath, text, type) : text;
     if (exists && type === undefined) visit(fixturePath, text, files);
   };
