@@ -52,7 +52,7 @@ export interface PreparedCallEdge {
 export type PreparedCallHeat = (caller: IrFunction, call: IrInstrCall, target: IrFunction) => number;
 type Target = Pick<PreparedCallEdge, "target" | "args" | "receiver" | "kind">;
 
-// Only the exact nominal binding identifies a Unit. A source location
+// Only the exact nominal binding identifies a Unit. A method's id
 // merely proposes a guard; conflicting closure definitions drop the hint.
 function indexTargets(functions: readonly IrFunction[]) {
   const units = new Map<IrFunction["unitId"], IrFunction | undefined>();
