@@ -1,7 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { i32Const as n, ifEmpty, localGet as get, localSet as set, nullableRef } from "./emit-idioms.js";
+import {
+  i32Const as n,
+  i32Local,
+  ifEmpty,
+  localTee as tee,
+  localGet as get,
+  localSet as set,
+  nullableRef,
+} from "./emit-idioms.js";
 
 export const SMALL_INDEX_KEY_COUNT = 16;
 /** How many whole numbers from 0 keep their text once it was asked for: counters and small keys repeat. */
@@ -46,7 +54,8 @@ function decimalText(flatType: number, dataType: number, integer: DigitArithmeti
   return {
     locals: [
       { name: "remaining", type: { kind: integer.type } },
-      ...["digits", "cursor"].map((name): LocalDef => ({ name, type: { kind: "i32" } })),
+      i32Local("digits"),
+      i32Local("cursor"),
       { name: "data", type: { kind: "ref", typeIdx: dataType } },
     ],
     body: [
@@ -64,7 +73,7 @@ function decimalText(flatType: number, dataType: number, integer: DigitArithmeti
           set(DIGITS),
           get(REMAINING),
           ...integer.quotient,
-          { op: "local.tee", index: REMAINING },
+          tee(REMAINING),
           ...integer.repeats,
           { op: "br_if", depth: 0 },
         ],
@@ -120,11 +129,11 @@ export function buildNumberIndexKeyDefinition(flatType: number, dataType: number
   const wide = decimalText(flatType, dataType, WIDE, [get(0), { op: "i64.trunc_sat_f64_s" }]);
   const narrow = 1 + wide.locals.length;
   return {
-    locals: [...wide.locals, { name: "narrow", type: { kind: "i32" } }],
+    locals: [...wide.locals, i32Local("narrow")],
     body: [
       get(0),
       { op: "i32.trunc_sat_f64_u" },
-      { op: "local.tee", index: narrow },
+      tee(narrow),
       { op: "f64.convert_i32_u" },
       get(0),
       { op: "f64.eq" },
@@ -141,23 +150,65 @@ function smallIndexKey(cache: IndexKeyCache): NeutralInstr[] {
     get(0),
     n(SMALL_INDEX_KEY_COUNT),
     { op: "i32.lt_u" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "global.get", index: cache.global },
-        get(0),
-        { op: "sequence.get", type: cache.arrayType },
-        { op: "value.from_object" },
-        { op: "return" },
-      ],
-    },
+    ifEmpty<NeutralInstr>([
+      { op: "global.get", index: cache.global },
+      get(0),
+      { op: "sequence.get", type: cache.arrayType },
+      AS_KEY,
+      { op: "return" },
+    ]),
+  ];
+}
+
+// (#9831) Short counters still favour the compact loop on Linear. A uint32 has at most ten digits.
+const FIRST_FIXED = 7;
+const LAST_FIXED = 10;
+
+/** Each prefix is the input divided by a constant power of ten. Subtract ten times the preceding prefix
+ * to obtain its last digit. The divisions are independent and the sequence needs no length or write loop. */
+function fixedDigits(count: number, dataType: number, firstPrefix: number): NeutralInstr[] {
+  const prefix = (place: number) => firstPrefix + place - 1;
+  const units: NeutralInstr[] = [];
+  for (let place = count - 1; place >= 0; place--) {
+    units.push(get(0));
+    if (place > 0) units.push(n(10 ** place), { op: "i32.div_u" }, tee(prefix(place)));
+    if (place < count - 1) units.push(get(prefix(place + 1)), n(10), { op: "i32.mul" }, { op: "i32.sub" });
+    units.push(n(48), { op: "i32.add" });
+  }
+  return [...units, { op: "sequence.new_fixed", type: dataType, length: count }];
+}
+
+/** Two unsigned comparisons select the exact size after the lower bound check. */
+function longIndexText(flatType: number, dataType: number, firstPrefix: number): NeutralInstr[] {
+  const choose = (low: number, high: number): NeutralInstr[] => {
+    if (low === high)
+      return [n(low), n(0), ...fixedDigits(low, dataType, firstPrefix), { op: "record.new", type: flatType }];
+    const mid = Math.floor((low + high) / 2);
+    return [
+      get(0),
+      n(10 ** mid),
+      { op: "i32.lt_u" },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "ref", typeIdx: flatType } },
+        then: choose(low, mid),
+        else: choose(mid + 1, high),
+      },
+    ];
+  };
+  return [
+    get(0),
+    n(10 ** (FIRST_FIXED - 1)),
+    { op: "i32.ge_u" },
+    ifEmpty<NeutralInstr>([...choose(FIRST_FIXED, LAST_FIXED), { op: "return" }]),
   ];
 }
 
 /** The text of an unsigned integer. `texts` holds nullable flat strings and starts out empty. */
 export function buildIndexTextDefinition(flatType: number, dataType: number, texts: IndexKeyCache): Definition {
   const { locals, body } = decimalText(flatType, dataType, NARROW, [get(0)]);
+  const firstPrefix = 1 + locals.length;
+  for (let place = 1; place < LAST_FIXED; place++) locals.push(i32Local("prefix" + place));
   const text = 1 + locals.length;
   const entry: NeutralInstr[] = [{ op: "global.get", index: texts.global }, get(0)];
   const ifKept = (then: NeutralInstr[]): NeutralInstr[] => [
@@ -170,6 +221,7 @@ export function buildIndexTextDefinition(flatType: number, dataType: number, tex
   return {
     locals: [...locals, { name: "text", type: nullableRef(flatType) }],
     body: [
+      ...longIndexText(flatType, dataType, firstPrefix),
       ...ifKept([
         ...entry,
         { op: "sequence.get", type: texts.arrayType },

@@ -61,7 +61,10 @@ export const pressesOf =
 
 const compressed = (bytes) => (bytes < 10_000 ? `${(bytes / 1000).toFixed(1)} kB` : kilobytes(bytes));
 
-/** The figures of `builds`, `{ id, title, about }`, as index.json has them. `show` puts other times into the table. */
+/**
+ * The figures of `builds`, `{ id, title, about }`, as index.json has them. `show` puts other times into the table. A
+ * build without files there is a program that a page cannot load.
+ */
 export function figuresTable(builds, { builds: made, measured }) {
   const columns = ["Files", "Size, compressed", "Cold", "Warm"].map((title) => ({ title }));
   const { node, cells } = table("Build", columns, builds);
@@ -75,7 +78,11 @@ export function figuresTable(builds, { builds: made, measured }) {
       cells[row][3].replaceChildren(duration(warm / 1000), ...compared);
     });
   builds.forEach(({ id }, row) => {
-    const { files } = made[id];
+    const files = made[id]?.files;
+    if (!files) {
+      for (const cell of cells[row].slice(0, 2)) cell.textContent = "–";
+      return;
+    }
     cells[row][0].textContent = files.length;
     cells[row][1].textContent = compressed(files.reduce((sum, { gzipBytes }) => sum + gzipBytes, 0));
   });
