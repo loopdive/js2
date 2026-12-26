@@ -131,6 +131,12 @@ Object.setPrototypeOf(F, o); Object.setPrototypeOf(q, Object.create(G));
 var out = [name(function () { return Object.setPrototypeOf(o, Object.create(F)); }), name(function () { return Object.setPrototypeOf(o, { __proto__: F }); }),
   q.x, literal.x, typeof q.call].join();`,
   ],
+  [
+    "a method named eval beside parseInt, in strict code",
+    `"use strict";
+    var own = { parseInt: function () {}, eval: function () { return "own eval"; } };
+    try { throw own; } catch (e) { var out = e.eval(); }`,
+  ],
 ])("agrees with Node: %s", (_name, body) => agrees(body), SLOW);
 
 // The primitive's own prototype is an object with an internal slot, which the sites that read one cannot see behind a proxy.

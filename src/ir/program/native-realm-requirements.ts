@@ -959,12 +959,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8586) The element functions, which only a keyed combinator names.
   { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
-  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, (#9162) isNaN and isFinite, each
-  // alone; their contracts throw nothing.
+  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, (#9162) isNaN and isFinite, (#9723)
+  // eval, each alone; their contracts throw nothing.
   {
-    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES, ...GLOBAL_NUMBER_PREDICATES].map(
-      intrinsicId,
-    ),
+    members: [
+      "eval",
+      ...ANNEX_B_STRING_FUNCTION_NAMES,
+      ...NUMBER_STRING_FUNCTION_NAMES,
+      ...GLOBAL_NUMBER_PREDICATES,
+    ].map(intrinsicId),
     contracts: new Set(),
     base: [],
   },
