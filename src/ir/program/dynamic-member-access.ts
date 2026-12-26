@@ -70,7 +70,8 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
-import { UNPINNED_KEY, keyPathReaches, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
+import { byProxyAbove } from "./prototype-chain-links.js";
+import { UNPINNED_KEY, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import {
   constantIndex,
   convertingSet,
@@ -104,6 +105,7 @@ import {
   sharesRead,
   type Abort,
 } from "./dynamic-member-reads.js";
+import { omittedSymbols, unheldOwnersGuard } from "./dynamic-unheld-symbol-owners.js";
 
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
@@ -1155,7 +1157,7 @@ function computedPrimitiveWrite(
     (r) => {
       const absent = refused("create", name);
       if (prototype === undefined) return absent(r);
-      if (prototype === heldPrototype(b, kind)) return primitiveSet(b, site, base, key, absent, r);
+      if (prototype === heldPrototype(b, kind)) return primitiveSet(b, site, base, key, absent, throwTypeError, r);
       const hidden = b.fresh();
       return [realmCall("js.object.has", [base, key], hidden), b.branch(hidden, abort, absent, r, b.carrier)];
     };
@@ -1189,20 +1191,33 @@ function computedPrimitiveWrite(
   ];
 }
 
-/** OrdinarySet of `key` on `base`, the object a primitive receiver writes through: a setter's call, else `absent`. */
+/**
+ * OrdinarySet of `key` on `base`, the object a primitive receiver writes through: a setter's call, else `absent`. (#9723)
+ * A program may give `base` a prototype that is a proxy: its [[Set]] answers a key that `base` lacks.
+ */
 export function primitiveSet(
   b: MemberAccessBuilders,
-  { instr, recv, mode }: SiteOf<"write">,
+  { instr, recv, mode: write }: SiteOf<"write">,
   base: IrValueId,
   key: IrValueId,
   absent: Arm,
+  throwTypeError: ThrowTypeError,
   result: IrValueId,
 ): IrInstr[] {
-  const called = b.fresh();
-  return [
-    realmCall("js.object.set-primitive", [base, key, mode.value, recv], called),
-    b.branch(called, (r) => [b.intrinsic(instr, "js.value.undefined", [], r)], absent, result, b.carrier),
-  ];
+  const { proxies } = b;
+  const ordinary: Arm = (r) => {
+    const called = b.fresh();
+    return [
+      realmCall("js.object.set-primitive", [base, key, write.value, recv], called),
+      b.branch(called, (s) => [b.intrinsic(instr, "js.value.undefined", [], s)], absent, r, b.carrier),
+    ];
+  };
+  if (proxies === undefined || !b.objects.setsPrototypeOf) return ordinary(result);
+  const proxied = (proxy: IrValueId): Arm => {
+    const mode = { ...write, receiver: recv };
+    return (r) => proxies.access({ instr, recv: proxy, key, mode }, r, throwTypeError);
+  };
+  return byProxyAbove(b, instr, base, key, proxied, ordinary)(result);
 }
 
 /**
@@ -1234,95 +1249,6 @@ export function accessSymbolKey(
       resultType,
     ),
   ];
-}
-
-/**
- * A built-in object `id` whose own property under the access's Symbol key the realm left out; `omits` where the key is
- * known only at run time: the symbols it left out there.
- */
-interface UnheldOwner {
-  readonly id: string;
-  readonly omits?: readonly WellKnownSymbolName[];
-}
-
-/** Every object that leaves out a well-known symbol's property, with the symbols it leaves out. */
-function omittedSymbols(b: MemberAccessBuilders): readonly UnheldOwner[] {
-  const entries = [...b.unheldSymbolKeys];
-  return [...new Set(entries.flatMap(([, ids]) => ids))].map((id) => ({
-    id,
-    omits: entries.filter(([, ids]) => ids.includes(id)).map(([name]) => name),
-  }));
-}
-
-/** Whether the Symbol `key` is one of `names`, into the Boolean `result`. */
-const isOneOfSymbols =
-  (b: MemberAccessBuilders, instr: IrInstr, key: IrValueId, names: readonly WellKnownSymbolName[]): Arm =>
-  (result) =>
-    names.reduceRight<Arm>(
-      (otherwise, name) => (r) => {
-        const [symbol, same] = [b.fresh(), b.fresh()];
-        return [
-          ...wellKnownSymbol(b, name, symbol),
-          b.intrinsic(instr, "js.value.strict_eq", [key, symbol], same),
-          b.branch(same, (s) => [booleanConst(true, s)], otherwise, r, BOOLEAN),
-        ];
-      },
-      (r) => [booleanConst(false, r)],
-    )(result);
-
-/** `test` where `condition` holds, else false. */
-const onlyFor =
-  (b: MemberAccessBuilders, condition: Arm, test: Arm): Arm =>
-  (result) => {
-    const holds = b.fresh();
-    return [...condition(holds), b.branch(holds, test, (r) => [booleanConst(false, r)], result, BOOLEAN)];
-  };
-
-/**
- * {@link accessSymbolKey} past its identity-only walk: `ordinary`, unless the walk from the receiver reaches one of
- * `owners` before an own `key`, where the realm left out the property `spelled` names.
- */
-function unheldOwnersGuard(
-  b: MemberAccessBuilders,
-  { instr, recv, key, mode }: MemberSite,
-  spelled: string,
-  owners: readonly UnheldOwner[],
-  resultType: IrType,
-  ordinary: Arm,
-  abort: Abort,
-): Arm {
-  return owners.reduceRight<Arm>(
-    (otherwise, { id, omits }) =>
-      (s) => {
-        const reaches: Arm = (out) => keyPathReaches(b, recv, id, key, out);
-        const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[${spelled}]`, out);
-        const unheld = (out: IrValueId) => {
-          if (mode.kind !== "write") return missing(out);
-          // A writable inherited iterator permits a new own property. If a projected property above
-          // the missing descriptor would intercept [[Set]], the ordinary kernel cannot perform that write.
-          const [proto, same, found] = [b.fresh(), b.fresh(), b.fresh()];
-          return [
-            ...b.realmIntrinsic(id, proto),
-            b.intrinsic(instr, "js.value.strict_eq", [recv, proto], same),
-            b.branch(
-              same,
-              missing,
-              (t) => [
-                realmCall("js.object.has", [recv, key], found),
-                b.branch(found, missing, ordinary, t, resultType),
-              ],
-              out,
-              resultType,
-            ),
-          ];
-        };
-        const answers = b.fresh();
-        // Few keys are one of these symbols, and to compare costs less than the walk.
-        const left = omits === undefined ? reaches : onlyFor(b, isOneOfSymbols(b, instr, key, omits), reaches);
-        return [...left(answers), b.branch(answers, unheld, otherwise, s, resultType)];
-      },
-    ordinary,
-  );
 }
 
 /**
