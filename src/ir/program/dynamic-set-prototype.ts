@@ -7,9 +7,7 @@ import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
-import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { prototypeWalk } from "./prototype-chain.js";
-import { byLink, isProxyItself } from "./prototype-chain-links.js";
+import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { withProxies } from "./proxy-dispatch.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
@@ -77,32 +75,6 @@ export const FUNCTION_LINK: PrototypeLink = {
   holdsFunction: true,
 };
 
-/** `reached` where the prototypes of `start`, no proxy, come to `target` before a proxy, else `otherwise`. */
-function whereReaches(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  start: IrValueId,
-  target: IrValueId,
-  reached: Arm,
-  otherwise: Arm,
-): Arm {
-  const { instrs, end } = prototypeWalk(b, instr, start, objectKinds(b.admitted), (next) => (r) => {
-    const [same, isProxy] = [b.fresh(), b.fresh()];
-    const stop: Arm = (s) => [booleanConst(false, s)];
-    const unlessProxy: Arm = (s) => [
-      ...isProxyItself(b, next, isProxy),
-      { kind: "unary", op: "i32.eqz", rand: isProxy, result: s, resultType: BOOLEAN },
-    ];
-    return [realmCall("js.object.same-value", [next, target], same), b.branch(same, stop, unlessProxy, r, BOOLEAN)];
-  });
-  const found = b.fresh();
-  return (r) => [
-    ...instrs,
-    realmCall("js.object.same-value", [end, target], found),
-    b.branch(found, reached, otherwise, r, BOOLEAN),
-  ];
-}
-
 /** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object, (#9401) a proxy or null, and
  * (#9020) for a source function a function. The current link wins even on a non-extensible object. Every check precedes
  * the single mutation. */
@@ -123,6 +95,7 @@ export function ordinarySetPrototype(
         | "js.object.same-value"
         | "js.object.is-extensible"
         | "js.object.is-ordinary-carrier"
+        | "js.object.closes-cycle"
         | "js.object.link-proxy"
         | PrototypeLink["inherits"],
       args: IrValueId[],
@@ -147,19 +120,19 @@ export function ordinarySetPrototype(
       );
   const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
     const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
-    const unlessSelf = (search: Arm): Arm => guard("js.object.same-value", [target, proto], denied, search);
-    const acyclic = unlessSelf(guard(inherits, [proto, target], denied, write));
+    const unlessCycle = (search: Parameters<typeof guard>[0], change: Arm): Arm =>
+      guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
+    const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    // (#9401) The search for a cycle ends at a proxy (step 8.c.i). No ordinary object can hold a link of `create-linked`.
-    const unlessCycle = unlessSelf(whereReaches(b, instr, proto, target, denied, write));
-    const linkProxy = byLink(
-      b,
-      proto,
-      () => (holdsFunction ? unlessCycle : guard("js.object.is-ordinary-carrier", [proto], unlessCycle, unsupported)),
-      // (#9756) A function's link holds a proxy as any other object.
-      holdsFunction ? write : guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
-      BOOLEAN,
+    // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
+    const linkObject = guard(
+      "js.object.is-ordinary-carrier",
+      [proto],
+      write,
+      guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
     );
+    // (#9756) A function's link holds a proxy as any other object.
+    const linkProxy = unlessCycle("js.object.closes-cycle", holdsFunction ? write : linkObject);
     return withProxies(
       b,
       instr,

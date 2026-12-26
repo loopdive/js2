@@ -46,7 +46,7 @@ one:
 - **Calls and constructions** take such a function for itself: `wrapsFunction` (`prototype-chain-links.ts`), asked by the
   realm's caller and by the walk to a constructor's target.
 - **A second change.** An object that already inherits from a proxy could not change its prototype. It can now, with
-  OrdinarySetPrototypeOf's search for a cycle up to the first proxy (`whereReaches`).
+  OrdinarySetPrototypeOf's search for a cycle up to the first proxy (`js.object.closes-cycle` of #9723).
 - **`Function` as a parent.** `super()` asks the constructors of functions too, by the arm `Reflect.construct` has
   (`functionTests`, one helper for both). `realm-texts.ts` writes the text of no arguments for a class whose parent may be
   `Function`; any other text still stops.

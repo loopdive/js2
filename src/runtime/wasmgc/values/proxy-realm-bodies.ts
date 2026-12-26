@@ -11,21 +11,17 @@ import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import {
+  byFunctionLink,
   functionLink,
   inheritsFromProxy,
   linkedProxy,
   linkOf,
-  byFunctionLink,
+  PROXY_FIELD,
   type ProxyLinkOperands,
+  type SlottedTypes,
 } from "./proxy-link-bodies.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
-
-/**
- * `link`: null for a proxy. `holder`, only where ordinary objects have optional fields: the object that has the proxy's
- * (`object-holder-bodies.ts`).
- */
-export const PROXY_FIELD = { target: 0, handler: 1, link: 2, holder: 3 } as const;
 
 export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
@@ -69,7 +65,7 @@ export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Neu
  */
 export function buildIsProxyDefinition(
   proxyTypeIdx: number,
-  slotted: readonly number[],
+  slotted: SlottedTypes,
   links?: ProxyLinkOperands,
 ): Definition {
   if (links === undefined) return { locals: [], body: holds(proxyTypeIdx, 0) };
