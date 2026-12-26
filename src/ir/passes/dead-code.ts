@@ -129,8 +129,5 @@ function computeLiveValues(
 }
 
 /** An instruction without a result stays even if it seems to do nothing, to be safe. */
-const alwaysStays = (instr: IrInstr, effects: Map<IrInstr, IrEffects>): boolean =>
-  instr.result === null || isSideEffecting(instr, effects);
-
 const shouldKeep = (instr: IrInstr, live: ReadonlySet<IrValueId>, effects: Map<IrInstr, IrEffects>): boolean =>
-  alwaysStays(instr, effects) || live.has(instr.result!);
+  instr.result === null || isSideEffecting(instr, effects) || live.has(instr.result);
