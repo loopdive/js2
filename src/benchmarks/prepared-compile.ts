@@ -9,7 +9,7 @@
  * runs on the final binary: a benchmark module needs no JS host, except for its page (`usesPage`).
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { compileMulti as compileProject } from "../index.js";
+import { compileMulti as compileProject, type TruthinessProfiling } from "../index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import {
   optimizeBinaryAsync,
@@ -72,6 +72,8 @@ export interface PreparedBenchmarkOptions {
   readonly preserveNames?: boolean;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
+  /** Collect from raw standalone Wasm or apply before any Wasm optimization. */
+  readonly truthinessProfiling?: TruthinessProfiling;
   /** (#9476) Asks for `reported`. */
   readonly performanceReport?: boolean;
 }
@@ -199,6 +201,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     laneWidth,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
+    ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(performanceReport ? { performanceReport } : {}),
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
@@ -212,6 +215,18 @@ async function buildPrepared(
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
   const { target, prefer, optimizeLevel: level } = options;
+  if (
+    options.truthinessProfiling &&
+    (target !== "standalone" || options.usesPage || (level && options.truthinessProfiling.mode === "map"))
+  )
+    return {
+      compilerPath: PREPARED_COMPILER_PATH,
+      target,
+      compileMs: performance.now() - started,
+      ok: false,
+      stage: "refused",
+      error: "Truthiness profiling requires standalone Wasm without page imports. Collect probes before optimization.",
+    };
   const result = await compileProgram(program, options);
   const base = {
     compilerPath: PREPARED_COMPILER_PATH,
