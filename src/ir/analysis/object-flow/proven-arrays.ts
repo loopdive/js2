@@ -134,7 +134,7 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
         );
     const { builtIns } = flow;
     return (
-      isPlain(builtIns.prototype("Array"), [SYMBOL]) && isPlain(builtIns.prototype("Iterator"), ["next", "return"])
+      isPlain(builtIns.prototype("Array"), [SYMBOL]) && isPlain(builtIns.prototype("%Iterator%"), ["next", "return"])
     );
   }
 

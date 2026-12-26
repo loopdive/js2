@@ -150,7 +150,7 @@ describe("#9528 array patterns and proven arrays", { timeout: 120_000 }, () => {
     const source = program(
       "function pair(i) { return [i, i + 1]; } function sum([a, b]) { return a + b; } function result() { const [a, b] = pair(3); return sum([a, b]); }",
     );
-    const { answer, text } = await answerAndTextOf(source, "sum");
+    const { answer, text } = await answerAndTextOf(source, "result"); // `sum` runs in its body
     expect(answer).toBe(engineAnswerOf(source));
     expect(text).toContain("array.get");
     expect(text).not.toMatch(/for_of|length_of/);
