@@ -5,28 +5,6 @@
 /** Mocha's names for the registry of `UPSTREAM_TEST_SHIM`. */
 export const LIT_MOCHA_SHIM = `
 var suite = describe, setup = beforeEach, teardown = afterEach, suiteSetup = beforeAll, suiteTeardown = afterAll;
-function __objectIs(a, b) {
-  if (a === b) return a !== 0 || 1 / a === 1 / b;
-  return a !== a && b !== b;
-}
-function __deepEqual(a, b) {
-  if (__objectIs(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (a instanceof Map || a instanceof Set || a instanceof Date) __fail("assert.deepEqual does not compare maps, sets and dates here");
-  if (Array.isArray(a)) {
-    if (a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (!__deepEqual(a[i], b[i])) return false;
-    return true;
-  }
-  var ka = Object.keys(a), kb = Object.keys(b);
-  if (ka.length !== kb.length) return false;
-  for (var j = 0; j < ka.length; j++) {
-    if (!Object.prototype.hasOwnProperty.call(b, ka[j])) return false;
-    if (!__deepEqual(a[ka[j]], b[ka[j]])) return false;
-  }
-  return true;
-}
 function __show(v) {
   if (typeof v === "string") return JSON.stringify(v);
   if (v === null) return "null";
@@ -43,18 +21,19 @@ function __length(v) {
   return -1;
 }
 
-var assert = {
+// Chai's \`assert\` is also a function of its own.
+var assert = Object.assign(function (v, m) { __check(!!v, m || ("expected " + __show(v) + " to be truthy")); }, {
   // chai's \`equal\` is ==, \`strictEqual\` is ===. lit relies on the difference
   // in a handful of places, so they are NOT aliases here.
   equal: function (a, b, m) { __check(a == b, m || ("expected " + __show(a) + " to equal " + __show(b))); },
   notEqual: function (a, b, m) { __check(a != b, m || ("expected " + __show(a) + " to not equal " + __show(b))); },
-  strictEqual: function (a, b, m) { __check(__objectIs(a, b), m || ("expected " + __show(a) + " to strictly equal " + __show(b))); },
-  notStrictEqual: function (a, b, m) { __check(!__objectIs(a, b), m || ("expected " + __show(a) + " to not strictly equal " + __show(b))); },
-  deepEqual: function (a, b, m) { __check(__deepEqual(a, b), m || ("expected " + __show(a) + " to deep equal " + __show(b))); },
+  strictEqual: function (a, b, m) { __check(Object.is(a, b), m || ("expected " + __show(a) + " to strictly equal " + __show(b))); },
+  notStrictEqual: function (a, b, m) { __check(!Object.is(a, b), m || ("expected " + __show(a) + " to not strictly equal " + __show(b))); },
+  deepEqual: function (a, b, m) { __check(__upstreamSame(a, b), m || ("expected " + __show(a) + " to deep equal " + __show(b))); },
   isTrue: function (v, m) { __check(v === true, m || ("expected " + __show(v) + " to be true")); },
   isFalse: function (v, m) { __check(v === false, m || ("expected " + __show(v) + " to be false")); },
-  isOk: function (v, m) { __check(!!v, m || ("expected " + __show(v) + " to be truthy")); },
-  ok: function (v, m) { __check(!!v, m || ("expected " + __show(v) + " to be truthy")); },
+  isOk: function (v, m) { assert(v, m); },
+  ok: function (v, m) { assert(v, m); },
   notOk: function (v, m) { __check(!v, m || ("expected " + __show(v) + " to be falsy")); },
   isNull: function (v, m) { __check(v === null, m || ("expected " + __show(v) + " to be null")); },
   isNotNull: function (v, m) { __check(v !== null, m || ("expected " + __show(v) + " to not be null")); },
@@ -72,14 +51,14 @@ var assert = {
   isAtMost: function (a, b, m) { __check(a <= b, m || ("expected " + __show(a) + " to be at most " + __show(b))); },
   oneOf: function (v, list, m) {
     var found = false;
-    for (var i = 0; i < list.length; i++) if (__objectIs(v, list[i])) found = true;
+    for (var i = 0; i < list.length; i++) if (Object.is(v, list[i])) found = true;
     __check(found, m || ("expected " + __show(v) + " to be one of " + __show(list)));
   },
   sameMembers: function (a, b, m) {
     var ok = Array.isArray(a) && Array.isArray(b) && a.length === b.length;
     if (ok) for (var i = 0; i < a.length; i++) {
       var found = false;
-      for (var j = 0; j < b.length; j++) if (__objectIs(a[i], b[j])) found = true;
+      for (var j = 0; j < b.length; j++) if (Object.is(a[i], b[j])) found = true;
       if (!found) ok = false;
     }
     __check(ok, m || ("expected " + __show(a) + " to have the same members as " + __show(b)));
@@ -89,12 +68,12 @@ var assert = {
     if (typeof haystack === "string") ok = haystack.indexOf(needle) !== -1;
     else if (Array.isArray(haystack)) {
       ok = false;
-      for (var i = 0; i < haystack.length; i++) if (__objectIs(haystack[i], needle)) ok = true;
+      for (var i = 0; i < haystack.length; i++) if (Object.is(haystack[i], needle)) ok = true;
     } else if (haystack && typeof haystack.has === "function") ok = haystack.has(needle);
     else if (haystack && typeof haystack === "object" && needle && typeof needle === "object") {
       ok = true;
       var keys = Object.keys(needle);
-      for (var k = 0; k < keys.length; k++) if (!__deepEqual(haystack[keys[k]], needle[keys[k]])) ok = false;
+      for (var k = 0; k < keys.length; k++) if (!__upstreamSame(haystack[keys[k]], needle[keys[k]])) ok = false;
     } else ok = false;
     __check(ok, m || ("expected " + __show(haystack) + " to include " + __show(needle)));
   },
@@ -115,5 +94,5 @@ var assert = {
     try { fn(); } catch (e) { __fail(m || ("expected function not to throw, got " + __show(e && e.message))); }
   },
   fail: function (m) { __fail(m || "assert.fail()"); },
-};
+});
 `;
