@@ -45,24 +45,42 @@ export const loadBytes = (address: number, length: number): Uint8Array<ArrayBuff
   return bytes;
 };
 
-export const ERROR = { again: 6, isDirectory: 31, noEntry: 44 };
+/** In the order of `loadBytes`, a part of an array: only a Uint8Array has the bytes that the host gets. */
+export const storeBytes = (address: number, bytes: Uint8Array, from: number, length: number): number =>
+  __js2b_store_bytes(bytes, from, address, length);
+
+export const ERROR = { again: 6, isDirectory: 31, nameTooLong: 37, noEntry: 44, notGranted: 76 };
 
 /** The errors of WASI that a program meets, by number: node's code and text. */
 const ERRORS: Record<number, readonly [code: string, text: string]> = {
   2: ["EACCES", "permission denied"],
   6: ["EAGAIN", "resource temporarily unavailable"],
   8: ["EBADF", "bad file descriptor"],
+  10: ["EBUSY", "resource busy or locked"],
   20: ["EEXIST", "file already exists"],
+  22: ["EFBIG", "file too large"],
   27: ["EINTR", "interrupted system call"],
   28: ["EINVAL", "invalid argument"],
   29: ["EIO", "i/o error"],
   31: ["EISDIR", "illegal operation on a directory"],
+  32: ["ELOOP", "too many symbolic links encountered"],
+  33: ["EMFILE", "too many open files"],
+  34: ["EMLINK", "too many links"],
+  37: ["ENAMETOOLONG", "name too long"],
+  41: ["ENFILE", "file table overflow"],
   44: ["ENOENT", "no such file or directory"],
+  48: ["ENOMEM", "not enough memory"],
   51: ["ENOSPC", "no space left on device"],
+  52: ["ENOSYS", "function not implemented"],
   54: ["ENOTDIR", "not a directory"],
+  55: ["ENOTEMPTY", "directory not empty"],
+  58: ["ENOTSUP", "operation not supported on socket"],
   63: ["EPERM", "operation not permitted"],
   64: ["EPIPE", "broken pipe"],
-  // The host did not grant the program this.
+  69: ["EROFS", "read-only file system"],
+  70: ["ESPIPE", "invalid seek"],
+  75: ["EXDEV", "cross-device link not permitted"],
+  // `ERROR.notGranted`: the host did not grant the program this.
   76: ["EPERM", "operation not permitted"],
 };
 

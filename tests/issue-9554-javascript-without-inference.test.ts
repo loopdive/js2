@@ -12,6 +12,7 @@ import {
   expectedNumber,
   type NumberProgram,
   numberProgramSource,
+  seen,
 } from "./helpers/number-programs.js";
 
 vi.mock("../src/checker/program-type-checker.js", async (original) => {
@@ -47,15 +48,6 @@ function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
   };
 }
 
-/** `body` ends with `out`, a list of what it saw. The program answers a hash of its text. */
-const seen = (module: string, body: string): NumberProgram => [
-  module,
-  `const out = []; ${body}
-   const text = out.join(); let hash = text.length;
-   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-   return hash;`,
-];
-
 const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
   "numbers through calls": [`function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }`, `return fib(15);`],
   "a variable that starts as undefined": seen(
@@ -87,6 +79,13 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
     `function size(s) { return [...s].length; }`,
     `const [x] = new String("ab"); for (const c of new String("cd")) out.push(c);
      out.push(x, size(new String("abc")), Math.max(...new String("12")));`,
+  ),
+  "a function that a variable holds until something else": seen(
+    `const one = () => 1;`,
+    `let own = () => 2; const read = () => own; out.push(read()()); own = null; out.push(read());
+     let named = one; const readNamed = () => named; out.push(readNamed()()); named = 5; out.push(readNamed());
+     let either = out.length ? () => 3 : one; const clear = () => { either = null; }; out.push(either()); clear(); out.push(either);
+     let own2 = function () { return 4; }; out.push(own2()); own2 = undefined; out.push(typeof own2);`,
   ),
   "what a function value answers": seen(
     `function date() { const make = () => new Date(5); return make(); }

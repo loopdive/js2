@@ -2,6 +2,7 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  inlineReceiverPredicates,
   passReceiverArguments,
   proveForwardedReceiverPairs,
   type ReceiverPairEntry,
@@ -207,7 +208,7 @@ const probes: Probe[] = [
     forwards: 0,
   },
   {
-    name: "numericProducer",
+    name: "multiplyProducer",
     args: [get(2), num(1), num(1), { op: "i32.mul" }, conditional],
     result: 12,
     entries: 1,
@@ -215,7 +216,7 @@ const probes: Probe[] = [
   },
   {
     name: "unknownProducer",
-    args: [get(2), { op: "loop", blockType: { kind: "val", type: i32 }, body: [num(1)] }, conditional],
+    args: [get(2), num(1), num(1), { op: "i32.div_s" }, conditional],
     result: 12,
     entries: 1,
     forwards: 0,
@@ -400,7 +401,6 @@ describe("MethodReceiver layout arguments", () => {
     if (!entry || !bridge) throw new Error("No private receiver path");
     expect(moved).toEqual({
       entries: new Map([[1, mod.functions.indexOf(entry)]]),
-      inlined: new Map(),
       direct: new Map([
         [mod.functions.indexOf(bridge), { entry: mod.functions.indexOf(entry), receiver: 1, call: 13 }],
       ]),
@@ -428,6 +428,23 @@ describe("MethodReceiver layout arguments", () => {
       }
     }
   });
+});
+
+it("keeps a projected predicate edge until folding and uses its current body", () => {
+  const { mod, leaf, hit } = fixture();
+  hit.splice(11, 0, { op: "object.as", type: tagType });
+  leaf.body.push({ op: "return" });
+  const { direct } = passReceiverArguments(mod, layout)!;
+  expect(direct.size).toBe(1);
+  const [wrapper, { entry }] = [...direct][0]!;
+  mod.functions[entry]!.body.unshift(...increment(2));
+  expect(inlineReceiverPredicates(mod, direct)).toEqual(new Map([[wrapper, entry]]));
+  expect(direct.size).toBe(0);
+  const { exports } = new WebAssembly.Instance(compile(mod));
+  expect((exports.direct as () => number)()).toBe(12);
+  expect(counter(exports, "effects")).toBe(1);
+  expect((exports.wrongTarget as () => number)()).toBe(45);
+  expect(counter(exports, "effects")).toBe(1);
 });
 
 function withClosureAdapter() {

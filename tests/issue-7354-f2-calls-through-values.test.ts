@@ -4,13 +4,7 @@
 // receiver with the receiver as `this`, and OrdinaryToPrimitive calling an own conversion method. Each accepted
 // program runs twice: with node's answer (returns) and with a wrong one (throws); a refusal is asserted by its text.
 import { describe, expect, it } from "vitest";
-import {
-  abortBodies,
-  abortsAtRunTime,
-  agreesWithNode,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -61,11 +55,12 @@ describe("#7354 F2 — calls through a value", () => {
     SLOW,
   );
 
-  // (#9577) Only the call is the run-time abort: h runs without one where it does not call.
-  it("aborts at a call through a value in a program without a function value by name", async () => {
-    const source = "function h(v) { try { return v(); } catch (e) { return 1; } } h(1);";
-    expect(await abortBodies(source)).toEqual([]);
-    await abortsAtRunTime(source, runnerOptions(), "js.closure.call:0 in a program that creates no function value");
+  // (#9803) Nothing is a function there, so every call is the TypeError, and (#9577) only where it runs.
+  it("throws the TypeError of a call through a value in a program without a function value", async () => {
+    const caught =
+      "function h(v) { try { return v(); } catch (e) { return e instanceof TypeError; } } var out = '' + h(1);";
+    expect(await abortBodies(caught)).toEqual([]);
+    await agreesWithNode(caught);
     await agreesWithNode("function h(v) { return typeof v === 'number' ? v : v.m(); } var out = '' + h(4);");
   });
 });

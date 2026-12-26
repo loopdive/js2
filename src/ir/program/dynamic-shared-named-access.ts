@@ -3,7 +3,7 @@
  * (#9600) The functions a program's sites share per property name: a method's call whose name a built-in has too
  * (`list.slice(from, to)`, one function per argument count), and a named member's read off a receiver that is no
  * ordinary object. A site holds every kind its receiver may have, and a call each built-in's algorithm, which was
- * most of a large bundle's code. Only the names a program uses often have such functions (`objects/names-used-often.ts`).
+ * most of a large bundle's code. `objects/shared-names.ts` says from how many uses of a name on.
  */
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
@@ -58,7 +58,7 @@ export function sharedNamedAccess(symbol: string): SharedFunction | undefined {
  * knows of a built-in constructor is shorter still.
  */
 export const sharesNamed = (b: MemberAccessBuilders, recv: IrValueId, name: string): boolean => {
-  if (!b.propertyReadBase || !b.sharedNames?.has(name) || realmConstructorOf(recv, b.definitions)) return false;
+  if (!b.propertyReadBase || !b.sharedNames?.reads.has(name) || realmConstructorOf(recv, b.definitions)) return false;
   const kinds = b.kindsOf(recv);
   return kinds.includes("object") && kinds.includes("proxy");
 };

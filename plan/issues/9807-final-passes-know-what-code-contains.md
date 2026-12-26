@@ -54,6 +54,8 @@ and each walks every function to find it. For Acorn that is 335,560 instructions
   6.0 s before, 4.5, 4.7 and 5.4 s after.
 - `groupGuardedFieldMisses` filled in the bodies of shared hits after they were part of a function, so an answer from
   before would be out of date. It makes new bodies now; a test asks before and after.
+  It looks at every function at its end, since main folds calls of the guards between the two halves (#9806).
+- Repeated on main `108535604`: 805 of 805 programs and Acorn identical, related tests fail only where main fails.
 
 ### Why no answers per pass
 

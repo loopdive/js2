@@ -8,7 +8,6 @@ import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-rea
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
-import { byLink } from "./prototype-chain-links.js";
 import { withProxies } from "./proxy-dispatch.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
@@ -96,6 +95,7 @@ export function ordinarySetPrototype(
         | "js.object.same-value"
         | "js.object.is-extensible"
         | "js.object.is-ordinary-carrier"
+        | "js.object.closes-cycle"
         | "js.object.link-proxy"
         | PrototypeLink["inherits"],
       args: IrValueId[],
@@ -120,22 +120,20 @@ export function ordinarySetPrototype(
       );
   const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
     const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
-    const acyclic = guard(
-      "js.object.same-value",
-      [target, proto],
-      denied,
-      guard(inherits, [proto, target], denied, write),
-    );
+    const unlessCycle = (search: Parameters<typeof guard>[0], change: Arm): Arm =>
+      guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
+    const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
     if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
-    // (#9401) The search for a cycle ends at a proxy (step 8.c.i), so an object whose prototypes end at one closes none.
-    // A link of `create-linked`, which no ordinary object can hold, may lead back to the target.
-    const linkProxy = byLink(
-      b,
-      proto,
-      () => guard("js.object.is-ordinary-carrier", [proto], write, unsupported),
-      guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
-      BOOLEAN,
+    // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
+    const linkProxy = unlessCycle(
+      "js.object.closes-cycle",
+      guard(
+        "js.object.is-ordinary-carrier",
+        [proto],
+        write,
+        guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
+      ),
     );
     return withProxies(
       b,

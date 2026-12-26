@@ -27,15 +27,18 @@ import { meansTheSameStrict } from "./strict-eval-text.js";
 import { givenToCaller, type OptionalVars } from "./optional-vars.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 
+/** The rewrite of a text; `caller` is the direct eval that has it, if that is known. */
+export type TextRewrite = EvalRewrite & { readonly caller?: ts.CallExpression };
+
 const STRICT = '"use strict";';
 
 /**
  * `text` with those evals written, each a call that asks what `eval` holds where code may replace it, and with the
  * literals of sloppy code alone in the spelling that all code has. A function that holds one answers the text it had
  * (`ownTextMark`); one that has no place for it keeps its evals. The one declaration of a text that is a `"function"` gets
- * its mark from the caller, and a `"strict"` text runs in strict code.
+ * its mark from the caller, and a `"strict"` text runs in strict code. The text's own scope is the one of `rewrite.caller`.
  */
-export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "function" | "strict"): string {
+export function withOwnEvals(text: string, rewrite: TextRewrite, kind?: "function" | "strict"): string {
   if (!text.includes("eval") && !mayHaveOctalLiteral(text)) return text;
   const head = kind === "strict" ? STRICT : "";
   const file = ts.createSourceFile("text.js", head + text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -63,7 +66,7 @@ export function withOwnEvals(text: string, rewrite: EvalRewrite, kind?: "functio
 function writtenEval(
   call: ts.CallExpression,
   holders: ReadonlySet<string>,
-  rewrite: EvalRewrite,
+  rewrite: TextRewrite,
   optional: OptionalVars | undefined,
 ): string | undefined {
   const direct = directRun(call, rewrite, optional);
@@ -78,7 +81,7 @@ const NO_DECLARATIONS = { hoisted: [], edits: [] };
 /** The run of a literal text of a direct eval: its scopes are those of the call. */
 function directRun(
   call: ts.CallExpression,
-  rewrite: EvalRewrite,
+  rewrite: TextRewrite,
   optional: OptionalVars | undefined,
 ): string | undefined {
   const literal = literalEvalSite(call);
@@ -95,8 +98,13 @@ function directRun(
 const declaresNames = ({ script, names }: EvalTextSite): boolean =>
   !script.evalIsStrict && names.varNames.size + names.blockFunctionNames.size > 0;
 
+/** Whether code of the text itself says what `call` may name: a class, or a function that is no arrow function. */
+const hasOwnScope = (call: ts.CallExpression): boolean =>
+  ts.findAncestor(call, (node) => ts.isClassLike(node) || (ts.isFunctionLike(node) && !ts.isArrowFunction(node))) !==
+  undefined;
+
 /** The run of a literal text by a held `eval`: a function of the script, which may be strict where the text is not. */
-function heldRun(call: ts.CallExpression, rewrite: EvalRewrite): string | undefined {
+function heldRun(call: ts.CallExpression, rewrite: TextRewrite): string | undefined {
   const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
   if (text === undefined) return undefined;
   return runOf(call, text, false, rewrite, (site) => {
@@ -115,17 +123,18 @@ function runOf(
   call: ts.CallExpression,
   text: string,
   direct: boolean,
-  rewrite: EvalRewrite,
+  rewrite: TextRewrite,
   run: (site: EvalTextSite) => string | undefined,
 ): string | undefined {
-  const own = evalTextSite(call, direct, text);
-  if (own && !(direct && asksCaller(text)) && rejectsEvalSite(call, own)) return INVALID_TEXT;
-  const site =
-    own &&
-    siteOfRun(
-      call,
-      evalTextSite(call, direct, withOwnEvals(text, rewrite, own.script.evalIsStrict ? "strict" : undefined)),
-      rewrite,
-    );
+  // The outer eval's call says what the text may name where only arrow functions stand between.
+  const caller = direct && !hasOwnScope(call) ? rewrite.caller : undefined;
+  const around = caller ?? call;
+  const own = evalTextSite(call, direct, text, around);
+  if (!own) return undefined;
+  if (!(direct && !caller && asksCaller(text)) && rejectsEvalSite(around, own)) return INVALID_TEXT;
+  const kind = own.script.evalIsStrict ? "strict" : undefined;
+  const inner = { ...rewrite, caller: direct ? around : undefined };
+  const written = evalTextSite(call, direct, withOwnEvals(text, inner, kind), around);
+  const site = siteOfRun(call, written, inner, around);
   return site && isValidEvalSite(site) ? run(site) : undefined;
 }

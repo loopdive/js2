@@ -27,6 +27,7 @@ module.exports.FSEvent = class FSEvent extends HandleWrap {
     return this.node !== undefined && !this.isClosing;
   }
   start(path, isPersistent, isRecursive, encoding) {
+    if (files.watchers === undefined) return uv.UV_ENOSYS;
     const node = nodeAt(path);
     if (typeof node === "number") return node;
     this.node = node;

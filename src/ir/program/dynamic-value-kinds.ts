@@ -455,6 +455,12 @@ export const iteratesByProtocol = (
   objects.realmFamilies.has("typedArray") ||
   holdsIteratorFamily(objects.realmFamilies);
 
+/** The names whose accesses share functions: of a member read, and of a method that is called. */
+export interface SharedNames {
+  readonly reads: ReadonlySet<string>;
+  readonly methods: ReadonlySet<string>;
+}
+
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
   /** Program-private call target and the retained lowering products that use it. */
@@ -483,7 +489,7 @@ export interface LegalizationProgram {
    */
   readonly sharedToPrimitive?: boolean;
   /** (#9600) The names whose accesses the sites share functions for (`dynamic-shared-named-access.ts`); none if left out. */
-  readonly sharedNames?: ReadonlySet<string>;
+  readonly sharedNames?: SharedNames;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
    * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,
