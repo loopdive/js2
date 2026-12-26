@@ -15,8 +15,15 @@ import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, join, type Known, only, UNDEFINED } from "../analysis/object-flow/known.js";
-import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import type { AbstractObject, OnlyAccessors } from "../analysis/object-flow/objects.js";
+import {
+  accessorsAbove,
+  fieldNames,
+  type SealedLayout,
+  type SealedLayouts,
+  settledPrototypes,
+} from "../analysis/object-flow/sealed-layouts.js";
+import { elementOf } from "./sealed-private-names.js";
 import { type CodeFacts, codeOf, hasPlainBody, isNothing, parentOf } from "./sealed-callables.js";
 
 /** A constructor function or a class whose instances are structs, or (#9433) an object literal whose objects are. */
@@ -34,8 +41,8 @@ export interface SealedConstructor {
    * with nothing, and with the same function or other object from some moment on: the value then is that or undefined.
    */
   readonly kept: ReadonlyMap<string, Known>;
-  /** (#9512) What reading a key runs, for each key under which the instances find a getter: a function with a body. */
-  readonly getters: ReadonlyMap<string, AbstractObject>;
+  /** (#9512) What reading and storing a key run, for each key under which the instances find accessors: functions with bodies. */
+  readonly accessors: ReadonlyMap<string, OnlyAccessors>;
   /** (#9530) The private elements that every instance has, from its class and the parents of that. */
   readonly privateElements: ReadonlySet<ts.ClassElement>;
 }
@@ -56,8 +63,8 @@ export class SealedConstructors {
       if (!("fields" in layout) || !canBeStruct(instance)) continue;
       const isLiteral = api.isObjectLiteralExpression(layout.declaration);
       if (!isLiteral && !isPlainConstructor(instance, known, code)) continue;
-      const getters = gettersOf(instance, known, code);
-      if (!getters) continue;
+      const accessors = accessorsOf(instance, known, code);
+      if (!accessors) continue;
       const text = isLiteral ? undefined : layout.declaration; // the literals are counted together
       const ordinal = ordinals.get(text) ?? 0;
       ordinals.set(text, ordinal + 1);
@@ -69,7 +76,7 @@ export class SealedConstructors {
         ordinal,
         hasOnePrototype: hasOnePrototype(instance, known),
         kept: new Map<string, Known>(),
-        getters,
+        accessors,
         privateElements: new Set(hasGenericCall(instance) ? [] : classesOf(fn!)!.flatMap(privateElementsOf)),
       };
       this.#byInstance.set(instance, maker);
@@ -115,35 +122,34 @@ function isPlainConstructor(instance: AbstractObject, known: KnownTypes, code: C
 }
 
 /**
- * (#9512) The getters that the instances find, or undefined where one of the accessors on their prototypes is no getter
- * of a class that stays and has a body for direct calls. (#9401) Or where one of the prototypes is unknown: it can be a
- * proxy, whose traps every access under it may run.
+ * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes is not of a class,
+ * does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it can be a proxy,
+ * whose traps every access under it may run.
  */
-function gettersOf(
+function accessorsOf(
   instance: AbstractObject,
   known: KnownTypes,
   code: CodeFacts,
-): ReadonlyMap<string, AbstractObject> | undefined {
+): ReadonlyMap<string, OnlyAccessors> | undefined {
   const chain = [...instance.chain()];
   if (chain.some(({ prototypes }) => prototypes.open !== undefined)) return undefined;
   const names = new Set(chain.flatMap((above) => [...above.accessorNames()]));
-  const getters = new Map<string, AbstractObject>();
+  const accessors = new Map<string, OnlyAccessors>();
   for (const name of names) {
-    if (instance.names()!.includes(name)) return undefined;
-    const holder = settledPrototypes(instance, name)?.find((above) => above.offers(name));
-    const getter = holder?.onlyGetter(name);
-    if (!holder || !getter || !isMemberOf(holder, getter, known) || !hasPlainBody(getter, known, code))
-      return undefined;
-    getters.set(name, getter);
+    if (fieldNames(instance)!.includes(name)) return undefined;
+    const above = accessorsAbove(instance, name);
+    if (!above) return undefined;
+    const runsDirectly = (fn: AbstractObject | undefined): boolean =>
+      !fn || (isMemberOf(above.holder, fn, known) && hasPlainBody(fn, known, code));
+    if (!runsDirectly(above.accessors.get) || !runsDirectly(above.accessors.set)) return undefined;
+    accessors.set(name, above.accessors);
   }
-  return getters;
+  return accessors;
 }
 
-/** Whether the prototype has had the getter from the definition of its class on. */
+/** Whether the prototype has had the accessor from the definition of its class on. */
 function isMemberOf(prototype: AbstractObject, { origin: { at } }: AbstractObject, { flow }: KnownTypes): boolean {
-  return (
-    typeof at !== "string" && api.isGetAccessorDeclaration(at) && flow.madeAt(at.parent, "prototype") === prototype
-  );
+  return typeof at !== "string" && api.isAccessor(at) && flow.madeAt(at.parent, "prototype") === prototype;
 }
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
@@ -169,7 +175,8 @@ function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: Kn
   };
   const elements = classes.flatMap(privateElementsOf);
   // The analysis does not tell two private names with one text apart.
-  const areApart = new Set(elements.map(({ name }) => name.text)).size === elements.length;
+  const areApart =
+    new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
   const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
   return classes.length > 0 && classes.every(isPlain) && areApart && areFixed;
 }
@@ -189,17 +196,9 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
   );
 }
 
-/** The prototypes on which every instance looks for `key`, always the same ones, which only the file's code changes and none deletes it from. */
-function settledPrototypes(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
-  const [, ...above] = instance.chain();
-  return instance.hasOneChain && above.every((each) => !each.isHandedOut && !each.listed && !each.isRemoved(key))
-    ? above
-    : undefined;
-}
-
 /** The same where no instance has its own property under `key`, and no accessor runs. */
 const prototypesWith = (instance: AbstractObject, key: string): readonly AbstractObject[] | undefined =>
-  instance.names()!.includes(key) || instance.runsCode(key) ? undefined : settledPrototypes(instance, key);
+  fieldNames(instance)!.includes(key) || instance.runsCode(key) ? undefined : settledPrototypes(instance, key);
 
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
 export const keepsInherited = (instance: AbstractObject, key: string): boolean =>

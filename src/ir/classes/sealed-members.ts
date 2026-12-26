@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8948) The access of a member that instances of sealed constructors (`sealed-shapes.ts`) reach: it reads or writes
- * the slot, runs the getter (#9512), or finds what the prototypes have.
+ * the slot, runs the accessor (#9512), or finds what the prototypes have.
  *
  * A receiver that is none of the site's constructors takes the generic operation, which is what throws the TypeError
  * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
@@ -16,7 +16,7 @@ import { throwIfNullish } from "./present-values.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
-import type { SealedAccess } from "./sealed-facts.js";
+import type { Running, SealedAccess } from "./sealed-facts.js";
 import { PROTOTYPE_SLOT, slotOf, type SealedShape, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
@@ -36,8 +36,8 @@ interface Slot {
   readonly storage: SlotStorage;
 }
 
-/** (#9512) Or the getter that a read of the key runs instead. */
-type Place = Slot | { readonly shape: IrClassShape; readonly getter: SealedCallable };
+/** (#9512) Or the getter or setter that the access runs instead. */
+type Place = Slot | { readonly shape: IrClassShape; readonly accessor: SealedCallable };
 
 export const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
   builder.emitBox(builder.emitStringConst(key), irDynamic(JS_TAG_IDS.String));
@@ -67,6 +67,12 @@ export function kept(
     return first;
   };
   return builder.emitIfElseValue(isThere(value), () => value, makeOnce, irDynamic());
+}
+
+/** Where an access finds its key. `count`: how many classes to tell apart, one where all have the key in one place. */
+interface Places {
+  readonly places: readonly Place[];
+  readonly count: number;
 }
 
 /** What an access finds on the instances of one constructor. */
@@ -104,30 +110,22 @@ export class MissingMember implements MemberSite {
 
 /** A member access that instances of sealed constructors reach. */
 export class SealedMember implements MemberSite {
-  /** How many classes the receivers have to be told apart as: one where all have the key in the same place. */
-  private readonly count: number;
-
   constructor(
     private readonly access: SealedAccess,
     private readonly shapes: SealedShapes,
     private readonly homes: SealedHomes,
     private readonly bodies: SealedBodies,
-  ) {
-    const { receivers, key, getters, hasOtherReceivers } = access;
-    // The class above all of them can be that of every struct, so it tells no other receiver apart.
-    const isOneGetter = !hasOtherReceivers && new Set(receivers.map((maker) => getters.get(maker))).size === 1;
-    const isOnePlace = shapes.commonOf(receivers).slots.has(key) || (getters.size > 0 && isOneGetter);
-    this.count = isOnePlace ? 1 : receivers.length;
-  }
+  ) {}
 
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    const { key, hasOtherReceivers } = this.access;
+    const { key, getters, hasOtherReceivers } = this.access;
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
     if (this.seesNullish(builder, receiver))
       return this.present().read(builder, throwIfNullish(builder, receiver, get));
-    const own = this.places().map((place, index) => this.alternativeAt(builder, receiver, place, index));
+    const { places, count } = this.placesOf(getters);
+    const own = places.map((place, index) => this.alternativeAt(builder, receiver, place, this.isLast(index, count)));
     const found = own.length > 0 ? own : this.inherited(builder, receiver);
-    const isComplete = found.length === this.count;
+    const isComplete = found.length === count;
     const [first, ...others] = found.map(({ type }) => type);
     const isOneType = isComplete && !hasOtherReceivers && others.every((type) => irTypeEquals(type, first!));
     const result = isOneType ? first! : irDynamic();
@@ -140,7 +138,7 @@ export class SealedMember implements MemberSite {
         return into(builder.emitDynMemberGet(start, namedKey(builder, key)));
       }
       const own = () => into(alternative.read());
-      if (this.isLast(index)) return own();
+      if (this.isLast(index, count)) return own();
       const isOwn = isInstance(builder, receiver, alternative.shape);
       return builder.emitIfElseValue(isOwn, own, () => from(index + 1), result);
     };
@@ -148,16 +146,16 @@ export class SealedMember implements MemberSite {
   }
 
   /** What a read finds in the place: the content of a slot, or what a getter gives. */
-  private alternativeAt(builder: IrFunctionBuilder, receiver: IrValueId, place: Place, index: number): Alternative {
+  private alternativeAt(builder: IrFunctionBuilder, receiver: IrValueId, place: Place, isLast: boolean): Alternative {
     const { shape } = place;
-    if ("getter" in place) {
-      const body = this.bodies.get(place.getter)!;
+    if ("accessor" in place) {
+      const body = this.bodies.get(place.accessor)!;
       const { result } = body.signature;
       const read = () => runBody(builder, body, receiver, []);
       return { shape, type: result ? valueType(result) : irDynamic(), read };
     }
     const { storage } = place;
-    const read = () => fromSlot(builder, this.instanceAt(builder, receiver, shape, index), this.access.key, storage);
+    const read = () => fromSlot(builder, this.instanceAt(builder, receiver, shape, isLast), this.access.key, storage);
     return { shape, type: valueType(storage), read };
   }
 
@@ -180,28 +178,33 @@ export class SealedMember implements MemberSite {
   }
 
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
-    const { key } = this.access;
+    const { key, setters } = this.access;
     const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
     if (this.seesNullish(builder, receiver)) {
       this.present().write(builder, throwIfNullish(builder, receiver, set), value, sloppy);
       return;
     }
-    const slots = this.slots();
+    const { places, count } = this.placesOf(setters);
     const from = (index: number): void => {
-      const slot = slots[index];
-      if (!slot) {
+      const place = places[index];
+      if (!place) {
         set();
         return;
       }
+      const isLast = this.isLast(index, count);
       const own = () => {
-        const content = intoContent(builder, value, slot.storage);
-        builder.emitClassSet(this.instanceAt(builder, receiver, slot.shape, index), slotOf(key), content);
+        if ("accessor" in place) {
+          runBody(builder, this.bodies.get(place.accessor)!, receiver, [value]);
+          return;
+        }
+        const content = intoContent(builder, value, place.storage);
+        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), slotOf(key), content);
       };
-      if (this.isLast(index)) {
+      if (isLast) {
         own();
         return;
       }
-      const cond = isInstance(builder, receiver, slot.shape);
+      const cond = isInstance(builder, receiver, place.shape);
       const then = builder.collectBodyInstrs(own);
       builder.emitIfStmt({ cond, then, else: builder.collectBodyInstrs(() => from(index + 1)) });
     };
@@ -219,32 +222,32 @@ export class SealedMember implements MemberSite {
     return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes, this.bodies);
   }
 
-  /** The slots of the receivers that have the key as a field. */
-  private slots(): Slot[] {
-    return this.places().filter((place) => "storage" in place);
-  }
-
-  /** The receivers that have the key as a field or as a getter. */
-  private places(): Place[] {
-    const { receivers, key, getters } = this.access;
+  /** The receivers that have the key as a field or among the `accessors`. */
+  private placesOf(accessors: Running): Places {
+    const { receivers, key, hasOtherReceivers } = this.access;
     const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place[] => {
-      const [slot, getter] = [slots.get(key), getters.get(maker)];
+      const [slot, accessor] = [slots.get(key), accessors.get(maker)];
       if (slot) return [{ shape, storage: slot.storage }];
-      return getter ? [{ shape, getter }] : [];
+      return accessor ? [{ shape, accessor }] : [];
     };
-    if (this.count === 1) return placeIn(this.shapes.commonOf(receivers), receivers[0]!);
-    return receivers.flatMap((maker) => placeIn(this.shapes.of.get(maker)!, maker));
+    const common = this.shapes.commonOf(receivers);
+    // The class above all of them can be that of every struct, so it tells no other receiver apart.
+    const isOneAccessor = !hasOtherReceivers && new Set(receivers.map((maker) => accessors.get(maker))).size === 1;
+    if (common.slots.has(key) || (accessors.size > 0 && isOneAccessor))
+      return { places: placeIn(common, receivers[0]!), count: 1 };
+    const places = receivers.flatMap((maker) => placeIn(this.shapes.of.get(maker)!, maker));
+    return { places, count: receivers.length };
   }
 
-  /** The receiver as an instance of alternative `index`, which a test has shown unless it is the last one. */
-  private instanceAt(builder: IrFunctionBuilder, receiver: IrValueId, shape: IrClassShape, index: number): IrValueId {
-    return this.isLast(index) ? provenInstance(builder, receiver, shape) : instanceOf(builder, receiver, shape);
+  /** The receiver as an instance of an alternative, which a test has shown unless it is the last one. */
+  private instanceAt(builder: IrFunctionBuilder, receiver: IrValueId, shape: IrClassShape, isLast: boolean): IrValueId {
+    return isLast ? provenInstance(builder, receiver, shape) : instanceOf(builder, receiver, shape);
   }
 
   /** Whether every receiver that got as far as alternative `index` is its constructor's. */
-  private isLast(index: number): boolean {
+  private isLast(index: number, count: number): boolean {
     const { hasOtherReceivers, mayBeNullish } = this.access;
-    return index === this.count - 1 && !hasOtherReceivers && !mayBeNullish;
+    return index === count - 1 && !hasOtherReceivers && !mayBeNullish;
   }
 
   /** Where the lookup of a key that no instance has as its own starts: at the prototype. */

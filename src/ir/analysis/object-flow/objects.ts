@@ -82,6 +82,9 @@ const spells = (key: Key, name: string): boolean =>
 
 export type Accessor = "get" | "set";
 
+/** The function that a read runs and the one that a store runs, where there is one. */
+export type OnlyAccessors = { readonly [accessor in Accessor]?: AbstractObject };
+
 /** How a property is read or written: `run` calls the accessors found on the way. */
 type Run = (accessor: Known) => Known;
 
@@ -158,6 +161,8 @@ export class AbstractObject {
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
+  /** Whether every definition of the property is certain, where there is one. */
+  readonly #defined = new Map<string, boolean>();
   #start?: Fields;
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
@@ -245,6 +250,22 @@ export class AbstractObject {
   define(accessor: Accessor, key: Key, fn: Known): void {
     if (fn.types.size === 0 && !fn.open) return;
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
+  }
+
+  /**
+   * Code creates the property in the object itself, also where a prototype has an accessor that a store would run.
+   * `isCertain`: the code can create no other one instead.
+   */
+  definesItself(name: string, isCertain: boolean): void {
+    this.#defined.set(name, isCertain && this.#defined.get(name) !== false);
+  }
+
+  isDefined(name: string): boolean {
+    return this.#defined.has(name);
+  }
+
+  isDefinedForCertain(name: string): boolean {
+    return this.#defined.get(name) === true;
   }
 
   /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
@@ -414,7 +435,7 @@ export class AbstractObject {
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      return;
+      if (!this.isRemoved(key as string)) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
@@ -445,15 +466,18 @@ export class AbstractObject {
     return [...this.chain()].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
   }
 
-  /** The getter that is all the object ever has under `name`. */
-  onlyGetter(name: string): AbstractObject | undefined {
-    const { get, set } = this.#accessors;
-    const { types, open } = join(...this.#found(get, name));
-    const [getter, ...others] = types;
+  /** The getter and the setter, or the one of them, that are all the object ever has under `name`. */
+  onlyAccessors(name: string): OnlyAccessors | undefined {
     const stored = join(this.#properties.get(name) ?? NONE, this.#others);
-    const isStored = stored.types.size > 0 || stored.open !== undefined;
-    const isAlone = !open && others.length === 0 && this.#found(set, name).length === 0 && !isStored;
-    return isAlone && typeof getter === "object" ? getter : undefined;
+    if (stored.types.size > 0 || stored.open !== undefined) return undefined;
+    const found: { [accessor in Accessor]?: AbstractObject } = {};
+    for (const accessor of ["get", "set"] as const) {
+      const { types, open } = join(...this.#found(this.#accessors[accessor], name));
+      const [fn, ...others] = types;
+      if (open || others.length > 0 || typeof fn === "string") return undefined;
+      if (fn) found[accessor] = fn;
+    }
+    return found.get || found.set ? found : undefined;
   }
 
   /** The names it has accessors under, with "" for one that the file does not spell. */

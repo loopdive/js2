@@ -12,10 +12,11 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../builder.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, type IrType } from "../core/types.js";
+import { type IrClosureSignature, irDynamic, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import { abortBody } from "../control-flow/abort-bodies.js";
+import { type LiftedFunctionHost, liftFunction } from "../functions/lifted-helper-function.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
@@ -25,7 +26,7 @@ import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
 import type { Access } from "./sealed-places.js";
 import { chainedResults, commonStorage } from "./sealed-results.js";
 import { DYNAMIC, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
-import { fromContent, intoContent, isInstance } from "./sealed-values.js";
+import { fromContent, intoContent, isInstance, unboxed } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import { throwIfNullish } from "./present-values.js";
@@ -35,6 +36,12 @@ export interface SealedSignature {
   readonly self: SlotStorage | undefined;
   readonly parameters: readonly SlotStorage[];
   readonly result: SlotStorage | undefined;
+}
+
+/** How a body for direct calls takes, gives and binds a value of the type. */
+export function passedStorage(type: FieldType, { storageOf }: Pick<SealedShapes, "storageOf">): SlotStorage {
+  const storage = storageOf(type);
+  return storage.kind === "dynamic" ? DYNAMIC : storage;
 }
 
 export const inputsOf = ({ self, parameters }: SealedSignature): readonly SlotStorage[] => [
@@ -59,16 +66,14 @@ export type SealedBodies = ReadonlyMap<SealedCallable, SealedBody>;
 /** The body of each function that a direct call, `new` or the read of a getter of the program runs. */
 export function sealedBodies(
   facts: SealedFacts,
-  { storageOf }: SealedShapes,
+  shapes: SealedShapes,
   identityOf: (callable: SealedCallable) => IrFunctionIdentity,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+  isOperator: (call: ts.CallExpression) => boolean,
 ): SealedBodies {
-  const passed = (type: FieldType): SlotStorage => {
-    const storage = storageOf(type);
-    return storage.kind === "dynamic" ? DYNAMIC : storage;
-  };
+  const passed = (type: FieldType): SlotStorage => passedStorage(type, shapes);
   const resultOf = ({ result }: SealedCallable): SlotStorage | undefined => result && passed(result);
-  const chained = chainedResults(facts, resultOf, isStrict);
+  const chained = chainedResults(facts, resultOf, isStrict, isOperator);
   const bodyOf = (callable: SealedCallable): SealedBody => {
     const { self, parameters } = callable;
     const signature = {
@@ -221,6 +226,33 @@ export function callFromEntry(
   const contents = inputsOf(signature).map((storage, index) => intoContent(builder, values[index]!, storage));
   const value = givenBy(builder, signature, callBody(builder, body, contents, signature));
   return intoContent(builder, value, DYNAMIC);
+}
+
+/** What a closure's entry takes from the code around the closure. */
+interface SealedEntryOptions {
+  readonly readThis: (builder: IrFunctionBuilder) => IrValueId;
+  readonly isOnlyCalledDirectly: boolean | undefined;
+}
+
+/** The entry (`callFromEntry`) of a closure: a function of its own with the closure's contract. */
+export function liftSealedEntry(
+  body: IrFuncRef,
+  closure: IrClosureSignature,
+  signature: SealedSignature,
+  host: LiftedFunctionHost,
+  { readThis, isOnlyCalledDirectly }: SealedEntryOptions,
+): IrFuncRef {
+  const parameters = closure.params.map((type, index) => [`__argument_${index}`, type] as const);
+  // (#9173) A closure whose every call is known can give a number as it is.
+  const result = closure.returnType ?? irDynamic();
+  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]): readonly IrValueId[] => [
+    unboxed(
+      builder,
+      callFromEntry(builder, body, signature, args, () => readThis(builder)),
+      result,
+    ),
+  ];
+  return liftFunction(host, `${body.name}__entry`, parameters, [result], fill, closure, [], isOnlyCalledDirectly);
 }
 
 /**
