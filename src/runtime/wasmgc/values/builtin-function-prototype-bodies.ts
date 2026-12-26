@@ -47,6 +47,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly isExtensible: FuncHandle;
   /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
   readonly nonExtensibleObjects?: true;
+  /** (#9218) The program makes further realms: a source function's implicit parent is its own realm's (`getPrototypeOf`). */
+  readonly makesRealms?: true;
   /** (#9317) The program links an ordinary object to %Function.prototype% (`js.object.link-function-prototype`). */
   readonly functionHeirs?: true;
   /** (#9401) The program links an ordinary object to a proxy (`js.object.link-proxy`). */
@@ -179,7 +181,7 @@ export function ordinaryParent(
  */
 export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
   const firstBuiltin = d.entries[0];
-  const sourcePrototype = firstBuiltin?.behavior === "function-prototype" ? firstBuiltin : undefined;
+  const sourcePrototype = firstBuiltin?.behavior === "function-prototype" && !d.makesRealms ? firstBuiltin : undefined;
   const [cursor, entry, next, ordinal, bag] = [2, 3, 4, 5, 6];
   const present: NeutralInstr[] = [n(1), get(entry), { op: "return" }];
   const probeBag = (holder: readonly NeutralInstr[], typeIdx: number): NeutralInstr[] => [

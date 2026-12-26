@@ -485,6 +485,8 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
+  /** (#9218) The function of the texts it gives other realms as code (`realm/realm-code-text.ts`). */
+  readonly realmCode?: IrFuncRef;
   /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
   readonly guardsKeys?: boolean;
   /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */

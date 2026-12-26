@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { moduleHelperOf } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
+import { defaultPrototypeOfHelper } from "./default-prototype-family.js";
+import { defaultPrototypeFunction } from "./dynamic-default-prototype.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { throughProxies } from "./proxy-target-checks.js";
@@ -635,10 +637,11 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        const held = kinds.kindsOf(comparison.operand);
-        const tested = KINDS_OF_TYPEOF.get(comparison.literal) ?? [];
-        const possible = held.filter((kind) => tested.includes(kind));
-        if (!held.includes("proxy") && (possible.length === 0 || possible.length === held.length))
+        // (#9635) `typeof` of a proxy asks what the proxy stands for, which can be of every other admitted kind.
+        const operandKinds = kinds.kindsOf(comparison.operand);
+        const held = operandKinds.includes("proxy") ? admitted.filter((kind) => kind !== "proxy") : operandKinds;
+        const possible = held.filter((kind) => KINDS_OF_TYPEOF.get(comparison.literal)?.includes(kind));
+        if (possible.length === 0 || possible.length === held.length)
           return [
             {
               kind: "const",
@@ -650,9 +653,7 @@ export function legalizeDynamicValues(
         const checked = throughProxies(objectStatics, instr, comparison.operand);
         return [
           ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) =>
-            anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result),
-          ),
+          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, possible, checked.base, result)),
         ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
@@ -726,6 +727,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
+        const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
+        if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
         // (#8894) Its function is made of the program's sources, not written here (`dynamic-import-helper.ts`).
         if (symbol !== undefined && moduleHelperOf(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
