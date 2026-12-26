@@ -226,6 +226,8 @@ export type UnboundGlobalName = "absent" | "global-object" | "object-prototype" 
 
 interface BuiltinGlobalFacts {
   readonly rebinds: (name: string) => boolean;
+  /** The global functions a write may replace ({@link replacesGlobalFunction}). */
+  readonly replacesFunction: (name: string) => boolean;
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
@@ -308,6 +310,10 @@ function builtinGlobalFacts(
   );
   const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
   const live = new Set(replaced.filter((name) => !declaredByScript(name)));
+  // (#9812) The realm seeds each global function's property, so a name of one is live without being asked for.
+  const liveFunctions = new Set(
+    [...rebound].filter((name) => GLOBAL_FUNCTION_IDS.has(name) && !lexical.has(name) && !declaredByScript(name)),
+  );
   const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
   const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
   const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));
@@ -388,8 +394,10 @@ function builtinGlobalFacts(
       )
     );
   };
+  const isLive = (name: string): boolean => live.has(name) || liveFunctions.has(name);
   const facts: BuiltinGlobalFacts = {
     rebinds: (name) => rebound.has(name),
+    replacesFunction: (name) => liveFunctions.has(name),
     pristine,
     mayWriteKey,
     unboundGlobal: (closedSites, created) => {
@@ -410,7 +418,7 @@ function builtinGlobalFacts(
         const unbound =
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           // (#8762) A live name's write goes to the property the read asks for.
-          (live.has(name) ||
+          (isLive(name) ||
             (!visible.has(name) &&
               (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
@@ -422,7 +430,7 @@ function builtinGlobalFacts(
         if (!unbound) return undefined;
         const unwritten =
           !runsAfterUnseenCode(file) &&
-          !live.has(name) &&
+          !isLive(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites);
@@ -440,7 +448,7 @@ function builtinGlobalFacts(
             : undefined;
         }
         if (unwritten && !created.includes(name)) return "absent";
-        const mayBindUnseen = live.has(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
+        const mayBindUnseen = isLive(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
         return mayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
@@ -528,6 +536,13 @@ export function mayWriteGlobalKey(
 ): boolean {
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
+
+/** (#9812) Whether a write that names the global function `name` may replace it: every bare use asks the property. */
+export const replacesGlobalFunction = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  name: string,
+): boolean => builtinGlobalFacts(checker, ownSources(sourceFiles)).replacesFunction(name);
 
 /** Whether a declaration or a write by name may replace the global `name` in the program. */
 export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], name: string): boolean =>

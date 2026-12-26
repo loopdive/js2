@@ -9,7 +9,7 @@ import { enclosingWithStatements } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
-import { mayWriteGlobalKey } from "./builtin-global-binding.js";
+import { mayWriteGlobalKey, replacesGlobalFunction } from "./builtin-global-binding.js";
 
 /**
  * A candidate global function value. Direct calls, including parenthesized eval, and an exact `(0, eval)(source)` have
@@ -37,6 +37,8 @@ export interface DetachedGlobalFunctions {
    * aborts. A direct call of `eval` checks this at its own site (`eval/literal-dynamic-code.ts`).
    */
   readonly pinned: readonly string[];
+  /** (#9812) A write or `delete` names the function: a use of the name asks the property, which may be gone. */
+  readonly replaced: readonly string[];
 }
 
 export function detachedGlobalFunctions(
@@ -56,10 +58,16 @@ export function detachedGlobalFunctions(
   const scripts = sourceFiles.filter((file) => !isModuleSourceFile(file));
   const declared = new Set(scripts.flatMap((file) => scriptGlobalDeclarations(file).names));
   const names = [...GLOBAL_FUNCTION_IDS.keys()];
+  const replaced = names.filter((name) => replacesGlobalFunction(checker, sourceFiles, name));
   return {
+    replaced,
     unseeded: names.filter((name) => declared.has(name)),
     pinned: names.filter(
-      (name) => !declared.has(name) && called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
+      (name) =>
+        !declared.has(name) &&
+        called.has(name) &&
+        !replaced.includes(name) &&
+        mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
     ),
   };
 }

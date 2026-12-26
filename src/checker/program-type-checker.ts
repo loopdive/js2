@@ -13,6 +13,9 @@
  *
  * (#9323) The checker knows the call `import.defer(x)` and fails an assertion when asked about its `import.defer`, where
  * it answers `any` for the `import` of `import(x)`. It gets the same answers here.
+ *
+ * (#9812) A Script's `function isNaN() {}` replaces the global function (§16.1.7). The checker takes it for one more
+ * overload of the lib's, whose declaration comes first. Its symbol keeps only the Script's here.
  */
 import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
@@ -28,8 +31,24 @@ export function programTypeChecker(program: ts.Program): ts.TypeChecker {
   const checker = program.getTypeChecker();
   const files = program.getSourceFiles();
   for (const file of files) if ((file.flags & ts.NodeFlags.JavaScriptFile) !== 0) completeComputedMembers(file);
+  for (const file of files)
+    if (!file.isDeclarationFile && !ts.isExternalModule(file)) replaceLibFunctions(checker, file);
   if (files.some((file) => !file.isDeclarationFile && /\bdefer\b/.test(file.text))) answerDeferCallees(checker);
   return checker;
+}
+
+/** Takes the lib's declarations from the symbol of every function that the Script `file` declares at its top. */
+function replaceLibFunctions(checker: ts.TypeChecker, file: ts.SourceFile): void {
+  for (const statement of file.statements) {
+    if (!ts.isFunctionDeclaration(statement) || !statement.name) continue;
+    const symbol = checker.getSymbolAtLocation(statement.name);
+    // A merged symbol is the checker's own copy, never the binder's, which programs share.
+    if (!symbol || (symbol.flags & ts.SymbolFlags.Transient) === 0) continue;
+    const isReplaced = (d: ts.Declaration): boolean =>
+      ts.isFunctionDeclaration(d) && d.getSourceFile().isDeclarationFile;
+    if (symbol.valueDeclaration && isReplaced(symbol.valueDeclaration)) symbol.valueDeclaration = statement;
+    symbol.declarations = symbol.declarations?.filter((declaration) => !isReplaced(declaration));
+  }
 }
 
 /** Answers what `checker` fails on: the type, the symbol and the signature of an import call's callee. */
