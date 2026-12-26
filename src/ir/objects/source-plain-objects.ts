@@ -435,6 +435,24 @@ function namesLengthOption(node: ts.Node): boolean {
   return !ts.isPropertyAccessExpression(access) || access.name !== node || isStoreTarget(access);
 }
 
+/** (#9757) Whether `node` is a text that is not composed, or holds a mark that may join one (`spellsDecomposed`). */
+const spellsDecomposedText = (node: ts.Node): boolean =>
+  (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) &&
+  (/\p{M}/u.test(node.text) || node.text !== node.text.normalize());
+
+/** The facts that one spelling anywhere in the source settles. */
+function spelledFacts() {
+  let resizableBuffers = false;
+  let spellsDecomposed = false;
+  return {
+    visit: (node: ts.Node): void => {
+      resizableBuffers ||= namesLengthOption(node);
+      spellsDecomposed ||= spellsDecomposedText(node);
+    },
+    facts: () => ({ resizableBuffers, spellsDecomposed }),
+  };
+}
+
 const isIterationKind = (name: string): boolean => ITERATION_KINDS.some((kind) => kind === name);
 
 /** What `programObjects` reads of the program's lane, each documented there. */
@@ -718,7 +736,7 @@ export function programObjects(
   const methodValues = new Set<string>();
   const borrowsForString = () => borrowsArrayMethodForString(sourceFiles, lane.iteratesAsString);
   let computedRead = false;
-  let resizableBuffers = false;
+  const spelled = spelledFacts();
   const identifiers = new Set<string>();
   let globalObject = false;
   let argumentsObjects = false;
@@ -765,7 +783,7 @@ export function programObjects(
   const madeFunctions: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
-    resizableBuffers ||= namesLengthOption(node);
+    spelled.visit(node);
     if (ts.isIdentifier(node)) identifiers.add(node.text);
     argumentsObjects ||= materializesStableArguments(
       node,
@@ -961,7 +979,7 @@ export function programObjects(
       iteratorKey,
       delegatesYield,
       ...iterators,
-      resizableBuffers,
+      ...spelled.facts(),
       immutableBuffers: IMMUTABLE_BUFFER_METHODS.some((name) => identifiers.has(name) || methodValues.has(name)),
       derivedClasses,
       readsDescriptors,

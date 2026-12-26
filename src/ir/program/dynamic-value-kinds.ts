@@ -380,6 +380,11 @@ export interface ProgramObjects {
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
   readonly resizableBuffers?: true;
+  /**
+   * (#9757) A string or template literal holds a combining mark or a text that is not composed: localeCompare then composes
+   * its strings first. In any other program (the text comes from a RegExp or from character codes) such a string ends it by name.
+   */
+  readonly spellsDecomposed?: true;
   /** (#9725) The source names a method that makes an immutable buffer, which every write asks for then. */
   readonly immutableBuffers?: true;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */

@@ -10,9 +10,10 @@
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, testBrand } from "./ordinary-object-descriptor-common.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
@@ -116,11 +117,17 @@ const hasSlots = (
   ];
 };
 
+const isTypedArray = (d: ProxyLinkOperands, object: readonly NeutralInstr[]): NeutralInstr[] =>
+  testBrand(
+    [...object, { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags }],
+    REALM_BRAND.typedArray,
+  );
+
 /**
  * `(object, prototype) -> i32`: links the ordinary extensible object param 0 to param 1, a value of the proxy kind or
  * (#9722) a function. It answers 0 and links nothing where the object has internal slots, but (#9723) a wrapper: a
  * primitive reads and writes through its prototype (`throughProxyAbove`), and any other use of the wrapper itself stops
- * at `is-proxy`.
+ * at `is-proxy`; and (#9757) a TypedArray, which stays an ordinary object (`inheritsFromProxy`).
  */
 export function buildLinkProxyDefinition(
   d: ProxyLinkOperands & { readonly createNull: FuncHandle },
@@ -143,8 +150,9 @@ export function buildLinkProxyDefinition(
       get(0),
       ...asObject,
       { op: "local.set", index: object },
-      ...hasSlots(d, slotted.promises, [get(object)]),
-      when(answer(0)),
+      ...isTypedArray(d, [get(object)]),
+      { op: "i32.eqz" },
+      when([...hasSlots(d, slotted.promises, [get(object)]), when(answer(0))]),
       { op: "call", funcIdx: d.createNull },
       ...asObject,
       { op: "local.set", index: blank },
@@ -171,7 +179,9 @@ export function buildLinkProxyDefinition(
 
 /**
  * An i32: whether the walk from the externref in the local `value` along ordinary objects meets a proxy. The run-time
- * abort where an object with internal slots does.
+ * abort where an object with internal slots does. (#9757) A TypedArray ends the walk, as its elements are its own: it and
+ * its heirs are ordinary objects. `HasProperty` goes on at the proxy (`hasAboveTypedArray`), any other walk of the realm
+ * aborts there.
  */
 export function inheritsFromProxy(
   d: ProxyLinkOperands,
@@ -195,6 +205,8 @@ export function inheritsFromProxy(
       op: "loop",
       blockType: { kind: "empty" },
       body: [
+        ...isTypedArray(d, [get(cursor)]),
+        when(answer(0)),
         get(cursor),
         { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
         { op: "local.tee", index: cursor },

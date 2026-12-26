@@ -5,6 +5,7 @@
  * string's computed Number key read through the same arms.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   nativeObjectPrototypeMethod,
@@ -22,7 +23,7 @@ import { namedKey, realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm
 import { symbolDescription } from "./dynamic-symbol.js";
 import { BOOLEAN, booleanConst, holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { article, IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { CARRIER } from "./dynamic-value-types.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
@@ -138,18 +139,24 @@ interface PrimitiveAccess extends Omit<PropertyGet, "name" | "prototype"> {
 }
 
 /**
- * (#9723) `proxied` of the prototype of the access's base where a program made that a proxy and the base has no own such
- * key; else `ordinary`, which the realm answers. Object.prototype never has a prototype.
+ * (#9723) `proxied` of the prototype of `base` where a program made that a proxy and `base` has no own `key`; else
+ * `ordinary`, which the realm answers. (#9757) Only a base that `asked` answers true for is
+ * looked at.
  */
-export function throughProxyAbove(
+export function whereProxyAbove(
   b: MemberAccessBuilders,
-  { instr, kind, base, key }: PrimitiveAccess,
+  instr: IrInstr,
+  base: IrValueId,
+  key: IrValueId,
   proxied: (proxy: IrValueId) => Arm,
   ordinary: Arm,
+  resultType: IrType,
+  asked?: Arm,
 ): Arm {
-  if (b.proxies === undefined || !b.objects.setsPrototypeOf || heldPrototype(b, kind) === undefined) return ordinary;
+  const parentOf = (parent: IrValueId) => realmCall("js.object.get-prototype-of", [base], parent);
+  const no: Arm = (r) => [booleanConst(false, r)];
   return (r) => {
-    const [parent, proxy, isProxy, passes] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const [proxy, passes] = [b.fresh(), b.fresh()];
     b.kinds.learn(proxy, ["proxy"]);
     const lacksKey: Arm = (s) => {
       const own = b.fresh();
@@ -158,13 +165,37 @@ export function throughProxyAbove(
         { kind: "unary", op: "i32.eqz", rand: own, result: s, resultType: BOOLEAN },
       ];
     };
+    const belowProxy: Arm = (s) => {
+      const [parent, isProxy] = [b.fresh(), b.fresh()];
+      return [
+        parentOf(parent),
+        ...b.anyKind(instr, ["proxy"], parent, isProxy),
+        b.branch(isProxy, lacksKey, no, s, BOOLEAN),
+      ];
+    };
+    const candidate: Arm =
+      asked === undefined
+        ? belowProxy
+        : (s) => {
+            const is = b.fresh();
+            return [...asked(is), b.branch(is, belowProxy, no, s, BOOLEAN)];
+          };
     return [
-      realmCall("js.object.get-prototype-of", [base], parent),
-      ...b.anyKind(instr, ["proxy"], parent, isProxy),
-      b.branch(isProxy, lacksKey, (s) => [booleanConst(false, s)], passes, BOOLEAN),
-      b.branch(passes, (s) => [carried(parent, proxy), ...proxied(proxy)(s)], ordinary, r, b.carrier),
+      ...candidate(passes),
+      b.branch(passes, (s) => [parentOf(proxy), ...proxied(proxy)(s)], ordinary, r, resultType),
     ];
   };
+}
+
+/** {@link whereProxyAbove} for a primitive's access. Object.prototype never has a prototype. */
+export function throughProxyAbove(
+  b: MemberAccessBuilders,
+  { instr, kind, base, key }: PrimitiveAccess,
+  proxied: (proxy: IrValueId) => Arm,
+  ordinary: Arm,
+): Arm {
+  if (b.proxies === undefined || !b.objects.setsPrototypeOf || heldPrototype(b, kind) === undefined) return ordinary;
+  return whereProxyAbove(b, instr, base, key, proxied, ordinary, b.carrier);
 }
 
 /** (#9748) [[Get]] of the access's key on its base with the primitive as receiver, `ordinary` where no proxy answers it. */
