@@ -84,10 +84,10 @@ it("refuses what it would not run as Python does", () => {
     "raise ValueError(x=1)": /arguments by name are only supported/,
     "def f() -> None:\n    raise\nf()": /'raise' without an exception/,
     "try:\n    pass\nfinally:\n    raise": /'raise' without an exception/,
-    "ValueError = 1\ntry:\n    pass\nexcept ValueError:\n    pass": /only a built-in exception can be handled/,
+    "ValueError = 1\ntry:\n    pass\nexcept ValueError:\n    pass": /only an exception can be handled/,
     "try:\n    pass\nexcept:\n    pass\nexcept ValueError:\n    pass": /default 'except:' must be last/,
     "try:\n    pass": /expected 'except' or 'finally' block/,
-    "raise 5": /only a built-in exception can be raised/,
+    "raise 5": /only an exception can be raised/,
     "raise ValueError(5)": /the text of an exception has to be of type str, not int/,
   };
   for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);

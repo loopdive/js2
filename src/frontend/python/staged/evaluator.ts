@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The state of an evaluation, and the calls of what the program defines. */
 import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.js";
-import { EXCEPTIONS } from "../exceptions.js";
+import { RAISED } from "../exceptions.js";
 import type { Node } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { branched } from "./branches.js";
@@ -163,7 +163,7 @@ export class Evaluator {
   }
 
   private emitRaise(exception: string, text: Scalar, at: Node): void {
-    if (!EXCEPTIONS.has(exception) && exception !== "KeyError")
+    if (!RAISED.includes(exception) && exception !== "KeyError")
       refuse(`Python raises ${exception} here${text.kind === "str" ? `: ${text.value}` : ""}`, at);
     const { residual } = this;
     residual.emit({ kind: "raise", isWhole: true, error: residual.call(exception, [residual.of(text)]) });

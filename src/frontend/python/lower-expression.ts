@@ -20,6 +20,7 @@ import { callGeneric, callInstance, decided } from "./generic.js";
 import { callFormat, formattedText, percentFormatted } from "./formats.js";
 import { callListMethod } from "./list-methods.js";
 import { callTextMethod } from "./text-methods.js";
+import { callOf } from "./loops.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
 import type { PythonFunction, PythonModule } from "./module.js";
@@ -147,6 +148,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     );
   },
   attribute: (body, at) => {
+    const typed = at.name === "__name__" ? callOf(body, at.object, "type") : undefined;
+    if (typed?.args.length === 1) return nameOfType(body, lowerExpression(body, typed.args[0]!), at);
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);

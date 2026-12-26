@@ -20,6 +20,18 @@ export function requireTypedClass(definition: ClassDefinition): void {
   for (const statement of definition.body ?? []) requireMember(statement);
 }
 
+/** A class without code of its own, whose base is an exception. */
+export function requireExceptionClass(definition: ClassDefinition): void {
+  refuseDecorators(definition);
+  const [, second] = definition.bases ?? [];
+  if (second) refuse("a class that extends two others is not supported", second);
+  const isEmpty = (statement: Statement): boolean =>
+    statement.kind === "pass" ||
+    (statement.kind === "expression" && ["str", "ellipsis"].includes(statement.value.kind));
+  const code = definition.body?.find((statement) => !isEmpty(statement));
+  if (code) refuse("an exception with code of its own is not supported", code);
+}
+
 function requireMember(statement: Statement): void {
   if (statement.kind === "assign") refuse("a value of the class itself is not supported", statement);
   const isMember = ["function", "declaration", "pass"].includes(statement.kind);

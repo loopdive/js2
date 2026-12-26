@@ -52,5 +52,5 @@ function exceptionOf(body: PythonBody, error: Expression): InstanceValue {
   const value = isMissing || error.kind === "none" ? undefined : lowerExpression(body, error);
   return value && isInstanceValue(value) && value.type === exceptionType(body)
     ? value
-    : refuse("only a built-in exception can be raised", error);
+    : refuse("only an exception can be raised", error);
 }

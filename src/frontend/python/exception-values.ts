@@ -8,7 +8,7 @@ import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { reprOf } from "./texts.js";
 import { refuse } from "./diagnostics.js";
-import { EXCEPTIONS, LIMITS, moduleException } from "./exceptions.js";
+import { LIMITS, RAISED } from "./exceptions.js";
 import { construct, type InstanceValue, present } from "./instances.js";
 import { isOwnCode } from "./library.js";
 import { intConstant } from "./numbers.js";
@@ -43,22 +43,28 @@ export function newException(
   lower: (expression: Expression) => PythonValue,
   isWhole = false,
 ): NewException | undefined {
-  const limited = body.module.isPrelude ? LIMITS.get(name) : undefined;
-  const ofModule = isOwnCode(body.module.name) ? moduleException(body.module.name, name) : undefined;
-  if (!limited && !ofModule && !isWhole && !EXCEPTIONS.has(name)) return undefined;
-  if (name === "StopIteration" && !body.module.canHandle)
+  const { module } = body;
+  const { exceptionTypes } = module;
+  const limited = module.isPrelude ? LIMITS.get(name) : undefined;
+  const given = module.exception(name);
+  // One of a class that Python makes with more than a text is only for our own code.
+  const own = given && (isOwnCode(module.name) || exceptionTypes.isOwn(given)) ? given : undefined;
+  if (own) body.useOfModule(name, at);
+  if (!limited && !own && !isWhole && !RAISED.includes(name)) return undefined;
+  const fullName = limited ?? own ?? name;
+  if (name === "StopIteration" && !module.canHandle)
     refuse("StopIteration in a file that TypeScript imports is not supported", at);
   const isCall = at.kind === "call";
   if (isCall) refuseKeywords(at);
-  const [given, more] = isCall ? at.args : [];
+  const [text, more] = isCall ? at.args : [];
   if (more) refuse("an exception takes one text", at);
   // Its text is that of the key as Python code.
-  const isKey = !isWhole && name === "KeyError" && given !== undefined;
-  const whole = given ? lower(given) : textConstant(body, "");
+  const isKey = !isWhole && text !== undefined && exceptionTypes.family("KeyError").includes(fullName);
+  const whole = text ? lower(text) : textConstant(body, "");
   const message: PythonValue = isKey ? { type: "str", id: reprOf(body, whole, at) } : whole;
-  if (message.type !== "str") refuse(`the text of an exception has to be of type str, not ${message.type}`, given!);
-  const constant = isKey ? undefined : given ? (given.kind === "str" ? given.value : undefined) : "";
-  return { name: limited ?? ofModule ?? name, message, constant, isLimit: limited !== undefined };
+  if (message.type !== "str") refuse(`the text of an exception has to be of type str, not ${message.type}`, text!);
+  const constant = isKey ? undefined : text ? (text.kind === "str" ? text.value : undefined) : "";
+  return { name: fullName, message, constant, isLimit: limited !== undefined };
 }
 
 export const exceptionType = ({ prelude }: PythonBody): InstanceType => prelude.class("Exception")!;

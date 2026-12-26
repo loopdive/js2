@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Python's built-in exceptions. */
+/** The exceptions of Python and of the program. */
 import type { PythonBody } from "./body.js";
-import type { Expression } from "./syntax.js";
+import type { ClassDefinition, Expression } from "./syntax.js";
 import { refuse } from "./diagnostics.js";
 
 const ROOT = "BaseException";
@@ -27,29 +27,66 @@ const DERIVED: Readonly<Record<string, string>> = {
     "BytesWarning DeprecationWarning EncodingWarning FutureWarning ImportWarning PendingDeprecationWarning ResourceWarning RuntimeWarning SyntaxWarning UnicodeWarning UserWarning",
 };
 
-/** `name` and all that is derived from it. */
-const family = (name: string): readonly string[] => [
-  name,
-  ...(Object.hasOwn(DERIVED, name) ? DERIVED[name]!.split(" ").flatMap(family) : []),
-];
-
-const ALL: ReadonlySet<string> = new Set(family(ROOT));
+/** The built-in exceptions that no class here can extend: more than their text is special about them. */
+const CLOSED: ReadonlySet<string> = new Set(
+  "GeneratorExit StopAsyncIteration StopIteration SystemExit UnicodeDecodeError UnicodeEncodeError UnicodeTranslateError json.decoder.JSONDecodeError".split(
+    " ",
+  ),
+);
 
 /** The exceptions of modules, by module and name, with the names in Python's own reports. */
 const OF_MODULES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   json: { JSONDecodeError: "json.decoder.JSONDecodeError" },
 };
 
-/** The full name of the exception `name` of `module`. */
-export const moduleException = (module: string, name: string): string | undefined =>
-  Object.hasOwn(OF_MODULES, module) && Object.hasOwn(OF_MODULES[module]!, name) ? OF_MODULES[module]![name] : undefined;
+/** The names of the exceptions of our own module `module`, with their full names. */
+export const exceptionsOf = (module: string): readonly (readonly [string, string])[] =>
+  Object.hasOwn(OF_MODULES, module) ? Object.entries(OF_MODULES[module]!) : [];
 
-/** The exceptions a program can raise: those whose message is the text they are raised with. */
-export const EXCEPTIONS: ReadonlySet<string> = new Set(
+/** The built-in exceptions a program can raise: those whose message is the text they are raised with. */
+export const RAISED: readonly string[] =
   "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError json.decoder.JSONDecodeError NameError NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError ZeroDivisionError".split(
     " ",
-  ),
-);
+  );
+
+/** The exceptions that a program knows, by their full names. */
+export class Exceptions {
+  private readonly derived = new Map(Object.entries(DERIVED).map(([name, others]) => [name, others.split(" ")]));
+  /** What the program can raise. */
+  private readonly raised = new Set(RAISED);
+  private readonly own = new Set<string>();
+
+  /** `name` and all that is derived from it. */
+  family(name: string): readonly string[] {
+    return [name, ...(this.derived.get(name) ?? []).flatMap((each) => this.family(each))];
+  }
+
+  /** Whether `name` is an exception of Python itself. */
+  isBuiltin(name: string): boolean {
+    return !this.own.has(name) && this.family(ROOT).includes(name);
+  }
+
+  /** Whether a class of the program or of the library makes it. */
+  isOwn(name: string): boolean {
+    return this.own.has(name);
+  }
+
+  /** `class name(base): pass` */
+  define(name: string, base: string, at: ClassDefinition): void {
+    if (CLOSED.has(base)) refuse(`a class that extends ${base} is not supported`, at);
+    if (this.derived.has(name) || this.family(ROOT).includes(name))
+      refuse(`another exception ${name} is not supported`, at);
+    this.derived.set(base, [...(this.derived.get(base) ?? []), name]);
+    for (const names of [this.raised, this.own]) names.add(name);
+  }
+
+  /** Those among `names` and what is derived from them that the program can raise; undefined: all that it can raise. */
+  raisedOf(names: readonly string[]): readonly string[] | undefined {
+    const taken = new Set(names.flatMap((name) => this.family(name)));
+    const raised = [...this.raised].filter((name) => taken.has(name));
+    return raised.length === this.raised.size ? undefined : raised;
+  }
+}
 
 /** The names under which the prelude raises what stands for a limit of this frontend, and what the program gets to see. */
 export const LIMITS: ReadonlyMap<string, string> = new Map([
@@ -62,19 +99,22 @@ function nameOf(body: PythonBody, expression: Expression): string | undefined {
   const { module } = body;
   if (expression.kind === "attribute" && expression.object.kind === "name") {
     const { name } = expression.object;
-    return module.imports.has(name) && !body.isOwnName(name) ? moduleException(name, expression.name) : undefined;
+    return module.imports.has(name) && !body.isOwnName(name)
+      ? module.library(name)?.exception(expression.name)
+      : undefined;
   }
   if (expression.kind !== "name" || body.isOwnName(expression.name)) return undefined;
   const { name } = expression;
-  return module.exception(name) ?? (ALL.has(name) ? name : undefined);
+  const own = module.exception(name);
+  if (own) body.useOfModule(name, expression);
+  return own ?? (module.exceptionTypes.isBuiltin(name) ? name : undefined);
 }
 
 /** The exceptions a program can raise that `except type` handles; undefined: all of them. */
 export function handledBy(body: PythonBody, type: Expression | undefined): readonly string[] | undefined {
   if (!type) return undefined;
-  const names = (type.kind === "tuple" ? type.elements : [type]).flatMap((each) =>
-    family(nameOf(body, each) ?? refuse("only a built-in exception can be handled", each)),
+  const names = (type.kind === "tuple" ? type.elements : [type]).map(
+    (each) => nameOf(body, each) ?? refuse("only an exception can be handled", each),
   );
-  const handled = [...EXCEPTIONS].filter((name) => names.includes(name));
-  return handled.length === EXCEPTIONS.size ? undefined : handled;
+  return body.module.exceptionTypes.raisedOf(names);
 }

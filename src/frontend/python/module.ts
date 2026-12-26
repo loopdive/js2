@@ -8,7 +8,7 @@ import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
 import type { Known } from "./known.js";
-import { moduleException } from "./exceptions.js";
+import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, TYPING } from "./library.js";
 import { assignedNames } from "./names.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
@@ -27,7 +27,7 @@ import type { UnionTypes } from "./unions.js";
 import type { DictType, DictTypes } from "./dictionaries.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
-import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
+import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
 import { isScalar, keyOf, listOf, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
@@ -74,6 +74,7 @@ export interface ModuleStorage {
   readonly optionals: OptionalTypes;
   readonly unions: UnionTypes;
   readonly dicts: DictTypes;
+  readonly exceptions: Exceptions;
   /** The type of a value whose type only the run knows. */
   readonly any: OptionalType;
   /** The program has a `try`, so exceptions are objects. */
@@ -108,7 +109,7 @@ export class PythonModule {
   private readonly variables = new Map<string, ModuleVariable>();
   /** The functions without types: its own in Python's library, else those it imports from there. */
   private readonly generics = new Map<string, GenericFunction>();
-  /** The exceptions that it imports, by the names they have here. */
+  /** The full names of the exceptions that it defines or imports, by the names they have here. */
   private readonly exceptions = new Map<string, string>();
   /** The functions without types whose results are being found out. */
   private readonly unfinished = new Set<string>();
@@ -127,10 +128,13 @@ export class PythonModule {
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
+    // `except` has to know what is derived from an exception.
+    this.imports.forEach((each) => storage.library(each));
     if (origin === "library") this.defineGenerics(statements);
     else
       for (const statement of statements)
-        if (statement.kind === "function" || statement.kind === "class") this.define(statement);
+        if (statement.kind === "class" && this.defineException(statement)) continue;
+        else if (statement.kind === "function" || statement.kind === "class") this.define(statement);
         else if (statement.kind === "from") this.importNames(statement);
     for (const statement of statements)
       if (origin === "program" && statement.kind === "import" && this.isOwnFunction(statement.module))
@@ -153,7 +157,7 @@ export class PythonModule {
     else
       for (const { name, local, position } of statement.names) {
         if (this.givesMeaning(local)) refuse(`'${local}' is defined twice`, { position });
-        const exception = moduleException(library.name, name);
+        const exception = library.exception(name);
         const found = library.offered(name);
         if (exception) this.exceptions.set(local, exception);
         else if (found) this.generics.set(local, found);
@@ -172,12 +176,34 @@ export class PythonModule {
 
   /** The functions of a module of the library, and their other names: `bisect = bisect_right`. It does nothing else. */
   private defineGenerics(statements: readonly Statement[]): void {
+    for (const [name, fullName] of exceptionsOf(this.name)) this.exceptions.set(name, fullName);
     for (const statement of statements)
-      if (statement.kind === "function") this.generics.set(statement.name, { module: this, definition: statement });
+      if (statement.kind === "class") this.defineException(statement);
+      else if (statement.kind === "function")
+        this.generics.set(statement.name, { module: this, definition: statement });
       else if (statement.kind === "assign" && statement.target.kind === "name" && statement.value.kind === "name") {
         const found = this.generics.get(statement.value.name);
         if (found) this.generics.set(statement.target.name, found);
       }
+  }
+
+  /** `class name(ValueError): pass`; false for a class that is no exception. */
+  private defineException(definition: ClassDefinition): boolean {
+    const { name, bases: [base] = [] } = definition;
+    if (base?.kind !== "name" || this.definitions.has(base.name)) return false;
+    const { exceptionTypes } = this;
+    const known = this.exception(base.name) ?? (exceptionTypes.isBuiltin(base.name) ? base.name : undefined);
+    if (!known) return false;
+    requireExceptionClass(definition);
+    if (this.givesMeaning(name)) refuse(`'${name}' is defined twice`, definition);
+    const fullName = this.origin === "program" ? name : `${this.name}.${name}`;
+    exceptionTypes.define(fullName, known, definition);
+    this.exceptions.set(name, fullName);
+    return true;
+  }
+
+  get exceptionTypes(): Exceptions {
+    return this.storage.exceptions;
   }
 
   /** The function without types that `name` is here. */
@@ -190,7 +216,7 @@ export class PythonModule {
     return isOwnCode(this.name) && name.startsWith("_") ? undefined : this.generic(name);
   }
 
-  /** The full name of the exception that `name` is by an import. */
+  /** The full name of the exception that `name` is by a class or an import. */
   exception(name: string): string | undefined {
     return this.exceptions.get(name);
   }

@@ -24,7 +24,8 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node): Pyth
   if (isInstanceValue(value) && !isPresent(body, value))
     return body.choose("str", isNotNone(body, value), () => ofInside(present(body, value)), ofNone);
   // All exceptions are of one class here.
-  if (isInstance(type) && type.module.isPrelude) return body.call(type.method("_get_name")!, [value], type.definition)!;
+  if (isInstance(type) && type.module.isPrelude)
+    return body.call(type.method("_get_short_name")!, [value], type.definition)!;
   if (isIterator(type)) refuse("the name of the type of an iterator is not supported", at);
   return textConstant(body, nameOf(type));
 }

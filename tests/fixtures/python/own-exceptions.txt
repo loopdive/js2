@@ -1,0 +1,13 @@
+app zero
+parse one ParseError
+lookup 'two' Missing
+bad
+other four ValueError
+parse n is 5 ParseError
+6
+kept True
+finally
+kept
+1
+got end Late
+JSONDecodeError Illegal trailing comma before end of array: line 1 column 3 (char 2)

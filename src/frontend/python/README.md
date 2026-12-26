@@ -57,7 +57,7 @@ classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c)
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`, `math.sqrt`, `math.floor`;
 generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, exceptions of the program's own, sets, empty tuples, closures, and everything else.
+decorators, sets, empty tuples, closures, and everything else.
 
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that.
@@ -159,6 +159,10 @@ the report of one that nothing handles. A program without `try` writes the repor
 handler. `except` asks for the names of the built-in exceptions below the one it names. A value of an exception has its
 text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, and its `repr` are refused. After
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
+
+A class of the program can extend one ([#9705](../../../plan/issues/9705-python-own-exceptions.md)): `class ParseError(ValueError): pass`. It is one more name, not another struct, so it has no
+code and no fields of its own, no second base, and is no type for an annotation. `StopIteration`, `SystemExit` and those that Python makes with more than a text cannot be extended.
+`type(error).__name__` is its name.
 
 A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple, an iterator or a value
 like `int | None` or `int | str`, a dictionary or a list of `bool` stays in Python there: it is no export. A class whose `__init__` takes a tuple is one, but only Python makes its instances.

@@ -16,6 +16,9 @@ class Exception:
     def _get_name(self) -> str:
         return self._name
 
+    def _get_short_name(self) -> str:
+        return _part_of(self._name, _last_index_of(self._name, ".", len(self._name)) + 1, len(self._name))
+
     def _report(self) -> str:
         return self._name + ": " + self._message if self._message else self._name
 

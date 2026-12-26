@@ -22,6 +22,7 @@ import { Known } from "./known.js";
 import { libraryCode } from "./library.js";
 import { LOWERING, lowerAs } from "./lower-expression.js";
 import { lowerStatements } from "./lower-statement.js";
+import { Exceptions } from "./exceptions.js";
 import { hasTry, raisesStop } from "./names.js";
 import {
   type BodyOwner,
@@ -106,6 +107,7 @@ export class PythonCode implements ModuleStorage {
   private readonly libraries = new Map<string, PythonModule>();
   readonly tuples = new TupleTypes(() => this.classId());
   readonly dicts = new DictTypes((elements) => this.tuples.of(elements));
+  readonly exceptions = new Exceptions();
   readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
   private anyType: OptionalType | undefined;
