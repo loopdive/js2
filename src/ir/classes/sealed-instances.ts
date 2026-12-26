@@ -14,8 +14,10 @@ import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import { joinArrays } from "./proven-array-copies.js";
+import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
-import { lowerArrayCall, lowerArrayTest, provenElements, ProvenArrayMember } from "./proven-array-sites.js";
+import { lowerArrayCall, lowerArrayTest, ProvenArrayMember } from "./proven-array-sites.js";
 import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
@@ -227,11 +229,16 @@ export function sealedSites(
     },
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
-      return array && makeProvenArray(builder, expr, array, shapes, source);
+      if (!array) return undefined;
+      return (
+        joinArrays(builder, expr, array, arrays, shapes, source) ??
+        makeProvenArray(builder, expr, array, shapes, source)
+      );
     },
     elementsInTurn(loop, builder, iterated) {
-      const array = arrays.iteratedBy(loop);
-      return array && provenElements(builder, iterated, array, shapes);
+      const array = arrays.iterated(loop.expression);
+      const list = array && iteratedArray(builder, iterated, array, shapes);
+      return list && provenElements(builder, list);
     },
     literal(expr, builder, lower) {
       const maker = facts.literals.get(expr);

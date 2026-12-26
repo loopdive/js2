@@ -41,8 +41,14 @@ export const when = (
 ): void =>
   builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
 
+/** Places of an array as numbers, neither of them behind its end. */
+export interface ElementRange {
+  readonly start: IrValueId;
+  readonly end: IrValueId;
+}
+
 /** An array that has its elements in `vector`. */
-class ProvenArray {
+export class ProvenArray {
   constructor(
     protected readonly builder: IrFunctionBuilder,
     protected readonly vector: IrValueId,
@@ -81,6 +87,11 @@ class ProvenArray {
   length(): IrValueId {
     return this.builder.emitVecLen(this.vector);
   }
+
+  /** (#9888) What `made` gives for a new vector of the elements in a range, or else `other`, for one after the other. */
+  part(_range: ElementRange, _made: (vector: IrValueId) => IrValueId, other: () => IrValueId): IrValueId {
+    return other();
+  }
 }
 
 /** The vector, and the second array or null: every index that the vector could hold is only there. */
@@ -91,6 +102,19 @@ class GrowingArray extends ProvenArray {
     elements: ArrayElements,
   ) {
     super(builder, builder.emitClassGet(array, ELEMENTS_SLOT, irVec(elements.type)), elements);
+  }
+
+  override part(
+    { start, end }: ElementRange,
+    made: (vector: IrValueId) => IrValueId,
+    other: () => IrValueId,
+  ): IrValueId {
+    const { builder } = this;
+    const { type } = this.elements;
+    const word = (place: IrValueId) => builder.emitUnary("i32.trunc_sat_f64_s", place, I32);
+    const slice = irIntrinsicFuncRef(irVecOperationSymbol("slice", type));
+    const own = () => made(builder.emitCall(slice, [this.vector, word(start), word(end)], irVec(type))!);
+    return builder.emitIfElseValue(this.#hasOthers(), other, own, irDynamic(), "then");
   }
 
   #hasOthers(): IrValueId {

@@ -342,8 +342,10 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "append.f64": "__ir_vec_append_f64",
       // (#8537) the methods of a number vector that touch a range of it
       "slice.f64": "__ir_vec_slice_f64",
+      "slice.externref": "__ir_vec_slice_externref",
       "fill.f64": "__ir_vec_fill_f64",
       "reverse.f64": "__ir_vec_reverse_f64",
+      "fill.externref": "__ir_vec_fill_externref",
       // (#9091) the zeros of a typed array
       "new-typed.i8": "__ir_typed_array_new_i8",
       "new-typed.i16": "__ir_typed_array_new_i16",
