@@ -84,6 +84,10 @@ var literal = { end: 1 }; Node.call(literal, 4, 5, 6); show(literal);
 var partial = make(2, 5); Late.call(partial, 1, 2); show(partial);
 var empty = {}; Node.call(empty, 4, 5, 6); show(empty);
 var sealed = Object.preventExtensions({}); put(attempt(function () { return Node.call(sealed, 1, 2, 3); })); show(sealed);
+function Locked(a) { if (a > 4) Object.preventExtensions(this); this.pos = a; this.end = 1; this.kind = 2; }
+makers.push(Locked); each(); [4, 5, 6].forEach(function (v) { put(attempt(function () { return make(4, v); })); });
+function Quiet(a) { try { if (a > 4) Object.preventExtensions(this); this.pos = a; this.end = 1; this.kind = 2; } catch (e) { log += e.name; } }
+makers.push(Quiet); each(); [4, 5, 6].forEach(function (v) { show(make(5, v)); }); put(log);
 [undefined, null, 5, "text"].forEach(function (v) { put(attempt(function () { return Node.call(v, 1, 2, 3); })); });
 function Sub(a) { Node.call(this, a, 1, 2); this.own = a; } Sub.prototype = Object.create(Node.prototype); makers.push(Sub); each(); each();`,
   ],

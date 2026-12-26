@@ -66,6 +66,7 @@ function sized(v) { var p = v; p += size(v); return p; }
 each(sized); each(function (x) { return x - size(x); }); each(function (x) { return x < size(x); }); each(function (x) { return x + wide(x); });
 [1, 2, 3, 4].forEach(function (k) { each(function (x) { return x + wide(k); }); each(function (x) { return x - wide(k); }); });
 each(function (x) { var at = size(x), t = "abc"; return t.charCodeAt(at) + "," + at + "," + 1 / wide(3); });
+each(function (x) { var d = x === 1 ? -0 : 2; return 1 / d + "," + (x + d); });
 each(function (x) { var at = x === 1 ? 2.5 : x === 2 ? NaN : x; return "abcdef".charCodeAt(at) + "abcdef".charCodeAt(at + 1); });`,
   ],
   [

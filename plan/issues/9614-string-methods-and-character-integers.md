@@ -32,6 +32,7 @@ with inlining): the index of `charCodeAt` goes through a local, and `pos += char
 | `realm-cells.ts` (new) | entries of an object of the realm in globals, set at its start; taken out of `global-variable-cells.ts` (#9030), which now uses it |
 | `integer-locals.ts` (new) | an f64 local that is only an index, or gets nothing but small constants, is an i32 |
 | `small-integers.ts` | such a local counts as a small integer, and `a + b` of two small integers is one |
+| `realm-cell-slots.ts` | was `global-variable-slots.ts`; now also has the slots of the methods of texts |
 | `receiver-helper-sites.ts` | `literalKeyOperands`, taken out of `wide-record-places.ts` |
 
 An entry stays the same while the table grows. Deleting the method or making it an accessor marks the entry, and then the
@@ -50,5 +51,8 @@ Base: PR 9394 and PR 9428 merged (`97e364fb5b`), 2026-12-25, 4-core cloud box, N
 | with #9597 and integers | 747 ms |
 | with the entries as well | 741 ms |
 
+After the review of #9597, in a second run: 752 ms before, 716 ms after. All answers are the same as Node's.
+
 - Conversions from and to f64 went from 18 % to 3 % of the scanner's time.
 - What is left in the scanner is mostly the call of functions held in variables (#9360).
+- `pnpm run check:speed`: see #9597. The independent review found no wrong behaviour here.
