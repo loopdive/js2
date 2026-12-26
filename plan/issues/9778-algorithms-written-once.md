@@ -52,5 +52,9 @@ Two compiles side by side, Node 24, instructions before the middle end:
 
 Speed: every Octane program and Acorn within 6 % of before (`benchmarks/speed-guard`). A first version shared every
 method from the second call on; loops over `has`, `set`, `add`, `delete`, `at` and `hasOwnProperty` of an unknown value
-then took 1.3 to 2.4 times as long, so those keep the limit of eight. `slice`, `substring`, `pop`, `shift`, `apply`,
+then took 1.3 to 2.4 times as long, so those keep the limit of eight. `slice`, `substring`, `pop`, `shift`,
 `endsWith` and `trim` took the same time either way.
+
+One text differs: where a program defines `return` on an iterator prototype that a default iterator inherits, which js2 does
+not support, the shared close's Error no longer names the line of the loop, as with the other shared functions of an
+iteration.

@@ -833,7 +833,10 @@ const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId)
   };
 };
 
-/** Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site. */
+/**
+ * Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site, however often the
+ * program calls them. Those that look an entry up are longer, and share from more calls on (`objects/shared-names.ts`).
+ */
 const SITE_METHODS: ReadonlySet<string> = new Set([
   ...["apply", "bind", "call"],
   ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
@@ -859,7 +862,7 @@ export function sharedMethodCall(
 
 /**
  * The legalized dispatcher call, where its callee may be a built-in the realm holds: (#9600) the call of the function
- * that the program's sites of a name used often share, or the site's rungs (the module
+ * that the program's calls of the method share, or the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
  * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */

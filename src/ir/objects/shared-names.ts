@@ -13,7 +13,10 @@ const OFTEN = 8;
 /** (#9778) The calls of one method from which on a program shares them: most algorithms take far longer than the call. */
 const REPEATED = 2;
 
-/** The methods that only look one entry up, so a call beside it shows in a hot loop: they share as reads do. */
+/**
+ * The methods that only look one entry up, so a call beside it shows in a hot loop: they share as reads do.
+ * Shorter ones never share: `SITE_METHODS` of `program/dynamic-prototype-methods.ts`.
+ */
 const ENTRY_METHODS: ReadonlySet<string> = new Set(["add", "at", "delete", "has", "hasOwnProperty", "set"]);
 
 /** The names that enough member accesses and method calls of the program spell. */

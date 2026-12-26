@@ -55,6 +55,20 @@ var out = [first, thrown, pattern].map(function (f) {
   );
 
   it(
+    "shares the close of a default iterator",
+    async () => {
+      const loop = (name: string) => `function ${name}(o) { for (var v of o) break; return v; }`;
+      const source = `${loop("first")}\n${loop("second")}\nvar out = first([1]) + second(new Set([2])) + first("a");`;
+      const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+      expect(watFunctionNames(result.wat!).filter((name) => name.startsWith("__iterator_close_default"))).toHaveLength(
+        1,
+      );
+    },
+    SLOW,
+  );
+
+  it(
     "keeps one built-in caller, however many modules there are",
     async () => {
       const files = {

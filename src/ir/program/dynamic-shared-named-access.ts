@@ -3,7 +3,7 @@
  * (#9600) The functions a program's sites share per property name: a method's call whose name a built-in has too
  * (`list.slice(from, to)`, one function per argument count), and a named member's read off a receiver that is no
  * ordinary object. A site holds every kind its receiver may have, and a call each built-in's algorithm, which was
- * most of a large bundle's code. Only the names a program uses often have such functions (`objects/shared-names.ts`).
+ * most of a large bundle's code. `objects/shared-names.ts` says from how many uses of a name on.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";

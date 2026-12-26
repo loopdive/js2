@@ -12,7 +12,7 @@
  * (`program/dynamic-shared-member-access.ts`), (#8979) the fill of a collection from an iterable
  * (`program/dynamic-shared-collection-fill.ts`), the coroutines of (#8415) Array.fromAsync and (#8898)
  * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call, (#9600) an access by a name
- * the program uses often (`program/dynamic-shared-named-access.ts`), and (#8781) ArraySpeciesCreate's
+ * the program repeats (`program/dynamic-shared-named-access.ts`), and (#8781) ArraySpeciesCreate's
  * test for another realm's %Array% (`program/dynamic-array-species.ts`) and a constructor's default prototype in its
  * own realm (`program/default-prototype-family.ts`).
  */
