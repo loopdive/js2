@@ -190,6 +190,8 @@
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/affine-index.ts",
+        "src/ir/analysis/evaluate-function.ts",
+        "src/ir/analysis/operator-results.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
         "src/ir/analysis/number-loops.ts",
