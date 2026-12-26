@@ -52,5 +52,5 @@ No conversion at the call instead: it would hide an argument that contradicts a 
 
 ## Acceptance criteria
 
-- The Temporal library compiles; a test compiles the three lines as a library.
+- The Temporal library compiles; `tests/issue-9065-proven-types.test.ts` compiles the three lines as a library.
 - Octane and Acorn keep their bytes.
