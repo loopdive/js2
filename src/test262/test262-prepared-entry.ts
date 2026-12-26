@@ -747,8 +747,9 @@ function presentWithTexts(
   // (#9390) A library that the caller brings takes the place of the compiler's own with the same globals.
   const isReplaced = ({ library }: RealmLibrarySupply): boolean =>
     given.some((supply) => supply.library.globals.some((name) => library.globals.includes(name)));
-  const own = [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))];
-  const supplies = options.allowJs ? [...own.filter((supply) => !isReplaced(supply)), ...given] : [];
+  // (#9549) Intl is the last: it writes methods of Temporal.
+  const all = [...GLOBAL_LIBRARIES, ...given, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code))];
+  const supplies = options.allowJs ? all.filter((supply) => given.includes(supply) || !isReplaced(supply)) : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
   // source library joins a program on a compiled one, (#9338) which then needs that one's text.
