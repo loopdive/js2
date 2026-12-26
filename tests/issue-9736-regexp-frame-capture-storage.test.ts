@@ -41,6 +41,19 @@ check("(?:a?)*ab", "aab", "g");
 check("(?:.x|.)b", "😀b", "gu");
 check("a*ab", "a".repeat(145) + "b", "g");
 check("a*ab", "a".repeat(145) + "c", "y");
+// #9785 A read-only body may backtrack without copying any surrounding capture.
+check("^(a)(?=b(?:d|c)|bb)(b)c\\1", "abca", "g");
+check("^(a)(?!b(?:d|e)|bb)(b)c\\1", "abca", "g");
+check("(a)(?<=b(?:b|c)a)(b)\\1", "bcaba", "g");
+check("(a)(?<!b(?:b|c)a)(b)\\1", "bdaba", "g");
+check("(a)(?:(?=b(?:d|c))x|bc)\\1", "abca", "g");
+check("(a)(?:(?!b(?:d|c))x|bc)\\1", "abca", "g");
+// The remaining cases require live captures, progress slots or a nested assertion.
+check("^(a)(?!(b)x)bc\\1", "abca", "g");
+check("^(a)(?=(b|c))b\\2\\1", "abba", "g");
+check("(a)(?:(?!(b|c))x|bc)\\1", "abca", "g");
+check("(a)(?=(?:b?)*c)bc\\1", "abca", "g");
+check("(a)(?=(?=(b|c)))b\\2\\1", "abba", "g");
 `;
 
 describe("#9736 #9745 capture storage across pending alternatives and pooled stack reuse", () => {

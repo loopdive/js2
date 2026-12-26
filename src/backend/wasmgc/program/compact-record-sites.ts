@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -313,7 +314,7 @@ export function specializeRecordAllocations(
       return out;
     }
     const fn = functions[index]!;
-    functions[index] = { ...fn, body: redirect(fn.body) };
+    functions[index] = withBody(fn, redirect(fn.body));
     callers.add(index);
   }
   if (!callers.size) return;

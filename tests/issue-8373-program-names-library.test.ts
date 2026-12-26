@@ -116,6 +116,10 @@ it(
       "the program declares Math, a global a realm library reads",
     ]);
     await yieldToRpc();
+    expect(await refusal(`globalThis.Math = { floor: 1 }; Toolbox;`)).toEqual([
+      "the program declares Math, a global a realm library reads",
+    ]);
+    await yieldToRpc();
     await agrees(`
 Math.floor = function () { return -1; };
 WeakMap.prototype.set = WeakMap.prototype.get = function () { return -2; };

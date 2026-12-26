@@ -33,6 +33,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/value-bridge-abi.ts",
+        "src/shared/contracts/node-library-files.ts",
         "src/shared/contracts/text-copy-abi.ts",
         "src/shared/contracts/thrown-value-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
@@ -545,7 +546,8 @@
         "src/stdlib/date",
         "src/stdlib/library-function.ts",
         "src/stdlib/number",
-        "src/stdlib/text.ts"
+        "src/stdlib/text.ts",
+        "src/stdlib/unicode"
       ],
       "required": true,
       "entries": [
@@ -597,7 +599,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+        "src/runtime/wasmgc/values/string-normalize-body.ts",
         "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-locale-text-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
@@ -2427,6 +2429,10 @@
     {
       "from": "src/backend/wasmgc/program/comparable-carriers.ts",
       "to": "src/backend/wasmgc/program/closed-eqref.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "to": "src/runtime/wasmgc/values/string-normalize-body.ts"
     }
   ],
   "evidence": [
@@ -2710,6 +2716,11 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/unicode",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
       "path": "src/stdlib/date",
@@ -3383,14 +3394,6 @@
     },
     {
       "path": "src/stdlib/web/crypto.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "9351",
-      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
-    },
-    {
-      "path": "src/stdlib/web/digests.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -7185,7 +7188,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-normalized-below-body.ts",
+      "path": "src/runtime/wasmgc/values/string-normalize-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -7457,6 +7460,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-elements.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -7511,6 +7519,14 @@
     },
     {
       "path": "src/ir-option/name-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/page-classes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7574,6 +7590,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/node-library/lean-http.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9648",
+      "nextBoundary": "Which node:http a WASI command gets, and the files of the lean one (#9648); program text, moves with module-files.ts."
+    },
+    {
       "path": "src/node-library/library-file.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7630,12 +7654,44 @@
       "nextBoundary": "Node's primordials as generated text (#9227); moves with library-text.ts."
     },
     {
+      "path": "src/node-library/command-process.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9626",
+      "nextBoundary": "What Node's process has in a WASI command (#9626); program text, moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/global-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9626",
+      "nextBoundary": "Whether a file reads the global process (#9626); pure syntax, moves with module-names.ts."
+    },
+    {
+      "path": "src/node-library/provided-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9626",
+      "nextBoundary": "Whether a small module of js2's own is enough (#9626); pure syntax, moves with module-names.ts."
+    },
+    {
       "path": "src/node-library/library-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9227",
       "nextBoundary": "Node's modules as program text (#9227); a source join like compiler/realm-library-supply.ts."
+    },
+    {
+      "path": "src/node-library/wasi-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9511",
+      "nextBoundary": "The parts of js2 below Node's library for a WASI command (#9511); moves with shipped-library.ts."
     },
     {
       "path": "src/node-library/shipped-library.ts",
@@ -7783,6 +7839,11 @@
     },
     {
       "path": "src/shared/contracts/value-bridge-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/node-library-files.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -9156,6 +9217,11 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-unheld-symbol-owners.ts",
       "state": "clean",
       "layer": "ir-program"
     },

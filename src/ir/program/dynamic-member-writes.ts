@@ -64,7 +64,9 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   // Only the native realm has the read base and the ordinary-carrier test. Two kinds are as short in place.
   if (!b.propertyReadBase || kinds.length < 3 || !kinds.includes("object"))
     return [...instrs, ...written(kinds)(result)];
-  const other = sharedWrite(site, constant.name, property) ?? written(notOrdinary(kinds));
+  // A native read base alone does not give a typed entry an owner for shared access functions.
+  const shared = b.sharesComputedAccess ? sharedWrite(site, constant.name, property) : undefined;
+  const other = shared ?? written(notOrdinary(kinds));
   return [...instrs, ...ordinaryOr(b, member, written(["object"]), other, result)];
 }
 
@@ -135,7 +137,7 @@ function writeAccess(
       const { key, instrs } = "key" in property ? { key: property.key, instrs: [] } : namedKey(b, spelled);
       const inherited: Arm = (s) => {
         const base = b.fresh();
-        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, s)];
+        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, throwTypeError, s)];
       };
       const write = isStringOwnKey(kind, spelled)
         ? stringIndexWrite(b, instr, recv, key, readOnlyOfString, inherited, r)

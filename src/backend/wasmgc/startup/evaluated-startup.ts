@@ -3,6 +3,7 @@
 // (#9059) A program's top-level code, run while compiling: the WasmGC counterpart of `linear/evaluated-startup.ts`. The
 // emitted module only makes the objects that are left.
 
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
@@ -56,7 +57,7 @@ function withObjects<M extends PhysicalModuleStorage>(module: M, heap: StartedHe
   const evaluated: M = {
     ...module,
     startFuncIdx: undefined,
-    functions: heap.functions.map((fn) => ({ ...fn, body: moved(fn.body) })),
+    functions: heap.functions.map((fn) => withBody(fn, moved(fn.body))),
     globals: constants.globals,
     exports: heap.exports.map(({ name, desc }) => ({
       name,

@@ -123,10 +123,11 @@ module.exports.getCallSites = (frameCount) =>
 /** By a reaction of its own, which nobody hears of. */
 module.exports.markPromiseAsHandled = (promise) =>
   void Reflect.apply(Promise.prototype.then, promise, [undefined, () => {}]);
+/** js2 keeps no places of calls. */
+module.exports.getCallerLocation = () => undefined;
 module.exports.constructSharedArrayBuffer = (length) => new SharedArrayBuffer(length);
 absent(module.exports, [
   "arrayBufferViewHasBuffer",
-  "getCallerLocation",
   "getExternalValue",
   "getSharedArrayBufferGrowable",
   "guessHandleType",

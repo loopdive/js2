@@ -37,6 +37,12 @@ async function answersAsNode(statements: string): Promise<void> {
 }
 
 describe("#9339 TextDecoder and TextEncoder", () => {
+  it("are globals that no loop over the global object shows", () =>
+    answersAsNode(`
+      line(new TextEncoder().encoding + new TextDecoder().encoding);
+      for (const name of ["TextEncoder", "TextDecoder"])
+        line(name + Object.getOwnPropertyDescriptor(globalThis, name)!.enumerable);`));
+
   it("encodes every plane, lone surrogates, and as much as fits", () =>
     answersAsNode(`
       const encoder = new TextEncoder();
