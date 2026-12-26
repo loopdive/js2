@@ -123,6 +123,11 @@ const BINARY_FOLD_TABLE: Readonly<Record<Exclude<IrBinop, MachineBinop>, BinaryF
   "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
   // References are never constants.
   "ref.eq": () => null,
+  // (#8495) No constant is a pair of numbers.
+  "f64x2.add": () => null,
+  "f64x2.sub": () => null,
+  "f64x2.mul": () => null,
+  "f64x2.div": () => null,
 };
 
 const remainder = (dividend: number, divisor: number): number => dividend % divisor;

@@ -7,11 +7,17 @@
  */
 export type BuildPreference = "fast" | "compact" | "quick-build";
 
+/**
+ * (#8495) `CompileOptions.laneWidth`: how many bits run side by side in a loop whose iterations are independent. Wasm has
+ * 128. `"open"`: whoever compiles the module further decides, for a processor whose vectors may be wider.
+ */
+export type LaneWidth = 128 | "open";
+
 export interface BuildLimits {
   /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
   readonly optimizes: boolean;
-  /** Whether a nest of number loops runs four outer iterations at once, beside the loop for the rest. */
-  readonly jamsLoops: boolean;
+  /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */
+  readonly groupsIterations: boolean;
   /** How many levels of its calls of itself a small function takes into its own body (#9381). */
   readonly recursionLevels: number;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
@@ -27,7 +33,7 @@ export interface BuildLimits {
 /** 20 is Binaryen's own default. */
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
-  jamsLoops: true,
+  groupsIterations: true,
   recursionLevels: 3,
   shrinks: false,
   copiedCallee: 20,
@@ -39,7 +45,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   fast: Object.freeze({ ...BALANCED, copiedCallee: 50 }),
   compact: Object.freeze({
     ...BALANCED,
-    jamsLoops: false,
+    groupsIterations: false,
     recursionLevels: 0,
     shrinks: true,
     hintsBranches: false,
