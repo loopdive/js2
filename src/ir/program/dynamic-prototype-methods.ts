@@ -68,6 +68,7 @@ import {
   lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   ITERATOR_DISPOSE_ID,
   ASYNC_ITERATOR_DISPOSE_ID,
   STRING_ITERATOR_ID,
@@ -221,7 +222,6 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
@@ -647,8 +647,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
-          // (#8994) The conversion of a Symbol object calls it.
-          ...(canMakeWrapper(objects, "Symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
+          // (#8994) The conversion of a Symbol object calls it, (#9723) or what reads its key.
+          ...(canMakeWrapper(objects, "Symbol") || readsSymbolKey(objects, "toPrimitive")
+            ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})]
+            : []),
           ...SYMBOL_STATICS.map((name) =>
             identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
               name,
