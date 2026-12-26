@@ -23,6 +23,8 @@ export interface RealmLibrary {
   readonly globals: readonly string[];
   /** The keys it defines on objects the realm already holds (`Date.prototype.toTemporalInstant`). */
   readonly members: readonly string[];
+  /** (#9628) The global that holds the members: a program that does not name it means others by their names. */
+  readonly holder?: string;
   /** (#9264) Too much code to join on a guess: a name in a text that the program composes at run time brings it not. */
   readonly isLarge?: true;
 }
@@ -67,6 +69,25 @@ export function namesLibrary(
   return (
     files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
   );
+}
+
+/**
+ * (#9628) Whether a file of the program or a text in `texts` names the realm's global `name`: by an identifier that the
+ * program does not declare, by the name of a property or by its literal.
+ */
+export function namesGlobal(
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  texts: readonly ts.SourceFile[],
+  name: string,
+): boolean {
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isStringLiteralLike(node)) return node.text === name;
+    if (!ts.isIdentifier(node) || node.text !== name) return ts.forEachChild(node, visit) === true;
+    if (isNonReferenceName(node)) return isPropertyKey(node);
+    return texts.includes(node.getSourceFile()) || !ownDeclarations(checker, node).length;
+  };
+  return [...files, ...texts].some((file) => (file.text.includes(name) || file.text.includes("\\")) && visit(file));
 }
 
 /**
@@ -153,14 +174,18 @@ const isMemberOf = ({ parent }: ts.Node, objects: ReadonlySet<string>): boolean 
 const definesProperty = (node: ts.Identifier): boolean =>
   (ts.isObjectLiteralElement(node.parent) || ts.isClassElement(node.parent)) && node.parent.name === node;
 
+/** The declarations of the name `node` in the program itself. */
+const ownDeclarations = (checker: ts.TypeChecker, node: ts.Identifier): readonly ts.Declaration[] =>
+  identifierValueSymbol(checker, node)?.declarations?.filter(
+    (declaration) => !declaration.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(declaration),
+  ) ?? [];
+
 function readsGlobal(checker: ts.TypeChecker, entry: ts.SourceFile, node: ts.Identifier, scriptGoal: boolean): boolean {
   if (isNonReferenceName(node)) return false;
   // A text is not in the checker's program yet: any reference of the name there may be to the global.
   if (node.getSourceFile() !== entry) return true;
-  const declared = identifierValueSymbol(checker, node)?.declarations?.filter(
-    (declaration) => !declaration.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(declaration),
-  );
-  return !declared?.length || (scriptGoal && declared.every((declaration) => isScriptVar(entry, declaration)));
+  const declared = ownDeclarations(checker, node);
+  return !declared.length || (scriptGoal && declared.every((declaration) => isScriptVar(entry, declaration)));
 }
 
 /** The `var`s of `script`: their names and declarations. */

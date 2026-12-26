@@ -9,6 +9,7 @@ import { ts } from "../ts-api.js";
 import {
   type GlobalObjectUse,
   holdsGlobalObjectIn,
+  namesGlobal,
   namesLibrary,
   type RealmLibrary,
 } from "../ir/realm-library/demand.js";
@@ -49,8 +50,8 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], uses = [] }: { members?: readonly string[]; uses?: readonly SourceSupply[] } = {},
-): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, uses });
+  { members = [], holder, uses = [] }: { uses?: readonly SourceSupply[] } & Partial<RealmLibrary> = {},
+): SourceSupply => ({ library: { name, globals, members, holder }, kind: "source", text: `${text}export {};\n`, uses });
 
 /** `supply` after everything it uses. */
 export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
@@ -89,7 +90,8 @@ export function demandedLibraries(
   dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
-  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...codes];
+  const ownFiles = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
+  const files = [...ownFiles, ...codes];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
     absent: absentGlobals([...sourceFiles, ...codes]),
@@ -97,8 +99,11 @@ export function demandedLibraries(
   };
   const named = supplies.filter(({ library }) => {
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
-    return sourceFiles.some((source) =>
-      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
+    return (
+      sourceFiles.some((source) =>
+        namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
+      ) &&
+      (library.holder === undefined || namesGlobal(checker, ownFiles, texts, library.holder))
     );
   });
   const used = new Set<RealmLibrarySupply>(
