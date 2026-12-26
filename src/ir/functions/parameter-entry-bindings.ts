@@ -7,12 +7,13 @@ import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { readsPendingName } from "../bindings/binding-evaluation-order.js";
+import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { declaresOverListClosures, namesInListClosures, parameterNames } from "./function-hoisting.js";
+import { parameterNames } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** A parameter its function binds in the entry: its raw argument, and the type the entry binds it at. */
 export interface PendingParameterBinding {
@@ -133,7 +134,12 @@ export function refuseParameterListWrite(target: ts.Identifier, funcName: string
  * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
  */
 function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {
-  const captured = namesInListClosures(parameters);
+  const captured = new Set<string>();
+  const capture = (node: ts.Node): void => {
+    if (isFunctionScopeBoundary(node)) collectReferencedIdentifiers(node, captured);
+    else ts.forEachChild(node, capture);
+  };
+  parameters.forEach(capture);
   const shared = [...parameterNames(parameters)].filter((name) => captured.has(name));
   return shared.length > 0 && writesAny(shared, [...parameters, body]);
 }
@@ -157,10 +163,8 @@ export function entryBindingRefusal(
 ): string | undefined {
   if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
   if (!dynamicTdzReads(parameters, body)) return "a parameter that reads a binding in its TDZ";
-  if (listClosureSharesWrittenParameter(parameters, body))
-    return "a closure in its parameters that shares a written parameter";
-  return declaresOverListClosures(parameters, body.statements.filter(isFunctionLocalDeclaration))
-    ? "a function declaration named as a parameter that a closure in the list names"
+  return listClosureSharesWrittenParameter(parameters, body)
+    ? "a closure in its parameters that shares a written parameter"
     : undefined;
 }
 

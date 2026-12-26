@@ -35,8 +35,7 @@ function h() { var [a, b] = arguments; arguments[0] = 5; return a + b; }    // n
 
 - The first two are refused for every list that is not simple (a pattern, a default, a rest parameter). Without an
   expression in the list, §10.2.11 gives the body the parameter's binding. With one, the body has bindings of its own
-  (steps 27 and 28), which start with the parameter's value. Only code of the list that runs later can tell: a closure
-  made there, or an `eval`.
+  (steps 27 and 28), which start with the parameter's value. Only a closure made in the list can tell.
 - `var { x } = …` with the name of a parameter is refused also for a simple list.
 - An arguments object is iterated by `Array.prototype.values`. A program without an array does not hold that method, and
   takes the object's for another one.
@@ -45,27 +44,41 @@ function h() { var [a, b] = arguments; arguments[0] = 5; return a + b; }    // n
 
 | Change | Where |
 | --- | --- |
-| One question decides whether body and list share a binding: does a closure or an `eval` of the list name it? | `namesInListClosures` in `src/ir/functions/function-hoisting.ts`, asked for a `var`, for a function and (instead of a copy of the same walk) by `listClosureSharesWrittenParameter` |
+| A `var` with the name of any parameter writes the parameter's binding, not only one of a simple list | `sharesParameter` in `src/ir/functions/function-hoisting.ts` |
+| A function with such a name is not refused: the entry gives it a cell of its own, and a closure of the list keeps the parameter's value | `declaresOverNonSimpleParameters` and its two callers go away |
 | A leaf of a `var` pattern asks what a `var` declarator asks | `writesExistingBinding`, used by `localLeafBinder` in `from-ast.ts` |
 | A parameter such a leaf writes is no proven number, as one an assignment pattern writes | `onlyStores` in `number-parameters.ts` |
 | A program that iterates and has an arguments object holds the arrays' methods | `source-plain-objects.ts` |
 
-- A binding apart from the parameter's stays refused: it needs a second cell, and no real program was found that has one.
+- A `var` that writes a name which a closure of the list reads stays refused: it needs a second cell. The rule for that
+  is there already, for every written parameter that a closure of the list captures.
 
 ### Acceptance criteria
 
 - The three programs, and the same with defaults, rest parameters, methods, generators and loops, answer what Node does.
-- A name that a closure of the list reads is still refused, never shared.
+- A `var` is never shared with a closure of the list that can tell.
 - Programs without such names keep their bytes.
-- Code quality: one rule for `var`s and functions, one walk over the list.
+- Code quality: one rule for simple and other lists, and less code than before.
 
 ## Result
 
-- `tests/issue-9838-parameter-names-in-the-body.test.ts`: 60 tests on both backends pass. The 26 programs that run were tried on main: 25
-  of them fail there.
-- 400 random programs of four functions each, with every kind of list, `var`s, patterns, loops, closures and functions of
-  the parameters' names: 368 give what Node gives, 32 are refused (a closure in the list, or a read before its
-  parameter is bound), none is wrong.
+- `tests/issue-9838-parameter-names-in-the-body.test.ts`: 64 tests on both backends pass. Of its 28 programs that run,
+  27 fail on main.
+- 200 random programs of four functions each, with every kind of list, `var`s, patterns, loops, closures and functions of
+  the parameters' names: 172 give what Node gives, 28 are refused (almost all for a read before the parameter is bound),
+  none is wrong.
 - The 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as on main `1085356046`.
-- 7926, 7928, 7961, 8490, 8952 and 9742: 103 tests pass. One of 7961 asked for the refusal of a program that runs now,
-  and has a closure in its list instead.
+- 7926, 7928, 7961, 8151, 8269, 8490, 8952 and 9742 pass. 7961 had a test for a refusal that is gone.
+- What it costs: a program without an array, which iterates something and passes `arguments` on, holds the arrays'
+  methods now: 73,989 bytes instead of 70,595 in the reviewer's example.
+
+## Review
+
+A fresh reader found no program that worked on main and is now refused or wrong. The first version asked whether a
+closure or an `eval` of the list names the parameter. The reader showed that this only refused programs that run: the
+question is gone, and with it a function, a walk over the list and an error message.
+
+## Not done
+
+A parameter that is there twice, `function f(x, x) { x = x + 1; return x; }` in sloppy code, reads the first one where it
+is written. That is wrong on main too, and now also with `var { x } = …`, which was refused.

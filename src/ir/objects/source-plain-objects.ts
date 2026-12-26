@@ -1317,7 +1317,7 @@ function reserveTrappedIteration(
  * array iterator; (#8119) so does its @@iterator, which is their `values` read as a value: `namesKind`. (#8126) A Map or
  * a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values` read as a value), and
  * by an iteration that may reach a Map or a Set (Array.from included). (#9838) An arguments object iterates by the
- * `values` of an array (§10.4.4.6), also in a program that has no other.
+ * `values` of an array (§10.4.4.6), also in a program without arrays.
  */
 function reserveIterators(
   realmFamilies: Set<RealmFamily>,

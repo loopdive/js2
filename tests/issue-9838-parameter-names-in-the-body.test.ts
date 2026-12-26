@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9838) A `var` or a function of the body with the name of a parameter shares the parameter's binding also where the
-// list has patterns, defaults or a rest parameter, unless a closure of the list names it: that one has a binding of its
-// own, which is refused. And an arguments object is iterated in a program that has no array.
-import { describe, it } from "vitest";
+// (#9838) A `var` or a function of the body may have the name of a parameter also where the list has patterns, defaults
+// or a rest parameter. And an arguments object is iterated in a program that has no array.
+import { describe, expect, it } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 60_000;
 
@@ -53,6 +52,10 @@ const FUNCTIONS: Programs = {
     "function f([y]) { var a = y(); var y = 3; function y() { return 7; } return [a, y]; } var out = String(f([2]));",
   "one that calls itself":
     "function f({ y }) { function y(n) { return n ? n * y(n - 1) : 1; } return y(5); } var out = String(f({}));",
+  "one a closure of the list reads":
+    "function f(x, g = () => x) { function x() { return 7; } return [x(), g()]; } var out = String(f(1));",
+  "one a closure of a method's list reads":
+    "class C { m(x, g = () => x) { function x() { return 7; } return [x(), g()]; } } var out = String(new C().m(1));",
   "a method": "class C { m(a = 1) { function a() {} return typeof a; } } var out = new C().m();",
 };
 
@@ -67,14 +70,16 @@ const ARGUMENTS: Programs = {
     "function f() { const i = arguments[Symbol.iterator](); i.next(); return i.next().value; } var out = f(1, 'b');",
 };
 
-/** Two bindings of one name: the closure of the list keeps the parameter's. */
+/** The closure of the list keeps the parameter's binding, and the `var` writes the body's: two for one name. */
 const SEPARATE: Programs = {
-  "a `var`": "function f(x, g = () => x) { var x = 9; return [x, g()]; } var out = String(f(1));",
-  "a function": "function f(x, g = () => x) { function x() {} return [typeof x, g()]; } var out = String(f(1));",
+  "a closure": "function f(x, g = () => x) { var x = 9; return [x, g()]; } var out = String(f(1));",
+  "a method": "function f(x, o = { g() { return x; } }) { var [x] = [9]; return [x, o.g()]; } var out = String(f(1));",
   "a field of a class":
     "function f(x, C = class { v = x; }) { var x = 9; return [x, new C().v]; } var out = String(f(1));",
   "an `eval`": 'function f(x, g = eval("() => x")) { var x = 9; return [x, g()]; } var out = String(f(1));',
 };
+
+const NO_CELL = 'f: ir/from-ast: closure mutable capture "x" has no cell in scope (f)';
 
 const GROUPS = { "a `var` over": VARS, "a `var` pattern over": PATTERN_VARS, "a function over": FUNCTIONS };
 
@@ -88,10 +93,10 @@ describe.each(["wasmgc", "linear"] as const)("#9838 — on %s", (backend) => {
     );
   describe.each(Object.entries(GROUPS))("%s", (_group, programs) => agree(programs));
   describe("the arguments object iterated by", () => agree(ARGUMENTS));
-  describe("a binding apart from a parameter is refused:", () => {
+  describe("a `var` apart from the parameter is refused, which the list shows to", () => {
     it.each(Object.entries(SEPARATE))(
       "%s",
-      async (_name, source) => void (await abortsAtRunTime(source, options)),
+      async (_name, source) => expect(await abortBodies(source, options)).toEqual([NO_CELL]),
       SLOW,
     );
   });

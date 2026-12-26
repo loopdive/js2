@@ -1511,12 +1511,7 @@ function lowerCursorSliceAdvance(stmts: readonly ts.Statement[], cx: LowerCtx): 
  * values in source order, so a later one of the same name wins. Answers the statements that need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const { declarations, parameters, names, needsOwnBinding } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
-  if (needsOwnBinding)
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: a function declaration has the name of a parameter that a closure in the list names in ${cx.funcName}`,
-    );
+  const { declarations, parameters, names } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);

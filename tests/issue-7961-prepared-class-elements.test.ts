@@ -181,11 +181,6 @@ it.each([
     "class C { m(a, f = () => a) { var a = 2; return f() + a; } }\nnew C().m(1);",
     "has a closure in its parameters that shares a written parameter",
   ],
-  [
-    "a body function named as a parameter that a parameter closure reads",
-    "class C { m(a, f = () => a) { function a() {} return typeof a + f(); } }\nnew C().m(1);",
-    "has a function declaration named as a parameter that a closure in the list names",
-  ],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

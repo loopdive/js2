@@ -27,7 +27,6 @@ import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/des
 import {
   argumentsUsePlan,
   collectPatternBindingNames,
-  collectReferencedIdentifiers,
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
@@ -49,8 +48,7 @@ import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
-import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
-import { holdsDirectEval } from "../eval/text-at-call.js";
+import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
  * The binding in `scope` that a `var` declarator or a leaf of its pattern writes where it stands: its function's var ({@link bodyVarBinding}), or
@@ -130,18 +128,17 @@ export function writesExistingBinding(
   return onPreparedDynamicLane(resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d) || sharesParameter(d));
 }
 
-/** Whether the `var` has the name of a formal and shares its binding ({@link namesInListClosures}). */
+/**
+ * Whether the `var` has the name of a formal, whose binding it shares. (#9838) After a list with expressions §10.2.11
+ * gives it a binding of its own, which starts with the formal's value: only a closure of the list can tell, and one that
+ * captures a written formal is refused.
+ */
 function sharesParameter(d: ts.VariableDeclaration | BindingLeaf): d is typeof d & { readonly name: ts.Identifier } {
   const { name } = d;
   const list = bindingDeclarationList(d);
   if (!ts.isIdentifier(name) || !list || !isVarDeclarationList(list)) return false;
   const fn = enclosingFunctionBody(d)?.parent;
-  return (
-    !!fn &&
-    ts.isFunctionLike(fn) &&
-    parameterNames(fn.parameters).has(name.text) &&
-    !namesInListClosures(fn.parameters).has(name.text)
-  );
+  return !!fn && ts.isFunctionLike(fn) && parameterNames(fn.parameters).has(name.text);
 }
 
 /**
@@ -153,32 +150,6 @@ export type HoistedStorage = "cell" | "slot";
 /** Every name a list of parameters (or declarators) binds. */
 export function parameterNames(formals: readonly { readonly name: ts.BindingName }[]): Set<string> {
   return new Set(formals.flatMap((formal) => [...collectPatternBindingNames(formal.name)]));
-}
-
-/**
- * (#9838) The formals that a closure in their list, or an `eval` there, can name. A list with expressions gives the
- * `var`s and functions of the body bindings apart from its formals (§10.2.11 steps 27-28), which nothing else can tell
- * from one shared binding.
- */
-export function namesInListClosures(formals: readonly ts.ParameterDeclaration[]): ReadonlySet<string> {
-  const named = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (isFunctionScopeBoundary(node) || isInitializerCode(node)) collectReferencedIdentifiers(node, named);
-    else ts.forEachChild(node, visit);
-  };
-  formals.forEach(visit);
-  const names = parameterNames(formals);
-  return formals.some(holdsDirectEval) ? names : named;
-}
-
-/** Whether one of a body's function `declarations` needs a binding apart from a formal of its name, which no entry makes. */
-export function declaresOverListClosures(
-  formals: readonly ts.ParameterDeclaration[],
-  declarations: readonly ts.FunctionDeclaration[],
-): boolean {
-  const names = parameterNames(formals);
-  const captured = namesInListClosures(formals);
-  return declarations.some(({ name }) => names.has(name!.text) && captured.has(name!.text));
 }
 
 /** Parameter bindings and admitted function declarations established at the body's entry. */
@@ -193,12 +164,11 @@ export function functionEntry(
   );
   const formals = parametersOf(body.parent as VarScope);
   const parameters = parameterNames(formals);
-  const needsOwnBinding = declaresOverListClosures(formals, declarations);
   const names = new Map(hoistedBodyNames(body, checker, resolver));
   // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
   for (const name of parameters) names.delete(name);
   for (const declaration of declarations) names.set(declaration.name!.text, "cell");
-  return { declarations, parameters, names, needsOwnBinding };
+  return { declarations, parameters, names };
 }
 
 /** Statements whose bindings and values have already been established at entry. */
