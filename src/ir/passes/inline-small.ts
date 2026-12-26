@@ -107,6 +107,7 @@ import {
 import { strongComponents } from "../../shared/contracts/strong-components.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
+import { ofCallee } from "../analysis/known-callers.js";
 import { isNumberBox } from "../analysis/number-homes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
@@ -330,6 +331,8 @@ function canCopy(callee: IrFunction, repeats: boolean): boolean {
 
 /** What the module knows about a call, by the instruction the caller had before the pass. */
 interface InlineSites {
+  /** The direct operands of a proven dispatcher call, only for the copy. */
+  readonly direct?: (original: IrInstrCall, call: IrInstrCall) => IrInstrCall | undefined;
   /** Whether its copy is worth any size. */
   readonly isHot: (call: IrInstr) => boolean;
   readonly isRare: (callee: IrFunction) => boolean;
@@ -357,22 +360,14 @@ export function inlineIntoFunction(
   // index-stable: lowering maps slot N to local `params + ssaLocals + N`.
   const callerSlots: IrSlotDef[] = [...(caller.slots ?? [])];
 
-  // The result of each inlined call → the value its copy returns, so every
-  // later instruction / terminator uses the inlined value transparently.
-  //
-  // #3213 — this MUST be function-scoped, not per-block or per-buffer. An
-  // inlined call's result can be used in a later block, or in a buffer nested
-  // behind it. Blocks are visited in definition/dominance order (from-ast
-  // emits reducible, forward-only CFGs — loops are declarative instrs, not
-  // br_if back-edges) and buffers in evaluation order, so a call's rename is
-  // always recorded before its consumers are processed; SSA ids are unique in
-  // a function, so a rename only ever repoints its own def's uses.
+  // (#3213) Rename across blocks and nested buffers. An inlined result can be used
+  // in any dominated buffer, and SSA ids are unique across the function.
   const callerRename = new Map<IrValueId, IrValueId>();
 
   /** The copy that takes the place of `call`, or `undefined` where it stays a call. `original` has its old operands. */
   const inlineCall = (call: IrInstrCall, original: IrInstrCall): readonly IrInstr[] | undefined => {
-    const { binding } = call.target;
-    const callee = binding.kind === "unit" ? byUnitId.get(binding.unitId) : undefined;
+    call = sites.direct?.(original, call) ?? call;
+    const callee = ofCallee(byUnitId, call);
     // An arity mismatch would be a bug upstream.
     if (!callee || call.args.length !== callee.params.length) return undefined;
     const isAffordable = ({ operations, size, hasLoop, callsFunctions }: InlineBody) =>
@@ -574,11 +569,11 @@ function collectLocalUnitCalls(
       for (const instr of block.instrs) {
         forEachInstrDeep(instr, (nested) => {
           if (nested.kind !== "call") return;
-          const binding = nested.target.binding;
-          if (binding.kind !== "unit" || !byUnitId.has(binding.unitId)) return;
-          targets.add(binding.unitId);
-          integerTargets?.set(nested, { kind: "unit", target: byUnitId.get(binding.unitId)!, args: nested.args });
-          callSiteCounts.set(binding.unitId, (callSiteCounts.get(binding.unitId) ?? 0) + 1);
+          const target = ofCallee(byUnitId, nested);
+          if (!target) return;
+          targets.add(target.unitId);
+          integerTargets?.set(nested, { kind: "unit", target, args: nested.args });
+          callSiteCounts.set(target.unitId, (callSiteCounts.get(target.unitId) ?? 0) + 1);
         });
       }
     }

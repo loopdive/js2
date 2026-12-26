@@ -2,7 +2,7 @@
 
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrCall, type IrValueId } from "../core/nodes.js";
-import { closureSignatureEquals, irTypeEquals } from "../core/types.js";
+import { matchesLiftedSignature } from "../core/node-questions.js";
 import {
   preparedParameterEscapes,
   preparedReturnedArguments,
@@ -72,16 +72,7 @@ function indexTargets(functions: readonly IrFunction[]) {
           if (i.kind !== "closure.new" || !i.prototypeMethod) return;
           const binding = i.liftedFunc.binding;
           const target = binding.kind === "unit" ? units.get(binding.unitId) : undefined;
-          const self = target?.params[0]?.type;
-          const valid =
-            target &&
-            self?.kind === "closure" &&
-            closureSignatureEquals(self.signature, i.signature) &&
-            target.params.length === i.signature.params.length + 1 &&
-            i.signature.params.every((p, k) => irTypeEquals(p, target.params[k + 1]!.type)) &&
-            target.resultTypes.length === 1 &&
-            i.signature.returnType !== null &&
-            irTypeEquals(target.resultTypes[0]!, i.signature.returnType);
+          const valid = target && matchesLiftedSignature(target, i.signature);
           methods.set(
             i.prototypeMethod,
             valid && (!methods.has(i.prototypeMethod) || methods.get(i.prototypeMethod) === target)
