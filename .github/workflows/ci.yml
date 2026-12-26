@@ -130,8 +130,9 @@ jobs:
   # merge_group medians measured in plan/issues/7563-*.md (~2 min each); the
   # changed root test files are split over three shards because one PR can
   # change several slow ones. The lanes that name what else they `measures`,
-  # `speed` (#9322, ~4 min) and `npm` (#9679, ~6 min), only run for a changed
-  # compiler; the test262 run beside them takes longer.
+  # `speed` (#9322, ~4 min), `npm` (#9679, ~6 min), `library` and
+  # `library-tests` (#9796, ~5 min each), only run for a changed compiler; the
+  # test262 run beside them takes longer.
   #
   # (#9619) A pull request that is not a draft runs the root-tests shards, on its merge with main: three of four red
   # queue entries failed there, and each cost the entries behind it a round. The sweep waits for them.
@@ -147,7 +148,7 @@ jobs:
         include: >-
           ${{ fromJSON(github.event_name == 'pull_request' &&
           '[{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]' ||
-          '[{"lane":"lint"},{"lane":"ir"},{"lane":"guards"},{"lane":"ratchets"},{"lane":"speed","measures":"benchmarks/speed-guard"},{"lane":"npm","measures":"scripts/npm-corpus scripts/ir-census"},{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]') }}
+          '[{"lane":"lint"},{"lane":"ir"},{"lane":"guards"},{"lane":"ratchets"},{"lane":"speed","measures":"benchmarks/speed-guard"},{"lane":"npm","measures":"scripts/npm-corpus scripts/ir-census"},{"lane":"library","measures":"scripts/library-guard scripts/test262-worker.mjs scripts/compiler-pool.ts tests/test262-shared.ts"},{"lane":"library-tests","measures":"scripts/library-guard"},{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -257,6 +258,19 @@ jobs:
         run: |
           node scripts/npm-corpus/install.mjs
           pnpm run check:npm
+
+      - name: Temporal, Intl and linear memory pass their fixed test262 files (#9796)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'library' && steps.compiler.outputs.run == 'true'
+        # The queue's test262 run ends at ES2015 and WasmGC, so these otherwise break unseen until a full run of main.
+        run: |
+          git submodule update --init --checkout --depth 1 test262
+          pnpm run check:library
+
+      - name: Programs on a compiled library pass their fixed test files (#9796)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'library-tests' && steps.compiler.outputs.run == 'true'
+        env:
+          JS2WASM_EVAL_ENGINE: interpreter
+        run: sh scripts/hooks/changed-root-tests.sh --run-list scripts/library-guard/root-tests.txt
 
       - name: Compile and run the playground default example
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'lint'
