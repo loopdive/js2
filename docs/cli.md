@@ -657,7 +657,8 @@ Show where the compiler can tell the types of a file and where it cannot. It run
 because a library is analysed twice.
 
 ```
-app.js:12:9: variable `data`: unknown (what a JSON text holds, from 12:16 `JSON.parse(text)`)
+app.js:12:9: variable `data`: Record<string, any> (a guess: what a JSON text holds, from 12:16 `JSON.parse(text)`)
+app.js:14:9: variable `copy`: unknown (value from outside the file, from 14:16 `given`)
 app.js:22:10: result `find`: Point | null
 app.js:30:23: parameter `text`: string (a guess: value from outside the file, from 30:23 `text`)
 ```
@@ -667,15 +668,16 @@ depend on each, then the constructors whose objects cannot have fixed fields.
 
 - Each file counts as a program with the ES modules that it imports, also from packages, and the report shows all of them.
   So the types in a library are those that this program uses it with. A function that nothing calls or exports has none.
-- What an export gets from outside, and what an import gives whose code is not ES modules, is a **guess**. It goes by the
-  TypeScript declarations of the package where there are some, and otherwise takes it that other code calls the exports
-  as the program itself does. In both cases, other code leaves exported objects as they are. The compiler must test a
-  guess before it may use it; today it uses none of them.
+- What comes from outside is a **guess**: arguments of exports, JSON texts, global names such as `document`, and imports
+  whose code is not ES modules. It goes by the TypeScript declarations of a package where there are some, and otherwise by
+  what the code does with the value: `x * 2` makes a number, `user.name.trim()` an object with a text. A guess can be wrong.
+  In real runs of 11 packages, 84 % of the parameters with a guess or without a type had what was guessed, 7 % something
+  else, and 8 % stayed unknown; in 6 other packages 81 %, 16 % and 3 %. The compiler must test a guess before it may use
+  it; today it uses none of them.
 - For a package without declarations, npm fetches those of `@types` into the cache of the user (`js2wasm/types`), without
   running scripts. The registry learns the name of the package, so a scoped one is asked for only where the lock file in
   `node_modules` says that it came from the public registry. `--no-fetch` switches this off.
-- Unknown stays what comes from modules of Node, through `import * as`, from imports in a cycle and from what goes beyond the first million
-  characters of a program, unless there are declarations for it.
+- Unknown stays what the code only hands on, and what comes from imports in a cycle.
 - A known type is what the compiler **can** use. Whether the compiled code uses it is in the performance report.
 - `--json` prints an array with one report per file, for scripts and agents.
 - The exit code is 1 for a syntax error and 2 for a wrong command. Unknown types are no error.

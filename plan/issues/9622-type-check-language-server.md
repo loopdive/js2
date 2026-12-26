@@ -76,10 +76,25 @@ packages, fetched where they are missing.
 - Bug found in #9165: `const same = imported` counted as unknown and hid that `same` is the imported object. A program that
   then converted `same` to a string trapped. Fixed in `evaluation.ts`, with a test.
 
+## Guesses from use (2026-12-26)
+
+Asked for by the project lead: guess the types more aggressively.
+
+- `use-graph.ts` collects what the code does with a value, through variables, calls, results and properties, with the
+  evidence in `use-evidence.ts`. `usable-values.ts` writes code that makes a value with those uses.
+- `outside-use.ts` calls exports with such values, and also what the results hold. `guessed-files.ts` puts them in the
+  place of JSON texts, undeclared global names, imports without code and namespaces, without moving any offset.
+- `guesses.ts`: where the second analysis loses a value too, its use alone says the type.
+- Check against real runs: 11 packages with every function instrumented, parameters that are not proven. Right 1,658 of
+  1,965 (84 %; before 305, 16 %), wrong 145, unknown 162. A guess of several types counts as right if it contains all
+  that came. The rules were tuned on these packages. In 6 others: right 164 of 202, wrong 32, unknown 6; 11 of the wrong
+  ones are typed arrays that count as lists here. No proven type was wrong in any run.
+- Acorn 8.16 as a library without its declarations: 0.7 % of the expressions unknown, as with them. Time as before.
+
 ## Limits
 
 - Values in place of a rest parameter are left out, and what TypeScript computes, such as a mapped type, is unknown.
-
-- What comes from modules of Node, through `import * as` and from cycles of imports is unknown.
+- What the code only hands on, and what comes from cycles of imports, is unknown.
+- Properties are linked by name, whatever object they belong to: two that share a name can give each other a wrong guess.
 - A value with several unknown sources names the first.
 - The time of a function is split evenly among its slow operations.

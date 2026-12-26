@@ -2,76 +2,77 @@
 //
 // (#9622) What the exports of a library get from outside is unknown, as is what an import gives whose code is not there.
 // This module adds to a program what it takes for granted about both: declarations where there are some, and otherwise
-// that other code uses the exports as the library itself does. What the analysis then finds is a guess, right for as
-// long as other code keeps to that.
+// values with which the code can do what it does. What the analysis then finds is a guess.
 import type ts from "typescript";
-import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
-import { isResolvedBinding, type ModuleExports } from "../ir/modules/module-export-resolution.js";
+import { isResolvedBinding } from "../ir/modules/module-export-resolution.js";
 import { importSpecifier } from "../resolve/module-specifiers.js";
 import { ts as api } from "../ts-api.js";
 import type { Declarations } from "./declarations.js";
 import { isPlain } from "./declared-values.js";
 import { declaredModule, DeclaredUses, type ExportUse, GIVEN, UNKNOWN_VALUE } from "./declared-uses.js";
 import { UndeclaredUses } from "./outside-use.js";
+import { withGuessedValues } from "./guessed-files.js";
 import type { SourceProgram } from "./program-files.js";
+import { UsableValues } from "./usable-values.js";
+import { type UsedProgram, UseGraph } from "./use-graph.js";
 
-export interface Library {
+export interface Library extends UsedProgram {
   readonly entry: ts.SourceFile;
-  readonly known: KnownTypes;
-  readonly exports: ModuleExports;
-  nameOfFile(source: ts.SourceFile): string;
 }
 
 /** No file of a program has this name. */
 const OUTSIDE = "./js2 outside.mjs";
 
-/** Undefined where nothing comes from outside. */
-export function guessedProgram(program: SourceProgram, library: Library): SourceProgram | undefined {
+/** `program` itself where nothing comes from outside. */
+export function guessedProgram(program: SourceProgram, library: Library): SourceProgram {
   const words = new Set([...library.known.sources].flatMap(({ text }) => text.match(/[\w$]+/g) ?? []));
-  const outside = usesOf(program, library, words);
-  const modules = declaredModules(program, library, words);
-  if (!outside && !modules) return undefined;
-  return {
-    files: { ...program.files, ...modules?.files, ...(outside && { [OUTSIDE]: outside }) },
-    entry: outside ? OUTSIDE : program.entry,
-    resolutions: modules?.resolutions ?? program.resolutions,
-  };
+  const graph = new UseGraph(library);
+  const complete = withGuessedValues(withDeclaredModules(program, library, words), library, graph);
+  const outside = usesOf(program, library, words, new UsableValues(graph));
+  return outside ? { ...complete, files: { ...complete.files, [OUTSIDE]: outside }, entry: OUTSIDE } : complete;
 }
 
 /** Code that uses what the program exports. */
 function usesOf(
   { entry: file, declared }: SourceProgram,
-  { entry, known, exports }: Library,
+  library: Library,
   words: ReadonlySet<string>,
+  usable: UsableValues,
 ): string | undefined {
+  const { entry, known, exports } = library;
   const names = exports.exportedNames(entry);
   if (names.length === 0) return undefined;
   const locals = new Map(names.map((name, index) => [name, `export${index}`]));
   const declaredUses = declared?.entry && new DeclaredUses(declared.entry, locals, words);
-  const undeclaredUses = new UndeclaredUses(known);
+  const undeclaredUses = new UndeclaredUses(known, usable);
   const uses = [...locals].map(([name, local]): ExportUse => {
     const use = declaredUses?.of(name, local);
     if (use) return use;
     const declaration = exports.resolve(entry, name);
     return isResolvedBinding(declaration) ? undeclaredUses.of(local, declaration) : { results: [], calls: [] };
   });
+  const others = undeclaredUses.others().map((call) => `${call};`);
   const imports = [...locals].map(([name, local]) => `${isPlain(name) ? name : JSON.stringify(name)} as ${local}`);
   return [
     `import { ${imports.join(", ")} } from ${JSON.stringify(file)};`,
     UNKNOWN_VALUE,
     ...(declaredUses?.makers ?? []),
+    ...usable.makers,
+    ...undeclaredUses.results,
     `for (const ${GIVEN} of [${uses.flatMap(({ results }) => results).join(", ")}]) {`,
     ...uses.flatMap(({ calls }) => calls.map((call) => `${call};`)),
+    ...others,
     "}",
   ].join("\n");
 }
 
-/** A module for each one that is declared and whose code is not there. */
-function declaredModules(
-  { declared, resolutions }: SourceProgram,
+/** With a module for each one that is declared and whose code is not there. */
+function withDeclaredModules(
+  program: SourceProgram,
   { known: { sources }, nameOfFile }: Library,
   words: ReadonlySet<string>,
-): Pick<SourceProgram, "files" | "resolutions"> | undefined {
+): SourceProgram {
+  const { files, declared, resolutions } = program;
   const modules = new Map<Declarations, { readonly file: string; readonly names: Set<string> }>();
   const found: Record<string, Record<string, string>> = { ...resolutions };
   for (const source of sources) {
@@ -87,12 +88,12 @@ function declaredModules(
       found[importer] = { ...found[importer], [specifier!]: file };
     }
   }
-  if (modules.size === 0) return undefined;
-  const files = [...modules].map(([declarations, { file, names }]) => [
+  if (modules.size === 0) return program;
+  const added = [...modules].map(([declarations, { file, names }]) => [
     file,
     declaredModule(declarations, names, words),
   ]);
-  return { files: Object.fromEntries(files), resolutions: found };
+  return { ...program, files: { ...files, ...Object.fromEntries(added) }, resolutions: found };
 }
 
 const exportedNames = ({ checker, module }: Declarations): string[] =>

@@ -3,8 +3,8 @@
 Shows, while you write JavaScript, which types the js2 compiler can tell, and marks those that it cannot.
 
 - **Behind each name:** its type, or `?` where the compiler cannot tell it.
-- **`(guess)` behind a type, blue underline:** right for as long as other code uses the exports as the program itself does,
-  or as TypeScript declarations say.
+- **`(guess)` behind a type, blue underline:** what the code seems to expect from outside, or what TypeScript
+  declarations say. It can be wrong.
 - **Yellow underline:** an unknown type. The message says why, and links to the place that the unknown value comes from.
 - **Dots under a name:** several types are possible.
 - **Hover:** the type of any expression.

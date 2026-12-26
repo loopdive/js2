@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9622) What code outside does with an export of which no declaration tells anything: it calls only what the library
-// never calls, with arguments that can be anything, and stores nothing in the objects.
+// never calls, with arguments that the code there can use, and stores nothing in the objects.
 import type ts from "typescript";
 import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
 import { objectsOf } from "../ir/analysis/object-flow/known.js";
@@ -9,7 +9,9 @@ import { type AbstractObject, SYMBOL } from "../ir/analysis/object-flow/objects.
 import { isBinding, isFunction } from "../ir/analysis/object-flow/source-index.js";
 import { ts as api } from "../ts-api.js";
 import { isPlain } from "./declared-values.js";
-import { type ExportUse, GIVEN, UNKNOWN } from "./declared-uses.js";
+import { type ExportUse, GIVEN } from "./declared-uses.js";
+import type { UsableValues } from "./usable-values.js";
+import { givenTo } from "./use-graph.js";
 
 function valuesOf(declaration: ts.Declaration, { flow, declared, expression }: KnownTypes): readonly AbstractObject[] {
   if (api.isExportAssignment(declaration)) return objectsOf(expression(declaration.expression));
@@ -18,43 +20,72 @@ function valuesOf(declaration: ts.Declaration, { flow, declared, expression }: K
   return made ? [made] : [];
 }
 
+/** So many properties and calls deep: `made().of.those()`. */
+const MAX_DEPTH = 4;
+
 export class UndeclaredUses {
   /** What the library calls as a property, by name: it can be a method of an object that the analysis does not know. */
   readonly #byName: ReadonlyMap<string, readonly ts.Node[]>;
+  /** Variables that hold what the calls give. */
+  readonly #results: string[] = [];
+  readonly #seen = new Set<AbstractObject | ts.Node>();
 
-  constructor(private readonly known: KnownTypes) {
+  constructor(
+    private readonly known: KnownTypes,
+    private readonly values: UsableValues,
+  ) {
     this.#byName = methodCalls(known.sources);
+  }
+
+  /** The declarations of the variables. */
+  get results(): readonly string[] {
+    return this.#results;
   }
 
   /** Of the export with this declaration, which code outside has as `name`. */
   of(name: string, declaration: ts.Declaration): ExportUse {
-    const objects = valuesOf(declaration, this.known);
-    return {
-      results: objects.flatMap((object) => this.#callsOf(name, object)),
-      calls: objects.flatMap((object) => this.#callsOfMethods(object)),
-    };
+    const { length } = this.#results;
+    const calls = valuesOf(declaration, this.known).flatMap((object) => this.#usesOf(name, object));
+    return { results: this.#results.slice(length).map((_, index) => resultAt(length + index)), calls };
   }
 
-  /** Of `object` and of the functions in its properties. */
-  #callsOf(name: string, object: AbstractObject): string[] {
-    const own = object.isBuiltIn ? [] : this.#properties(object, name);
-    if (!object.code || !this.#isUnused(object)) return own;
-    return [...own, `${this.#isConstructor(object) ? "new " : ""}${name}(${argumentsOf(object)})`];
+  /** Calls of the methods of `GIVEN` that no export has led to. */
+  others(): string[] {
+    return [...this.values.graph.methods].flatMap(([name, functions]) =>
+      functions
+        .filter((fn) => !this.#seen.has(fn) && !this.#isCalled(fn, name))
+        .map((fn) => `${GIVEN}${propertyAccess(name)}(${this.#argumentsOf(fn)})`),
+    );
   }
 
-  /** Of the methods that `object` gives what it constructs. */
-  #callsOfMethods(object: AbstractObject): string[] {
+  /** Calls `object`, which code outside has as `path`, and what is in it and what it gives. */
+  #usesOf(path: string, object: AbstractObject, key = "", depth = 0): string[] {
+    if (object.isBuiltIn || this.#seen.has(object) || depth > MAX_DEPTH) return [];
+    this.#seen.add(object);
+    const uses = this.#propertiesOf(path, object, depth);
+    const { at } = object.origin;
+    if (!object.code || typeof at === "string" || this.#isCalled(at, key)) return uses;
+    this.#seen.add(at);
     const prototype = this.known.flow.madeWith(object, "prototype");
-    return prototype ? this.#properties(prototype, GIVEN) : [];
+    const isConstructor = this.#isConstructor(object);
+    const result = resultAt(this.#results.length);
+    this.#results.push(`const ${result} = ${isConstructor ? "new " : ""}${path}(${this.#argumentsOf(at)});`);
+    if (isConstructor) return prototype ? [...uses, ...this.#propertiesOf(result, prototype, depth + 1)] : uses;
+    const given = isFunction(at) ? objectsOf(this.known.declared(at)) : [];
+    return [...uses, ...given.flatMap((each) => this.#usesOf(result, each, "", depth + 1))];
   }
 
-  #properties(holder: AbstractObject, path: string): string[] {
+  #propertiesOf(path: string, holder: AbstractObject, depth: number): string[] {
     return [...holder.entries()].flatMap(([key, value]) => {
       if (typeof key !== "string" || key === SYMBOL || key === "constructor") return [];
-      const access = `${path}${isPlain(key) ? `.${key}` : `[${JSON.stringify(key)}]`}`;
-      const functions = objectsOf(value).filter((each) => this.#isUnused(each, key) && !this.#isConstructor(each));
-      return functions.map((each) => `${access}(${argumentsOf(each)})`);
+      return objectsOf(value).flatMap((each) => this.#usesOf(path + propertyAccess(key), each, key, depth + 1));
     });
+  }
+
+  /** Without those that a rest parameter collects. */
+  #argumentsOf(at: ts.Node): string {
+    const fn = api.isClassLike(at) ? at.members.find(api.isConstructorDeclaration) : at;
+    return (fn && isFunction(fn) ? givenTo(fn) : []).map((each) => this.values.ofBinding(each)).join(", ");
   }
 
   #isConstructor(object: AbstractObject): boolean {
@@ -66,13 +97,16 @@ export class UndeclaredUses {
     return object.code?.isClass === true || methods.length > 1 || flow.functions.isConstructed(object);
   }
 
-  /** `key`: the property that holds the function. */
-  #isUnused({ code, origin: { at } }: AbstractObject, key = ""): boolean {
-    if (!code || typeof at === "string") return false;
+  /** By other code of the library than `at` itself. `key`: the property that holds the function. */
+  #isCalled(at: ts.Node, key: string): boolean {
     const calls = [...this.known.flow.functions.callersOf(at), ...(this.#byName.get(key) ?? [])];
-    return !calls.some((call) => isInside(call, at));
+    return calls.some((call) => isInside(call, at));
   }
 }
+
+const resultAt = (index: number): string => `result${index}`;
+
+const propertyAccess = (name: string): string => (isPlain(name) ? `.${name}` : `[${JSON.stringify(name)}]`);
 
 function methodCalls(sources: Iterable<ts.SourceFile>): ReadonlyMap<string, readonly ts.Node[]> {
   const calls = new Map<string, ts.Node[]>();
@@ -94,15 +128,3 @@ const isCallee = ({ parent }: ts.PropertyAccessExpression): boolean =>
 /** Whether other code of the library than `fn` itself makes the call. */
 const isInside = (call: ts.Node, fn: ts.Node): boolean =>
   !api.isSourceFile(call) && api.findAncestor(call, (around) => around === fn) === undefined;
-
-/** Without those that a rest parameter collects. */
-function argumentsOf({ origin: { at } }: AbstractObject): string {
-  if (typeof at === "string") return "";
-  const fn = api.isClassLike(at) ? at.members.find(api.isConstructorDeclaration) : at;
-  return fn && isFunction(fn)
-    ? fn.parameters
-        .filter(({ dotDotDotToken }) => !dotDotDotToken)
-        .map(() => UNKNOWN)
-        .join(", ")
-    : "";
-}

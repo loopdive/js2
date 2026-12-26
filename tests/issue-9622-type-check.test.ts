@@ -51,7 +51,7 @@ describe("the types of a file (#9622)", () => {
       "parameter list: one any[]",
       "result read: unknown ",
       "parameter text: one string",
-      "variable data: unknown ",
+      "variable data: guessed Record<string, any>",
       "variable size: one number",
       "variable word: several string | null | undefined",
       "variable loaded: unknown ",
@@ -66,7 +66,7 @@ describe("the types of a file (#9622)", () => {
       expect.objectContaining({
         reason: "what a JSON text holds",
         from: { line: 8, column: 16, text: "JSON.parse(text)" },
-        names: 3,
+        names: 2,
       }),
     ]);
   });
@@ -142,8 +142,73 @@ describe("the types of a file (#9622)", () => {
       "result four: number",
     ]);
     expect(guessed("export function twice(n) { return n; }")).toEqual([]);
-    // Only its own code calls it.
-    expect(guessed("export function down(n) { return n > 0 ? down(n - 1) : n; }")).toEqual([]);
+    // Its own calls do not count, but the comparison does.
+    expect(guessed("export function down(n) { return n > 0 ? down(n - 1) : n; }")).toEqual([
+      "result down: number",
+      "parameter n: number",
+    ]);
+  });
+
+  it("guesses from the use what comes from outside", () => {
+    const text = `export function area(shape) { return shape.width * shape.height; }
+export function names(list) { const all = []; for (let i = 0; i < list.length; i++) all.push(list[i].name.trim()); return all; }
+export function pick(items, test) { return items.filter((item) => test(item) && item.id > 3); }
+export function isText(value) { return typeof value === "string"; }
+export function keep(value) { return value; }
+`;
+    expect(guessed(text)).toEqual([
+      "result area: number",
+      "parameter shape: Record<string, any>",
+      "parameter list: any[]",
+      "result pick: any[]",
+      "parameter items: any[]",
+      "parameter test: Function",
+      "result undefined: boolean",
+      "parameter item: Record<string, any>",
+    ]);
+  });
+
+  it("guesses from the use what JSON texts, global names and missing modules give", () => {
+    const text = `import * as files from "node:fs";
+const settings = JSON.parse(files.readFileSync("a.json", "utf8"));
+const width = settings.width;
+for (const user of settings.users) user.name.trim();
+export const wide = width * 2;
+document.querySelector("p").addEventListener("click", (event) => event.clientX * 2);
+files.readFile("b", (error, text) => { const short = text.trim(); });
+`;
+    expect(guessed(text)).toEqual([
+      "variable settings: Record<string, any>",
+      "variable width: number",
+      "variable user: Record<string, any>",
+      "parameter event: Record<string, any>",
+      "parameter text: string",
+      "variable short: string",
+    ]);
+  });
+
+  it("follows a value through calls, variables and properties", () => {
+    const text = `class Reader {
+  constructor(input) { this.input = input; this.at = 0; }
+  next() { return this.input.charCodeAt(this.at++); }
+}
+export function read(input) { const reader = new Reader(input); return reader.next(); }
+`;
+    expect(guessed(text)).toEqual([
+      "parameter input: string",
+      "result next: number",
+      "result read: number",
+      "parameter input: string",
+    ]);
+  });
+
+  it("guesses what a module gives as a namespace", () => {
+    const program = programOf({
+      "./lib.js": "export const size = 3;\n",
+      "./main.js": 'import * as lib from "./lib.js";\nconst wide = lib.size * 2;\nconst size = lib.size;\n',
+    });
+    const names = program.get("./main.js")!.places.filter(({ kind }) => kind === "variable");
+    expect(names).toMatchObject([{ name: "wide" }, { name: "size", state: "guessed", type: "number" }]);
   });
 
   it("guesses that other code leaves exported objects as they are", () => {
@@ -207,7 +272,7 @@ export function box() { return new Box("a"); }
           what: "the variable `data`",
           time: 0.5,
           operations: 2,
-          types: [{ state: "unknown", type: "", operations: 2 }],
+          types: [{ state: "guessed", type: "Record<string, any>", operations: 2 }],
           lines: [9],
         },
         {
@@ -237,7 +302,7 @@ describe("js2wasm types (#9622)", () => {
     const { output, exitCode } = await typesCommand([file]);
     expect(exitCode).toBe(0);
     expect(output).toContain(
-      `${file}:8:9: variable \`data\`: unknown (what a JSON text holds, from 8:16 \`JSON.parse(text)\`)`,
+      `${file}:8:9: variable \`data\`: Record<string, any> (a guess: what a JSON text holds, from 8:16 \`JSON.parse(text)\`)`,
     );
     expect(output).toContain(`${file}:4:10: result \`first\`: string | null | undefined`);
     expect(output).not.toContain("`width`");
@@ -257,8 +322,8 @@ describe("js2wasm types (#9622)", () => {
     expect(reports[0].counts.names).toEqual({
       one: 6,
       several: 2,
-      guessed: 0,
-      unknown: 3,
+      guessed: 1,
+      unknown: 2,
       unused: 2,
     });
     expect(reports[1].names).toEqual([]);
@@ -274,8 +339,8 @@ describe("js2wasm types (#9622)", () => {
     );
     const reports = JSON.parse((await typesCommand([lib, main, "--json"])).output);
     expect(reports.map(({ file }: { file: string }) => basename(file))).toEqual(["lib.js", "main.js"]);
-    // A CommonJS file is not read, and what it gives is unknown.
-    expect(reports[0].names[0]).toMatchObject({ text: "n", state: "unknown", from: { text: "old" } });
+    // A CommonJS file is not read, and what it gives is a guess.
+    expect(reports[0].names[0]).toMatchObject({ text: "n", state: "guessed", type: "number", from: { text: "old" } });
     expect(reports[0].names[0].from.file).toMatch(/main\.js$/);
   });
 
@@ -317,7 +382,6 @@ describe("js2wasm lsp (#9622)", () => {
     const found = await diagnosticsOf(1);
     expect(found.filter(({ code }) => code === "unknown-type").map(({ message }) => message)).toEqual([
       "The compiler cannot tell the type of the result of `read`: what a JSON text holds.",
-      "The compiler cannot tell the type of the variable `data`: what a JSON text holds.",
       "The compiler cannot tell the type of the variable `loaded`: what a JSON text holds.",
       expect.stringMatching(/^The compiler cannot tell the type of \d+ expressions that depend on this/),
     ]);

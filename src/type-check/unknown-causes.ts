@@ -26,7 +26,7 @@ export const causeKey = ({ reason, from }: Unknown): string => `${from ? `${from
 
 /** What the guesses of a check rest on. */
 export function guessRestsOn({ declarations }: TypeCheck): string {
-  const use = "holds for as long as other code uses the exports as this program does";
+  const use = "holds for as long as values from outside are what the code seems to expect";
   return declarations.length > 0 ? `${use} and ${declarations.join(", ")} is right` : use;
 }
 

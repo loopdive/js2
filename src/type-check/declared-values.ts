@@ -15,9 +15,9 @@ const MAX_TYPES = 400;
 type Signature = ts.SignatureDeclaration;
 export type Member = ts.TypeElement | ts.ClassElement;
 
-const NUMBER = `Number(${UNKNOWN})`;
-const STRING = `String(${UNKNOWN})`;
-const BOOLEAN = `!!${UNKNOWN}`;
+export const NUMBER = `Number(${UNKNOWN})`;
+export const STRING = `String(${UNKNOWN})`;
+export const BOOLEAN = `!!${UNKNOWN}`;
 
 const KEYWORDS: Partial<Record<ts.SyntaxKind, string>> = {
   [api.SyntaxKind.StringKeyword]: STRING,
